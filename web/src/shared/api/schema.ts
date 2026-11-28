@@ -10404,7 +10404,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error` */
+            /** @description The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed` */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10467,7 +10467,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error` */
+            /** @description The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed` */
             503: {
                 headers: {
                     [name: string]: unknown;

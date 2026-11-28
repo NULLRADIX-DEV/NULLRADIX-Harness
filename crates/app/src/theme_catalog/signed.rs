@@ -2,7 +2,7 @@
 
 use nullradix_domain::{DEFAULT_SOURCE_URL, MAX_SIGNATURE_BYTES, OFFICIAL_KEY};
 
-use super::tests::{PACKAGE_URL, SOURCE, World, entry, index, night_blue, world};
+use super::tests::{self, PACKAGE_URL, SOURCE, World, entry, index, night_blue, world, world_with};
 use super::*;
 use crate::ErrorKind;
 use crate::test_signing::TestKey;
@@ -471,6 +471,10 @@ async fn every_spelling_of_the_official_address_is_pinned_to_the_official_key() 
         DEFAULT_SOURCE_URL.replace("NULLRADIX", "nullradix"),
         DEFAULT_SOURCE_URL.replace("index", "%69ndex"),
         DEFAULT_SOURCE_URL.replace("github.com", "github.com."),
+        DEFAULT_SOURCE_URL.replace("github.com", "www.github.com"),
+        DEFAULT_SOURCE_URL.replace("download/catalog", "latest/download"),
+        DEFAULT_SOURCE_URL.replace("github.com/", "github.com//"),
+        DEFAULT_SOURCE_URL.replace("catalog/index", "v1/index"),
     ] {
         let error = world
             .service
@@ -485,4 +489,93 @@ async fn every_spelling_of_the_official_address_is_pinned_to_the_official_key() 
             "{variant}"
         );
     }
+}
+
+/// Holds the first index fetch until released; later fetches pass.
+struct FirstHeld {
+    inner: std::sync::OnceLock<Arc<tests::FakeFetcher>>,
+    held: std::sync::atomic::AtomicBool,
+    entered: tokio::sync::Semaphore,
+    release: tokio::sync::Semaphore,
+}
+
+impl FirstHeld {
+    fn new() -> Self {
+        Self {
+            inner: std::sync::OnceLock::new(),
+            held: std::sync::atomic::AtomicBool::new(false),
+            entered: tokio::sync::Semaphore::new(0),
+            release: tokio::sync::Semaphore::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl CatalogFetcher for FirstHeld {
+    async fn fetch(&self, url: &CatalogUrl, max_bytes: u64) -> Result<Vec<u8>, FetchError> {
+        if !self.held.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.entered.add_permits(1);
+            self.release.acquire().await.unwrap().forget();
+        }
+        let inner = self.inner.get().unwrap();
+        inner.fetch(url, max_bytes).await
+    }
+}
+
+#[tokio::test]
+async fn an_index_read_before_a_source_was_replaced_is_not_remembered() {
+    let gate = Arc::new(FirstHeld::new());
+    let front = gate.clone();
+    let world = world_with(Reach::Public, move |fake| {
+        let _ = front.inner.set(fake);
+        front
+    });
+    let package = night_blue();
+    let mut offered = entry("1.0.0", &package);
+    offered["preview"] = serde_json::json!("https://themes.example.com/night-blue.png");
+    world
+        .fetcher
+        .answer(SOURCE, Ok(serde_json::to_vec(&[offered]).unwrap()));
+    let source = world.service.add_source(SOURCE).await.unwrap();
+    let theme = ThemeId::parse("night-blue").unwrap();
+
+    // the first reader holds the read of the source, the second waits behind it
+    let first = tokio::spawn({
+        let service = world.service.clone();
+        let id = source.id().to_string();
+        async move { service.preview_of(&id, "night-blue").await }
+    });
+    gate.entered.acquire().await.unwrap().forget();
+    let second = tokio::spawn({
+        let service = world.service.clone();
+        let id = source.id().to_string();
+        async move { service.preview_of(&id, "night-blue").await }
+    });
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+
+    // the person swaps the source for one with a key while both are in flight
+    let version = world.service.sources().await.unwrap().version;
+    world
+        .service
+        .remove_source(source.id().as_str(), version)
+        .await
+        .unwrap();
+    let key = TestKey::new(1).public();
+    world
+        .service
+        .add_keyed_source(SOURCE, Some(&key))
+        .await
+        .unwrap();
+    gate.release.add_permits(1);
+    let _ = first.await.unwrap();
+    // the second read started from the old source and must not be remembered either
+    let _ = second.await.unwrap();
+    let error = world
+        .service
+        .offered_preview(source.id(), &theme)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "catalog-theme-not-found");
 }

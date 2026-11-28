@@ -7536,7 +7536,7 @@
             }
           },
           "503": {
-            "description": "The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`",
+            "description": "The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7629,7 +7629,7 @@
             }
           },
           "503": {
-            "description": "The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`",
+            "description": "The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed`",
             "content": {
               "application/json": {
                 "schema": {

@@ -370,7 +370,7 @@ pub(crate) async fn browse_catalog(
         (status = 404, description = "`catalog-source-not-found` or `catalog-theme-not-found`", body = Problem),
         (status = 409, description = "`catalog-theme-incompatible`, `catalog-theme-installed-elsewhere` (retry with `replace=true`) or `theme-confirmation-required` (retry with `confirmedSha256` from the problem)", body = Problem),
         (status = 422, description = "`catalog-checksum-mismatch`, `catalog-signature-missing`, `catalog-signature-invalid`, `theme-package-mismatch`, `catalog-too-large`, `catalog-address-refused`, or the package is invalid as an uploaded one", body = Problem),
-        (status = 503, description = "The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`", body = Problem),
+        (status = 503, description = "The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed`", body = Problem),
     )
 )]
 pub(crate) async fn install_catalog_theme(
@@ -414,7 +414,7 @@ pub(crate) async fn install_catalog_theme(
         (status = 401, body = Problem),
         (status = 404, description = "`catalog-source-not-found`, `catalog-theme-not-found` or `catalog-preview-not-found` (the entry names no preview)", body = Problem),
         (status = 422, description = "`theme-id-invalid`; `catalog-preview-invalid` (not a PNG, JPEG or WebP); `catalog-too-large` above 2 MiB; `catalog-address-refused`; `catalog-index-invalid`; `catalog-signature-missing` or `catalog-signature-invalid` (the index or the image of a source with a key is not signed right)", body = Problem),
-        (status = 503, description = "The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`", body = Problem),
+        (status = 503, description = "The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed`", body = Problem),
     )
 )]
 pub(crate) async fn catalog_theme_preview(
@@ -642,6 +642,48 @@ mod tests {
                 (422, Some("catalog-key-invalid"))
             );
             assert_eq!(problem["errors"][0]["field"], "publicKey");
+        }
+    }
+
+    /// The official source with its real index, so previews and packages need signatures.
+    async fn official(api: &TestApi) -> (String, String, String) {
+        let official = nullradix_domain::DEFAULT_SOURCE_URL;
+        let (_, added) = add(api, official).await;
+        api.fetcher.answer(
+            official,
+            Ok(include_bytes!("../../domain/src/fixtures/official-index.json").to_vec()),
+        );
+        api.fetcher.answer(
+            &format!("{official}.minisig"),
+            Ok(include_bytes!("../../domain/src/fixtures/official-index.json.minisig").to_vec()),
+        );
+        let base = official.trim_end_matches("index.json");
+        (
+            added["id"].as_str().unwrap().to_owned(),
+            format!("{base}alucard-2.0.0-ca793fd5b9e6-preview.png"),
+            format!("{base}alucard-2.0.0-ca793fd5b9e6.nullradix"),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_wrong_signature_of_a_preview_or_package_answers_422() {
+        let api = test_api().await;
+        let (id, image, asset) = official(&api).await;
+        api.fetcher.answer(&image, Ok(SHEET.to_vec()));
+        api.fetcher.answer(&asset, Ok(package()));
+        let preview = format!("/api/v1/theme-catalog/sources/{id}/themes/alucard/preview");
+        let install = format!("/api/v1/theme-catalog/sources/{id}/themes/alucard/install");
+        for (signature, code) in [
+            (Err(FetchError::Status(404)), "catalog-signature-missing"),
+            (Ok(b"junk".to_vec()), "catalog-signature-invalid"),
+        ] {
+            api.fetcher
+                .answer(&format!("{image}.minisig"), signature.clone());
+            api.fetcher.answer(&format!("{asset}.minisig"), signature);
+            let shown = get(&api, &preview).await;
+            assert_eq!((shown.status, shown.code().as_deref()), (422, Some(code)));
+            let (status, problem) = call(&api, "POST", &install, None).await;
+            assert_eq!((status, problem["code"].as_str()), (422, Some(code)));
         }
     }
 

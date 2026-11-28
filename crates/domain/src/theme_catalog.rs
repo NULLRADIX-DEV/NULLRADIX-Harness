@@ -25,8 +25,10 @@ const SOURCE_ID_CHARS: usize = 12;
 pub const DEFAULT_SOURCE_URL: &str =
     "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/index.json";
 
-/// Where the official catalog publishes, compared in lower case.
-const OFFICIAL_RELEASES: &str = "/nullradix-dev/nullradix-themes/releases/download/";
+/// Hosts that serve files of the official repository, and its owner and name in lower case.
+const OFFICIAL_HOSTS: [&str; 3] = ["github.com", "www.github.com", "raw.githubusercontent.com"];
+const OFFICIAL_OWNER: &str = "nullradix-dev";
+const OFFICIAL_REPO: &str = "nullradix-themes";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CatalogError {
@@ -121,18 +123,27 @@ impl CatalogUrl {
         (!name.is_empty()).then(|| name.into_owned())
     }
 
-    /// Whether the address reaches the official releases, however it is spelled.
+    /// Whether the address reaches a file of the official repository, however it is spelled.
     #[must_use]
     pub fn is_official(&self) -> bool {
         let Ok(url) = Url::parse(&self.0) else {
             return false;
         };
-        let host = url.host_str().map(|host| host.trim_end_matches('.'));
+        let host = url
+            .host_str()
+            .map(|host| host.trim_end_matches('.').to_ascii_lowercase());
+        if !host
+            .as_deref()
+            .is_some_and(|host| OFFICIAL_HOSTS.contains(&host))
+        {
+            return false;
+        }
+        // empty segments and encoded slashes are ignored like GitHub does
         let path = percent_decode_str(url.path())
             .decode_utf8_lossy()
             .to_lowercase();
-        host.is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
-            && path.starts_with(OFFICIAL_RELEASES)
+        let mut segments = path.split('/').filter(|segment| !segment.is_empty());
+        segments.next() == Some(OFFICIAL_OWNER) && segments.next() == Some(OFFICIAL_REPO)
     }
 
     /// The host and port a request goes to.
@@ -588,6 +599,15 @@ mod tests {
             format!("https://GITHUB.com/{release}/index.json"),
             "https://github.com/%4eULLRADIX-DEV/NULLRADIX-Themes/releases/download/x/i.json"
                 .to_owned(),
+            format!("https://www.github.com/{release}/index.json"),
+            "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/latest/download/index.json"
+                .to_owned(),
+            format!("https://github.com//{release}/index.json"),
+            format!("https://github.com/{release}//index.json"),
+            "https://github.com/NULLRADIX-DEV%2FNULLRADIX-Themes/releases/x/index.json".to_owned(),
+            "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/raw/main/index.json".to_owned(),
+            "https://raw.githubusercontent.com/NULLRADIX-DEV/NULLRADIX-Themes/main/index.json"
+                .to_owned(),
         ] {
             let url = public(&variant).unwrap();
             assert!(url.is_official(), "{variant}");
@@ -609,7 +629,9 @@ mod tests {
         }
         for other in [
             "https://github.com/someone/NULLRADIX-Themes/releases/download/catalog/index.json",
-            "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/issues/index.json",
+            "https://github.com/NULLRADIX-DEV/NULLRADIX-Harness/releases/download/c/index.json",
+            "https://github.com/NULLRADIX-DEV-x/NULLRADIX-Themes/releases/download/c/i.json",
+            "https://gist.github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/c/i.json",
             "https://evilgithub.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/c/i.json",
             "https://github.com.evil.example/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/c/i",
         ] {
