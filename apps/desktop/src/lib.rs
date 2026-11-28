@@ -67,7 +67,11 @@ pub fn run() -> Result<(), tauri::Error> {
                 .on_navigation(move |url| allow(&guard, url))
                 .on_new_window(|url, _| {
                     open_outside(&url);
-                    NewWindowResponse::Deny
+                    if new_window_allowed(&url) {
+                        NewWindowResponse::Allow
+                    } else {
+                        NewWindowResponse::Deny
+                    }
                 })
                 .build()?;
             match tray(app) {
@@ -103,21 +107,24 @@ fn allow(shell: &Shell, url: &Url) -> bool {
     if is_local(url) || daemon.is_some_and(|daemon| daemon.origin() == url.origin()) {
         return true;
     }
-    if matches!(url.scheme(), "http" | "https") {
-        let _ = nullradix_os::open_url(url.as_str());
-    }
+    open_outside(url);
     false
 }
 
-/// What a request for a new window turns into: web links open in the browser, the rest nowhere.
+/// The address for the system browser: web links, never a page of the app itself.
 fn outside_target(url: &Url) -> Option<&str> {
-    matches!(url.scheme(), "http" | "https").then(|| url.as_str())
+    (matches!(url.scheme(), "http" | "https") && !is_local(url)).then(|| url.as_str())
 }
 
 fn open_outside(url: &Url) {
     if let Some(target) = outside_target(url) {
         let _ = nullradix_os::open_url(target);
     }
+}
+
+/// A request for a new window never gets one; web links go to the system browser instead.
+const fn new_window_allowed(_url: &Url) -> bool {
+    false
 }
 
 /// The bundled page that shows progress, or a failure passed as `?error=`.
@@ -380,6 +387,8 @@ mod tests {
         );
         for text in [
             "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "https://tauri.localhost/board",
             "ftp://example.com/x",
             "file:///etc/passwd",
             "javascript:alert(1)",
@@ -387,6 +396,19 @@ mod tests {
             "about:blank",
         ] {
             assert_eq!(target(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_new_window_is_always_denied() {
+        for text in [
+            "about:blank",
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "https://example.com/a",
+            "file:///etc/passwd",
+        ] {
+            assert!(!new_window_allowed(&Url::parse(text).unwrap()), "{text}");
         }
     }
 
