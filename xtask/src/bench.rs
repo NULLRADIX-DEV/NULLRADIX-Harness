@@ -274,18 +274,12 @@ fn human(nanos: u64) -> String {
 fn render(comparison: &Comparison) -> String {
     let (base, now) = comparison.calibration;
     let mut text = format!(
-        "This machine ran the calibration at {:.2}x the baseline time ({} against {});          the last column is the change after that scale.
-
-",
+        "Calibration ran at {:.2}x the baseline time ({} against {}); the scaled column is the gate.\n\n",
         comparison.scale,
         human(now),
         human(base)
     );
-    text.push_str(
-        "| benchmark | baseline | measured | raw | scaled |
-|---|---|---|---|---|
-",
-    );
+    text.push_str("| benchmark | baseline | measured | raw | scaled |\n|---|---|---|---|---|\n");
     for row in &comparison.rows {
         let flag = if row.change() > comparison.threshold {
             " SLOWER"
@@ -459,7 +453,7 @@ mod tests {
         );
         assert!(table.contains("| gone | in the baseline | not measured | MISSING |"));
         assert!(table.contains("| new | not in the baseline | measured | not gated |"));
-        assert!(table.contains("calibration at 1.00x"), "{table}");
+        assert!(table.contains("Calibration ran at 1.00x"), "{table}");
     }
 
     #[test]
