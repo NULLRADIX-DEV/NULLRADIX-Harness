@@ -153,8 +153,8 @@ describe('CatalogSection', () => {
     renderApp('/settings');
     const list = await screen.findByRole('list', { name: 'Available themes' });
     const rows = await within(list).findAllByRole('listitem');
-    expect(within(rows[0] as HTMLElement).getByText('Verified')).toBeInTheDocument();
-    expect(within(rows[1] as HTMLElement).queryByText('Verified')).not.toBeInTheDocument();
+    expect(within(rows[0]!).getByText('Verified')).toBeInTheDocument();
+    expect(within(rows[1]!).queryByText('Verified')).not.toBeInTheDocument();
   });
 
   it('knows a repeated address', async () => {
