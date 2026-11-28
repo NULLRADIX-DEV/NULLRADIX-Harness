@@ -10,6 +10,7 @@ use std::{env, fs, thread};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use url::Url;
 
@@ -64,6 +65,10 @@ pub fn run() -> Result<(), tauri::Error> {
                 .min_inner_size(720.0, 480.0)
                 .visible(!hidden)
                 .on_navigation(move |url| allow(&guard, url))
+                .on_new_window(|url, _| {
+                    open_outside(&url);
+                    NewWindowResponse::Deny
+                })
                 .build()?;
             match tray(app) {
                 Ok((rows, update_item)) => {
@@ -102,6 +107,17 @@ fn allow(shell: &Shell, url: &Url) -> bool {
         let _ = nullradix_os::open_url(url.as_str());
     }
     false
+}
+
+/// What a request for a new window turns into: web links open in the browser, the rest nowhere.
+fn outside_target(url: &Url) -> Option<&str> {
+    matches!(url.scheme(), "http" | "https").then(|| url.as_str())
+}
+
+fn open_outside(url: &Url) {
+    if let Some(target) = outside_target(url) {
+        let _ = nullradix_os::open_url(target);
+    }
 }
 
 /// The bundled page that shows progress, or a failure passed as `?error=`.
@@ -349,6 +365,29 @@ mod tests {
             &shell,
             &Url::parse("ftp://127.0.0.1:4712/").unwrap()
         ));
+    }
+
+    #[test]
+    fn a_new_window_never_opens_and_only_web_links_leave_for_the_browser() {
+        let target = |text: &str| outside_target(&Url::parse(text).unwrap()).map(str::to_owned);
+        assert_eq!(
+            target("https://example.com/a"),
+            Some(String::from("https://example.com/a"))
+        );
+        assert_eq!(
+            target("http://127.0.0.1:4711/board"),
+            Some(String::from("http://127.0.0.1:4711/board"))
+        );
+        for text in [
+            "tauri://localhost/index.html",
+            "ftp://example.com/x",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "about:blank",
+        ] {
+            assert_eq!(target(text), None, "{text}");
+        }
     }
 
     #[test]
