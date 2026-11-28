@@ -42,17 +42,47 @@ pub enum ArchiveError {
 }
 
 /// Names Windows keeps for devices; a file with such a stem cannot be written there.
-const RESERVED: [&str; 22] = [
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+const RESERVED: [&str; 30] = [
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    "conin$",
+    "conout$",
+    "com1",
+    "com2",
+    "com3",
+    "com4",
+    "com5",
+    "com6",
+    "com7",
+    "com8",
+    "com9",
+    "com\u{b9}",
+    "com\u{b2}",
+    "com\u{b3}",
+    "lpt1",
+    "lpt2",
+    "lpt3",
+    "lpt4",
+    "lpt5",
+    "lpt6",
+    "lpt7",
+    "lpt8",
+    "lpt9",
+    "lpt\u{b9}",
+    "lpt\u{b2}",
+    "lpt\u{b3}",
 ];
 
 fn plain_name(name: &str) -> bool {
+    // Windows drops the spaces before the first dot: `con .txt` is the console
     let stem = name
         .split('.')
         .next()
         .unwrap_or_default()
-        .to_ascii_lowercase();
+        .trim_end_matches(' ')
+        .to_lowercase();
     !name.is_empty()
         && name != "."
         && name != ".."
@@ -517,6 +547,14 @@ mod tests {
             "nul.css",
             "AUX",
             "a/con.txt",
+            "con .txt",
+            "a/NUL  .css",
+            "CONIN$",
+            "conout$.txt",
+            "COM\u{b9}",
+            "com\u{b2}.txt",
+            "a/LPT\u{b3}",
+            "lpt\u{b9}  .css",
             "trailing.",
             "space ",
             "ads.css:stream",

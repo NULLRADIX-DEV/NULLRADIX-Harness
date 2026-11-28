@@ -10,6 +10,7 @@ use std::{env, fs, thread};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use url::Url;
 
@@ -64,6 +65,14 @@ pub fn run() -> Result<(), tauri::Error> {
                 .min_inner_size(720.0, 480.0)
                 .visible(!hidden)
                 .on_navigation(move |url| allow(&guard, url))
+                .on_new_window(|url, _| {
+                    open_outside(&url);
+                    if new_window_allowed(&url) {
+                        NewWindowResponse::Allow
+                    } else {
+                        NewWindowResponse::Deny
+                    }
+                })
                 .build()?;
             match tray(app) {
                 Ok((rows, update_item)) => {
@@ -98,9 +107,23 @@ fn allow(shell: &Shell, url: &Url) -> bool {
     if is_local(url) || daemon.is_some_and(|daemon| daemon.origin() == url.origin()) {
         return true;
     }
-    if matches!(url.scheme(), "http" | "https") {
-        let _ = nullradix_os::open_url(url.as_str());
+    open_outside(url);
+    false
+}
+
+/// The address for the system browser: web links, never a page of the app itself.
+fn outside_target(url: &Url) -> Option<&str> {
+    (matches!(url.scheme(), "http" | "https") && !is_local(url)).then(|| url.as_str())
+}
+
+fn open_outside(url: &Url) {
+    if let Some(target) = outside_target(url) {
+        let _ = nullradix_os::open_url(target);
     }
+}
+
+/// A request for a new window never gets one; web links go to the system browser instead.
+const fn new_window_allowed(_url: &Url) -> bool {
     false
 }
 
@@ -349,6 +372,44 @@ mod tests {
             &shell,
             &Url::parse("ftp://127.0.0.1:4712/").unwrap()
         ));
+    }
+
+    #[test]
+    fn a_new_window_never_opens_and_only_web_links_leave_for_the_browser() {
+        let target = |text: &str| outside_target(&Url::parse(text).unwrap()).map(str::to_owned);
+        assert_eq!(
+            target("https://example.com/a"),
+            Some(String::from("https://example.com/a"))
+        );
+        assert_eq!(
+            target("http://127.0.0.1:4711/board"),
+            Some(String::from("http://127.0.0.1:4711/board"))
+        );
+        for text in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "https://tauri.localhost/board",
+            "ftp://example.com/x",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "about:blank",
+        ] {
+            assert_eq!(target(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_new_window_is_always_denied() {
+        for text in [
+            "about:blank",
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "https://example.com/a",
+            "file:///etc/passwd",
+        ] {
+            assert!(!new_window_allowed(&Url::parse(text).unwrap()), "{text}");
+        }
     }
 
     #[test]
