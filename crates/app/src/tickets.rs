@@ -431,7 +431,7 @@ fn board_move_error(error: &BoardMoveError) -> AppError {
 
 fn claim_error(error: ClaimError) -> AppError {
     match error {
-        ClaimError::Assigned { .. } => AppError::conflict("conflict", error.to_string()),
+        ClaimError::Assigned { .. } => AppError::conflict("ticket-assigned", error.to_string()),
         ClaimError::Locked(lock) => locked(&lock),
     }
 }
@@ -456,7 +456,7 @@ fn step_error(error: &StepError) -> AppError {
             AppError::not_found("step-not-found", message)
         }
         StepError::NothingChanged => AppError::invalid("nothing-changed", message),
-        StepError::Changed { .. } => AppError::conflict("conflict", message),
+        StepError::Changed { .. } => AppError::conflict("step-changed", message),
     }
 }
 

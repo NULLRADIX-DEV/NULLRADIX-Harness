@@ -28,7 +28,7 @@ const STATE_LABELS = {
 
 const MESSAGES = {
   'version-conflict': 'This customization changed in the meantime. The list is up to date now.',
-  'customization-missing': 'This customization no longer exists.',
+  'customization-not-found': 'This customization no longer exists.',
   'customization-exists': 'This name is already customized.',
   'customization-name-invalid':
     'Use lowercase letters, digits and single hyphens, at most 64 characters.',

@@ -47,7 +47,7 @@ function server(initial: Snippet[] = []) {
     'PATCH /api/v1/snippets/red': async (request) => {
       const body = (await request.json()) as Partial<Snippet>;
       const current = items.find((row) => row.id === 'red');
-      if (!current) return problem(404, 'snippet-missing', 'gone');
+      if (!current) return problem(404, 'snippet-not-found', 'gone');
       if (current.version !== body.version) return problem(409, 'version-conflict', 'stale');
       const next = { ...current, ...body, version: current.version + 1 };
       items = items.map((row) => (row.id === 'red' ? next : row));
@@ -56,7 +56,7 @@ function server(initial: Snippet[] = []) {
     'DELETE /api/v1/snippets/red': (request) => {
       const version = Number(new URL(request.url).searchParams.get('version'));
       const current = items.find((row) => row.id === 'red');
-      if (!current) return problem(404, 'snippet-missing', 'gone');
+      if (!current) return problem(404, 'snippet-not-found', 'gone');
       if (current.version !== version) return problem(409, 'version-conflict', 'stale');
       items = items.filter((row) => row.id !== 'red');
       return new Response(null, { status: 204 });

@@ -554,7 +554,7 @@ mod tests {
             call(&api, "GET", "/api/v1/customizations/skill/review", None).await;
         assert_eq!(
             (status, &problem["code"]),
-            (404, &json!("customization-missing"))
+            (404, &json!("customization-not-found"))
         );
     }
 

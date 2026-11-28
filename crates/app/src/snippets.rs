@@ -55,7 +55,7 @@ pub fn exists(id: &SnippetId) -> AppError {
 
 #[must_use]
 pub fn missing(id: &SnippetId) -> AppError {
-    AppError::not_found("snippet-missing", format!("there is no snippet {id}"))
+    AppError::not_found("snippet-not-found", format!("there is no snippet {id}"))
 }
 
 pub struct SnippetService {
@@ -372,7 +372,7 @@ mod tests {
             .update("other", None, None, None, Version::INITIAL)
             .await
             .unwrap_err();
-        assert_eq!(gone.code(), "snippet-missing");
+        assert_eq!(gone.code(), "snippet-not-found");
         // nothing changed: no version bump and no feed entry
         let same = service
             .update("one", Some("One"), None, None, Version::from_stored(2))
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(stale.code(), "version-conflict");
         service.delete("one", Version::INITIAL).await.unwrap();
         let again = service.delete("one", Version::INITIAL).await.unwrap_err();
-        assert_eq!(again.code(), "snippet-missing");
+        assert_eq!(again.code(), "snippet-not-found");
         let rest = service.list().await.unwrap();
         assert!(matches!(rest.as_slice(), []));
     }

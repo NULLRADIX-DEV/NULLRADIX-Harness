@@ -118,7 +118,7 @@ async fn changes_are_guarded_by_the_version_and_reach_the_feed() {
         .update("none", None, None, None, Version::INITIAL)
         .await
         .unwrap_err();
-    assert_eq!(gone.code(), "snippet-missing");
+    assert_eq!(gone.code(), "snippet-not-found");
     assert_eq!(service.active_css().await.unwrap(), "");
     service
         .delete("one", Version::from_stored(2))
@@ -199,5 +199,5 @@ async fn the_store_refuses_a_stale_write_by_itself() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "snippet-missing");
+    assert_eq!(error.code(), "snippet-not-found");
 }

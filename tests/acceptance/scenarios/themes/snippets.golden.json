@@ -424,11 +424,11 @@
     },
     "response": {
       "json": {
-        "code": "snippet-missing",
+        "code": "snippet-not-found",
         "detail": "there is no snippet red-links",
         "status": 404,
         "title": "Not Found",
-        "type": "urn:nullradix:problem:snippet-missing"
+        "type": "urn:nullradix:problem:snippet-not-found"
       },
       "status": 404
     }

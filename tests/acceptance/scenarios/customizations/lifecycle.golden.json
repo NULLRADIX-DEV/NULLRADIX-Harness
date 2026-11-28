@@ -353,7 +353,7 @@
     ],
     "exitCode": 1,
     "name": "resetting again says it is gone",
-    "stderr": "error: the daemon refused the request: skill review is not customized (customization-missing)\n",
+    "stderr": "error: the daemon refused the request: skill review is not customized (customization-not-found)\n",
     "stdout": ""
   },
   {

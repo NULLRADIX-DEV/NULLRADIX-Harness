@@ -349,7 +349,7 @@ mod tests {
         let (status, _) = call(&api, "DELETE", "/api/v1/snippets/red?version=2", None).await;
         assert_eq!(status, 204);
         let (status, problem) = call(&api, "DELETE", "/api/v1/snippets/red?version=2", None).await;
-        assert_eq!((status, &problem["code"]), (404, &json!("snippet-missing")));
+        assert_eq!((status, &problem["code"]), (404, &json!("snippet-not-found")));
     }
 
     #[tokio::test]
@@ -476,7 +476,7 @@ mod tests {
         let (status, found) = call(&api, "GET", &location, None).await;
         assert_eq!((status, &found["id"]), (200, &json!("red")));
         let (status, problem) = call(&api, "GET", "/api/v1/snippets/none", None).await;
-        assert_eq!((status, &problem["code"]), (404, &json!("snippet-missing")));
+        assert_eq!((status, &problem["code"]), (404, &json!("snippet-not-found")));
         let (status, problem) = call(&api, "GET", "/api/v1/snippets/Bad", None).await;
         assert_eq!(
             (status, &problem["code"]),

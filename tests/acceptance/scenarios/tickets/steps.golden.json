@@ -218,11 +218,11 @@
     },
     "response": {
       "json": {
-        "code": "conflict",
+        "code": "step-changed",
         "detail": "step 1 changed in the meantime: Plan",
         "status": 409,
         "title": "Conflict",
-        "type": "urn:nullradix:problem:conflict"
+        "type": "urn:nullradix:problem:step-changed"
       },
       "status": 409
     }
@@ -449,11 +449,11 @@
     },
     "response": {
       "json": {
-        "code": "conflict",
+        "code": "step-changed",
         "detail": "step 2 changed in the meantime: Plan it",
         "status": 409,
         "title": "Conflict",
-        "type": "urn:nullradix:problem:conflict"
+        "type": "urn:nullradix:problem:step-changed"
       },
       "status": 409
     }

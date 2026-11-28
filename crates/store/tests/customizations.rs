@@ -159,7 +159,7 @@ async fn updates_check_the_version() {
     let ghost = overlay(ExtensionPoint::Skill, "ghost", OverlayKind::New, 1);
     let mut write = store.begin().await.unwrap();
     let error = write.update(&ghost, Version::INITIAL).await.unwrap_err();
-    assert_eq!(error.code(), "customization-missing");
+    assert_eq!(error.code(), "customization-not-found");
 }
 
 #[tokio::test]

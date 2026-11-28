@@ -1332,7 +1332,7 @@ async fn step_changes_follow_the_legacy_guards() {
         .tickets
         .remove_step("ARC-1", fx.step("ARC-1", 1).await, &moved_away, &fx.person)
         .await;
-    assert_eq!(code(changed), Err(String::from("conflict")));
+    assert_eq!(code(changed), Err(String::from("step-changed")));
 
     let nothing = fx
         .tickets
@@ -1462,7 +1462,7 @@ async fn steps_go_by_id_whatever_their_number() {
         .change_step("ARC-1", second, &StepPatch::default(), &changed, &fx.person)
         .await
         .unwrap_err();
-    assert_eq!(conflict.code(), "conflict");
+    assert_eq!(conflict.code(), "step-changed");
 }
 
 /// A clock the test moves by hand.
@@ -1507,7 +1507,7 @@ async fn claims_take_free_tickets_and_release_gives_them_back() {
     );
     assert_eq!(
         claim("ARC-1", "claude", None, false).await.unwrap_err(),
-        "conflict"
+        "ticket-assigned"
     );
     assert!(claim("ARC-1", "other", Some("blocked"), true).await.is_ok());
     assert_eq!(
@@ -2308,7 +2308,7 @@ async fn a_claim_reads_dependencies_and_questions_only_when_the_checks_before_th
         )
     };
     let (result, seen) = claim("ARC-2", None, false).await;
-    assert_eq!((result, seen), (Err(String::from("conflict")), vec![]));
+    assert_eq!((result, seen), (Err(String::from("ticket-assigned")), vec![]));
     let (result, seen) = claim("ARC-3", Some("not_needed"), false).await;
     assert_eq!(
         (result, seen),

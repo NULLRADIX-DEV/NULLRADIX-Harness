@@ -170,7 +170,7 @@ function setup(boards: Board[], initial: Entry[]) {
     const found = item.steps.find((each) => each.id === id);
     if (!found) return problem(404, 'step-not-found', `no step ${id}`);
     if (expectText !== undefined && expectText !== null && found.text !== expectText) {
-      return problem(409, 'conflict', 'the step changed');
+      return problem(409, 'step-changed', 'the step changed');
     }
     return found;
   }
