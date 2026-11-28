@@ -46,6 +46,8 @@ pub use paths::{Paths, PathsError, claude_config_dirs, home_dir};
 pub use process::{
     ProcessTree, REAPER_COMMAND, process_alive, run_reaper, spawn_detached, use_own_reaper,
 };
-pub use project_settings::{LOCAL_SETTINGS, SettingsError, add_git_excludes, enable_plugin};
+pub use project_settings::{
+    LOCAL_SETTINGS, SettingsError, add_git_excludes, enable_plugin, ensure_inside,
+};
 pub use secrets::{FileSecrets, SecretBackend, SecretError, system_secrets};
 pub use toast::show_toast;

@@ -15,6 +15,8 @@ pub const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 pub enum SettingsError {
     #[error("{} is not valid JSON", .0.display())]
     Invalid(PathBuf),
+    #[error("{} leads out of the project folder through a link", .0.display())]
+    Outside(PathBuf),
     #[error("{}: {source}", path.display())]
     Io {
         path: PathBuf,
@@ -43,9 +45,34 @@ fn write(path: &Path, text: &str) -> Result<(), SettingsError> {
     write_atomic(path, text.as_bytes()).map_err(io_error(path))
 }
 
+/// Refuses `file` when a link on its way, or the file itself, leads out of `root`.
+pub fn ensure_inside(root: &Path, file: &Path) -> Result<(), SettingsError> {
+    let real_root = fs::canonicalize(root).map_err(io_error(root))?;
+    // the nearest part that exists decides, the missing rest is made below it
+    let mut part = file;
+    loop {
+        match fs::canonicalize(part) {
+            Ok(real) if real.starts_with(&real_root) => return Ok(()),
+            Ok(_) => return Err(SettingsError::Outside(file.to_path_buf())),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                // a link whose target is gone still points out
+                if fs::symlink_metadata(part).is_ok() {
+                    return Err(SettingsError::Outside(file.to_path_buf()));
+                }
+                match part.parent() {
+                    Some(parent) => part = parent,
+                    None => return Ok(()),
+                }
+            }
+            Err(error) => return Err(io_error(part)(error)),
+        }
+    }
+}
+
 /// Turns the plugin on in the local settings; true when written, broken JSON is never changed.
 pub fn enable_plugin(root: &Path, id: &str) -> Result<bool, SettingsError> {
     let file = root.join(LOCAL_SETTINGS);
+    ensure_inside(root, &file)?;
     let mut settings = match read_text(&file)? {
         Some(text) if !text.trim().is_empty() => match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(settings)) => settings,
@@ -126,6 +153,78 @@ mod tests {
 
         assert!(matches!(error, SettingsError::Invalid(_)));
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ not json");
+    }
+
+    /// Makes `link` a link to the folder `target`; a junction on Windows needs no rights.
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    /// A project folder and a folder beside it, with `.claude` of the project linked to `target`.
+    fn linked_project(target: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        let target = target
+            .split('/')
+            .fold(dir.path().to_path_buf(), |path, part| path.join(part));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        link_dir(&target, &root.join(".claude"));
+        (dir, root, target)
+    }
+
+    #[test]
+    fn a_claude_folder_that_links_out_of_the_project_is_never_written() {
+        let (_dir, root, outside) = linked_project("elsewhere");
+        let error = enable_plugin(&root, ID).unwrap_err();
+        assert!(matches!(error, SettingsError::Outside(_)), "{error}");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(matches!(
+            ensure_inside(&root, &root.join(".claude/rules/x.md")),
+            Err(SettingsError::Outside(_))
+        ));
+    }
+
+    #[test]
+    fn a_claude_folder_that_links_to_a_folder_inside_the_project_is_followed() {
+        let (_dir, root, inside) = linked_project("repo/tools-claude");
+        assert!(enable_plugin(&root, ID).unwrap());
+        assert!(inside.join("settings.local.json").is_file());
+    }
+
+    #[test]
+    fn a_link_to_nothing_is_refused_too() {
+        let (_dir, root, outside) = linked_project("elsewhere");
+        fs::remove_dir_all(&outside).unwrap();
+        let error = enable_plugin(&root, ID).unwrap_err();
+        assert!(matches!(error, SettingsError::Outside(_)), "{error}");
+        assert!(!outside.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_that_links_out_of_the_project_is_never_read_or_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir_all(root.join(".claude")).unwrap();
+        let secret = dir.path().join("secret.json");
+        fs::write(&secret, "{}").unwrap();
+        std::os::unix::fs::symlink(&secret, root.join(LOCAL_SETTINGS)).unwrap();
+        let error = enable_plugin(&root, ID).unwrap_err();
+        assert!(matches!(error, SettingsError::Outside(_)), "{error}");
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "{}");
     }
 
     #[test]

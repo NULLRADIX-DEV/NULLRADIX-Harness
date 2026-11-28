@@ -126,6 +126,7 @@ fn written_by_nullradix(text: &str) -> bool {
 
 fn apply_rule(root: &Path, rule: &Rule) -> anyhow::Result<State> {
     let file = root.join(rule.path);
+    nullradix_os::ensure_inside(root, &file)?;
     let content = rule.content()?;
     match read_text(&file)? {
         Some(old) if old == content => Ok(State::Unchanged),
@@ -398,6 +399,35 @@ mod tests {
         let exclude = fs::read_to_string(common.join("info/exclude")).unwrap();
         assert!(exclude.contains("/.claude/rules/nullradix-board.md"));
         assert!(exclude.contains("/.claude/rules/nullradix-docs.md"));
+    }
+
+    #[test]
+    fn a_claude_folder_that_links_out_of_the_project_gets_no_rule() {
+        let (temp, root, common) = project();
+        let outside = temp.path().join("elsewhere");
+        fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join(".claude")).unwrap();
+        #[cfg(windows)]
+        assert!(
+            Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(root.join(".claude"))
+                .arg(&outside)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let error = apply(&root, &common, ID).unwrap_err();
+
+        assert!(
+            error.to_string().contains("leads out of the project"),
+            "{error}"
+        );
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(!common.join("info/exclude").exists());
     }
 
     #[test]
