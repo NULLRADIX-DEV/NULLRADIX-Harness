@@ -34,9 +34,13 @@ hyper = { version = "1.13.0", default-features = false, features = ["http1", "se
 hyper-util = { version = "0.1.21", default-features = false, features = ["service", "tokio"] }
 getrandom = "0.4.3"
 libtest-mimic = "0.8.2"
+minisign-verify = "0.3.0"
 open = "5.4.5"
 parking_lot = "0.13.0"
+percent-encoding = "2.3.2"
 base64 = "0.23.1"
+blake2 = "0.11.0"
+ed25519-compact = "2.6.1"
 regex = "1.13.2"
 security-framework = "3.7.0"
 semver = "1.0.28"

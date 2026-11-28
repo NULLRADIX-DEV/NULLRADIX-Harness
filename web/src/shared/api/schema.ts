@@ -2003,6 +2003,8 @@ export interface components {
         /** @enum {string} */
         ActorKindDto: "human" | "session" | "subagent" | "dispatcher" | "system";
         AddCatalogSource: {
+            /** @description Minisign public key; every file of the source must then be signed with it. */
+            publicKey?: string | null;
             /** @description An https address of an index file, a JSON list of themes. */
             url: string;
         };
@@ -2141,6 +2143,8 @@ export interface components {
             addedAt: number;
             /** @description Stable id derived from the address. */
             id: string;
+            /** @description The minisign key every file of the source must be signed with. */
+            publicKey?: string | null;
             url: string;
         };
         CatalogSourceListDto: {
@@ -2178,6 +2182,8 @@ export interface components {
             sdkVersion: string;
             sourceId: string;
             state: components["schemas"]["CatalogStateDto"];
+            /** @description The index of the source was verified with its public key. */
+            verified: boolean;
             version: string;
         };
         /** @description Data of a `change` event; the event id carries `seq`. */
@@ -10255,7 +10261,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `catalog-source-invalid` (not https, private host, credentials, too long) or `catalog-source-limit` */
+            /** @description `catalog-source-invalid` (not https, private host, credentials, too long), `catalog-key-invalid` (the public key is no minisign key, or the address is the official catalog) or `catalog-source-limit` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10389,7 +10395,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `catalog-checksum-mismatch`, `theme-package-mismatch`, `catalog-too-large`, `catalog-address-refused`, or the package is invalid as an uploaded one */
+            /** @description `catalog-checksum-mismatch`, `catalog-signature-missing`, `catalog-signature-invalid`, `theme-package-mismatch`, `catalog-too-large`, `catalog-address-refused`, or the package is invalid as an uploaded one */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10398,7 +10404,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error` */
+            /** @description The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed` */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10452,7 +10458,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `theme-id-invalid`; `catalog-preview-invalid` (not a PNG, JPEG or WebP); `catalog-too-large` above 2 MiB; `catalog-address-refused`; `catalog-index-invalid` */
+            /** @description `theme-id-invalid`; `catalog-preview-invalid` (not a PNG, JPEG or WebP); `catalog-too-large` above 2 MiB; `catalog-address-refused`; `catalog-index-invalid`; `catalog-signature-missing` or `catalog-signature-invalid` (the index or the image of a source with a key is not signed right) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10461,7 +10467,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error` */
+            /** @description The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`; or a signature cannot be checked: `catalog-signature-failed` */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use nullradix_domain::{CatalogUrl, Reach, Version};
+use nullradix_domain::{CatalogKey, CatalogUrl, MAX_SIGNATURE_BYTES, Reach, Version};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::*;
 use crate::ErrorKind;
+use crate::test_signing::TestKey;
 use crate::theme_catalog::tests::{FakeFetcher, SOURCE, World, world, world_with};
 
 const SHEET: &str = "https://themes.example.com/ocean.png";
@@ -183,7 +184,11 @@ async fn setup() -> Setup {
 }
 
 async fn ready(world: World) -> Setup {
-    let source = world.service.add_source(SOURCE).await.unwrap();
+    ready_with(world, None).await
+}
+
+async fn ready_with(world: World, key: Option<&str>) -> Setup {
+    let source = world.service.add_keyed_source(SOURCE, key).await.unwrap();
     let hosts = Arc::new(Hosts::default());
     let cache = Arc::new(MemoryPreviews::default());
     let previews = Arc::new(ThemePreviews::new(
@@ -849,4 +854,133 @@ async fn an_index_read_that_ends_after_a_removal_offers_nothing_when_the_source_
     browsing.await.unwrap().unwrap();
     setup.world.service.add_source(SOURCE).await.unwrap();
     assert_eq!(offered_code(&setup).await, Some("catalog-theme-not-found"));
+}
+
+const SHEET_SIG: &str = "https://themes.example.com/ocean.png.minisig";
+
+/// A source whose index is signed by the test key and whose browse has read it.
+async fn signed_browse(key: &TestKey) -> Setup {
+    let setup = ready_with(world(Reach::Public), Some(&key.public())).await;
+    let index = serde_json::to_vec(&[entry("ocean", Some(SHEET), 'a')]).unwrap();
+    setup.world.fetcher.answer(SOURCE, Ok(index.clone()));
+    setup.world.fetcher.answer(
+        &format!("{SOURCE}.minisig"),
+        Ok(key.sign(&index, "index.json")),
+    );
+    setup.world.service.browse().await.unwrap();
+    setup
+}
+
+#[tokio::test]
+async fn a_signed_preview_is_checked_before_it_is_kept() {
+    let key = TestKey::new(1);
+    let setup = signed_browse(&key).await;
+    setup.hosts.serve(SHEET, Ok(png(100)));
+    setup
+        .hosts
+        .serve(SHEET_SIG, Ok(key.sign(&png(100), "ocean.png")));
+    let preview = setup.previews.get(&setup.source, "ocean").await.unwrap();
+    assert_eq!(preview.data, png(100));
+    assert_eq!(setup.cache.kept(), 1);
+    let asked = setup.hosts.asked.lock().clone();
+    assert!(asked.contains(&(SHEET_SIG.to_owned(), MAX_SIGNATURE_BYTES)));
+}
+
+#[tokio::test]
+async fn a_preview_that_fails_its_signature_is_neither_kept_nor_served() {
+    let key = TestKey::new(1);
+    let setup = signed_browse(&key).await;
+    setup.hosts.serve(SHEET, Ok(png(100)));
+    setup.hosts.serve(SHEET_SIG, Err(FetchError::Status(404)));
+    assert_eq!(
+        failure(&setup, "ocean").await.code(),
+        "catalog-signature-missing"
+    );
+
+    let other = TestKey::new(2);
+    let cases = [
+        key.sign(&png(101), "ocean.png"),
+        key.sign(&png(100), "other.png"),
+        other.sign(&png(100), "ocean.png"),
+        b"junk".to_vec(),
+    ];
+    for signature in cases {
+        setup.hosts.serve(SHEET_SIG, Ok(signature));
+        assert_eq!(
+            failure(&setup, "ocean").await.code(),
+            "catalog-signature-invalid"
+        );
+    }
+    assert_eq!(setup.cache.kept(), 0);
+}
+
+#[tokio::test]
+async fn an_image_kept_by_an_unsigned_source_is_not_trusted_by_a_signed_one() {
+    let key = TestKey::new(1);
+    let setup = signed_browse(&key).await;
+    let target = setup
+        .world
+        .service
+        .preview_of(&setup.source, "ocean")
+        .await
+        .unwrap();
+    let old = cache_key(&target.theme, target.preview.fingerprint(), None);
+    let id = SourceId::parse(&setup.source).unwrap();
+    setup.cache.put(&id, &old, png(50)).await.unwrap();
+    setup.hosts.serve(SHEET, Ok(png(100)));
+    setup
+        .hosts
+        .serve(SHEET_SIG, Ok(key.sign(&png(100), "ocean.png")));
+    let preview = setup.previews.get(&setup.source, "ocean").await.unwrap();
+    assert_eq!(preview.data, png(100));
+}
+
+#[test]
+fn the_cache_key_follows_the_public_key() {
+    let theme = ThemeId::parse("ocean").unwrap();
+    let first = CatalogKey::parse(&TestKey::new(1).public()).unwrap();
+    let second = CatalogKey::parse(&TestKey::new(2).public()).unwrap();
+    let keys = [
+        cache_key(&theme, "f", None),
+        cache_key(&theme, "f", Some(&first)),
+        cache_key(&theme, "f", Some(&second)),
+    ];
+    let distinct: std::collections::BTreeSet<_> = keys.iter().collect();
+    assert_eq!(distinct.len(), 3);
+}
+
+#[tokio::test]
+async fn a_download_that_began_before_the_source_got_a_key_is_not_served() {
+    let setup = browsed(&[entry("ocean", Some(SHEET), 'a')]).await;
+    setup.hosts.serve(SHEET, Ok(png(10)));
+    *setup.hosts.gate.lock() = true;
+    let asking = {
+        let (previews, source) = (setup.previews.clone(), setup.source.clone());
+        tokio::spawn(async move { previews.get(&source, "ocean").await })
+    };
+    setup.hosts.entered.arrived().await;
+
+    // the source is replaced by a signed one and a verified browse has read it
+    let service = &setup.world.service;
+    service
+        .remove_source(&setup.source, Some(Version::from_stored(1)))
+        .await
+        .unwrap();
+    let key = TestKey::new(1);
+    service
+        .add_keyed_source(SOURCE, Some(&key.public()))
+        .await
+        .unwrap();
+    let index = serde_json::to_vec(&[entry("ocean", Some(SHEET), 'a')]).unwrap();
+    setup.world.fetcher.answer(SOURCE, Ok(index.clone()));
+    setup.world.fetcher.answer(
+        &format!("{SOURCE}.minisig"),
+        Ok(key.sign(&index, "index.json")),
+    );
+    assert!(service.browse().await.unwrap().themes[0].verified);
+
+    setup.hosts.release.0.add_permits(1);
+    let error = asking.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "catalog-theme-not-found");
+    assert_eq!(setup.cache.kept(), 0);
 }

@@ -6,9 +6,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use nullradix_domain::{
-    Availability, CatalogEntry, CatalogError, CatalogPreview, CatalogSource, CatalogUrl,
-    EntryDraft, MAX_INDEX_BYTES, MAX_INDEX_ENTRIES, MAX_PACKAGE_BYTES, MAX_SOURCES, Reach,
-    SourceId, THEME_ID_MAX, ThemeId, Timestamp, Version,
+    Availability, CatalogEntry, CatalogError, CatalogKey, CatalogPreview, CatalogSource,
+    CatalogUrl, EntryDraft, KeyError, MAX_INDEX_BYTES, MAX_INDEX_ENTRIES, MAX_PACKAGE_BYTES,
+    MAX_SIGNATURE_BYTES, MAX_SOURCES, Reach, SignatureError, SourceId, THEME_ID_MAX, ThemeId,
+    Timestamp, Version, verify_file,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 use crate::flights::Flights;
 use crate::themes::{Installed, Origin, ThemeService};
-use crate::{AppError, Change, ChangeSignal, Clock};
+use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem};
 
 /// Entity id of the catalog sources in the change feed, which only takes UUIDs.
 pub const SOURCES_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6361_7461_6c67);
@@ -100,6 +101,9 @@ pub fn sources_json(sources: &[CatalogSource]) -> Value {
                     String::from("addedAt"),
                     Value::from(source.added_at().as_millis()),
                 );
+                if let Some(key) = source.stored_key() {
+                    object.insert(String::from("publicKey"), Value::from(key.as_str()));
+                }
                 Value::Object(object)
             })
             .collect(),
@@ -116,8 +120,18 @@ pub fn parse_sources(text: &str) -> Option<Vec<CatalogSource>> {
         .iter()
         .map(|item| {
             let url = CatalogUrl::parse(item.get("url")?.as_str()?, Reach::Anywhere).ok()?;
-            let added = item.get("addedAt")?.as_i64()?;
-            Some(CatalogSource::new(url, Timestamp::from_millis(added)))
+            let added = Timestamp::from_millis(item.get("addedAt")?.as_i64()?);
+            match item.get("publicKey") {
+                None | Some(Value::Null) => Some(CatalogSource::new(url, added)),
+                Some(key) => {
+                    let key = CatalogKey::parse(key.as_str()?).ok()?;
+                    // the official address keeps its built-in key whatever is stored
+                    Some(
+                        CatalogSource::signed(url.clone(), key, added)
+                            .unwrap_or_else(|_| CatalogSource::new(url, added)),
+                    )
+                }
+            }
         })
         .collect()
 }
@@ -225,6 +239,8 @@ pub struct CatalogTheme {
     pub source: SourceId,
     pub entry: CatalogEntry,
     pub availability: Availability,
+    /// The index was signed with the key of its source.
+    pub verified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,15 +301,96 @@ fn with_checksum(error: AppError, sha256: &str) -> AppError {
 /// A refused index is invalid input and any other failure is unavailable.
 fn index_failed(problem: SourceProblem) -> AppError {
     match problem.code {
-        "catalog-address-refused" | "catalog-too-large" | "catalog-index-invalid" => {
-            AppError::invalid(problem.code, problem.message)
-        }
+        "catalog-address-refused"
+        | "catalog-too-large"
+        | "catalog-index-invalid"
+        | "catalog-signature-missing"
+        | "catalog-signature-invalid" => AppError::invalid(problem.code, problem.message),
         _ => AppError::unavailable(problem.code, problem.message),
     }
 }
 
+fn key_invalid(error: &KeyError) -> AppError {
+    let message = error.to_string();
+    AppError::invalid("catalog-key-invalid", message.clone()).with_fields(vec![FieldProblem {
+        field: String::from("publicKey"),
+        message,
+    }])
+}
+
 fn source_not_found() -> AppError {
     AppError::not_found("catalog-source-not-found", "no such catalog source")
+}
+
+/// Why a file of a signed source cannot be trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignedError {
+    /// The signature file is not there.
+    Missing,
+    Oversized,
+    /// The check itself could not run.
+    Broken,
+    Fetch(FetchError),
+    Bad(SignatureError),
+}
+
+impl SignedError {
+    pub(crate) fn problem(self, what: &str) -> SourceProblem {
+        match self {
+            Self::Missing => SourceProblem {
+                code: "catalog-signature-missing",
+                message: format!("{what} has no signature"),
+            },
+            Self::Oversized => SourceProblem {
+                code: "catalog-signature-invalid",
+                message: format!("the signature of {what} is larger than allowed"),
+            },
+            Self::Bad(error) => SourceProblem {
+                code: "catalog-signature-invalid",
+                message: format!("the signature of {what} is refused: {error}"),
+            },
+            Self::Broken => SourceProblem {
+                code: "catalog-signature-failed",
+                message: format!("the signature of {what} could not be checked"),
+            },
+            Self::Fetch(error) => fetch_problem(error, "the signature"),
+        }
+    }
+
+    pub(crate) fn app_error(self, what: &str) -> AppError {
+        index_failed(self.problem(what))
+    }
+}
+
+/// Checks `bytes` against the `.minisig` next to `url`; the bytes come back when they hold.
+pub(crate) async fn verify_download(
+    fetcher: &dyn CatalogFetcher,
+    reach: Reach,
+    key: &CatalogKey,
+    url: &CatalogUrl,
+    bytes: Vec<u8>,
+    sha256: Option<String>,
+) -> Result<Vec<u8>, SignedError> {
+    let address = url
+        .signature(reach)
+        .map_err(|_| SignedError::Fetch(FetchError::Refused))?;
+    let signature = match fetcher.fetch(&address, MAX_SIGNATURE_BYTES).await {
+        Ok(signature) => signature,
+        Err(FetchError::Status(404 | 410)) => return Err(SignedError::Missing),
+        Err(FetchError::TooLarge) => return Err(SignedError::Oversized),
+        Err(error) => return Err(SignedError::Fetch(error)),
+    };
+    let file = url
+        .file_name()
+        .ok_or(SignedError::Bad(SignatureError::NoFileName))?;
+    let key = key.clone();
+    // hashing a package takes a moment
+    tokio::task::spawn_blocking(move || {
+        verify_file(&key, &bytes, &signature, &file, sha256.as_deref()).map(|()| bytes)
+    })
+    .await
+    .map_err(|_| SignedError::Broken)?
+    .map_err(SignedError::Bad)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -316,6 +413,8 @@ pub struct PreviewTarget {
     pub source: SourceId,
     pub theme: ThemeId,
     pub preview: CatalogPreview,
+    /// The key the image must be signed with.
+    pub key: Option<CatalogKey>,
 }
 
 fn offers(parsed: &ParsedIndex) -> Offered {
@@ -326,7 +425,7 @@ fn offers(parsed: &ParsedIndex) -> Offered {
         .collect()
 }
 
-fn theme_not_offered(theme: &ThemeId) -> AppError {
+pub(crate) fn theme_not_offered(theme: &ThemeId) -> AppError {
     AppError::not_found(
         "catalog-theme-not-found",
         format!("the source does not offer {theme}"),
@@ -335,7 +434,7 @@ fn theme_not_offered(theme: &ThemeId) -> AppError {
 
 fn target_of(
     offered: &Offered,
-    source: SourceId,
+    source: &CatalogSource,
     theme: ThemeId,
 ) -> Result<PreviewTarget, AppError> {
     match offered.get(&theme) {
@@ -345,9 +444,10 @@ fn target_of(
             format!("{theme} has no preview"),
         )),
         Some(Some(preview)) => Ok(PreviewTarget {
-            source,
+            source: source.id().clone(),
             theme,
             preview: preview.clone(),
+            key: source.key().cloned(),
         }),
     }
 }
@@ -355,7 +455,7 @@ fn target_of(
 pub struct CatalogService {
     repository: Arc<dyn SourcesRepository>,
     fetcher: Arc<dyn CatalogFetcher>,
-    themes: Arc<ThemeService>,
+    pub(crate) themes: Arc<ThemeService>,
     clock: Arc<dyn Clock>,
     signal: ChangeSignal,
     reach: Reach,
@@ -422,8 +522,24 @@ impl CatalogService {
 
     /// Adds the address as a source; the same address twice or too many sources are refused.
     pub async fn add_source(&self, url: &str) -> Result<CatalogSource, AppError> {
+        self.add_keyed_source(url, None).await
+    }
+
+    /// Like `add_source`; with a key every file of the source must be signed with it.
+    pub async fn add_keyed_source(
+        &self,
+        url: &str,
+        public_key: Option<&str>,
+    ) -> Result<CatalogSource, AppError> {
         let url = CatalogUrl::parse(url, self.reach).map_err(|error| source_invalid(&error))?;
-        let source = CatalogSource::new(url, self.clock.now());
+        let source = match public_key {
+            None => CatalogSource::new(url, self.clock.now()),
+            Some(raw) => {
+                let key = CatalogKey::parse(raw).map_err(|error| key_invalid(&error))?;
+                CatalogSource::signed(url, key, self.clock.now())
+                    .map_err(|error| key_invalid(&error))?
+            }
+        };
         let mut write = self.repository.begin().await?;
         let stored = write.sources().await?;
         let mut sources = stored
@@ -485,6 +601,7 @@ impl CatalogService {
         let id = SourceId::parse(source).ok_or_else(source_not_found)?;
         let theme = ThemeId::parse(theme)
             .map_err(|error| AppError::invalid("theme-id-invalid", error.to_string()))?;
+        let started = self.changes();
         let known = self.source(&id).await?;
         let offered = if let Some(offered) = self.offered_by(&id) {
             offered
@@ -494,11 +611,14 @@ impl CatalogService {
             match self.offered_by(&id) {
                 Some(offered) => offered,
                 None => Arc::new(offers(
-                    &self.read_index(&known).await.map_err(index_failed)?,
+                    &self
+                        .read_index(&known, started)
+                        .await
+                        .map_err(index_failed)?,
                 )),
             }
         };
-        target_of(&offered, id, theme)
+        target_of(&offered, &known, theme)
     }
 
     /// The preview of a theme without ever reading an index.
@@ -507,16 +627,20 @@ impl CatalogService {
         source: &SourceId,
         theme: &ThemeId,
     ) -> Result<PreviewTarget, AppError> {
-        self.source(source).await?;
+        let known = self.source(source).await?;
         let offered = self
             .offered_by(source)
             .ok_or_else(|| theme_not_offered(theme))?;
-        target_of(&offered, source.clone(), theme.clone())
+        target_of(&offered, &known, theme.clone())
     }
 
     #[cfg(test)]
     pub(crate) fn reads_are_idle(&self) -> bool {
         self.reads.is_empty()
+    }
+
+    pub(crate) const fn reach(&self) -> Reach {
+        self.reach
     }
 
     fn offered_by(&self, source: &SourceId) -> Option<Arc<Offered>> {
@@ -541,6 +665,7 @@ impl CatalogService {
 
     /// Asks every source for its themes; a failing source shows as a problem, not an error.
     pub async fn browse(&self) -> Result<Catalog, AppError> {
+        let started = self.changes();
         let sources = self.sources().await?.sources;
         let installed: BTreeMap<String, String> = self
             .themes
@@ -557,7 +682,7 @@ impl CatalogService {
         let answers: Vec<(CatalogSource, Result<ParsedIndex, SourceProblem>)> =
             futures_util::stream::iter(sources)
                 .map(|source| async move {
-                    let result = self.read_index(&source).await;
+                    let result = self.read_index(&source, started).await;
                     (source, result)
                 })
                 .buffered(PARALLEL_SOURCES)
@@ -584,6 +709,7 @@ impl CatalogService {
                             source: source.id().clone(),
                             entry,
                             availability,
+                            verified: source.key().is_some(),
                         });
                     }
                 }
@@ -621,8 +747,12 @@ impl CatalogService {
         let id = SourceId::parse(source).ok_or_else(source_not_found)?;
         let theme_id = ThemeId::parse(theme)
             .map_err(|error| AppError::invalid("theme-id-invalid", error.to_string()))?;
+        let started = self.changes();
         let source = self.source(&id).await?;
-        let parsed = self.read_index(&source).await.map_err(index_failed)?;
+        let parsed = self
+            .read_index(&source, started)
+            .await
+            .map_err(index_failed)?;
         let entry = parsed
             .entries
             .into_iter()
@@ -648,6 +778,19 @@ impl CatalogService {
             .fetch(&entry.download_url, MAX_PACKAGE_BYTES)
             .await
             .map_err(|error| fetch_failed(error, "the package"))?;
+        let bytes = match source.key() {
+            Some(key) => verify_download(
+                self.fetcher.as_ref(),
+                self.reach,
+                key,
+                &entry.download_url,
+                bytes,
+                Some(entry.sha256.clone()),
+            )
+            .await
+            .map_err(|error| error.app_error("the package"))?,
+            None => bytes,
+        };
         if sha256_hex(&bytes) != entry.sha256 {
             return Err(AppError::invalid(
                 "catalog-checksum-mismatch",
@@ -670,16 +813,45 @@ impl CatalogService {
             .map_err(|error| with_checksum(error, &entry.sha256))
     }
 
-    async fn read_index(&self, source: &CatalogSource) -> Result<ParsedIndex, SourceProblem> {
-        let started = self.offered.lock().changes;
+    /// The raw index; with a key it is verified, a mismatch gets one more try as a pair.
+    async fn index_bytes(
+        &self,
+        source: &CatalogSource,
+        url: &CatalogUrl,
+    ) -> Result<Vec<u8>, SourceProblem> {
+        let mut again = true;
+        loop {
+            let bytes = self
+                .fetcher
+                .fetch(url, MAX_INDEX_BYTES)
+                .await
+                .map_err(|error| fetch_problem(error, "the source"))?;
+            let Some(key) = source.key() else {
+                return Ok(bytes);
+            };
+            match verify_download(self.fetcher.as_ref(), self.reach, key, url, bytes, None).await {
+                Ok(bytes) => return Ok(bytes),
+                // a publish may have swapped index and signature in between
+                Err(SignedError::Bad(error)) if error.is_mismatch() && again => again = false,
+                Err(error) => return Err(error.problem("the index")),
+            }
+        }
+    }
+
+    /// The counter to take before the sources are looked at, for `read_index`.
+    fn changes(&self) -> u64 {
+        self.offered.lock().changes
+    }
+
+    async fn read_index(
+        &self,
+        source: &CatalogSource,
+        started: u64,
+    ) -> Result<ParsedIndex, SourceProblem> {
         // a stored address that the current reach refuses is never fetched
         let url = CatalogUrl::parse(source.url().as_str(), self.reach)
             .map_err(|_| fetch_problem(FetchError::Refused, "the source"))?;
-        let bytes = self
-            .fetcher
-            .fetch(&url, MAX_INDEX_BYTES)
-            .await
-            .map_err(|error| fetch_problem(error, "the source"))?;
+        let bytes = self.index_bytes(source, &url).await?;
         let parsed = parse_index(&bytes, self.reach).map_err(|error| SourceProblem {
             code: "catalog-index-invalid",
             message: error.to_string(),
@@ -695,8 +867,13 @@ impl CatalogService {
 }
 
 #[cfg(test)]
+mod signed;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use nullradix_domain::DEFAULT_SOURCE_URL;
+    use std::collections::VecDeque;
+
     use parking_lot::Mutex;
 
     use super::*;
@@ -777,10 +954,14 @@ pub(crate) mod tests {
         }
     }
 
+    type Fetched = Result<Vec<u8>, FetchError>;
+
     /// Answers by address; a missing answer is unreachable.
     #[derive(Default)]
     pub(crate) struct FakeFetcher {
         answers: Mutex<BTreeMap<String, Result<Vec<u8>, FetchError>>>,
+        /// Answers used up in order before `answers` counts.
+        queued: Mutex<BTreeMap<String, VecDeque<Fetched>>>,
         pub(crate) asked: Mutex<Vec<(String, u64)>>,
     }
 
@@ -788,12 +969,28 @@ pub(crate) mod tests {
         pub(crate) fn answer(&self, url: &str, result: Result<Vec<u8>, FetchError>) {
             self.answers.lock().insert(url.to_owned(), result);
         }
+
+        pub(crate) fn answer_next(&self, url: &str, result: Result<Vec<u8>, FetchError>) {
+            self.queued
+                .lock()
+                .entry(url.to_owned())
+                .or_default()
+                .push_back(result);
+        }
     }
 
     #[async_trait]
     impl CatalogFetcher for FakeFetcher {
         async fn fetch(&self, url: &CatalogUrl, max_bytes: u64) -> Result<Vec<u8>, FetchError> {
             self.asked.lock().push((url.to_string(), max_bytes));
+            let next = self
+                .queued
+                .lock()
+                .get_mut(url.as_str())
+                .and_then(VecDeque::pop_front);
+            if let Some(next) = next {
+                return next;
+            }
             self.answers
                 .lock()
                 .get(url.as_str())
@@ -805,8 +1002,8 @@ pub(crate) mod tests {
     pub(crate) struct World {
         pub(crate) service: Arc<CatalogService>,
         pub(crate) fetcher: Arc<FakeFetcher>,
-        themes: Arc<ThemeService>,
-        sources: Arc<MemorySources>,
+        pub(crate) themes: Arc<ThemeService>,
+        pub(crate) sources: Arc<MemorySources>,
     }
 
     pub(crate) fn world(reach: Reach) -> World {
@@ -838,13 +1035,13 @@ pub(crate) mod tests {
     }
 
     pub(crate) const SOURCE: &str = "https://themes.example.com/index.json";
-    const PACKAGE_URL: &str = "https://themes.example.com/night-blue.nullradix";
+    pub(crate) const PACKAGE_URL: &str = "https://themes.example.com/night-blue.nullradix";
 
-    fn night_blue() -> Vec<u8> {
+    pub(crate) fn night_blue() -> Vec<u8> {
         archive(&package())
     }
 
-    fn entry(version: &str, bytes: &[u8]) -> Value {
+    pub(crate) fn entry(version: &str, bytes: &[u8]) -> Value {
         serde_json::json!({
             "id": "night-blue", "name": "Night Blue", "version": version, "sdkVersion": "^2.0",
             "downloadUrl": PACKAGE_URL, "sha256": sha256_hex(bytes)
@@ -855,7 +1052,7 @@ pub(crate) mod tests {
         clippy::unnecessary_wraps,
         reason = "shaped as an answer of the fetcher"
     )]
-    fn index(entries: &[Value]) -> Result<Vec<u8>, FetchError> {
+    pub(crate) fn index(entries: &[Value]) -> Result<Vec<u8>, FetchError> {
         Ok(serde_json::to_vec(entries).unwrap())
     }
 
@@ -1009,21 +1206,24 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_official_source_is_read_for_themes_and_installs() {
+    async fn the_official_source_is_read_with_its_built_in_key() {
         let world = with_default(world(Reach::Public));
-        let bytes = night_blue();
-        world
-            .fetcher
-            .answer(DEFAULT_SOURCE_URL, index(&[entry("1.0.0", &bytes)]));
-        world.fetcher.answer(PACKAGE_URL, Ok(bytes));
+        let index = include_bytes!("../../domain/src/fixtures/official-index.json");
+        let signature = include_bytes!("../../domain/src/fixtures/official-index.json.minisig");
+        world.fetcher.answer(DEFAULT_SOURCE_URL, Ok(index.to_vec()));
         let catalog = world.service.browse().await.unwrap();
-        assert_eq!(catalog.themes.len(), 1);
-        let id = CatalogSource::official().unwrap().id().to_string();
-        world
-            .service
-            .install(&id, "night-blue", false, None, true)
-            .await
-            .unwrap();
+        assert_eq!(catalog.themes.len(), 0);
+        assert_eq!(
+            catalog.sources[0].problem.as_ref().map(|p| p.code),
+            Some("catalog-unreachable")
+        );
+        world.fetcher.answer(
+            &format!("{DEFAULT_SOURCE_URL}.minisig"),
+            Ok(signature.to_vec()),
+        );
+        let catalog = world.service.browse().await.unwrap();
+        assert_ne!(catalog.themes.len(), 0);
+        assert!(catalog.themes.iter().all(|theme| theme.verified));
     }
 
     #[tokio::test]
@@ -1161,7 +1361,7 @@ pub(crate) mod tests {
         assert!(world.fetcher.asked.lock().is_empty());
     }
 
-    async fn ready(world: &World, bytes: &[u8]) -> String {
+    pub(crate) async fn ready(world: &World, bytes: &[u8]) -> String {
         let source = world.service.add_source(SOURCE).await.unwrap();
         world
             .fetcher

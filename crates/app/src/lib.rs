@@ -31,6 +31,8 @@ pub mod secrets;
 pub mod session_detail;
 pub mod sessions;
 pub mod snippets;
+#[cfg(test)]
+mod test_signing;
 pub mod theme_catalog;
 pub mod theme_fetch;
 pub mod theme_package;

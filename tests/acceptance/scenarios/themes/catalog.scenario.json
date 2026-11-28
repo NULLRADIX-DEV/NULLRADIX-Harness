@@ -78,6 +78,48 @@
       "http": { "method": "GET", "path": "/api/v1/theme-catalog/sources" }
     },
     {
+      "name": "a public key that is no minisign key is refused as a field",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/theme-catalog/sources",
+        "body": { "url": "https://themes.example.com/signed.json", "publicKey": "not a key" }
+      }
+    },
+    {
+      "name": "the official address takes no key of its own",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/theme-catalog/sources",
+        "body": {
+          "url": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/index.json",
+          "publicKey": "RWRrFYIGNQ1Y+v/sUvwHsMKR6MxtVZiBDS8+66dCgs1tIQ5BeO7kd9t5"
+        }
+      }
+    },
+    {
+      "name": "add a signed source over the cli",
+      "cli": {
+        "args": [
+          "theme",
+          "catalog",
+          "add",
+          "https://themes.example.com/signed.json",
+          "--public-key",
+          "RWSbZumEsE5Wt2V7vh9CiH3DRp/bOQp8sIO/ExEj6/2PJQCw/qyKvdMc"
+        ]
+      }
+    },
+    {
+      "name": "the cli marks the signed source",
+      "cli": { "args": ["theme", "catalog", "sources"] }
+    },
+    {
+      "name": "a bad key is refused over the cli",
+      "cli": {
+        "args": ["theme", "catalog", "add", "https://other.example.com/i.json", "--public-key", "x"]
+      }
+    },
+    {
       "name": "the routes need a token",
       "http": { "method": "GET", "path": "/api/v1/theme-catalog/sources", "auth": "none" }
     }

@@ -155,6 +155,7 @@
           {
             "addedAt": "<TIME>",
             "id": "6450515911e9",
+            "publicKey": null,
             "url": "https://themes.example.com/index.json"
           }
         ],
@@ -222,6 +223,99 @@
       },
       "status": 200
     }
+  },
+  {
+    "name": "a public key that is no minisign key is refused as a field",
+    "request": {
+      "body": {
+        "publicKey": "not a key",
+        "url": "https://themes.example.com/signed.json"
+      },
+      "method": "POST",
+      "path": "/api/v1/theme-catalog/sources"
+    },
+    "response": {
+      "json": {
+        "code": "catalog-key-invalid",
+        "detail": "the public key must be the base64 line of a minisign key, starting with RW",
+        "errors": [
+          {
+            "field": "publicKey",
+            "message": "the public key must be the base64 line of a minisign key, starting with RW"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:catalog-key-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the official address takes no key of its own",
+    "request": {
+      "body": {
+        "publicKey": "RWRrFYIGNQ1Y+v/sUvwHsMKR6MxtVZiBDS8+66dCgs1tIQ5BeO7kd9t5",
+        "url": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/index.json"
+      },
+      "method": "POST",
+      "path": "/api/v1/theme-catalog/sources"
+    },
+    "response": {
+      "json": {
+        "code": "catalog-key-invalid",
+        "detail": "the official catalog always uses its own key",
+        "errors": [
+          {
+            "field": "publicKey",
+            "message": "the official catalog always uses its own key"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:catalog-key-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "cli": [
+      "theme",
+      "catalog",
+      "add",
+      "https://themes.example.com/signed.json",
+      "--public-key",
+      "RWSbZumEsE5Wt2V7vh9CiH3DRp/bOQp8sIO/ExEj6/2PJQCw/qyKvdMc"
+    ],
+    "exitCode": 0,
+    "name": "add a signed source over the cli",
+    "stderr": "",
+    "stdout": "added 5badcf4ab10a https://themes.example.com/signed.json\n"
+  },
+  {
+    "cli": [
+      "theme",
+      "catalog",
+      "sources"
+    ],
+    "exitCode": 0,
+    "name": "the cli marks the signed source",
+    "stderr": "",
+    "stdout": "5badcf4ab10a https://themes.example.com/signed.json signed\n"
+  },
+  {
+    "cli": [
+      "theme",
+      "catalog",
+      "add",
+      "https://other.example.com/i.json",
+      "--public-key",
+      "x"
+    ],
+    "exitCode": 1,
+    "name": "a bad key is refused over the cli",
+    "stderr": "error: the daemon refused the request: the public key must be the base64 line of a minisign key, starting with RW: publicKey: the public key must be the base64 line of a minisign key, starting with RW (catalog-key-invalid)\n",
+    "stdout": ""
   },
   {
     "name": "the routes need a token",

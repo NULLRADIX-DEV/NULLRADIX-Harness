@@ -46,6 +46,7 @@
       "json": {
         "addedAt": "<TIME>",
         "id": "6450515911e9",
+        "publicKey": null,
         "url": "https://themes.example.com/index.json"
       },
       "location": "/api/v1/theme-catalog/sources",

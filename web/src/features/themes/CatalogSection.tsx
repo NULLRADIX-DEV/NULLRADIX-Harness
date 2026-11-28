@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type SubmitEvent } from 'react';
+import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import {
   catalogSourcesQuery,
@@ -35,7 +36,15 @@ const INSTALL_MESSAGES = {
   'catalog-http-error': 'The source answered with an error.',
   'catalog-too-large': 'The download is larger than allowed.',
   'catalog-address-refused': 'The download address is not allowed.',
+  'catalog-signature-missing': 'A file of the source has no signature. Nothing was installed.',
+  'catalog-signature-invalid': 'A file of the source has a wrong signature. Nothing was installed.',
 };
+
+// The message the server gave for one field of the add form.
+function fieldMessage(error: unknown, field: string): string | null {
+  if (!(error instanceof ApiProblemError)) return null;
+  return error.fields.find((issue) => issue.field === field)?.message ?? null;
+}
 
 function stateText(theme: CatalogTheme): string {
   if (theme.state === 'installed') return `Installed v${theme.installedVersion ?? ''}`;
@@ -93,6 +102,14 @@ function ThemeRow({ theme, loadedAt }: { theme: CatalogTheme; loadedAt: number }
         <strong>{theme.name}</strong>
         <div className="muted">
           v{theme.version} - {stateText(theme)}
+          {theme.verified && (
+            <>
+              {' '}
+              <span className="badge" title="The index is signed with the key of its source">
+                Verified
+              </span>
+            </>
+          )}
         </div>
         {theme.description && <div className="muted">{theme.description}</div>}
         {!theme.compatible && <div className="muted">Needs SDK {theme.sdkVersion}.</div>}
@@ -214,6 +231,8 @@ export function CatalogSection() {
   const add = useAddCatalogSource();
   const remove = useRemoveCatalogSource();
   const [url, setUrl] = useState('');
+  const [publicKey, setPublicKey] = useState('');
+  const keyProblem = fieldMessage(add.error, 'publicKey');
   const liveSources = new Set(items.map((source) => source.id));
   const offeredThemes = (themes.data?.items ?? []).filter((theme) =>
     liveSources.has(theme.sourceId),
@@ -224,11 +243,15 @@ export function CatalogSection() {
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    add.mutate(url, {
-      onSuccess: () => {
-        setUrl('');
+    add.mutate(
+      { url, publicKey: publicKey.trim() },
+      {
+        onSuccess: () => {
+          setUrl('');
+          setPublicKey('');
+        },
       },
-    });
+    );
   }
 
   return (
@@ -273,11 +296,26 @@ export function CatalogSection() {
             }}
           />
         </label>
+        <label className="field">
+          <span>Public key (optional)</span>
+          <input
+            type="text"
+            value={publicKey}
+            placeholder="RWQ..."
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => {
+              setPublicKey(event.target.value);
+            }}
+          />
+        </label>
         <button type="submit" className="btn" disabled={add.isPending || url.trim() === ''}>
           Add source
         </button>
       </form>
-      <FormError message={problemMessage(add.error, ADD_MESSAGES, 'Could not add the source.')} />
+      <FormError
+        message={keyProblem ?? problemMessage(add.error, ADD_MESSAGES, 'Could not add the source.')}
+      />
       {items.length > 0 && (
         <>
           <h3>Available themes</h3>

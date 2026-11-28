@@ -33,6 +33,7 @@ mod theme_fetch;
 mod theme_preview;
 mod theme_risk;
 mod theme_settings;
+mod theme_signature;
 mod ticket;
 mod ticket_transitions;
 mod ticket_values;
@@ -166,6 +167,9 @@ pub use theme_preview::{
 };
 pub use theme_risk::{RiskAdded, ThemeRisk, inspect_package};
 pub use theme_settings::{SETTING_VALUE_MAX, SettingValue, ThemeSettingValues};
+pub use theme_signature::{
+    CatalogKey, KeyError, MAX_SIGNATURE_BYTES, OFFICIAL_KEY, SignatureError, verify_file,
+};
 pub use ticket::{
     ASSIGNEE_MAX, AgentWriteRefusal, BLOCKED_REASON_MAX, BRANCH_MAX, FieldChange,
     HUMAN_INTERACTION, HistoryEntry, PLANNING_CLAIM_TTL, TITLE_MAX, TargetBranch, Ticket,
