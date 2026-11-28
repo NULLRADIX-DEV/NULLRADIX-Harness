@@ -1415,21 +1415,7 @@ async fn apply(
         };
         check_target_lock(old, &after).map_err(|error| invalid(&error))?;
     }
-    if let Some(spec) = &patch.spec {
-        after.spec = optional(spec.as_deref(), SPEC_MAX, TicketError::Spec)?;
-    }
-    if let Some(spec_task) = &patch.spec_task {
-        after.spec_task = optional(spec_task.as_deref(), SPEC_TASK_MAX, TicketError::SpecTask)?;
-    }
-    for (given, field, name) in [
-        (&patch.touches, &mut after.touches, "touches"),
-        (&patch.consumes, &mut after.consumes, "consumes"),
-        (&patch.produces, &mut after.produces, "produces"),
-    ] {
-        if let Some(list) = given {
-            *field = areas(name, list)?;
-        }
-    }
+    apply_spec(&mut after, patch)?;
     if patch.changes_dependencies() {
         let removed = dependency_keys(patch.depends_on_remove.as_deref().unwrap_or_default())?;
         let list = patch
@@ -1464,6 +1450,26 @@ async fn apply(
         after.sort_order = write.next_sort_order(after.board, after.status).await?;
     }
     Ok(after)
+}
+
+/// The spec and the lists of areas, each checked when the patch names it.
+fn apply_spec(after: &mut TicketRecord, patch: &TicketPatch) -> Result<(), AppError> {
+    if let Some(spec) = &patch.spec {
+        after.spec = optional(spec.as_deref(), SPEC_MAX, TicketError::Spec)?;
+    }
+    if let Some(spec_task) = &patch.spec_task {
+        after.spec_task = optional(spec_task.as_deref(), SPEC_TASK_MAX, TicketError::SpecTask)?;
+    }
+    for (given, field, name) in [
+        (&patch.touches, &mut after.touches, "touches"),
+        (&patch.consumes, &mut after.consumes, "consumes"),
+        (&patch.produces, &mut after.produces, "produces"),
+    ] {
+        if let Some(list) = given {
+            *field = areas(name, list)?;
+        }
+    }
+    Ok(())
 }
 
 fn areas(field: &'static str, list: &[String]) -> Result<Vec<String>, AppError> {

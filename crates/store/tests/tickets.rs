@@ -814,7 +814,7 @@ async fn spec_and_areas_are_stored_trimmed_changed_cleared_and_written_to_the_hi
     let record = detail.view.ticket.record();
     assert_eq!(record.spec.as_deref(), Some("002-board"));
     assert_eq!(record.spec_task.as_deref(), Some("T012"));
-    assert!(record.touches.is_empty());
+    assert_eq!(record.touches, Vec::<String>::new());
     assert_eq!(record.consumes, ["GET /me"]);
     let written: Vec<(&str, Option<&str>, Option<&str>)> = detail.history[1..]
         .iter()

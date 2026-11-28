@@ -747,7 +747,7 @@ async fn bundling_keeps_a_worktree_open_while_a_ticket_of_its_spec_waits() {
         .unwrap();
     let done = fixture.done(&first, "/work/arches").await.unwrap();
     assert!(!done.ready_to_merge, "the second ticket still waits");
-    assert!(done.cleanup.is_empty());
+    assert_eq!(done.cleanup, Vec::new());
     let joined = fixture
         .start(&second, "/work/arches", StartMode::AutoJoinSameSpec)
         .await

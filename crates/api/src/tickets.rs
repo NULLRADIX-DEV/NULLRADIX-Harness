@@ -1802,13 +1802,13 @@ mod tests {
         assert_eq!(plain["spec"], json!(null));
         assert_eq!(plain["touches"], json!([]));
 
-        let patch = json!({
+        let changes = json!({
             "version": 1, "spec": null, "specTask": "T013", "touches": ["docs", "src"],
             "consumes": []
         });
         let (status, _, detail) = send(
             &api.router,
-            call(Request::patch("/api/v1/tickets/arc-1"), patch),
+            call(Request::patch("/api/v1/tickets/arc-1"), changes),
         )
         .await;
         assert_eq!(status, 200);

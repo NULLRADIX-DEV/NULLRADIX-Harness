@@ -38,7 +38,7 @@ pub(crate) enum TicketCommand {
         json: bool,
     },
     /// Create a ticket on a board
-    Create(CreateArgs),
+    Create(Box<CreateArgs>),
     /// Comment on a ticket: progress, evidence or a reason
     Comment(comment::CommentArgs),
     /// Change fields of a ticket
@@ -416,7 +416,7 @@ pub(crate) fn run(
                 }
             }
         }
-        TicketCommand::Create(args) => create(args, client, choice)?,
+        TicketCommand::Create(args) => create(*args, client, choice)?,
         TicketCommand::Comment(args) => comment::run(args, client)?,
         TicketCommand::Set(args) => set(*args, client)?,
         TicketCommand::Move {

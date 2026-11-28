@@ -288,7 +288,6 @@ pub fn changes(before: &TicketRecord, after: &TicketRecord) -> Vec<FieldChange> 
     let text = |value: &str| Some(value.to_owned());
     let flag = |value: bool| text(if value { "true" } else { "false" });
     let branch = |value: &Option<TargetBranch>| value.as_ref().map(|name| name.0.clone());
-    let keys = |keys: &[TicketKey]| keys.iter().map(ToString::to_string).collect::<Vec<_>>();
     let length = |value: &str| Some(format!("{} characters", utf16_len(value)));
     let name = |value: &Option<(String, Timestamp)>| value.as_ref().map(|(name, _)| name.clone());
     let pairs = [
@@ -347,31 +346,6 @@ pub fn changes(before: &TicketRecord, after: &TicketRecord) -> Vec<FieldChange> 
             branch(&before.target_branch),
             branch(&after.target_branch),
         ),
-        (
-            "labels",
-            Some(json_list(&before.labels)),
-            Some(json_list(&after.labels)),
-        ),
-        (
-            "dependsOn",
-            Some(json_list(&keys(&before.depends_on))),
-            Some(json_list(&keys(&after.depends_on))),
-        ),
-        (
-            "touches",
-            Some(json_list(&before.touches)),
-            Some(json_list(&after.touches)),
-        ),
-        (
-            "consumes",
-            Some(json_list(&before.consumes)),
-            Some(json_list(&after.consumes)),
-        ),
-        (
-            "produces",
-            Some(json_list(&before.produces)),
-            Some(json_list(&after.produces)),
-        ),
     ];
     let mut changes = Vec::new();
     for (field, from, to) in pairs {
@@ -379,6 +353,7 @@ pub fn changes(before: &TicketRecord, after: &TicketRecord) -> Vec<FieldChange> 
             changes.push(FieldChange { field, from, to });
         }
     }
+    changes.extend(list_changes(before, after));
     // long texts compare by content but show only their length
     let texts = [
         ("description", &before.description, &after.description),
@@ -396,6 +371,31 @@ pub fn changes(before: &TicketRecord, after: &TicketRecord) -> Vec<FieldChange> 
         }
     }
     changes
+}
+
+/// Changed lists in the legacy order, as JSON arrays.
+fn list_changes(before: &TicketRecord, after: &TicketRecord) -> Vec<FieldChange> {
+    let keys = |keys: &[TicketKey]| keys.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let lists = [
+        ("labels", before.labels.clone(), after.labels.clone()),
+        (
+            "dependsOn",
+            keys(&before.depends_on),
+            keys(&after.depends_on),
+        ),
+        ("touches", before.touches.clone(), after.touches.clone()),
+        ("consumes", before.consumes.clone(), after.consumes.clone()),
+        ("produces", before.produces.clone(), after.produces.clone()),
+    ];
+    lists
+        .into_iter()
+        .filter(|(_, from, to)| from != to)
+        .map(|(field, from, to)| FieldChange {
+            field,
+            from: Some(json_list(&from)),
+            to: Some(json_list(&to)),
+        })
+        .collect()
 }
 
 /// A list of texts as a JSON array, as legacy wrote list changes into the history.
