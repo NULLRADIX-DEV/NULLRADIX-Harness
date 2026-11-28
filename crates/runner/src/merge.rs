@@ -841,7 +841,7 @@ async fn merge_at(
         MergeStep::Refused(reason) => MergeOutcome::Refused { reason },
         MergeStep::Held(kind, text) => {
             if let Some(warning) = warning {
-                tracing::warn!("{warning}");
+                tracing::warn!(%warning, "merge worktree not closed");
             }
             MergeOutcome::Held {
                 kind,

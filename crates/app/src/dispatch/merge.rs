@@ -489,7 +489,7 @@ impl MergeAll {
 
     async fn toast(&self, notice: &Notice) {
         if let Err(error) = self.notifier.notify(notice).await {
-            tracing::warn!("cannot show the merge notice: {}", error.message());
+            tracing::warn!(%error, "cannot show the merge notice");
         }
     }
 

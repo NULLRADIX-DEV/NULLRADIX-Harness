@@ -79,9 +79,9 @@ impl Notifier for ToastNotifier {
             if let Err(error) = show(&title, &body) {
                 let failure = toast_failed(&error.to_string());
                 if loud(&error, &missing_logged) {
-                    tracing::warn!("{}", failure.message());
+                    tracing::warn!(error = %failure, "toast not shown");
                 } else {
-                    tracing::debug!("{}", failure.message());
+                    tracing::debug!(error = %failure, "toast not shown");
                 }
             }
         });

@@ -151,7 +151,7 @@ impl ReviewGate {
             text: format!("waiting for approval - {changes}"),
         };
         if let Err(error) = self.notifier.notify(&notice).await {
-            tracing::warn!(ticket = %ticket.key, "cannot show the review notice: {}", error.message());
+            tracing::warn!(ticket = %ticket.key, %error, "cannot show the review notice");
         }
         Ok(())
     }
