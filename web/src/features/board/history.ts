@@ -32,11 +32,16 @@ export const FIELD_LABELS: Readonly<Partial<Record<string, string>>> = {
   plannedBy: 'Planned by',
   planningClaimBy: 'Planning claim',
   targetBranch: 'Target branch',
+  spec: 'Spec',
+  specTask: 'Spec task',
+  touches: 'Touches',
+  consumes: 'Consumes',
+  produces: 'Produces',
   step: 'Step',
 };
 
 const LONG_TEXTS = new Set(['description', 'plan', 'handbook', 'diagram']);
-const LISTS = new Set(['labels', 'dependsOn']);
+const LISTS = new Set(['labels', 'dependsOn', 'touches', 'consumes', 'produces']);
 const EMPTY_TEXT = '0 characters';
 const NONE = String.fromCharCode(0x2013);
 const ARROW = String.fromCharCode(0x2192);

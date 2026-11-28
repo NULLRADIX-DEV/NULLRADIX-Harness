@@ -7,11 +7,12 @@ use async_trait::async_trait;
 use nullradix_domain::{
     ASSIGNEE_MAX, Actor, AgentWriteRefusal, Board, BoardMoveError, ClaimError, Column,
     DependencyIndex, HistoryEntry, Id, PlanChange, Priority, Project, ProjectKey, RuleError,
-    StatusFacts, StatusLock, StatusRequest, Step, StepEdit, StepError, TargetBranch, TextError,
-    Ticket, TicketDraft, TicketError, TicketKey, TicketRecord, TicketStatus, TicketTitle,
-    Timestamp, Tombstone, Version, changed_dependencies, changes, check_agent_write,
-    check_status_change, check_target_lock, display_order, normalize_dependencies,
-    normalize_labels, optional_text, planning_candidate, step, validate_dependencies,
+    SPEC_MAX, SPEC_TASK_MAX, StatusFacts, StatusLock, StatusRequest, Step, StepEdit, StepError,
+    TargetBranch, TextError, Ticket, TicketDraft, TicketError, TicketKey, TicketRecord,
+    TicketStatus, TicketTitle, Timestamp, Tombstone, Version, changed_dependencies, changes,
+    check_agent_write, check_status_change, check_target_lock, display_order, normalize_areas,
+    normalize_dependencies, normalize_labels, optional_text, planning_candidate, step,
+    validate_dependencies,
 };
 
 use crate::comments::{CommentLine, CommentWrite};
@@ -101,6 +102,8 @@ pub trait TicketWrite: WorktreeWrite + CommentWrite + QuestionWrite + Send {
     async fn dependency_index(&mut self) -> Result<DependencyIndex, AppError>;
     /// The label that keeps a person in the loop of autopilot, if one is configured.
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError>;
+    /// Whether the dispatcher bundles the tickets of one spec in a worktree.
+    async fn bundles_by_spec(&mut self) -> Result<bool, AppError>;
     /// The next number of the project; numbers are never handed out twice.
     async fn take_number(&mut self, project: Id<Project>) -> Result<u32, AppError>;
     /// The place after the last ticket in this column of the board.
@@ -200,6 +203,13 @@ pub struct NewTicket {
     pub depends_on: Vec<String>,
     pub needs_planning: Option<bool>,
     pub target_branch: Option<String>,
+    /// The spec the ticket belongs to; blank means none.
+    pub spec: Option<String>,
+    pub spec_task: Option<String>,
+    /// Entries are trimmed and blank ones dropped.
+    pub touches: Vec<String>,
+    pub consumes: Vec<String>,
+    pub produces: Vec<String>,
     /// Texts of work steps, none done.
     pub steps: Vec<String>,
 }
@@ -243,6 +253,13 @@ pub struct TicketPatch {
     /// Moves the ticket to another board of its project.
     pub board: Option<Id<Board>>,
     pub target_branch: Option<Option<String>>,
+    /// `Some(None)` and blank text clear the spec.
+    pub spec: Option<Option<String>>,
+    pub spec_task: Option<Option<String>>,
+    /// Replaces the list; an empty one clears it.
+    pub touches: Option<Vec<String>>,
+    pub consumes: Option<Vec<String>>,
+    pub produces: Option<Vec<String>>,
     /// Clears branch and worktree together; the worktree keeps the ticket in its list.
     pub clear_link: bool,
 }
@@ -342,9 +359,10 @@ pub fn invalid(error: &TicketError) -> AppError {
         }
         TicketError::InvalidPriority(_) => AppError::invalid("priority-invalid", message),
         TicketError::Title(text) => AppError::text(*text, "title-empty", message),
-        TicketError::Assignee(text) | TicketError::BlockedReason(text) => {
-            AppError::text(*text, "value-too-long", message)
-        }
+        TicketError::Assignee(text)
+        | TicketError::BlockedReason(text)
+        | TicketError::Spec(text)
+        | TicketError::SpecTask(text) => AppError::text(*text, "value-too-long", message),
         TicketError::BlockedReasonNotBlocked => {
             AppError::invalid("blocked-reason-not-blocked", message)
         }
@@ -360,7 +378,9 @@ pub fn invalid(error: &TicketError) -> AppError {
 
 pub(crate) fn broken_rule(error: &RuleError) -> AppError {
     let code = match error {
-        RuleError::LabelTooLong { .. } => "value-too-long",
+        RuleError::LabelTooLong { .. }
+        | RuleError::TooManyAreas { .. }
+        | RuleError::AreaTooLong { .. } => "value-too-long",
         RuleError::SelfDependency(_) => "dependency-self",
         RuleError::UnknownDependency(_) => "dependency-unknown",
         RuleError::DependencyCycle(_) => "dependency-cycle",
@@ -624,6 +644,15 @@ impl TicketService {
             Some(text) => TargetBranch::parse(text).map_err(|error| invalid(&error))?,
             None => None,
         };
+        let spec = optional(input.spec.as_deref(), SPEC_MAX, TicketError::Spec)?;
+        let spec_task = optional(
+            input.spec_task.as_deref(),
+            SPEC_TASK_MAX,
+            TicketError::SpecTask,
+        )?;
+        let touches = areas("touches", &input.touches)?;
+        let consumes = areas("consumes", &input.consumes)?;
+        let produces = areas("produces", &input.produces)?;
         let acceptance = input.acceptance.clone().unwrap_or_default();
         let facts = StatusFacts {
             acceptance_blank: acceptance.trim().is_empty(),
@@ -645,6 +674,11 @@ impl TicketService {
             depends_on,
             needs_planning: input.needs_planning.unwrap_or(true),
             target_branch,
+            spec,
+            spec_task,
+            touches,
+            consumes,
+            produces,
         };
         let ticket = Ticket::new(
             self.ids.next(),
@@ -1381,6 +1415,21 @@ async fn apply(
         };
         check_target_lock(old, &after).map_err(|error| invalid(&error))?;
     }
+    if let Some(spec) = &patch.spec {
+        after.spec = optional(spec.as_deref(), SPEC_MAX, TicketError::Spec)?;
+    }
+    if let Some(spec_task) = &patch.spec_task {
+        after.spec_task = optional(spec_task.as_deref(), SPEC_TASK_MAX, TicketError::SpecTask)?;
+    }
+    for (given, field, name) in [
+        (&patch.touches, &mut after.touches, "touches"),
+        (&patch.consumes, &mut after.consumes, "consumes"),
+        (&patch.produces, &mut after.produces, "produces"),
+    ] {
+        if let Some(list) = given {
+            *field = areas(name, list)?;
+        }
+    }
     if patch.changes_dependencies() {
         let removed = dependency_keys(patch.depends_on_remove.as_deref().unwrap_or_default())?;
         let list = patch
@@ -1415,6 +1464,10 @@ async fn apply(
         after.sort_order = write.next_sort_order(after.board, after.status).await?;
     }
     Ok(after)
+}
+
+fn areas(field: &'static str, list: &[String]) -> Result<Vec<String>, AppError> {
+    normalize_areas(field, list).map_err(|error| broken_rule(&error))
 }
 
 fn optional(
@@ -1585,6 +1638,25 @@ mod tests {
                     branch: String::from("ticket/ARC-0001-a"),
                 }),
                 "target-branch-locked",
+            ),
+            (
+                invalid(&TicketError::Spec(TextError::TooLong(200))),
+                "value-too-long",
+            ),
+            (
+                invalid(&TicketError::SpecTask(TextError::TooLong(20))),
+                "value-too-long",
+            ),
+            (
+                broken_rule(&RuleError::TooManyAreas { field: "touches" }),
+                "value-too-long",
+            ),
+            (
+                broken_rule(&RuleError::AreaTooLong {
+                    field: "produces",
+                    length: 501,
+                }),
+                "value-too-long",
             ),
             (
                 broken_rule(&RuleError::DependencyCycle(vec![key.clone()])),

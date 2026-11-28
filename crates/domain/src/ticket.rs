@@ -9,6 +9,8 @@ pub const TITLE_MAX: usize = 400;
 pub const BRANCH_MAX: usize = 400;
 pub const ASSIGNEE_MAX: usize = 100;
 pub const BLOCKED_REASON_MAX: usize = 500;
+pub const SPEC_MAX: usize = 200;
+pub const SPEC_TASK_MAX: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketTitle(String);
@@ -97,6 +99,12 @@ pub struct TicketDraft {
     pub depends_on: Vec<TicketKey>,
     pub needs_planning: bool,
     pub target_branch: Option<TargetBranch>,
+    pub spec: Option<String>,
+    pub spec_task: Option<String>,
+    /// Already normalized by [`crate::normalize_areas`]; the same for `consumes` and `produces`.
+    pub touches: Vec<String>,
+    pub consumes: Vec<String>,
+    pub produces: Vec<String>,
 }
 
 /// Every stored field of a ticket.
@@ -122,6 +130,16 @@ pub struct TicketRecord {
     pub needs_planning: bool,
     pub blocked_reason: Option<String>,
     pub target_branch: Option<TargetBranch>,
+    /// The spec the ticket belongs to, such as `001-login`.
+    pub spec: Option<String>,
+    /// The task inside the spec, such as `T012`.
+    pub spec_task: Option<String>,
+    /// Paths the ticket changes; a worktree is shared only while they do not overlap.
+    pub touches: Vec<String>,
+    /// Interfaces the ticket uses; shown, never checked.
+    pub consumes: Vec<String>,
+    /// Interfaces the ticket delivers; shown, never checked.
+    pub produces: Vec<String>,
     /// Branch of the worktree the ticket is linked to right now.
     pub branch: Option<String>,
     /// Folder of that worktree; set and cleared together with `branch`.
@@ -171,6 +189,11 @@ impl Ticket {
             needs_planning: draft.needs_planning,
             blocked_reason: None,
             target_branch: draft.target_branch,
+            spec: draft.spec,
+            spec_task: draft.spec_task,
+            touches: draft.touches,
+            consumes: draft.consumes,
+            produces: draft.produces,
             branch: None,
             worktree: None,
             planned: None,
@@ -311,6 +334,12 @@ pub fn changes(before: &TicketRecord, after: &TicketRecord) -> Vec<FieldChange> 
             name(&before.planning_claim),
             name(&after.planning_claim),
         ),
+        ("spec", before.spec.clone(), after.spec.clone()),
+        (
+            "specTask",
+            before.spec_task.clone(),
+            after.spec_task.clone(),
+        ),
         ("branch", before.branch.clone(), after.branch.clone()),
         ("worktree", before.worktree.clone(), after.worktree.clone()),
         (
@@ -327,6 +356,21 @@ pub fn changes(before: &TicketRecord, after: &TicketRecord) -> Vec<FieldChange> 
             "dependsOn",
             Some(json_list(&keys(&before.depends_on))),
             Some(json_list(&keys(&after.depends_on))),
+        ),
+        (
+            "touches",
+            Some(json_list(&before.touches)),
+            Some(json_list(&after.touches)),
+        ),
+        (
+            "consumes",
+            Some(json_list(&before.consumes)),
+            Some(json_list(&after.consumes)),
+        ),
+        (
+            "produces",
+            Some(json_list(&before.produces)),
+            Some(json_list(&after.produces)),
         ),
     ];
     let mut changes = Vec::new();
@@ -642,6 +686,11 @@ mod tests {
             depends_on: Vec::new(),
             needs_planning: true,
             target_branch: None,
+            spec: None,
+            spec_task: None,
+            touches: Vec::new(),
+            consumes: Vec::new(),
+            produces: Vec::new(),
         };
         let key = TicketKey::parse("ARC-7").unwrap();
         let ticket = Ticket::new(
@@ -688,6 +737,11 @@ mod tests {
             depends_on: Vec::new(),
             needs_planning: true,
             target_branch: None,
+            spec: None,
+            spec_task: None,
+            touches: Vec::new(),
+            consumes: Vec::new(),
+            produces: Vec::new(),
         };
         let key = TicketKey::parse("ARC-7").unwrap();
         Ticket::new(
@@ -747,6 +801,34 @@ mod tests {
             ]
         );
         assert_eq!(super::changes(before.record(), before.record()), []);
+    }
+
+    #[test]
+    fn spec_and_areas_show_in_the_legacy_places() {
+        let before = sample().record().clone();
+        let mut after = before.clone();
+        after.touches = vec![String::from("src/a")];
+        after.spec_task = Some(String::from("T012"));
+        after.produces = vec![String::from("GET /x")];
+        after.spec = Some(String::from("001-login"));
+        after.consumes = vec![String::from("a"), String::from("b")];
+        after.branch = Some(String::from("ticket/ARC-0007-fix-it"));
+        let changes = changes(&before, &after);
+        let shown: Vec<(&str, Option<&str>, Option<&str>)> = changes
+            .iter()
+            .map(|change| (change.field, change.from.as_deref(), change.to.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("spec", None, Some("001-login")),
+                ("specTask", None, Some("T012")),
+                ("branch", None, Some("ticket/ARC-0007-fix-it")),
+                ("touches", Some("[]"), Some(r#"["src/a"]"#)),
+                ("consumes", Some("[]"), Some(r#"["a","b"]"#)),
+                ("produces", Some("[]"), Some(r#"["GET /x"]"#)),
+            ]
+        );
     }
 
     #[test]

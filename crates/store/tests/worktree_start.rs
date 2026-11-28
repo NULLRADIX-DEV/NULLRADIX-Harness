@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::repositories::{Located, RunnerService, not_a_git_project};
 use nullradix_app::review::{
@@ -24,8 +25,8 @@ use nullradix_app::worktrees::{
 };
 use nullradix_app::{AppError, ChangeSignal, Clock, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Actor, ActualState, Board, DesiredState, Id, Run, Runner, TicketStatus, Version, Worktree,
-    WorktreeBranch, WorktreeDraft, WorktreePath, WorktreePurpose,
+    Actor, ActualState, Board, DesiredState, Id, JoinWorktrees, Run, Runner, TicketStatus, Version,
+    Worktree, WorktreeBranch, WorktreeDraft, WorktreePath, WorktreePurpose,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -193,6 +194,7 @@ struct Fixture {
     git: Arc<FakeGit>,
     tickets: Arc<TicketService>,
     worktrees: WorktreeService,
+    config: DispatcherConfigService,
     store: Arc<Store>,
     person: Actor,
     bound: Board,
@@ -269,14 +271,16 @@ async fn fixture() -> Fixture {
         store.clone(),
         store.clone(),
         runners,
-        clock,
-        ids,
-        signal,
+        clock.clone(),
+        ids.clone(),
+        signal.clone(),
     );
+    let config = DispatcherConfigService::new(store.clone(), store.clone(), clock, ids, signal);
     Fixture {
         git,
         tickets,
         worktrees,
+        config,
         store,
         person,
         bound,
@@ -584,6 +588,188 @@ async fn auto_join_takes_the_first_open_worktree_with_the_same_target() {
         .unwrap();
     assert!(!fresh.joined);
     assert_eq!(fresh.worktree, "/work/arches-worktrees/ARC-0006");
+}
+
+impl Fixture {
+    async fn ticket_in(&self, title: &str, spec: Option<&str>, touches: &[&str]) -> String {
+        let input = NewTicket {
+            title: title.to_owned(),
+            spec: spec.map(str::to_owned),
+            touches: touches.iter().map(|path| (*path).to_owned()).collect(),
+            ..NewTicket::default()
+        };
+        self.ticket_on(&self.bound, input).await
+    }
+
+    async fn bundle_by_spec(&self) {
+        let view = self.config.get().await.unwrap();
+        let mut config = view.config;
+        config.join_worktrees = JoinWorktrees::SameSpec;
+        self.config
+            .update(config, view.version, None)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn auto_join_needs_the_same_spec_and_paths_that_do_not_overlap() {
+    let fixture = fixture().await;
+    let login = fixture
+        .ticket_in("Login form", Some("001-login"), &["src/login"])
+        .await;
+    let host = fixture
+        .start(&login, "/work/arches", StartMode::AutoJoin)
+        .await
+        .unwrap();
+    let other_spec = fixture.ticket_in("Board", Some("002-board"), &[]).await;
+    let no_spec = fixture.ticket_in("Loose", None, &[]).await;
+    let overlap = fixture
+        .ticket_in("Login test", Some("001-login"), &["src\\login\\form"])
+        .await;
+    for key in [&other_spec, &no_spec, &overlap] {
+        let started = fixture
+            .start(key, "/work/arches", StartMode::AutoJoin)
+            .await
+            .unwrap();
+        assert!(!started.joined, "{key}");
+        assert_ne!(started.worktree, host.worktree, "{key}");
+    }
+    let disjoint = fixture
+        .ticket_in("Login docs", Some("001-login"), &["docs"])
+        .await;
+    let joined = fixture
+        .start(&disjoint, "/work/arches", StartMode::AutoJoin)
+        .await
+        .unwrap();
+    assert!(joined.joined);
+    assert_eq!(joined.worktree, host.worktree);
+}
+
+#[tokio::test]
+async fn the_dispatcher_start_joins_only_tickets_with_a_spec() {
+    let fixture = fixture().await;
+    let host = fixture.ticket_in("Host", None, &[]).await;
+    let started = fixture
+        .start(&host, "/work/arches", StartMode::New)
+        .await
+        .unwrap();
+    let loose = fixture.ticket_in("Loose", None, &[]).await;
+    let own = fixture
+        .start(&loose, "/work/arches", StartMode::AutoJoinSameSpec)
+        .await
+        .unwrap();
+    assert!(!own.joined, "no spec, no join");
+    let person = fixture.ticket_in("By hand", None, &[]).await;
+    let by_hand = fixture
+        .start(&person, "/work/arches", StartMode::AutoJoin)
+        .await
+        .unwrap();
+    assert!(by_hand.joined, "a person may join without a spec");
+    assert_eq!(by_hand.worktree, started.worktree);
+    let one = fixture.ticket_in("One", Some("001-login"), &[]).await;
+    fixture
+        .start(&one, "/work/arches", StartMode::New)
+        .await
+        .unwrap();
+    let two = fixture.ticket_in("Two", Some("001-login"), &[]).await;
+    let joined = fixture
+        .start(&two, "/work/arches", StartMode::AutoJoinSameSpec)
+        .await
+        .unwrap();
+    assert!(joined.joined);
+}
+
+#[tokio::test]
+async fn a_guest_whose_paths_overlap_the_host_gets_its_own_worktree() {
+    let fixture = fixture().await;
+    let host = fixture.ticket_in("Host", None, &["src"]).await;
+    let started = fixture
+        .start(&host, "/work/arches", StartMode::New)
+        .await
+        .unwrap();
+    let guest = fixture.ticket_in("Guest", None, &["./src/login/"]).await;
+    let apart = fixture
+        .start(&guest, "/work/arches", StartMode::JoinTicket(host.clone()))
+        .await
+        .unwrap();
+    assert!(!apart.joined);
+    assert_eq!(
+        apart.warnings,
+        ["the areas of ARC-0002 overlap with ARC-0001; it gets its own worktree"]
+    );
+    let docs = fixture.ticket_in("Docs", None, &["docs"]).await;
+    let joined = fixture
+        .start(&docs, "/work/arches", StartMode::JoinTicket(host))
+        .await
+        .unwrap();
+    assert!(joined.joined);
+    assert_eq!(joined.worktree, started.worktree);
+}
+
+#[tokio::test]
+async fn a_finished_host_no_longer_blocks_a_guest_with_the_same_paths() {
+    let fixture = fixture().await;
+    let host = fixture.ticket_in("Host", None, &["src"]).await;
+    let started = fixture
+        .start(&host, "/work/arches", StartMode::New)
+        .await
+        .unwrap();
+    let tail = fixture.ticket_in("Tail", None, &[]).await;
+    fixture
+        .start(&tail, "/work/arches", StartMode::JoinTicket(host.clone()))
+        .await
+        .unwrap();
+    fixture.done(&host, "/work/arches").await.unwrap();
+    let guest = fixture.ticket_in("Guest", None, &["src/login"]).await;
+    let joined = fixture
+        .start(&guest, "/work/arches", StartMode::JoinTicket(tail))
+        .await
+        .unwrap();
+    assert!(joined.joined);
+    assert_eq!(joined.worktree, started.worktree);
+}
+
+#[tokio::test]
+async fn bundling_keeps_a_worktree_open_while_a_ticket_of_its_spec_waits() {
+    let fixture = fixture().await;
+    fixture.bundle_by_spec().await;
+    let first = fixture.ticket_in("First", Some("001-login"), &[]).await;
+    let second = fixture.ticket_in("Second", Some("001-login"), &[]).await;
+    let elsewhere = fixture.ticket_in("Elsewhere", Some("002-board"), &[]).await;
+    fixture
+        .start(&first, "/work/arches", StartMode::New)
+        .await
+        .unwrap();
+    fixture
+        .start(&elsewhere, "/work/arches", StartMode::New)
+        .await
+        .unwrap();
+    let done = fixture.done(&first, "/work/arches").await.unwrap();
+    assert!(!done.ready_to_merge, "the second ticket still waits");
+    assert!(done.cleanup.is_empty());
+    let joined = fixture
+        .start(&second, "/work/arches", StartMode::AutoJoinSameSpec)
+        .await
+        .unwrap();
+    assert!(joined.joined);
+    let last = fixture.done(&second, "/work/arches").await.unwrap();
+    assert!(last.ready_to_merge);
+    let other = fixture.done(&elsewhere, "/work/arches").await.unwrap();
+    assert!(other.ready_to_merge, "no ticket of its spec waits");
+}
+
+#[tokio::test]
+async fn without_bundling_a_worktree_is_ready_whatever_waits() {
+    let fixture = fixture().await;
+    let first = fixture.ticket_in("First", Some("001-login"), &[]).await;
+    fixture.ticket_in("Second", Some("001-login"), &[]).await;
+    fixture
+        .start(&first, "/work/arches", StartMode::New)
+        .await
+        .unwrap();
+    let done = fixture.done(&first, "/work/arches").await.unwrap();
+    assert!(done.ready_to_merge);
 }
 
 #[tokio::test]

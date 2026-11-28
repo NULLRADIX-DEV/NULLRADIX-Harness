@@ -15,6 +15,7 @@ function line(field: string, from: string | null, to: string | null, note?: stri
 }
 
 const ARROW = String.fromCharCode(0x2192);
+const NONE = String.fromCharCode(0x2013);
 
 describe('historyView', () => {
   it('shows status changes with labels and marks done', () => {
@@ -46,6 +47,17 @@ describe('historyView', () => {
       title: 'Labels: web, ui',
       meta: ['Ben', 'before: web'],
     });
+  });
+
+  it('shows the areas as lists and the spec as a changed field', () => {
+    expect(historyView(line('touches', '[]', '["src/a","docs"]'))).toMatchObject({
+      title: 'Touches: src/a, docs',
+      meta: ['Ben', `before: ${NONE}`],
+    });
+    expect(historyView(line('produces', '["a"]', '[]')).title).toBe(`Produces: ${NONE}`);
+    expect(historyView(line('specTask', null, 'T012')).title).toBe(
+      `Spec task: ${NONE} ${ARROW} T012`,
+    );
   });
 
   it('shows steps with the note only when it adds something', () => {

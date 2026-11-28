@@ -780,6 +780,171 @@ async fn updates_write_fields_and_move_between_boards_of_one_project() {
 }
 
 #[tokio::test]
+async fn spec_and_areas_are_stored_trimmed_changed_cleared_and_written_to_the_history() {
+    let fx = fixture().await;
+    let (_, board) = fx.board("ARC").await;
+    let input = NewTicket {
+        spec: Some(String::from(" 001-login ")),
+        spec_task: Some(String::from("T012")),
+        touches: vec![
+            String::from(" src/login "),
+            String::from("  "),
+            String::from("docs"),
+        ],
+        consumes: vec![String::from("GET /me")],
+        produces: vec![String::from("POST /login, sets a cookie")],
+        ..titled("Login")
+    };
+    fx.create(&board, input, AGENT).await.unwrap();
+    let detail = fx.tickets.get("ARC-1").await.unwrap();
+    let record = detail.view.ticket.record();
+    assert_eq!(record.spec.as_deref(), Some("001-login"));
+    assert_eq!(record.spec_task.as_deref(), Some("T012"));
+    assert_eq!(record.touches, ["src/login", "docs"]);
+    assert_eq!(record.consumes, ["GET /me"]);
+    assert_eq!(record.produces, ["POST /login, sets a cookie"]);
+
+    let change = TicketPatch {
+        spec: Some(Some(String::from("002-board"))),
+        touches: Some(vec![String::from("  ")]),
+        produces: Some(vec![String::from("a"), String::from("b")]),
+        ..patch()
+    };
+    let detail = fx.update("ARC-1", change, 1, AGENT).await.unwrap();
+    let record = detail.view.ticket.record();
+    assert_eq!(record.spec.as_deref(), Some("002-board"));
+    assert_eq!(record.spec_task.as_deref(), Some("T012"));
+    assert!(record.touches.is_empty());
+    assert_eq!(record.consumes, ["GET /me"]);
+    let written: Vec<(&str, Option<&str>, Option<&str>)> = detail.history[1..]
+        .iter()
+        .map(|line| {
+            (
+                line.field.as_str(),
+                line.from.as_deref(),
+                line.to.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        written,
+        [
+            ("spec", Some("001-login"), Some("002-board")),
+            ("touches", Some(r#"["src/login","docs"]"#), Some("[]")),
+            (
+                "produces",
+                Some(r#"["POST /login, sets a cookie"]"#),
+                Some(r#"["a","b"]"#)
+            ),
+        ]
+    );
+
+    let same = TicketPatch {
+        spec: Some(Some(String::from("002-board"))),
+        produces: Some(vec![String::from(" a "), String::from("b")]),
+        ..patch()
+    };
+    let detail = fx.update("ARC-1", same, 2, AGENT).await.unwrap();
+    assert_eq!(detail.view.ticket.record().version.value(), 2, "no change");
+
+    let cleared = TicketPatch {
+        spec: Some(None),
+        spec_task: Some(Some(String::from("  "))),
+        ..patch()
+    };
+    let detail = fx.update("ARC-1", cleared, 2, AGENT).await.unwrap();
+    let record = detail.view.ticket.record();
+    assert_eq!(
+        (record.spec.as_ref(), record.spec_task.as_ref()),
+        (None, None)
+    );
+    let listed = fx.tickets.list(&TicketFilter::default()).await.unwrap();
+    assert_eq!(listed[0].ticket.record().produces, ["a", "b"]);
+}
+
+#[tokio::test]
+async fn spec_and_areas_are_capped_in_a_field_problem_not_a_database_error() {
+    let fx = fixture().await;
+    let (_, board) = fx.board("ARC").await;
+    let long = |count: usize| "x".repeat(count);
+    let entries = |count: usize| vec![String::from("x"); count];
+    let refused = [
+        NewTicket {
+            spec: Some(long(201)),
+            ..titled("A")
+        },
+        NewTicket {
+            spec_task: Some(long(21)),
+            ..titled("B")
+        },
+        NewTicket {
+            touches: vec![long(501)],
+            ..titled("C")
+        },
+        NewTicket {
+            consumes: entries(101),
+            ..titled("D")
+        },
+        NewTicket {
+            produces: entries(101),
+            ..titled("E")
+        },
+    ];
+    for input in refused {
+        let title = input.title.clone();
+        assert_eq!(
+            fx.create(&board, input, AGENT).await,
+            Err(String::from("value-too-long")),
+            "{title}"
+        );
+    }
+    let fits = NewTicket {
+        spec: Some(long(200)),
+        spec_task: Some(long(20)),
+        touches: vec![long(500)],
+        consumes: entries(100),
+        produces: entries(100),
+        ..titled("Fits")
+    };
+    fx.create(&board, fits, AGENT).await.unwrap();
+    let emoji = "\u{1f600}".repeat(101);
+    assert_eq!(
+        fx.update(
+            "ARC-1",
+            TicketPatch {
+                spec: Some(Some(emoji)),
+                ..patch()
+            },
+            1,
+            AGENT
+        )
+        .await
+        .unwrap_err(),
+        "value-too-long",
+        "units count as UTF-16, like legacy"
+    );
+    for change in [
+        TicketPatch {
+            spec_task: Some(Some(long(21))),
+            ..patch()
+        },
+        TicketPatch {
+            touches: Some(entries(101)),
+            ..patch()
+        },
+        TicketPatch {
+            consumes: Some(vec![long(501)]),
+            ..patch()
+        },
+    ] {
+        assert_eq!(
+            fx.update("ARC-1", change, 1, AGENT).await.unwrap_err(),
+            "value-too-long"
+        );
+    }
+}
+
+#[tokio::test]
 async fn moves_clear_the_block_reason_and_skip_no_ops() {
     let fx = fixture().await;
     let (_, board) = fx.board("ARC").await;
@@ -2063,6 +2228,9 @@ impl TicketWrite for Counting {
     }
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError> {
         self.inner.autopilot_keep_label().await
+    }
+    async fn bundles_by_spec(&mut self) -> Result<bool, AppError> {
+        self.inner.bundles_by_spec().await
     }
     async fn take_number(&mut self, project: Id<Project>) -> Result<u32, AppError> {
         self.inner.take_number(project).await

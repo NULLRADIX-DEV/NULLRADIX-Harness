@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tickets (id, project_id, board_id, number, title, description, acceptance,\n                              plan, handbook, diagram, status, priority, sort_order, assignee,\n                              needs_planning, blocked_reason, target_branch, spec, spec_task,\n                              touches, consumes, produces, created_by, created_at,\n                              updated_at, version)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 26
+    },
+    "nullable": []
+  },
+  "hash": "259d79940715624d63a8b70998217b84f2d4d08453d1d9c522bdc70eecea1792"
+}

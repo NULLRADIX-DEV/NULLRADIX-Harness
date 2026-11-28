@@ -49,9 +49,9 @@ export function isPriority(value: string): value is Priority {
   return (PRIORITIES as readonly string[]).includes(value);
 }
 
-export function splitList(text: string): string[] {
+export function splitList(text: string, separator = ','): string[] {
   return text
-    .split(',')
+    .split(separator)
     .map((item) => item.trim())
     .filter((item) => item !== '');
 }

@@ -212,6 +212,21 @@ pub(crate) struct SetArgs {
     /// Branch to merge into; empty or none means the default branch
     #[arg(long)]
     target_branch: Option<String>,
+    /// Spec the ticket belongs to, such as 001-login; empty or none clears it
+    #[arg(long)]
+    spec: Option<String>,
+    /// Task inside the spec, such as T012; empty or none clears it
+    #[arg(long)]
+    spec_task: Option<String>,
+    /// Replaces the paths the ticket changes; repeat the flag, none clears them
+    #[arg(long = "touches")]
+    touches: Vec<String>,
+    /// Replaces the interfaces the ticket uses; repeat the flag, none clears them
+    #[arg(long = "consumes")]
+    consumes: Vec<String>,
+    /// Replaces the interfaces the ticket delivers; repeat the flag, none clears them
+    #[arg(long = "produces")]
+    produces: Vec<String>,
     /// Clear branch and worktree on the ticket; the branch and folder themselves stay
     #[arg(long)]
     clear_branch: bool,
@@ -292,6 +307,21 @@ pub(crate) struct CreateArgs {
     /// Branch to merge into instead of the default branch
     #[arg(long)]
     target_branch: Option<String>,
+    /// Spec the ticket belongs to, such as 001-login
+    #[arg(long)]
+    spec: Option<String>,
+    /// Task inside the spec, such as T012
+    #[arg(long)]
+    spec_task: Option<String>,
+    /// A path the ticket changes; repeat the flag for more
+    #[arg(long = "touches")]
+    touches: Vec<String>,
+    /// An interface the ticket uses; repeat the flag for more
+    #[arg(long = "consumes")]
+    consumes: Vec<String>,
+    /// An interface the ticket delivers; repeat the flag for more
+    #[arg(long = "produces")]
+    produces: Vec<String>,
     /// A work step; repeat the flag for more
     #[arg(long = "step")]
     steps: Vec<String>,
@@ -309,6 +339,15 @@ pub(crate) struct CreateArgs {
 /// The value, or none for a literal `none` as legacy read it.
 fn none_or(value: &str) -> Option<String> {
     (!value.trim().eq_ignore_ascii_case("none")).then(|| value.to_owned())
+}
+
+/// The entries of a repeated flag as a replacing list; a lone `none` is the empty list.
+fn area_list(entries: Vec<String>) -> Option<Vec<String>> {
+    match entries.as_slice() {
+        [] => None,
+        [only] if only.trim().eq_ignore_ascii_case("none") => Some(Vec::new()),
+        _ => Some(entries),
+    }
 }
 
 /// Comma-separated ticket keys; blank entries drop out and `none` means no dependency.
@@ -664,6 +703,11 @@ fn set(args: SetArgs, client: &Client) -> anyhow::Result<()> {
         depends_on_remove: keys(args.depends_on_remove),
         board_id: args.to_board,
         target_branch: args.target_branch.as_deref().map(none_or),
+        spec: args.spec.as_deref().map(none_or),
+        spec_task: args.spec_task.as_deref().map(none_or),
+        touches: area_list(args.touches),
+        consumes: area_list(args.consumes),
+        produces: area_list(args.produces),
         branch: args.clear_branch.then_some(None),
         worktree: args.clear_branch.then_some(None),
         force: args.force,
@@ -705,6 +749,11 @@ fn create(args: CreateArgs, client: &Client, choice: &BoardChoice) -> anyhow::Re
             .map_or_else(Vec::new, dependency_list),
         needs_planning: args.planned.then_some(false),
         target_branch: args.target_branch,
+        spec: args.spec,
+        spec_task: args.spec_task,
+        touches: args.touches,
+        consumes: args.consumes,
+        produces: args.produces,
         force: args.force,
         allow_duplicate: args.force,
         steps: args.steps,
@@ -902,6 +951,13 @@ fn relation_lines(ticket: &TicketDto) -> Vec<String> {
     if !ticket.dependents.is_empty() {
         lines.push(format!("Needed by: {}", ticket.dependents.join(", ")));
     }
+    if let Some(spec) = &ticket.spec {
+        let task = ticket
+            .spec_task
+            .as_ref()
+            .map_or_else(String::new, |task| format!(" / {task}"));
+        lines.push(format!("Spec: {spec}{task}"));
+    }
     if let Some(target) = &ticket.target_branch {
         lines.push(format!("Target branch: {target}"));
     }
@@ -911,6 +967,16 @@ fn relation_lines(ticket: &TicketDto) -> Vec<String> {
             .as_ref()
             .map_or_else(String::new, |path| format!(" (worktree {path})"));
         lines.push(format!("Branch: {branch}{folder}"));
+    }
+    let areas = [
+        ("Touches", ", ", &ticket.touches),
+        ("Consumes", "; ", &ticket.consumes),
+        ("Produces", "; ", &ticket.produces),
+    ];
+    for (title, separator, entries) in areas {
+        if !entries.is_empty() {
+            lines.push(format!("{title}: {}", entries.join(separator)));
+        }
     }
     lines
 }
@@ -1009,5 +1075,70 @@ mod tests {
         let moved = ["move", "ARC-1", "done", "--author", "worker-ARC-1"];
         assert_eq!(author(&moved).as_deref(), Some("worker-ARC-1"));
         assert_eq!(author(&["done", "ARC-1"]), None);
+    }
+
+    #[test]
+    fn area_flags_replace_a_list_and_a_lone_none_clears_it() {
+        let texts = |items: &[&str]| items.iter().map(|text| (*text).to_owned()).collect();
+        assert_eq!(area_list(Vec::new()), None);
+        assert_eq!(area_list(texts(&["None"])), Some(Vec::new()));
+        assert_eq!(
+            area_list(texts(&["src/a", "none"])),
+            Some(texts(&["src/a", "none"]))
+        );
+        assert_eq!(
+            area_list(texts(&["GET /a, b", " "])),
+            Some(texts(&["GET /a, b", " "])),
+            "commas stay inside an entry"
+        );
+    }
+
+    #[test]
+    fn spec_and_area_flags_parse_on_create_and_set() {
+        use clap::Parser;
+        let parse = |args: &[&str]| Cli::try_parse_from([&["ticket"], args].concat()).unwrap();
+        let TicketCommand::Set(set) = parse(&[
+            "set",
+            "ARC-1",
+            "--spec",
+            "001-login",
+            "--spec-task",
+            "none",
+            "--touches",
+            "src/a",
+            "--touches",
+            "docs",
+            "--consumes",
+            "GET /me",
+            "--produces",
+            "POST /login",
+        ])
+        .command
+        else {
+            panic!("not a set");
+        };
+        assert_eq!(set.spec.as_deref(), Some("001-login"));
+        assert_eq!(set.spec_task.as_deref().map(none_or), Some(None));
+        assert_eq!(set.touches, ["src/a", "docs"]);
+        assert_eq!((set.consumes.len(), set.produces.len()), (1, 1));
+        let TicketCommand::Create(create) = parse(&[
+            "create",
+            "Login",
+            "--spec",
+            "001-login",
+            "--spec-task",
+            "T012",
+            "--touches",
+            "src/a",
+        ])
+        .command
+        else {
+            panic!("not a create");
+        };
+        assert_eq!(
+            (create.spec.as_deref(), create.spec_task.as_deref()),
+            (Some("001-login"), Some("T012"))
+        );
+        assert_eq!(create.touches, ["src/a"]);
     }
 }

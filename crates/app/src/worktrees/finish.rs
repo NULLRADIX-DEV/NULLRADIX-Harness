@@ -1,14 +1,16 @@
 //! Finishing a ticket as legacy `board done` and `accept` did: readiness, then cleanup.
 
+use std::collections::HashSet;
+
 use nullradix_domain::{
-    Actor, Id, MERGE_REASON, Runner, Ticket, TicketStatus, Version, Worktree, WorktreePurpose,
-    ready_to_merge,
+    Actor, Board, Id, MERGE_REASON, Runner, Ticket, TicketStatus, Version, Worktree,
+    WorktreePurpose, ready_to_merge,
 };
 
 use super::start::Place;
 use super::{RemoveWorktree, WorktreeRemoval, WorktreeService};
 use crate::AppError;
-use crate::tickets::{TicketView, WriteOptions};
+use crate::tickets::{TicketView, TicketWrite, WriteOptions};
 
 /// A ready worktree the cleanup removed or kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +99,7 @@ impl WorktreeService {
         Ok(view)
     }
 
-    /// Legacy `update_ready` without `sameSpec`, which needs specs; `None` without a worktree.
+    /// Legacy `update_ready`; `None` without a worktree.
     pub(super) async fn update_ready(&self, ticket: Id<Ticket>) -> Result<Option<bool>, AppError> {
         let mut write = self.tickets.repository().begin().await?;
         let Some(entry) = write.live_worktree(ticket).await? else {
@@ -109,7 +111,7 @@ impl WorktreeService {
                 live.push(found);
             }
         }
-        let ready = ready_to_merge(&live);
+        let ready = ready_to_merge(&live) && !spec_waits(write.as_mut(), &live).await?;
         let change = write
             .set_ready(entry.worktree.id(), ready, self.clock.now())
             .await?;
@@ -192,6 +194,33 @@ impl WorktreeService {
         }
         Ok(())
     }
+}
+
+/// With bundling on, a worktree stays open while an unstarted ticket of its specs is waiting.
+async fn spec_waits(write: &mut dyn TicketWrite, live: &[Ticket]) -> Result<bool, AppError> {
+    let specs: HashSet<&str> = live
+        .iter()
+        .filter_map(|ticket| ticket.record().spec.as_deref())
+        .collect();
+    if specs.is_empty() || !write.bundles_by_spec().await? {
+        return Ok(false);
+    }
+    let boards: HashSet<Id<Board>> = live.iter().map(|ticket| ticket.record().board).collect();
+    for board in boards {
+        let waiting = write.board_tickets(board).await?.iter().any(|other| {
+            let record = other.record();
+            record.status.is_open()
+                && record.branch.is_none()
+                && record
+                    .spec
+                    .as_deref()
+                    .is_some_and(|spec| specs.contains(spec))
+        });
+        if waiting {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl WorktreeService {

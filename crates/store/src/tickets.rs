@@ -29,6 +29,14 @@ fn ticket_key(project: &str, number: i64) -> Result<TicketKey, StoreError> {
     Ok(TicketKey::new(project, number))
 }
 
+fn area_list(json: &str, what: &str) -> Result<Vec<String>, StoreError> {
+    serde_json::from_str(json).map_err(|_| corrupt(what))
+}
+
+fn area_json(items: &[String]) -> Result<String, StoreError> {
+    serde_json::to_string(items).map_err(|_| corrupt("area list"))
+}
+
 fn status(text: &str) -> Result<TicketStatus, StoreError> {
     text.parse().map_err(|_| corrupt("ticket status"))
 }
@@ -52,6 +60,11 @@ struct Row {
     needs_planning: i64,
     blocked_reason: Option<String>,
     target_branch: Option<String>,
+    spec: Option<String>,
+    spec_task: Option<String>,
+    touches: String,
+    consumes: String,
+    produces: String,
     branch: Option<String>,
     worktree: Option<String>,
     planned_by: Option<String>,
@@ -100,6 +113,11 @@ impl Row {
             needs_planning: self.needs_planning != 0,
             blocked_reason: self.blocked_reason,
             target_branch,
+            spec: self.spec,
+            spec_task: self.spec_task,
+            touches: area_list(&self.touches, "touches")?,
+            consumes: area_list(&self.consumes, "consumes")?,
+            produces: area_list(&self.produces, "produces")?,
             branch: self.branch,
             worktree: self.worktree,
             planned: stamp(self.planned_by, self.planned_at, "plan")?,
@@ -155,7 +173,8 @@ async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Ro
         r#"SELECT t.id AS "id: Uuid", p.key AS project_key, t.project_id AS "project_id: Uuid",
                   t.board_id AS "board_id: Uuid", t.number, t.title, t.description, t.acceptance,
                   t.plan, t.handbook, t.diagram, t.status, t.priority, t.sort_order, t.assignee,
-                  t.needs_planning, t.blocked_reason, t.target_branch,
+                  t.needs_planning, t.blocked_reason, t.target_branch, t.spec, t.spec_task,
+                  t.touches, t.consumes, t.produces,
                   w.branch AS "branch?", w.path AS "worktree?", t.planned_by,
                   t.planned_at, t.planning_claim_by, t.planning_claim_at,
                   t.created_by AS "created_by: Uuid", a.name AS created_by_name, t.created_at,
@@ -510,6 +529,16 @@ impl TicketWrite for Write {
             .map_err(database)
     }
 
+    async fn bundles_by_spec(&mut self) -> Result<bool, AppError> {
+        sqlx::query_scalar!(
+            r#"SELECT join_worktrees = 'same-spec' AS "bundled!: bool"
+               FROM dispatcher_settings WHERE id = 1"#
+        )
+        .fetch_one(&mut *self.0)
+        .await
+        .map_err(database)
+    }
+
     async fn take_number(&mut self, project: Id<Project>) -> Result<u32, AppError> {
         let uuid = project.as_uuid();
         let number = sqlx::query_scalar!(
@@ -756,6 +785,9 @@ async fn update_ticket(
     let priority = record.priority.as_str();
     let needs_planning = i64::from(record.needs_planning);
     let target_branch = record.target_branch.as_ref().map(TargetBranch::as_str);
+    let touches = area_json(&record.touches)?;
+    let consumes = area_json(&record.consumes)?;
+    let produces = area_json(&record.produces)?;
     let (planned_by, planned_at) = split(record.planned.as_ref());
     let (claim_by, claim_at) = split(record.planning_claim.as_ref());
     let updated_at = record.updated_at.as_millis();
@@ -765,7 +797,8 @@ async fn update_ticket(
         "UPDATE tickets SET board_id = ?, title = ?, description = ?, acceptance = ?, plan = ?,
                             handbook = ?, diagram = ?, status = ?, priority = ?, sort_order = ?,
                             assignee = ?, needs_planning = ?, blocked_reason = ?,
-                            target_branch = ?, planned_by = ?, planned_at = ?,
+                            target_branch = ?, spec = ?, spec_task = ?, touches = ?,
+                            consumes = ?, produces = ?, planned_by = ?, planned_at = ?,
                             planning_claim_by = ?, planning_claim_at = ?, updated_at = ?,
                             version = ?
          WHERE id = ? AND version = ?",
@@ -783,6 +816,11 @@ async fn update_ticket(
         needs_planning,
         record.blocked_reason,
         target_branch,
+        record.spec,
+        record.spec_task,
+        touches,
+        consumes,
+        produces,
         planned_by,
         planned_at,
         claim_by,
@@ -821,6 +859,9 @@ async fn insert_ticket(
     let priority = record.priority.as_str();
     let needs_planning = i64::from(record.needs_planning);
     let target_branch = record.target_branch.as_ref().map(TargetBranch::as_str);
+    let touches = area_json(&record.touches)?;
+    let consumes = area_json(&record.consumes)?;
+    let produces = area_json(&record.produces)?;
     let created_by = record.created_by.as_uuid();
     let created_at = record.created_at.as_millis();
     let updated_at = record.updated_at.as_millis();
@@ -828,9 +869,10 @@ async fn insert_ticket(
     let inserted = sqlx::query!(
         "INSERT INTO tickets (id, project_id, board_id, number, title, description, acceptance,
                               plan, handbook, diagram, status, priority, sort_order, assignee,
-                              needs_planning, blocked_reason, target_branch, created_by,
-                              created_at, updated_at, version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                              needs_planning, blocked_reason, target_branch, spec, spec_task,
+                              touches, consumes, produces, created_by, created_at,
+                              updated_at, version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         project,
         board,
@@ -848,6 +890,11 @@ async fn insert_ticket(
         needs_planning,
         record.blocked_reason,
         target_branch,
+        record.spec,
+        record.spec_task,
+        touches,
+        consumes,
+        produces,
         created_by,
         created_at,
         updated_at,

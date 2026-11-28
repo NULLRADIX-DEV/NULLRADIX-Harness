@@ -202,13 +202,14 @@ function Operation({ form, errors, edit }: FormProps) {
         />
         <SelectSetting
           label="Worktrees"
+          hint="Joining needs the same spec and target branch and paths that do not overlap."
           value={form.joinWorktrees}
           onChange={(value) => {
             set('joinWorktrees', value === 'same-spec' ? 'same-spec' : 'none');
           }}
         >
           <option value="none">One worktree per ticket</option>
-          <option value="same-spec">Tickets of one spec share a worktree (old)</option>
+          <option value="same-spec">Tickets of one spec share a worktree</option>
         </SelectSetting>
       </Group>
     </>

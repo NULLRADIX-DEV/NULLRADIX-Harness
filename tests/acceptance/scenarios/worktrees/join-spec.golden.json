@@ -1,0 +1,414 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "main board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "name": "first commit",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "committed",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "long paths on already, so every platform prints the same",
+    "request": {
+      "body": {
+        "args": [
+          "config",
+          "core.longpaths",
+          "true"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git config",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "git config",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "configured",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "cli": [
+      "board",
+      "repo",
+      "<ID-2>",
+      "<WORK>/arches"
+    ],
+    "exitCode": 0,
+    "name": "bind the main board",
+    "stderr": "",
+    "stdout": "board <ID-2> works in arches at <WORK>/arches\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Login form",
+      "--spec",
+      "001-login",
+      "--touches",
+      "src/login"
+    ],
+    "exitCode": 0,
+    "name": "host in spec 001",
+    "stderr": "",
+    "stdout": "ARC-0001 created: Login form\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Board page",
+      "--spec",
+      "002-board"
+    ],
+    "exitCode": 0,
+    "name": "other spec",
+    "stderr": "",
+    "stdout": "ARC-0002 created: Board page\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Login test",
+      "--spec",
+      "001-login",
+      "--touches",
+      "src/login/form"
+    ],
+    "exitCode": 0,
+    "name": "same spec, paths inside the host",
+    "stderr": "",
+    "stdout": "ARC-0003 created: Login test\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Login docs",
+      "--spec",
+      "001-login",
+      "--touches",
+      "docs"
+    ],
+    "exitCode": 0,
+    "name": "same spec, other paths",
+    "stderr": "",
+    "stdout": "ARC-0004 created: Login docs\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Loose end"
+    ],
+    "exitCode": 0,
+    "name": "no spec",
+    "stderr": "",
+    "stdout": "ARC-0005 created: Loose end\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Login tidy",
+      "--touches",
+      "./src/login/"
+    ],
+    "exitCode": 0,
+    "name": "no spec, paths inside the host",
+    "stderr": "",
+    "stdout": "ARC-0006 created: Login tidy\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "start",
+      "arc-1"
+    ],
+    "exitCode": 0,
+    "name": "start the host",
+    "stderr": "",
+    "stdout": "ARC-0001 started on ticket/ARC-0001-login-form in <WORK>/arches-worktrees/ARC-0001\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "start",
+      "ARC-2",
+      "--join"
+    ],
+    "exitCode": 0,
+    "name": "another spec gets its own worktree",
+    "stderr": "",
+    "stdout": "ARC-0002 started on ticket/ARC-0002-board-page in <WORK>/arches-worktrees/ARC-0002\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "start",
+      "ARC-3",
+      "--join"
+    ],
+    "exitCode": 0,
+    "name": "overlapping paths get their own worktree",
+    "stderr": "",
+    "stdout": "ARC-0003 started on ticket/ARC-0003-login-test in <WORK>/arches-worktrees/ARC-0003\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "start",
+      "ARC-4",
+      "--join"
+    ],
+    "exitCode": 0,
+    "name": "same spec and free paths join",
+    "stderr": "",
+    "stdout": "ARC-0004 joined ticket/ARC-0001-login-form in <WORK>/arches-worktrees/ARC-0001\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "start",
+      "ARC-5",
+      "--join"
+    ],
+    "exitCode": 0,
+    "name": "a ticket without a spec only joins a worktree without one",
+    "stderr": "",
+    "stdout": "ARC-0005 started on ticket/ARC-0005-loose-end in <WORK>/arches-worktrees/ARC-0005\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "start",
+      "ARC-6",
+      "--join-ticket",
+      "ARC-1"
+    ],
+    "exitCode": 0,
+    "name": "a named host with overlapping paths warns",
+    "stderr": "warning: the areas of ARC-0006 overlap with ARC-0001; it gets its own worktree\n",
+    "stdout": "ARC-0006 started on ticket/ARC-0006-login-tidy in <WORK>/arches-worktrees/ARC-0006\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "list"
+    ],
+    "exitCode": 0,
+    "name": "the tickets",
+    "stderr": "",
+    "stdout": "\nIn progress (6)\n  ARC-0001  Login form  [planning]\n  ARC-0002  Board page  [planning]\n  ARC-0003  Login test  [planning]\n  ARC-0004  Login docs  [planning]\n  ARC-0005  Loose end  [planning]\n  ARC-0006  Login tidy  [planning]\n"
+  },
+  {
+    "name": "list the worktrees",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "core.abbrev=40",
+          "worktree",
+          "list"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git worktree list",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-7>",
+        "label": "git worktree list",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "listed",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-7>"
+  },
+  {
+    "cli": [
+      "run",
+      "logs",
+      "<ID-7>"
+    ],
+    "exitCode": 0,
+    "name": "the worktrees",
+    "stderr": "",
+    "stdout": "<WORK>/arches                    <COMMIT> [main]\n<WORK>/arches-worktrees/ARC-0001 <COMMIT> [ticket/ARC-0001-login-form]\n<WORK>/arches-worktrees/ARC-0002 <COMMIT> [ticket/ARC-0002-board-page]\n<WORK>/arches-worktrees/ARC-0003 <COMMIT> [ticket/ARC-0003-login-test]\n<WORK>/arches-worktrees/ARC-0005 <COMMIT> [ticket/ARC-0005-loose-end]\n<WORK>/arches-worktrees/ARC-0006 <COMMIT> [ticket/ARC-0006-login-tidy]\n"
+  }
+]

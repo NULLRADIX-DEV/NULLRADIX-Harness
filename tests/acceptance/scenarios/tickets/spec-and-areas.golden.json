@@ -1,0 +1,388 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "create with a spec and areas",
+    "request": {
+      "body": {
+        "consumes": [
+          "GET /me"
+        ],
+        "produces": [
+          "POST /login, sets a cookie"
+        ],
+        "spec": " 001-login ",
+        "specTask": "T012",
+        "title": "Login form",
+        "touches": [
+          " src/login ",
+          " ",
+          "docs"
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [
+          "GET /me"
+        ],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-4>",
+        "key": "ARC-0001",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [
+          "POST /login, sets a cookie"
+        ],
+        "projectId": "<ID-1>",
+        "spec": "001-login",
+        "specTask": "T012",
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Login form",
+        "touches": [
+          "src/login",
+          "docs"
+        ],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0001",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Login test",
+      "--board",
+      "<ID-2>",
+      "--spec",
+      "001-login",
+      "--spec-task",
+      "T013",
+      "--touches",
+      "src/login/form",
+      "--consumes",
+      "POST /login",
+      "--consumes",
+      "GET /me",
+      "--produces",
+      "Test report"
+    ],
+    "exitCode": 0,
+    "name": "create in the CLI",
+    "stderr": "",
+    "stdout": "ARC-0002 created: Login test\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "show",
+      "arc-2"
+    ],
+    "exitCode": 0,
+    "name": "show in the CLI",
+    "stderr": "",
+    "stdout": "ARC-0002  Login test\nStatus backlog | Priority normal | version 1 | unassigned | needs planning\nSpec: 001-login / T013\nTouches: src/login/form\nConsumes: POST /login; GET /me\nProduces: Test report\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "set",
+      "arc-1",
+      "--spec-task",
+      "none",
+      "--touches",
+      "src/login",
+      "--touches",
+      "src/session",
+      "--consumes",
+      "none"
+    ],
+    "exitCode": 0,
+    "name": "replace the lists and clear the spec task",
+    "stderr": "",
+    "stdout": "ARC-0001 changed (version 2)\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "show",
+      "arc-1",
+      "--history"
+    ],
+    "exitCode": 0,
+    "name": "history shows the changes",
+    "stderr": "",
+    "stdout": "ARC-0001  Login form\nStatus backlog | Priority normal | version 2 | unassigned | needs planning\nSpec: 001-login\nTouches: src/login, src/session\nProduces: POST /login, sets a cookie\n\n## History\n<TIME>  tester  status: backlog (created)\n<TIME>  tester  specTask: T012 removed\n<TIME>  tester  touches: [\"src/login\",\"docs\"] -> [\"src/login\",\"src/session\"]\n<TIME>  tester  consumes: [\"GET /me\"] -> []\n"
+  },
+  {
+    "name": "patch over HTTP, null clears the spec",
+    "request": {
+      "body": {
+        "produces": [],
+        "spec": null,
+        "version": 2
+      },
+      "method": "PATCH",
+      "path": "/api/v1/tickets/ARC-1"
+    },
+    "response": {
+      "json": {
+        "comments": [],
+        "history": [
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "status",
+            "from": null,
+            "note": "created",
+            "to": "backlog"
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "specTask",
+            "from": "T012",
+            "note": null,
+            "to": null
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "touches",
+            "from": "[\"src/login\",\"docs\"]",
+            "note": null,
+            "to": "[\"src/login\",\"src/session\"]"
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "consumes",
+            "from": "[\"GET /me\"]",
+            "note": null,
+            "to": "[]"
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "spec",
+            "from": "001-login",
+            "note": null,
+            "to": null
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "produces",
+            "from": "[\"POST /login, sets a cookie\"]",
+            "note": null,
+            "to": "[]"
+          }
+        ],
+        "steps": [],
+        "ticket": {
+          "acceptance": "",
+          "assignee": null,
+          "blockedReason": null,
+          "boardId": "<ID-2>",
+          "branch": null,
+          "column": "backlog",
+          "consumes": [],
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "createdByName": "tester",
+          "dependents": [],
+          "dependsOn": [],
+          "dependsOpen": [],
+          "description": "",
+          "diagram": "",
+          "handbook": "",
+          "id": "<ID-4>",
+          "key": "ARC-0001",
+          "labels": [],
+          "needsPlanning": true,
+          "number": 1,
+          "openQuestions": [],
+          "plan": "",
+          "plannedAt": null,
+          "plannedBy": null,
+          "planningClaimAt": null,
+          "planningClaimBy": null,
+          "priority": "normal",
+          "produces": [],
+          "projectId": "<ID-1>",
+          "spec": null,
+          "specTask": null,
+          "status": "backlog",
+          "stepsDone": 0,
+          "stepsTotal": 0,
+          "targetBranch": null,
+          "title": "Login form",
+          "touches": [
+            "src/login",
+            "src/session"
+          ],
+          "unlocks": [],
+          "updatedAt": "<TIME>",
+          "version": 3,
+          "waiting": false,
+          "worktree": null
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a spec over the limit",
+    "request": {
+      "body": {
+        "spec": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "version": 3
+      },
+      "method": "PATCH",
+      "path": "/api/v1/tickets/ARC-1"
+    },
+    "response": {
+      "json": {
+        "code": "value-too-long",
+        "detail": "the spec has more than 200 characters",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:value-too-long"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a spec task over the limit",
+    "request": {
+      "body": {
+        "specTask": "T0123456789012345678901",
+        "version": 3
+      },
+      "method": "PATCH",
+      "path": "/api/v1/tickets/ARC-1"
+    },
+    "response": {
+      "json": {
+        "code": "value-too-long",
+        "detail": "the spec task has more than 20 characters",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:value-too-long"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown field is refused",
+    "request": {
+      "body": {
+        "area": [
+          "x"
+        ],
+        "version": 3
+      },
+      "method": "PATCH",
+      "path": "/api/v1/tickets/ARC-1"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: area: unknown field `area`, expected one of `version`, `title`, `description`, `plan`, `handbook`, `diagram`, `status`, `priority`, `labels`, `assignee`, `needsPlanning`, `blockedReason`, `acceptance`, `dependsOn`, `dependsOnAdd`, `dependsOnRemove`, `boardId`, `targetBranch`, `spec`, `specTask`, `touches`, `consumes`, `produces`, `branch`, `worktree`, `force`, `author`, `session` at line 2 column 8",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  }
+]

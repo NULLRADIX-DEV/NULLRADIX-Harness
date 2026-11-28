@@ -2,7 +2,7 @@ use strum::{EnumIter, EnumString, IntoStaticStr};
 
 use crate::{
     Id, Repository, Runner, TargetBranch, TextError, Ticket, TicketKey, TicketStatus, Timestamp,
-    Version, required_text,
+    Version, areas_overlap, required_text,
 };
 
 pub const WORKTREE_BRANCH_MAX: usize = 400;
@@ -286,13 +286,27 @@ pub struct JoinCandidate<'a> {
     pub folder_exists: bool,
     /// Targets of the tickets in its list that still exist.
     pub targets: Vec<Option<TargetBranch>>,
+    /// Specs of the tickets in its list that still exist.
+    pub specs: Vec<Option<String>>,
     /// An unfinished ticket of the list touches the same files.
     pub overlap: bool,
 }
 
-/// The first entry a ticket with `target` may join; without spec every ticket counts as the same.
+/// What a ticket asks of the worktree it joins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JoinWish<'a> {
+    pub target: Option<&'a TargetBranch>,
+    pub spec: Option<&'a str>,
+    /// A ticket without a spec joins nobody, as the dispatcher wants it.
+    pub same_spec_only: bool,
+}
+
+/// The first entry the ticket may join: same spec, same target and no overlap.
 #[must_use]
-pub fn pick_join(candidates: &[JoinCandidate<'_>], target: Option<&TargetBranch>) -> Option<usize> {
+pub fn pick_join(candidates: &[JoinCandidate<'_>], wish: JoinWish<'_>) -> Option<usize> {
+    if wish.same_spec_only && wish.spec.is_none() {
+        return None;
+    }
     candidates.iter().position(|candidate| {
         !candidate.worktree.removed()
             && !candidate.worktree.record().ready_to_merge
@@ -300,8 +314,23 @@ pub fn pick_join(candidates: &[JoinCandidate<'_>], target: Option<&TargetBranch>
             && candidate
                 .targets
                 .iter()
-                .all(|other| other.as_ref() == target)
+                .all(|other| other.as_ref() == wish.target)
+            && candidate
+                .specs
+                .iter()
+                .all(|other| other.as_deref() == wish.spec)
             && !candidate.overlap
+    })
+}
+
+/// The first unfinished ticket of a worktree's list, other than `ticket`, touching the same paths.
+#[must_use]
+pub fn overlapping<'a>(ticket: &Ticket, list: &'a [Ticket]) -> Option<&'a Ticket> {
+    let touches = &ticket.record().touches;
+    list.iter().find(|other| {
+        other.id() != ticket.id()
+            && other.status().is_open()
+            && areas_overlap(touches, &other.record().touches)
     })
 }
 
@@ -478,7 +507,16 @@ mod tests {
             worktree,
             folder_exists: true,
             targets: vec![target.and_then(|name| TargetBranch::parse(name).unwrap())],
+            specs: vec![None],
             overlap: false,
+        }
+    }
+
+    fn wish<'a>(target: Option<&'a TargetBranch>, spec: Option<&'a str>) -> JoinWish<'a> {
+        JoinWish {
+            target,
+            spec,
+            same_spec_only: false,
         }
     }
 
@@ -504,24 +542,60 @@ mod tests {
             },
             candidate(&open, Some("release")),
         ];
-        assert_eq!(pick_join(&blocked, None), None);
-        assert_eq!(pick_join(&blocked, release.as_ref()), Some(5));
+        assert_eq!(pick_join(&blocked, wish(None, None)), None);
+        assert_eq!(pick_join(&blocked, wish(release.as_ref(), None)), Some(5));
         let first = [
             candidate(&open, Some("release")),
             candidate(&open, None),
             candidate(&open, None),
         ];
-        assert_eq!(pick_join(&first, None), Some(1));
+        assert_eq!(pick_join(&first, wish(None, None)), Some(1));
         let mixed = JoinCandidate {
             targets: vec![None, release.clone()],
             ..candidate(&open, None)
         };
-        assert_eq!(pick_join(&[mixed], None), None);
+        assert_eq!(pick_join(&[mixed], wish(None, None)), None);
         let empty = JoinCandidate {
             targets: Vec::new(),
+            specs: Vec::new(),
             ..candidate(&open, None)
         };
-        assert_eq!(pick_join(&[empty], release.as_ref()), Some(0));
+        assert_eq!(pick_join(&[empty], wish(release.as_ref(), None)), Some(0));
+    }
+
+    #[test]
+    fn auto_join_needs_the_same_spec_in_every_ticket_of_the_entry() {
+        let open = worktree(|_| {});
+        let with = |specs: &[Option<&str>]| JoinCandidate {
+            specs: specs.iter().map(|spec| spec.map(str::to_owned)).collect(),
+            ..candidate(&open, None)
+        };
+        let login = Some("001-login");
+        let entries = [
+            with(&[Some("002-board")]),
+            with(&[login, None]),
+            with(&[login, login]),
+        ];
+        assert_eq!(pick_join(&entries, wish(None, login)), Some(2));
+        assert_eq!(pick_join(&entries, wish(None, Some("003-x"))), None);
+        assert_eq!(pick_join(&[with(&[None])], wish(None, None)), Some(0));
+    }
+
+    #[test]
+    fn the_dispatcher_never_joins_a_ticket_without_a_spec() {
+        let open = worktree(|_| {});
+        let entries = [candidate(&open, None)];
+        let strict = |spec| JoinWish {
+            same_spec_only: true,
+            ..wish(None, spec)
+        };
+        assert_eq!(pick_join(&entries, strict(None)), None);
+        assert_eq!(pick_join(&entries, wish(None, None)), Some(0));
+        let specs = [JoinCandidate {
+            specs: vec![Some(String::from("001-login"))],
+            ..candidate(&open, None)
+        }];
+        assert_eq!(pick_join(&specs, strict(Some("001-login"))), Some(0));
     }
 
     fn ticket(status: TicketStatus, reason: Option<&str>) -> Ticket {
@@ -543,6 +617,11 @@ mod tests {
             depends_on: Vec::new(),
             needs_planning: false,
             target_branch: None,
+            spec: None,
+            spec_task: None,
+            touches: Vec::new(),
+            consumes: Vec::new(),
+            produces: Vec::new(),
         };
         let key = TicketKey::parse("ARC-1").unwrap();
         let created = Ticket::new(
@@ -557,6 +636,34 @@ mod tests {
         let mut record = created.record().clone();
         record.blocked_reason = reason.map(str::to_owned);
         Ticket::restore(record)
+    }
+
+    fn touching(number: u128, status: TicketStatus, touches: &[&str]) -> Ticket {
+        let mut record = ticket(status, None).record().clone();
+        record.id = id(number);
+        record.touches = touches.iter().map(|path| (*path).to_owned()).collect();
+        Ticket::restore(record)
+    }
+
+    #[test]
+    fn a_ticket_overlaps_the_unfinished_others_that_touch_the_same_paths() {
+        let open = TicketStatus::InProgress;
+        let mine = touching(10, open, &["src/login"]);
+        let list = [
+            touching(10, open, &["src/login"]),
+            touching(11, open, &["docs"]),
+            touching(12, TicketStatus::Done, &["src/login"]),
+            touching(13, open, &["src"]),
+            touching(14, open, &["src/login/form"]),
+        ];
+        let found = overlapping(&mine, &list).unwrap();
+        assert_eq!(found.id(), id(13), "itself and finished ones do not count");
+        assert!(overlapping(&mine, &list[..3]).is_none());
+        let nothing = touching(15, open, &[]);
+        assert!(
+            overlapping(&nothing, &list).is_none(),
+            "no paths, no overlap"
+        );
     }
 
     #[test]

@@ -80,7 +80,7 @@ nullradix ticket create "<title>" --description "<description>" --acceptance "<a
 nullradix plan write <KEY> --plan-file task.md --handbook-file handbook.md --diagram-file diagram.mmd
 ```
 
-`--depends-on` names the previous task's ticket (none for the first and for parallel tasks). The plan file is the full task text with code and ends with `## Effort` (`small`, `medium` or `large`, then a reason); the diagram is a small Mermaid diagram without a code fence. A named target branch goes on every `ticket create` as `--target-branch`.
+`--depends-on` names the previous task's ticket (none for the first and for parallel tasks). The plan file is the full task text with code and ends with `## Effort` (`small`, `medium` or `large`, then a reason); the diagram is a small Mermaid diagram without a code fence. A named target branch goes on every `ticket create` as `--target-branch`. Tasks of one spec document carry `--spec <spec folder> --spec-task <task id>` and, when known, `--touches <path>` per area they change.
 
 - Tickets land on the board bound to the repository; if none is, show `nullradix board list` and `nullradix board repo <board> <path>`.
 - Tell the user the tickets created, tasks per story, parallel options and a suggested first slice. Suggest the implement skill. For the dispatcher add the label `auto` (`ticket set KEY --label ...` replaces all labels, repeat the existing ones).

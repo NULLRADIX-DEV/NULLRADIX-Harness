@@ -47,8 +47,9 @@ pub use account::{
 };
 pub use board::{Actor, ActorKind, ActorName, Board, BoardError, BoardName, BoardRecord};
 pub use board_rules::{
-    DependencyIndex, LABEL_MAX, RuleError, changed_dependencies, display_order,
-    normalize_dependencies, normalize_labels, validate_dependencies,
+    AREA_ENTRIES_MAX, AREA_MAX, DependencyIndex, LABEL_MAX, RuleError, areas_overlap,
+    changed_dependencies, display_order, normalize_areas, normalize_dependencies, normalize_labels,
+    validate_dependencies,
 };
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
 pub use customization::{
@@ -172,10 +173,10 @@ pub use theme_signature::{
 };
 pub use ticket::{
     ASSIGNEE_MAX, AgentWriteRefusal, BLOCKED_REASON_MAX, BRANCH_MAX, FieldChange,
-    HUMAN_INTERACTION, HistoryEntry, PLANNING_CLAIM_TTL, TITLE_MAX, TargetBranch, Ticket,
-    TicketDraft, TicketRecord, TicketTitle, Tombstone, changes, check_agent_write,
-    check_target_lock, planning_candidate, planning_claim_alive, same_label, strip_fence,
-    waits_for_a_person,
+    HUMAN_INTERACTION, HistoryEntry, PLANNING_CLAIM_TTL, SPEC_MAX, SPEC_TASK_MAX, TITLE_MAX,
+    TargetBranch, Ticket, TicketDraft, TicketRecord, TicketTitle, Tombstone, changes,
+    check_agent_write, check_target_lock, planning_candidate, planning_claim_alive, same_label,
+    strip_fence, waits_for_a_person,
 };
 pub use ticket_transitions::{
     AcceptError, BoardMoveError, ClaimError, PlanChange, PlanningClaimed,
@@ -187,8 +188,8 @@ pub use ticket_values::{
 pub use timestamp::Timestamp;
 pub use version::{InvalidVersion, Version};
 pub use worktree::{
-    ActualState, DesiredState, JoinCandidate, MERGE_REASON, SetupState, WORKTREE_BRANCH_MAX,
-    WORKTREE_PATH_MAX, Worktree, WorktreeBranch, WorktreeDraft, WorktreeError, WorktreePath,
-    WorktreePurpose, WorktreeRecord, WorktreeTicket, finished_for_merge, pick_join, ready_to_merge,
-    slug, ticket_branch, ticket_worktree_path,
+    ActualState, DesiredState, JoinCandidate, JoinWish, MERGE_REASON, SetupState,
+    WORKTREE_BRANCH_MAX, WORKTREE_PATH_MAX, Worktree, WorktreeBranch, WorktreeDraft, WorktreeError,
+    WorktreePath, WorktreePurpose, WorktreeRecord, WorktreeTicket, finished_for_merge, overlapping,
+    pick_join, ready_to_merge, slug, ticket_branch, ticket_worktree_path,
 };

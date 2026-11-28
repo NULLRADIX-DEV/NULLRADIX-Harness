@@ -8,12 +8,20 @@ use crate::{Column, Priority, TicketKey, TicketStatus, utf16_len, utf16_prefix};
 pub const LABEL_MAX: usize = 100;
 /// How much of a too long label an error shows, as in legacy.
 const LABEL_SHOWN: usize = 30;
+/// Most entries one list of areas holds; legacy set no limit.
+pub const AREA_ENTRIES_MAX: usize = 100;
+/// Longest entry of a list of areas; legacy set no limit.
+pub const AREA_MAX: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuleError {
     /// Carries only the start of the label, so a huge one never floods a message.
     #[error("label {label}... is too long ({length} characters, at most {LABEL_MAX})")]
     LabelTooLong { label: String, length: usize },
+    #[error("{field} has more than {AREA_ENTRIES_MAX} entries")]
+    TooManyAreas { field: &'static str },
+    #[error("an entry of {field} has {length} characters, at most {AREA_MAX}")]
+    AreaTooLong { field: &'static str, length: usize },
     #[error("{0} cannot depend on itself")]
     SelfDependency(TicketKey),
     #[error("dependency {0} does not exist")]
@@ -50,6 +58,54 @@ pub fn normalize_labels<S: AsRef<str>>(inputs: &[S]) -> Result<Vec<String>, Rule
         }
     }
     Ok(labels)
+}
+
+/// Trims the entries of one list of areas, drops blank ones and keeps the order.
+pub fn normalize_areas<S: AsRef<str>>(
+    field: &'static str,
+    inputs: &[S],
+) -> Result<Vec<String>, RuleError> {
+    let mut areas = Vec::new();
+    for input in inputs {
+        let area = input.as_ref().trim();
+        if area.is_empty() {
+            continue;
+        }
+        let length = utf16_len(area);
+        if length > AREA_MAX {
+            return Err(RuleError::AreaTooLong { field, length });
+        }
+        if areas.len() == AREA_ENTRIES_MAX {
+            return Err(RuleError::TooManyAreas { field });
+        }
+        areas.push(area.to_owned());
+    }
+    Ok(areas)
+}
+
+/// Whether two lists of paths share a path or one lies inside a folder of the other.
+#[must_use]
+pub fn areas_overlap<A: AsRef<str>, B: AsRef<str>>(one: &[A], other: &[B]) -> bool {
+    let one: HashSet<String> = one.iter().map(|path| plain_path(path.as_ref())).collect();
+    let other: HashSet<String> = other.iter().map(|path| plain_path(path.as_ref())).collect();
+    lies_inside(&one, &other) || lies_inside(&other, &one)
+}
+
+/// Slashes forward, no `./` in front and no `/` at the end.
+fn plain_path(path: &str) -> String {
+    let slashed = path.replace('\\', "/");
+    let plain = slashed.strip_prefix("./").unwrap_or(&slashed);
+    plain.trim_end_matches('/').to_owned()
+}
+
+/// Whether a path equals a folder or lies below it, by whole path parts.
+fn lies_inside(paths: &HashSet<String>, folders: &HashSet<String>) -> bool {
+    paths.iter().any(|path| {
+        folders.contains(path.as_str())
+            || path
+                .match_indices('/')
+                .any(|(at, _)| folders.contains(&path[..at]))
+    })
 }
 
 /// Drops duplicates and keeps the order in which dependencies were given.
@@ -250,6 +306,57 @@ mod tests {
             })
         );
         assert_eq!(utf16_prefix("abc", 30), "abc");
+    }
+
+    #[test]
+    fn areas_are_trimmed_and_blanks_dropped_in_order() {
+        let areas = normalize_areas("touches", &[" src/a ", "", "  ", "src/b", "src/a"]).unwrap();
+        assert_eq!(areas, ["src/a", "src/b", "src/a"]);
+    }
+
+    #[test]
+    fn areas_are_capped_in_entries_and_length() {
+        let full = vec!["x"; AREA_ENTRIES_MAX];
+        assert_eq!(
+            normalize_areas("touches", &full).unwrap().len(),
+            AREA_ENTRIES_MAX
+        );
+        let blanks = [vec![" "; 50], full.clone()].concat();
+        assert!(
+            normalize_areas("touches", &blanks).is_ok(),
+            "blanks do not count"
+        );
+        let over = [full, vec!["x"]].concat();
+        assert_eq!(
+            normalize_areas("consumes", &over),
+            Err(RuleError::TooManyAreas { field: "consumes" })
+        );
+        let wide = "\u{1f600}".repeat(AREA_MAX / 2);
+        assert!(normalize_areas("produces", &[wide.as_str()]).is_ok());
+        let wider = "\u{1f600}".repeat(AREA_MAX / 2 + 1);
+        assert_eq!(
+            normalize_areas("produces", &[wider.as_str()]),
+            Err(RuleError::AreaTooLong {
+                field: "produces",
+                length: AREA_MAX + 2
+            })
+        );
+    }
+
+    #[test]
+    fn areas_overlap_on_the_same_path_or_a_folder_above() {
+        assert!(areas_overlap(&["src/login"], &["src/login"]));
+        assert!(areas_overlap(&["src"], &["src/login"]));
+        assert!(areas_overlap(&["src/a/b"], &["x", "src/a"]));
+        assert!(!areas_overlap(&["src/log"], &["src/login"]));
+        assert!(!areas_overlap(&["src/a"], &["src/b"]));
+        assert!(!areas_overlap(&[] as &[&str], &["src/b"]));
+    }
+
+    #[test]
+    fn areas_overlap_ignores_slash_direction_dot_and_trailing_slash() {
+        assert!(areas_overlap(&["./src\\login/"], &["src/login"]));
+        assert!(areas_overlap(&["src\\login\\form"], &["src/login/"]));
     }
 
     #[test]
