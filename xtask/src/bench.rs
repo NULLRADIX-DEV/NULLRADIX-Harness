@@ -43,7 +43,7 @@ fn runner() -> String {
 fn same_runner(baseline: &str, measured: &str) -> Result<()> {
     if baseline != measured {
         bail!(
-            "the baseline is from {baseline} but this run is on {measured}; numbers of another              machine cannot be compared"
+            "the baseline is from {baseline} but this run is on {measured}; numbers of another machine do not compare"
         );
     }
     Ok(())
