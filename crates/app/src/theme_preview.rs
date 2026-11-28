@@ -8,7 +8,9 @@ use nullradix_domain::{MAX_PREVIEW_BYTES, PreviewImage, SourceId, ThemeId};
 use sha2::{Digest, Sha256};
 
 use crate::flights::Flights;
-use crate::theme_catalog::{CatalogFetcher, CatalogService, FetchError, fetch_failed};
+use crate::theme_catalog::{
+    CatalogFetcher, CatalogService, FetchError, PreviewTarget, fetch_failed, verify_download,
+};
 use crate::theme_fetch::Stored;
 use crate::{AppError, ErrorKind, auth};
 
@@ -75,9 +77,11 @@ fn not_an_image() -> AppError {
     )
 }
 
-fn cache_key(theme: &ThemeId, fingerprint: &str) -> String {
+/// Signed previews are kept apart: what an unsigned source cached was never checked.
+fn cache_key(theme: &ThemeId, fingerprint: &str, signed: bool) -> String {
+    let mark = if signed { "\nsigned" } else { "" };
     auth::hex(&Sha256::digest(
-        format!("{theme}\n{fingerprint}").as_bytes(),
+        format!("{theme}\n{fingerprint}{mark}").as_bytes(),
     ))
 }
 
@@ -114,7 +118,11 @@ impl ThemePreviews {
     /// The image the source names for the theme, from the cache or the address of the index.
     pub async fn get(&self, source: &str, theme: &str) -> Result<Preview, AppError> {
         let target = self.catalog.preview_of(source, theme).await?;
-        let key = cache_key(&target.theme, target.preview.fingerprint());
+        let key = cache_key(
+            &target.theme,
+            target.preview.fingerprint(),
+            target.key.is_some(),
+        );
         let version = target.preview.version().to_owned();
         if let Some(found) = self.cached(&target.source, &key, &version).await {
             return Ok(found);
@@ -129,16 +137,9 @@ impl ThemePreviews {
         }
         let bytes = {
             let _permit = self.downloads.acquire().await.map_err(AppError::internal)?;
-            tokio::time::timeout(
-                DOWNLOAD_BUDGET,
-                self.fetcher.fetch(target.preview.url(), MAX_PREVIEW_BYTES),
-            )
-            .await
-            .unwrap_or(Err(FetchError::Timeout))
-            .map_err(|error| match error {
-                FetchError::TooLarge => too_large(),
-                other => fetch_failed(other, "the preview"),
-            })?
+            tokio::time::timeout(DOWNLOAD_BUDGET, self.download(&target))
+                .await
+                .unwrap_or(Err(fetch_failed(FetchError::Timeout, "the preview")))?
         };
         if bytes.len() as u64 > MAX_PREVIEW_BYTES {
             return Err(too_large());
@@ -169,6 +170,32 @@ impl ThemePreviews {
             content_type: image.content_type(),
             version,
         })
+    }
+
+    /// The image bytes, checked against their signature when the source has a key.
+    async fn download(&self, target: &PreviewTarget) -> Result<Vec<u8>, AppError> {
+        let url = target.preview.url();
+        let bytes =
+            self.fetcher
+                .fetch(url, MAX_PREVIEW_BYTES)
+                .await
+                .map_err(|error| match error {
+                    FetchError::TooLarge => too_large(),
+                    other => fetch_failed(other, "the preview"),
+                })?;
+        let Some(key) = &target.key else {
+            return Ok(bytes);
+        };
+        verify_download(
+            self.fetcher.as_ref(),
+            self.catalog.reach(),
+            key,
+            url,
+            bytes,
+            None,
+        )
+        .await
+        .map_err(|error| error.app_error("the preview"))
     }
 
     /// Drops what was kept for a removed source.

@@ -40,8 +40,12 @@ export function useAddCatalogSource() {
   const invalidateSources = useInvalidate(catalogKeys.sources);
   const invalidateThemes = useInvalidate(catalogKeys.themes);
   return useMutation({
-    mutationFn: async (url: string) =>
-      unwrap(await api.POST('/api/v1/theme-catalog/sources', { body: { url } })),
+    mutationFn: async ({ url, publicKey }: { url: string; publicKey?: string }) =>
+      unwrap(
+        await api.POST('/api/v1/theme-catalog/sources', {
+          body: { url, ...(publicKey ? { publicKey } : {}) },
+        }),
+      ),
     onSettled: async () => {
       await Promise.all([invalidateSources(), invalidateThemes()]);
     },

@@ -24,6 +24,8 @@ pub struct CatalogSourceDto {
     pub id: String,
     pub url: String,
     pub added_at: i64,
+    /// The minisign key every file of the source must be signed with.
+    pub public_key: Option<String>,
 }
 
 impl From<&CatalogSource> for CatalogSourceDto {
@@ -32,6 +34,7 @@ impl From<&CatalogSource> for CatalogSourceDto {
             id: source.id().to_string(),
             url: source.url().to_string(),
             added_at: source.added_at().as_millis(),
+            public_key: source.key().map(|key| key.as_str().to_owned()),
         }
     }
 }
@@ -59,6 +62,9 @@ impl From<&SourceList> for CatalogSourceListDto {
 pub struct AddCatalogSource {
     /// An https address of an index file, a JSON list of themes.
     pub url: String,
+    /// Minisign public key; every file of the source must then be signed with it.
+    #[serde(default)]
+    pub public_key: Option<String>,
 }
 
 /// What a catalog theme means for this installation.
@@ -88,6 +94,8 @@ pub struct CatalogThemeDto {
     /// Path of the preview on this daemon, never the address of the source.
     pub preview_url: Option<String>,
     pub state: CatalogStateDto,
+    /// The index of the source was verified with its public key.
+    pub verified: bool,
     /// The installed version when the theme is installed.
     pub installed_version: Option<String>,
 }
@@ -125,6 +133,7 @@ impl From<&CatalogTheme> for CatalogThemeDto {
                 )
             }),
             state,
+            verified: theme.verified,
             installed_version,
         }
     }
@@ -276,14 +285,17 @@ pub(crate) async fn list_catalog_sources(
             headers(("Location" = String, description = "URL of the source list"))),
         (status = 401, body = Problem),
         (status = 409, description = "`catalog-source-exists`", body = Problem),
-        (status = 422, description = "`catalog-source-invalid` (not https, private host, credentials, too long) or `catalog-source-limit`", body = Problem),
+        (status = 422, description = "`catalog-source-invalid` (not https, private host, credentials, too long), `catalog-key-invalid` (the public key is no minisign key, or the address is the official catalog) or `catalog-source-limit`", body = Problem),
     )
 )]
 pub(crate) async fn add_catalog_source(
     State(state): State<ApiState>,
     ApiJson(input): ApiJson<AddCatalogSource>,
 ) -> Result<(StatusCode, HeaderMap, Json<CatalogSourceDto>), ApiError> {
-    let source = state.catalog.add_source(&input.url).await?;
+    let source = state
+        .catalog
+        .add_keyed_source(&input.url, input.public_key.as_deref())
+        .await?;
     let mut headers = HeaderMap::new();
     headers.insert(
         header::LOCATION,
@@ -357,7 +369,7 @@ pub(crate) async fn browse_catalog(
         (status = 401, body = Problem),
         (status = 404, description = "`catalog-source-not-found` or `catalog-theme-not-found`", body = Problem),
         (status = 409, description = "`catalog-theme-incompatible`, `catalog-theme-installed-elsewhere` (retry with `replace=true`) or `theme-confirmation-required` (retry with `confirmedSha256` from the problem)", body = Problem),
-        (status = 422, description = "`catalog-checksum-mismatch`, `theme-package-mismatch`, `catalog-too-large`, `catalog-address-refused`, or the package is invalid as an uploaded one", body = Problem),
+        (status = 422, description = "`catalog-checksum-mismatch`, `catalog-signature-missing`, `catalog-signature-invalid`, `theme-package-mismatch`, `catalog-too-large`, `catalog-address-refused`, or the package is invalid as an uploaded one", body = Problem),
         (status = 503, description = "The source cannot be reached: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`", body = Problem),
     )
 )]
@@ -401,7 +413,7 @@ pub(crate) async fn install_catalog_theme(
         (status = 200, description = "The preview image the source names for the theme, fetched by the daemon: a PNG, JPEG or WebP of at most 2 MiB, never SVG; it is kept per source and changes with the address or the package checksum of the entry", content_type = "image/*", body = Vec<u8>),
         (status = 401, body = Problem),
         (status = 404, description = "`catalog-source-not-found`, `catalog-theme-not-found` or `catalog-preview-not-found` (the entry names no preview)", body = Problem),
-        (status = 422, description = "`theme-id-invalid`; `catalog-preview-invalid` (not a PNG, JPEG or WebP); `catalog-too-large` above 2 MiB; `catalog-address-refused`; `catalog-index-invalid`", body = Problem),
+        (status = 422, description = "`theme-id-invalid`; `catalog-preview-invalid` (not a PNG, JPEG or WebP); `catalog-too-large` above 2 MiB; `catalog-address-refused`; `catalog-index-invalid`; `catalog-signature-missing` or `catalog-signature-invalid` (the index or the image of a source with a key is not signed right)", body = Problem),
         (status = 503, description = "The source or the image host fails: `catalog-timeout`, `catalog-unreachable`, `catalog-http-error`", body = Problem),
     )
 )]
@@ -595,6 +607,65 @@ mod tests {
             (status, problem["code"].as_str()),
             (404, Some("catalog-source-not-found"))
         );
+    }
+
+    const KEY: &str = "RWSbZumEsE5Wt2V7vh9CiH3DRp/bOQp8sIO/ExEj6/2PJQCw/qyKvdMc";
+
+    async fn add_keyed(api: &TestApi, url: &str, key: &str) -> (u16, Value) {
+        call(
+            api,
+            "POST",
+            "/api/v1/theme-catalog/sources",
+            Some(json!({ "url": url, "publicKey": key })),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_source_may_carry_a_public_key_that_is_checked_as_a_field() {
+        let api = test_api().await;
+        let (status, added) = add_keyed(&api, SOURCE, KEY).await;
+        assert_eq!((status, added["publicKey"].as_str()), (201, Some(KEY)));
+        let (_, list) = call(&api, "GET", "/api/v1/theme-catalog/sources", None).await;
+        assert_eq!(list["items"][0]["publicKey"], KEY);
+        let (_, plain) = add(&api, "https://plain.example.com/i.json").await;
+        assert!(plain["publicKey"].is_null());
+
+        for (url, key) in [
+            ("https://a.example.com/i.json", "not a key"),
+            ("https://a.example.com/i.json", ""),
+            (nullradix_domain::DEFAULT_SOURCE_URL, KEY),
+        ] {
+            let (status, problem) = add_keyed(&api, url, key).await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (422, Some("catalog-key-invalid"))
+            );
+            assert_eq!(problem["errors"][0]["field"], "publicKey");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_themes_of_a_verified_index_are_marked_verified() {
+        let api = test_api().await;
+        let official = nullradix_domain::DEFAULT_SOURCE_URL;
+        add(&api, official).await;
+        api.fetcher.answer(
+            official,
+            Ok(include_bytes!("../../domain/src/fixtures/official-index.json").to_vec()),
+        );
+        api.fetcher.answer(
+            &format!("{official}.minisig"),
+            Ok(include_bytes!("../../domain/src/fixtures/official-index.json.minisig").to_vec()),
+        );
+        add(&api, SOURCE).await;
+        api.fetcher.answer(SOURCE, Ok(index(&package())));
+        let (_, catalog) = call(&api, "GET", "/api/v1/theme-catalog/themes", None).await;
+        for item in catalog["items"].as_array().unwrap() {
+            let own = item["id"] == "night-blue";
+            assert_eq!(item["verified"], !own, "{}", item["id"]);
+        }
+        assert!(catalog["items"].as_array().unwrap().len() > 1);
     }
 
     #[tokio::test]

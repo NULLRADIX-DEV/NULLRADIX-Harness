@@ -8,6 +8,7 @@ use url::{Host, Url};
 
 use crate::theme::SDK_VERSION;
 use crate::theme_preview::CatalogPreview;
+use crate::theme_signature::{CatalogKey, KeyError};
 use crate::{ThemeId, Timestamp};
 
 pub const MAX_SOURCES: usize = 50;
@@ -97,6 +98,34 @@ impl CatalogUrl {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The signature file next to this one; the query stays.
+    pub fn signature(&self, reach: Reach) -> Result<Self, CatalogError> {
+        let mut url = Url::parse(&self.0).map_err(|_| CatalogError::Malformed)?;
+        let path = format!("{}.minisig", url.path());
+        url.set_path(&path);
+        Self::parse(url.as_str(), reach)
+    }
+
+    /// The last path segment, which a signature must name.
+    #[must_use]
+    pub fn file_name(&self) -> Option<String> {
+        let url = Url::parse(&self.0).ok()?;
+        let segment = url.path_segments()?.next_back()?;
+        let mut bytes = Vec::new();
+        let mut rest = segment.bytes();
+        while let Some(byte) = rest.next() {
+            if byte == b'%' {
+                let pair = [rest.next()?, rest.next()?];
+                let digits = std::str::from_utf8(&pair).ok()?;
+                bytes.push(u8::from_str_radix(digits, 16).ok()?);
+            } else {
+                bytes.push(byte);
+            }
+        }
+        let name = String::from_utf8(bytes).ok()?;
+        (!name.is_empty()).then_some(name)
     }
 
     /// The host and port a request goes to.
@@ -243,16 +272,33 @@ pub struct CatalogSource {
     id: SourceId,
     url: CatalogUrl,
     added_at: Timestamp,
+    key: Option<CatalogKey>,
 }
 
 impl CatalogSource {
+    /// The official address always gets the built-in key.
     #[must_use]
     pub fn new(url: CatalogUrl, added_at: Timestamp) -> Self {
+        let key = (url.as_str() == DEFAULT_SOURCE_URL)
+            .then(CatalogKey::official)
+            .flatten();
         Self {
             id: SourceId::of(&url),
             url,
             added_at,
+            key,
         }
+    }
+
+    /// A source whose files must be signed with `key`; the official address takes none.
+    pub fn signed(url: CatalogUrl, key: CatalogKey, added_at: Timestamp) -> Result<Self, KeyError> {
+        if url.as_str() == DEFAULT_SOURCE_URL {
+            return Err(KeyError::Official);
+        }
+        Ok(Self {
+            key: Some(key),
+            ..Self::new(url, added_at)
+        })
     }
 
     /// Fixed time keeps the listed added time stable.
@@ -275,6 +321,20 @@ impl CatalogSource {
     #[must_use]
     pub const fn added_at(&self) -> Timestamp {
         self.added_at
+    }
+
+    /// The key every file of the source must be signed with, if it has one.
+    #[must_use]
+    pub const fn key(&self) -> Option<&CatalogKey> {
+        self.key.as_ref()
+    }
+
+    /// The key the person gave; the built-in one of the official source is not stored.
+    #[must_use]
+    pub fn stored_key(&self) -> Option<&CatalogKey> {
+        self.key
+            .as_ref()
+            .filter(|_| self.url.as_str() != DEFAULT_SOURCE_URL)
     }
 }
 
@@ -488,6 +548,56 @@ mod tests {
         for (raw, expected) in cases {
             assert_eq!(public(raw).unwrap_err(), expected, "{raw}");
         }
+    }
+
+    #[test]
+    fn the_signature_address_keeps_the_query_and_the_file_name_is_the_last_segment() {
+        let url = public("https://x.example.com/a/index.json?t=1").unwrap();
+        let signature = url.signature(Reach::Public).unwrap();
+        assert_eq!(
+            signature.as_str(),
+            "https://x.example.com/a/index.json.minisig?t=1"
+        );
+        assert_eq!(url.file_name().as_deref(), Some("index.json"));
+        let encoded = public("https://x.example.com/a/my%20theme.nullradix").unwrap();
+        assert_eq!(encoded.file_name().as_deref(), Some("my theme.nullradix"));
+        assert_eq!(
+            public("https://x.example.com/a/").unwrap().file_name(),
+            None
+        );
+        assert_eq!(
+            public("https://x.example.com/a/%zz").unwrap().file_name(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_official_address_always_has_the_official_key() {
+        let official = CatalogSource::official().unwrap();
+        assert_eq!(
+            official.key().map(CatalogKey::as_str),
+            Some(crate::OFFICIAL_KEY)
+        );
+        assert!(official.stored_key().is_none());
+        let other = CatalogSource::new(
+            public("https://x.example.com/i.json").unwrap(),
+            Timestamp::from_millis(0),
+        );
+        assert!(other.key().is_none());
+    }
+
+    #[test]
+    fn a_source_with_a_key_keeps_it_and_the_official_address_refuses_another() {
+        let key =
+            CatalogKey::parse("RWSbZumEsE5Wt2V7vh9CiH3DRp/bOQp8sIO/ExEj6/2PJQCw/qyKvdMc").unwrap();
+        let url = public("https://x.example.com/i.json").unwrap();
+        let source = CatalogSource::signed(url, key.clone(), Timestamp::from_millis(0)).unwrap();
+        assert_eq!(source.stored_key(), Some(&key));
+        let official = public(DEFAULT_SOURCE_URL).unwrap();
+        assert_eq!(
+            CatalogSource::signed(official, key, Timestamp::from_millis(0)),
+            Err(KeyError::Official)
+        );
     }
 
     #[test]

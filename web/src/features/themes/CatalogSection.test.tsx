@@ -12,7 +12,7 @@ import { renderApp } from '../../test/renderApp';
 const URL_A = 'https://themes.example.com/index.json';
 
 function source(id: string, url: string): CatalogSource {
-  return { id, url, addedAt: 1 };
+  return { id, url, addedAt: 1, publicKey: null };
 }
 
 function offered(overrides: Partial<CatalogTheme> = {}): CatalogTheme {
@@ -25,6 +25,7 @@ function offered(overrides: Partial<CatalogTheme> = {}): CatalogTheme {
     compatible: true,
     description: 'A dark theme',
     state: 'available',
+    verified: false,
     installedVersion: null,
     ...overrides,
   };
@@ -119,6 +120,41 @@ describe('CatalogSection', () => {
     await userEvent.type(await screen.findByLabelText('Add a source'), 'http://x.example.com/i');
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     expect(await screen.findByText('the address must start with https://')).toBeInTheDocument();
+  });
+
+  it('sends a public key and shows the problem next to it', async () => {
+    const api = catalogServer({
+      addProblem: new Response(
+        JSON.stringify({
+          type: 'about:blank',
+          title: 'Error',
+          status: 422,
+          code: 'catalog-key-invalid',
+          detail: 'bad key',
+          errors: [{ field: 'publicKey', message: 'the public key must be a minisign key' }],
+        }),
+        { status: 422, headers: { 'content-type': 'application/problem+json' } },
+      ),
+    });
+    renderApp('/settings');
+    await userEvent.type(await screen.findByLabelText('Add a source'), URL_A);
+    await userEvent.type(screen.getByLabelText('Public key (optional)'), ' RWQabc ');
+    await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    expect(await screen.findByText('the public key must be a minisign key')).toBeInTheDocument();
+    const [request] = api.requests('POST /api/v1/theme-catalog/sources');
+    expect(await request?.json()).toEqual({ url: URL_A, publicKey: 'RWQabc' });
+  });
+
+  it('marks themes of a verified index and not the others', async () => {
+    catalogServer({
+      sources: [source('aaaaaaaaaaaa', URL_A)],
+      themes: [offered({ verified: true }), offered({ id: 'sea', name: 'Sea' })],
+    });
+    renderApp('/settings');
+    const list = await screen.findByRole('list', { name: 'Available themes' });
+    const rows = await within(list).findAllByRole('listitem');
+    expect(within(rows[0] as HTMLElement).getByText('Verified')).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).queryByText('Verified')).not.toBeInTheDocument();
   });
 
   it('knows a repeated address', async () => {

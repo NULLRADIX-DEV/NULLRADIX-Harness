@@ -18,7 +18,12 @@ pub(crate) enum CatalogCommand {
         json: bool,
     },
     /// Add a source: an https address of an index file
-    Add { url: String },
+    Add {
+        url: String,
+        /// Minisign public key (the line starting with RW); every file must be signed with it
+        #[arg(long)]
+        public_key: Option<String>,
+    },
     /// Remove a source by its id
     Remove { id: String },
     /// Install a theme from a source, or update it; the app confirms code, domains or a Claude part
@@ -38,8 +43,8 @@ pub(crate) fn run(command: CatalogCommand, client: &Client) -> anyhow::Result<()
     match command {
         CatalogCommand::List { json } => list(client, json),
         CatalogCommand::Sources { json } => sources(client, json),
-        CatalogCommand::Add { url } => {
-            let source = client.add_catalog_source(&url)?;
+        CatalogCommand::Add { url, public_key } => {
+            let source = client.add_catalog_source(&url, public_key.as_deref())?;
             println!("added {} {}", plain(&source.id), plain(&source.url));
             Ok(())
         }
@@ -98,8 +103,9 @@ fn list(client: &Client, json: bool) -> anyhow::Result<()> {
         } else {
             " (needs another SDK)"
         };
+        let seal = if theme.verified { " verified" } else { "" };
         println!(
-            "{:<20} {:<24} v{:<10} {} [{}]{fit}",
+            "{:<20} {:<24} v{:<10} {} [{}]{seal}{fit}",
             plain(&theme.id),
             plain(&theme.name),
             plain(&theme.version),
@@ -139,7 +145,12 @@ fn sources(client: &Client, json: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     for source in &list.items {
-        println!("{} {}", plain(&source.id), plain(&source.url));
+        let signed = if source.public_key.is_some() {
+            " signed"
+        } else {
+            ""
+        };
+        println!("{} {}{signed}", plain(&source.id), plain(&source.url));
     }
     Ok(())
 }

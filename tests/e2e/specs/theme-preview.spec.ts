@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures';
+import { testKey } from '../support/minisign';
 
 // A 1x1 PNG.
 const PNG = Buffer.from(
@@ -116,6 +117,73 @@ test('the catalog shows previews fetched by the daemon and never loads the sourc
       source.asked.every((request) => request.headers['user-agent'] === 'nullradix-catalog'),
     ).toBe(true);
     expect(browserAsked).toEqual([]);
+  } finally {
+    source.server.close();
+  }
+});
+
+// A local source with signed files; the cliff image carries a signature for other bytes.
+async function startSignedSource(key: ReturnType<typeof testKey>) {
+  const files = new Map<string, Buffer>();
+  const server = createServer((request, response) => {
+    const file = files.get(request.url ?? '');
+    response.statusCode = file ? 200 : 404;
+    response.end(file);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  const entry = (id: string, name: string) => ({
+    id,
+    name,
+    version: '1.0.0',
+    sdkVersion: '^2.0',
+    downloadUrl: `${origin}/${id}.nullradix`,
+    sha256: SUM,
+    preview: `${origin}/${id}.png`,
+  });
+  const index = Buffer.from(JSON.stringify([entry('ocean', 'Ocean'), entry('cliff', 'Cliff')]));
+  files.set('/index.json', index);
+  files.set('/index.json.minisig', key.signFile(index, 'index.json'));
+  files.set('/ocean.png', PNG);
+  files.set('/ocean.png.minisig', key.signFile(PNG, 'ocean.png'));
+  files.set('/cliff.png', PNG);
+  files.set('/cliff.png.minisig', key.signFile(Buffer.from('other'), 'cliff.png'));
+  return { origin, server };
+}
+
+test('a source with a public key shows verified themes and only signed previews', async ({
+  page,
+  daemon,
+}) => {
+  const key = testKey();
+  const source = await startSignedSource(key);
+  try {
+    await daemon.api('POST', '/api/v1/theme-catalog/sources', {
+      url: `${source.origin}/index.json`,
+      publicKey: key.publicKey,
+    });
+    await page.goto('/settings');
+    const list = page.getByRole('list', { name: 'Available themes' });
+    await expect(list.getByText('Verified')).toHaveCount(2);
+    const image = page.getByRole('img', { name: 'Preview of Ocean' });
+    await image.scrollIntoViewIfNeeded();
+    await expect(image).toHaveJSProperty('naturalWidth', 1);
+    await expect(page.getByRole('img', { name: 'Preview of Cliff' })).toHaveCount(0);
+  } finally {
+    source.server.close();
+  }
+});
+
+test('a wrong public key makes the whole index fail', async ({ page, daemon }) => {
+  const source = await startSignedSource(testKey());
+  try {
+    await daemon.api('POST', '/api/v1/theme-catalog/sources', {
+      url: `${source.origin}/index.json`,
+      publicKey: testKey().publicKey,
+    });
+    await page.goto('/settings');
+    await expect(page.getByText(/signature of the index is refused/)).toBeVisible();
+    await expect(page.getByText('Verified')).toHaveCount(0);
   } finally {
     source.server.close();
   }

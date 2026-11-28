@@ -1,0 +1,91 @@
+[
+  {
+    "id": "alucard",
+    "name": "Alucard",
+    "version": "2.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/alucard-2.0.0-ca793fd5b9e6.nullradix",
+    "sha256": "ca793fd5b9e6e65ea6ceaeaeb69871badad94d129aefb520a9dc4179a4464980",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/alucard-2.0.0-ca793fd5b9e6-preview.png"
+  },
+  {
+    "id": "catppuccin",
+    "name": "Catppuccin",
+    "version": "2.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/catppuccin-2.0.0-85a808cda0ab.nullradix",
+    "sha256": "85a808cda0abfe474a47f873fefc1e798126ef2bac99b04573fe34cb91e3acac",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/catppuccin-2.0.0-85a808cda0ab-preview.png"
+  },
+  {
+    "id": "dracula",
+    "name": "Dracula",
+    "version": "2.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/dracula-2.0.0-f87f5f862c41.nullradix",
+    "sha256": "f87f5f862c41ef66eaec3fcefc1ca26af65431ee1fd394de53b181e24b28fce9",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/dracula-2.0.0-f87f5f862c41-preview.png"
+  },
+  {
+    "id": "gta",
+    "name": "GTA",
+    "version": "2.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/gta-2.0.0-808689cbdfc9.nullradix",
+    "sha256": "808689cbdfc9617721b027f08a5b0201aa94c75a0ce40cb93fb4374f72c770b5",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/gta-2.0.0-808689cbdfc9-preview.png"
+  },
+  {
+    "id": "minecraft",
+    "name": "Minecraft",
+    "version": "1.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/minecraft-1.0.0-713771edef90.nullradix",
+    "sha256": "713771edef90def3f0750135186568b1a72c1112bf9d0be6ad5685a68918a9a3"
+  },
+  {
+    "id": "pastel",
+    "name": "Paper Notes",
+    "version": "3.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/pastel-3.0.0-c5a8e8262b70.nullradix",
+    "sha256": "c5a8e8262b70e317cba6f9669192e48b467f1a76321dbe8b445ad9ce33127676",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/pastel-3.0.0-c5a8e8262b70-preview.png"
+  },
+  {
+    "id": "signal",
+    "name": "Signal",
+    "version": "2.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/signal-2.0.0-9e00b6fdfb59.nullradix",
+    "sha256": "9e00b6fdfb591eeea2f309e30d0451d5d691303b71293cbd6c014ebdb3c819bd",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/signal-2.0.0-9e00b6fdfb59-preview.png"
+  },
+  {
+    "id": "synthwave",
+    "name": "Synthwave",
+    "version": "2.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/synthwave-2.0.0-6eebf1a15033.nullradix",
+    "sha256": "6eebf1a15033419eff573e7d3e70656028ae9f8c5a9444c8dc2c0d9209a4de45",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/synthwave-2.0.0-6eebf1a15033-preview.png"
+  },
+  {
+    "id": "terminal",
+    "name": "Terminal",
+    "version": "3.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/terminal-3.0.0-40d940d3c5e8.nullradix",
+    "sha256": "40d940d3c5e836ce0a216c33c3f58ce480cb64e56dd7a556c547638537159e16",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/terminal-3.0.0-40d940d3c5e8-preview.png"
+  },
+  {
+    "id": "win95",
+    "name": "Windows 95",
+    "version": "2.0.0",
+    "sdkVersion": "^2.0",
+    "downloadUrl": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/win95-2.0.0-c1d998fc502f.nullradix",
+    "sha256": "c1d998fc502fa807b1bbcb99e6880803e806e0c3c5e82627a2bf590c85643845",
+    "preview": "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/win95-2.0.0-c1d998fc502f-preview.png"
+  }
+]

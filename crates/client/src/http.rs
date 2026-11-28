@@ -747,9 +747,15 @@ impl Client {
         self.get_json("/theme-catalog/sources")
     }
 
-    pub fn add_catalog_source(&self, url: &str) -> Result<CatalogSourceDto, ClientError> {
+    /// A `public_key` makes the daemon accept only files signed with it.
+    pub fn add_catalog_source(
+        &self,
+        url: &str,
+        public_key: Option<&str>,
+    ) -> Result<CatalogSourceDto, ClientError> {
         let input = AddCatalogSource {
             url: url.to_owned(),
+            public_key: public_key.map(str::to_owned),
         };
         self.post_json("/theme-catalog/sources", &input, 201)
     }
@@ -2259,12 +2265,12 @@ mod tests {
         let client = Client::new(daemon.address, PATIENT, PATIENT).with_token(daemon.token.clone());
         assert_eq!(client.catalog_sources().unwrap().version, 0);
         let refused = client
-            .add_catalog_source("http://127.0.0.1/i.json")
+            .add_catalog_source("http://127.0.0.1/i.json", None)
             .unwrap_err();
         assert!(matches!(refused, ClientError::Refused { status: 422, .. }));
 
         let source = client
-            .add_catalog_source("https://themes.example.com/index.json")
+            .add_catalog_source("https://themes.example.com/index.json", None)
             .unwrap();
         let list = client.catalog_sources().unwrap();
         assert_eq!((list.items.len(), list.version), (1, 1));

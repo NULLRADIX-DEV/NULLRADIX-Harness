@@ -7339,7 +7339,7 @@
             }
           },
           "422": {
-            "description": "`catalog-source-invalid` (not https, private host, credentials, too long) or `catalog-source-limit`",
+            "description": "`catalog-source-invalid` (not https, private host, credentials, too long), `catalog-key-invalid` (the public key is no minisign key, or the address is the official catalog) or `catalog-source-limit`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7526,7 +7526,7 @@
             }
           },
           "422": {
-            "description": "`catalog-checksum-mismatch`, `theme-package-mismatch`, `catalog-too-large`, `catalog-address-refused`, or the package is invalid as an uploaded one",
+            "description": "`catalog-checksum-mismatch`, `catalog-signature-missing`, `catalog-signature-invalid`, `theme-package-mismatch`, `catalog-too-large`, `catalog-address-refused`, or the package is invalid as an uploaded one",
             "content": {
               "application/json": {
                 "schema": {
@@ -7619,7 +7619,7 @@
             }
           },
           "422": {
-            "description": "`theme-id-invalid`; `catalog-preview-invalid` (not a PNG, JPEG or WebP); `catalog-too-large` above 2 MiB; `catalog-address-refused`; `catalog-index-invalid`",
+            "description": "`theme-id-invalid`; `catalog-preview-invalid` (not a PNG, JPEG or WebP); `catalog-too-large` above 2 MiB; `catalog-address-refused`; `catalog-index-invalid`; `catalog-signature-missing` or `catalog-signature-invalid` (the index or the image of a source with a key is not signed right)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10962,6 +10962,13 @@
           "url"
         ],
         "properties": {
+          "publicKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A minisign public key, the base64 line starting with `RW`; files of the source must be signed."
+          },
           "url": {
             "type": "string",
             "description": "An https address of an index file, a JSON list of themes."
@@ -11363,6 +11370,13 @@
             "type": "string",
             "description": "Stable id derived from the address."
           },
+          "publicKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The minisign key every file of the source must be signed with."
+          },
           "url": {
             "type": "string"
           }
@@ -11443,7 +11457,8 @@
           "version",
           "sdkVersion",
           "compatible",
-          "state"
+          "state",
+          "verified"
         ],
         "properties": {
           "compatible": {
@@ -11485,6 +11500,10 @@
           },
           "state": {
             "$ref": "#/components/schemas/CatalogStateDto"
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "The index of the source was verified with its public key."
           },
           "version": {
             "type": "string"

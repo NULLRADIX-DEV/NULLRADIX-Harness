@@ -5,7 +5,7 @@ use std::sync::Arc;
 use nullradix_app::theme_catalog::{CatalogService, NoNetwork, SOURCES_FEED_ID, SourcesRepository};
 use nullradix_app::themes::{ThemeService, UnavailableFiles};
 use nullradix_app::{ChangeFeed, ChangeOp, ChangeSignal, Entity, SystemClock, UuidV7Generator};
-use nullradix_domain::{CatalogSource, CatalogUrl, Reach, Timestamp, Version};
+use nullradix_domain::{CatalogKey, CatalogSource, CatalogUrl, Reach, Timestamp, Version};
 use nullradix_store::Store;
 
 fn source(host: &str, at: i64) -> CatalogSource {
@@ -141,4 +141,26 @@ async fn removing_survives_a_new_service_over_the_same_store() {
     let list = first.sources().await.unwrap();
     assert_eq!(list.sources.len(), 1);
     assert_ne!(list.sources[0].id(), added.id());
+}
+
+#[tokio::test]
+async fn a_public_key_survives_the_settings_table() {
+    let store = Store::in_memory().await.unwrap();
+    let key =
+        CatalogKey::parse("RWSbZumEsE5Wt2V7vh9CiH3DRp/bOQp8sIO/ExEj6/2PJQCw/qyKvdMc").unwrap();
+    let url = CatalogUrl::parse("https://k.example.com/i.json", Reach::Public).unwrap();
+    let signed = CatalogSource::signed(url, key.clone(), Timestamp::from_millis(1)).unwrap();
+    let mut write = SourcesRepository::begin(&store).await.unwrap();
+    write
+        .put(
+            &[signed.clone(), source("a", 2)],
+            None,
+            Timestamp::from_millis(2),
+        )
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let stored = SourcesRepository::sources(&store).await.unwrap().unwrap();
+    assert_eq!(stored.sources[0].key(), Some(&key));
+    assert_eq!(stored.sources[1].key(), None);
 }
