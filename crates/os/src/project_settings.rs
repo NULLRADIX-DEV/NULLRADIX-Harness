@@ -48,7 +48,7 @@ fn write(path: &Path, text: &str) -> Result<(), SettingsError> {
 /// Refuses `file` when a link on its way, or the file itself, leads out of `root`.
 pub fn ensure_inside(root: &Path, file: &Path) -> Result<(), SettingsError> {
     let real_root = fs::canonicalize(root).map_err(io_error(root))?;
-    // the nearest part that exists decides, the missing rest is made below it
+    // the nearest existing part decides, the missing rest is made below it
     let mut part = file;
     loop {
         match fs::canonicalize(part) {

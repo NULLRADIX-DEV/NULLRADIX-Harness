@@ -76,7 +76,7 @@ const RESERVED: [&str; 30] = [
 ];
 
 fn plain_name(name: &str) -> bool {
-    // Windows drops the spaces before the first dot, so `con .txt` is the console
+    // Windows drops the spaces before the first dot: `con .txt` is the console
     let stem = name
         .split('.')
         .next()
