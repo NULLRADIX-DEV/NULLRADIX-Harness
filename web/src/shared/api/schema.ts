@@ -2431,6 +2431,8 @@ export interface components {
             allowDuplicate?: boolean;
             /** @description Name to write under, such as `claude`; the acting person when left out. */
             author?: string | null;
+            /** @description Interfaces the ticket uses. */
+            consumes?: string[];
             /** @description Ticket keys, case and padding do not matter. */
             dependsOn?: string[];
             description?: string | null;
@@ -2440,13 +2442,21 @@ export interface components {
             labels?: string[];
             needsPlanning?: boolean | null;
             priority?: components["schemas"]["PriorityDto"] | null;
+            /** @description Interfaces the ticket delivers. */
+            produces?: string[];
             /** @description Agent session of the caller; a name then writes as a session of that name. */
             session?: string | null;
+            /** @description The spec of the ticket; blank means none. */
+            spec?: string | null;
+            /** @description The task inside the spec. */
+            specTask?: string | null;
             status?: components["schemas"]["TicketStatusDto"] | null;
             /** @description Texts of work steps, none done. */
             steps?: string[];
             targetBranch?: string | null;
             title: string;
+            /** @description Paths the ticket changes; entries are trimmed and blank ones dropped. */
+            touches?: string[];
         };
         CustomizationDto: {
             base: components["schemas"]["BaseStateDto"];
@@ -4272,6 +4282,8 @@ export interface components {
             /** @description Branch of the worktree the ticket works in right now. */
             branch?: string | null;
             column: components["schemas"]["ColumnDto"];
+            /** @description Interfaces the ticket uses. */
+            consumes: string[];
             /** Format: int64 */
             createdAt: number;
             /** Format: uuid */
@@ -4302,8 +4314,14 @@ export interface components {
             /** @description Who plans the ticket now; a claim lives 15 minutes. */
             planningClaimBy?: string | null;
             priority: components["schemas"]["PriorityDto"];
+            /** @description Interfaces the ticket delivers. */
+            produces: string[];
             /** Format: uuid */
             projectId: string;
+            /** @description The spec the ticket belongs to, such as `001-login`. */
+            spec?: string | null;
+            /** @description The task inside the spec, such as `T012`. */
+            specTask?: string | null;
             status: components["schemas"]["TicketStatusDto"];
             /** Format: int32 */
             stepsDone: number;
@@ -4312,6 +4330,8 @@ export interface components {
             /** @description Branch the ticket merges into; none means the default branch. */
             targetBranch?: string | null;
             title: string;
+            /** @description Paths the ticket changes; a worktree is shared only while they do not overlap. */
+            touches: string[];
             /** @description Dependents that become ready once this ticket is done. */
             unlocks: string[];
             /** Format: int64 */
@@ -4518,6 +4538,8 @@ export interface components {
             boardId?: string | null;
             /** @description Only null, which clears both branch and worktree; a value is refused. */
             branch?: string | null;
+            /** @description Replaces the interfaces the ticket uses. */
+            consumes?: string[] | null;
             /** @description Replaces the dependencies and then ignores the add list; the remove list applies last. */
             dependsOn?: string[] | null;
             dependsOnAdd?: string[] | null;
@@ -4532,11 +4554,19 @@ export interface components {
             needsPlanning?: boolean | null;
             plan?: string | null;
             priority?: components["schemas"]["PriorityDto"] | null;
+            /** @description Replaces the interfaces the ticket delivers. */
+            produces?: string[] | null;
             /** @description Agent session of the caller; a name then writes as a session of that name. */
             session?: string | null;
+            /** @description The spec of the ticket; null or blank clears it. */
+            spec?: string | null;
+            /** @description The task inside the spec; null or blank clears it. */
+            specTask?: string | null;
             status?: components["schemas"]["TicketStatusDto"] | null;
             targetBranch?: string | null;
             title?: string | null;
+            /** @description Replaces the paths the ticket changes. */
+            touches?: string[] | null;
             /**
              * Format: int64
              * @description Version the change is based on.

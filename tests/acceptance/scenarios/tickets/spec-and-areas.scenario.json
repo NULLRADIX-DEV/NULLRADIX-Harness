@@ -1,0 +1,175 @@
+{
+  "title": "Tickets carry a spec and areas that HTTP and the CLI write and read back",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "create with a spec and areas",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": {
+          "title": "Login form",
+          "spec": " 001-login ",
+          "specTask": "T012",
+          "touches": [" src/login ", " ", "docs"],
+          "consumes": ["GET /me"],
+          "produces": ["POST /login, sets a cookie"]
+        }
+      }
+    },
+    {
+      "name": "create in the CLI",
+      "cli": {
+        "args": [
+          "ticket",
+          "create",
+          "Login test",
+          "--board",
+          "{{board}}",
+          "--spec",
+          "001-login",
+          "--spec-task",
+          "T013",
+          "--touches",
+          "src/login/form",
+          "--consumes",
+          "POST /login",
+          "--consumes",
+          "GET /me",
+          "--produces",
+          "Test report"
+        ]
+      }
+    },
+    {
+      "name": "show in the CLI",
+      "cli": {
+        "args": ["ticket", "show", "arc-2"]
+      }
+    },
+    {
+      "name": "none leaves the fields out on create",
+      "cli": {
+        "args": [
+          "ticket",
+          "create",
+          "Plain",
+          "--board",
+          "{{board}}",
+          "--spec",
+          "none",
+          "--spec-task",
+          "none",
+          "--touches",
+          "none",
+          "--consumes",
+          "none",
+          "--produces",
+          "none"
+        ]
+      }
+    },
+    {
+      "name": "nothing was stored",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/arc-3"
+      }
+    },
+    {
+      "name": "replace the lists and clear the spec task",
+      "cli": {
+        "args": [
+          "ticket",
+          "set",
+          "arc-1",
+          "--spec-task",
+          "none",
+          "--touches",
+          "src/login",
+          "--touches",
+          "src/session",
+          "--consumes",
+          "none"
+        ]
+      }
+    },
+    {
+      "name": "history shows the changes",
+      "cli": {
+        "args": ["ticket", "show", "arc-1", "--history"]
+      }
+    },
+    {
+      "name": "patch over HTTP, null clears the spec",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets/ARC-1",
+        "body": {
+          "version": 2,
+          "spec": null,
+          "produces": []
+        }
+      }
+    },
+    {
+      "name": "a spec over the limit",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets/ARC-1",
+        "body": {
+          "version": 3,
+          "spec": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      }
+    },
+    {
+      "name": "a spec task over the limit",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets/ARC-1",
+        "body": {
+          "version": 3,
+          "specTask": "T0123456789012345678901"
+        }
+      }
+    },
+    {
+      "name": "an unknown field is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets/ARC-1",
+        "body": {
+          "version": 3,
+          "area": ["x"]
+        }
+      }
+    }
+  ]
+}

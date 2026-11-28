@@ -155,6 +155,89 @@ describe('TicketPanel', () => {
     expect(within(work).getByText('release/2')).toBeInTheDocument();
   });
 
+  it('saves the spec and its task, and clears them with blank text', async () => {
+    const { api } = boardServer({
+      entries: [entry(ticket({ spec: '001-login', specTask: 'T012' }))],
+    });
+    renderApp('/board');
+    const panel = await openTicket();
+    const spec = panel.getByRole('textbox', { name: 'Spec' });
+    expect(spec).toHaveValue('001-login');
+    expect(panel.getByRole('textbox', { name: 'Spec task' })).toHaveValue('T012');
+    await userEvent.clear(spec);
+    await userEvent.type(spec, ' 002-board {Enter}');
+
+    await panel.findByText(/Version 2/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      spec: '002-board',
+      version: 1,
+    });
+    await userEvent.clear(panel.getByRole('textbox', { name: 'Spec task' }));
+    await userEvent.tab();
+    await panel.findByText(/Version 3/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({ specTask: null, version: 2 });
+  });
+
+  it('saves paths split by commas and interfaces split by semicolons', async () => {
+    const { api } = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    const touches = panel.getByRole('textbox', { name: 'Touches' });
+    await userEvent.type(touches, 'src/login, ,docs ,');
+    await userEvent.tab();
+    await panel.findByText(/Version 2/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      touches: ['src/login', 'docs'],
+      version: 1,
+    });
+    expect(touches).toHaveValue('src/login, docs');
+
+    const produces = panel.getByRole('textbox', { name: 'Produces' });
+    await userEvent.type(produces, 'POST /login, sets a cookie; GET /me{Enter}');
+    await panel.findByText(/Version 3/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      produces: ['POST /login, sets a cookie', 'GET /me'],
+      version: 2,
+    });
+    expect(produces).toHaveValue('POST /login, sets a cookie; GET /me');
+    expect(panel.getByRole('textbox', { name: 'Consumes' })).toHaveValue('');
+  });
+
+  it('locks a list whose entry holds its separator', async () => {
+    boardServer({
+      entries: [
+        entry(
+          ticket({
+            touches: ['docs/a,b.md'],
+            consumes: ['GET /me; returns the user'],
+            produces: ['POST /login, sets a cookie'],
+          }),
+        ),
+      ],
+    });
+    renderApp('/board');
+    const panel = await openTicket();
+    expect(panel.getByRole('textbox', { name: 'Touches' })).toHaveAttribute('readonly');
+    expect(panel.getByRole('textbox', { name: 'Consumes' })).toHaveAttribute('readonly');
+    const produces = panel.getByRole('textbox', { name: 'Produces' });
+    expect(produces).not.toHaveAttribute('readonly');
+    expect(produces).toHaveValue('POST /login, sets a cookie');
+  });
+
+  it('shows why the daemon refused a spec', async () => {
+    const { api } = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    api.set(`PATCH ${BASE}`, () =>
+      problem(422, 'value-too-long', 'the spec has more than 200 characters'),
+    );
+    await userEvent.type(panel.getByRole('textbox', { name: 'Spec' }), 'x{Enter}');
+
+    expect(await panel.findByRole('alert')).toHaveTextContent(
+      'the spec has more than 200 characters',
+    );
+  });
+
   it('has no blocked reason field on a ticket that is not blocked', async () => {
     server();
     renderApp('/board');

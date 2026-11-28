@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT join_worktrees = 'same-spec' AS \"bundled!: bool\"\n               FROM dispatcher_settings WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "bundled!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7d371a7fe0456cfe9b31fc5012d82f1d36e85b8f77c677102955eede25d85e5b"
+}

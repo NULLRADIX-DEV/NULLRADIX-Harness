@@ -20,6 +20,10 @@ pub enum TicketError {
     Assignee(TextError),
     #[error("the reason for blocked {0}")]
     BlockedReason(TextError),
+    #[error("the spec {0}")]
+    Spec(TextError),
+    #[error("the spec task {0}")]
+    SpecTask(TextError),
     #[error("a blocked reason belongs to a ticket that is blocked; set the status to blocked too")]
     BlockedReasonNotBlocked,
     #[error("the target branch has more than {0} characters")]

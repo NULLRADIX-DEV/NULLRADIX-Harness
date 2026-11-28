@@ -16,7 +16,7 @@ Change status, steps and comments only through `nullradix`. NULLRADIX creates wo
 ## 2. Environment
 
 - `nullradix ticket claim ARC-42 --agent claude`. If it is assigned to someone else, take the next planned ticket or ask.
-- `nullradix ticket start ARC-42` creates the branch and worktree (`--join` joins an open worktree of the same target branch). If it says the ticket belongs to another board than this repository's, name both boards and ask.
+- `nullradix ticket start ARC-42` creates the branch and worktree (`--join` joins an open worktree of the same spec and target branch when the `--touches` paths of the running tickets do not overlap). If it says the ticket belongs to another board than this repository's, name both boards and ask.
 - Work in the folder it names. Never create worktrees or branches yourself; do not use a worktree skill.
 
 ## 3. Build test-first

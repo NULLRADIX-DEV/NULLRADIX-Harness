@@ -512,7 +512,7 @@ impl TicketStarter {
             placed
         } else {
             let mode = match config.join_worktrees {
-                nullradix_domain::JoinWorktrees::SameSpec => StartMode::AutoJoin,
+                nullradix_domain::JoinWorktrees::SameSpec => StartMode::AutoJoinSameSpec,
                 nullradix_domain::JoinWorktrees::None => StartMode::New,
             };
             let started = self

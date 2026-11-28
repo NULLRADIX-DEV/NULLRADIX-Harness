@@ -164,7 +164,7 @@ async fn join(
     worktree: Id<Worktree>,
     ticket: Id<Ticket>,
     at: Timestamp,
-) -> Result<Change, AppError> {
+) -> Result<Option<Change>, AppError> {
     let id = worktree.as_uuid();
     let found = sqlx::query_scalar!("SELECT 1 FROM worktrees WHERE id = ?", id)
         .fetch_optional(&mut *connection)
@@ -172,6 +172,21 @@ async fn join(
         .map_err(database)?;
     if found.is_none() {
         return Err(not_found(worktree));
+    }
+    // a worktree that is going away or is being merged takes no new ticket
+    let open = sqlx::query_scalar!(
+        r#"SELECT w.id AS "id: Uuid" FROM worktrees w
+           WHERE w.id = ? AND w.desired_state = 'present'
+             AND w.actual_state NOT IN ('removing', 'removed')
+             AND NOT EXISTS (SELECT 1 FROM merge_jobs j WHERE j.worktree_id = w.id
+                             AND j.phase IN ('pending', 'waiting', 'conflict_session'))"#,
+        id,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    if open.is_none() {
+        return Ok(None);
     }
     let uuid = ticket.as_uuid();
     let millis = at.as_millis();
@@ -188,7 +203,9 @@ async fn join(
     .execute(&mut *connection)
     .await
     .map_err(|error| linked(error, ticket))?;
-    Ok(change_feed::record(connection, Entity::Worktree, id, ChangeOp::Update, at).await?)
+    Ok(Some(
+        change_feed::record(connection, Entity::Worktree, id, ChangeOp::Update, at).await?,
+    ))
 }
 
 async fn release(
@@ -535,7 +552,7 @@ impl WorktreeWrite for Write {
         worktree: Id<Worktree>,
         ticket: Id<Ticket>,
         at: Timestamp,
-    ) -> Result<Change, AppError> {
+    ) -> Result<Option<Change>, AppError> {
         join(&mut self.0, worktree, ticket, at).await
     }
 

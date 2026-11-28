@@ -1001,10 +1001,15 @@ const FORCE: WriteOptions = WriteOptions {
 impl Fixture {
     /// A planned ticket with plan, handbook and acceptance.
     async fn ready(&self, title: &str, labels: &[&str]) -> String {
+        self.ready_in(title, labels, None).await
+    }
+
+    async fn ready_in(&self, title: &str, labels: &[&str], spec: Option<&str>) -> String {
         let input = NewTicket {
             title: title.to_owned(),
             acceptance: Some(String::from("It works")),
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+            spec: spec.map(str::to_owned),
             ..NewTicket::default()
         };
         let key = self
@@ -1498,8 +1503,10 @@ async fn a_second_ticket_waits_while_a_setup_runs_in_the_folder_it_would_join() 
     .await;
     let gate = Arc::new(Notify::new());
     *f.setup.release.lock().unwrap() = Some(gate.clone());
-    let first = f.ready("Build", &["auto"]).await;
-    let second = f.ready("Same folder", &["auto"]).await;
+    let first = f.ready_in("Build", &["auto"], Some("001-login")).await;
+    let second = f
+        .ready_in("Same folder", &["auto"], Some("001-login"))
+        .await;
     assert_eq!(f.dispatcher.pass.run().await.started, [first.clone()]);
     f.setup.entered.notified().await;
     let report = f.dispatcher.pass.run().await;
@@ -1822,6 +1829,25 @@ async fn a_run_for_a_ticket_that_changed_while_it_started_is_stopped() {
     assert!(comments.iter().all(|line| {
         line.comment.record().system_marker != Some(nullradix_domain::SystemMarker::Start)
     }));
+}
+
+#[tokio::test]
+async fn tickets_without_a_spec_get_their_own_worktrees_when_joining_is_on() {
+    let f = fixture().await;
+    f.configure(|config| {
+        config.enabled = true;
+        config.wip = 2;
+        config.join_worktrees = nullradix_domain::JoinWorktrees::SameSpec;
+    })
+    .await;
+    f.ready("Build", &["auto"]).await;
+    f.ready("Other", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started.len(), 2);
+    f.dispatcher.starter.wait_idle().await;
+    let mut cwds = f.started_cwds();
+    cwds.sort();
+    cwds.dedup();
+    assert_eq!(cwds.len(), 2, "{cwds:?}");
 }
 
 #[tokio::test]

@@ -1,0 +1,253 @@
+{
+  "title": "Joining a worktree needs the same spec and paths that do not overlap",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "main board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "main": "json.id"
+      }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git init",
+          "program": "git",
+          "args": ["init", "-q", "-b", "main", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "init": "json.id"
+      }
+    },
+    {
+      "name": "initialized",
+      "wait": {
+        "path": "/api/v1/runs/{{init}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "first commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git commit",
+          "program": "git",
+          "args": [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init"
+          ],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "commit": "json.id"
+      }
+    },
+    {
+      "name": "committed",
+      "wait": {
+        "path": "/api/v1/runs/{{commit}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "long paths on already, so every platform prints the same",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git config",
+          "program": "git",
+          "args": ["config", "core.longpaths", "true"],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "config": "json.id"
+      }
+    },
+    {
+      "name": "configured",
+      "wait": {
+        "path": "/api/v1/runs/{{config}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "bind the main board",
+      "cli": {
+        "args": ["board", "repo", "{{main}}", "{{WORK}}/arches"]
+      }
+    },
+    {
+      "name": "host in spec 001",
+      "cli": {
+        "args": ["ticket", "create", "Login form", "--spec", "001-login", "--touches", "src/login"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "other spec",
+      "cli": {
+        "args": ["ticket", "create", "Board page", "--spec", "002-board"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "same spec, paths inside the host",
+      "cli": {
+        "args": [
+          "ticket",
+          "create",
+          "Login test",
+          "--spec",
+          "001-login",
+          "--touches",
+          "src/login/form"
+        ],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "same spec, other paths",
+      "cli": {
+        "args": ["ticket", "create", "Login docs", "--spec", "001-login", "--touches", "docs"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "no spec",
+      "cli": {
+        "args": ["ticket", "create", "Loose end"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "no spec, paths inside the host",
+      "cli": {
+        "args": ["ticket", "create", "Login tidy", "--touches", "./src/login/"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "start the host",
+      "cli": {
+        "args": ["ticket", "start", "arc-1"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "another spec gets its own worktree",
+      "cli": {
+        "args": ["ticket", "start", "ARC-2", "--join"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "overlapping paths get their own worktree",
+      "cli": {
+        "args": ["ticket", "start", "ARC-3", "--join"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "same spec and free paths join",
+      "cli": {
+        "args": ["ticket", "start", "ARC-4", "--join"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "a ticket without a spec only joins a worktree without one",
+      "cli": {
+        "args": ["ticket", "start", "ARC-5", "--join"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "a named host with overlapping paths warns",
+      "cli": {
+        "args": ["ticket", "start", "ARC-6", "--join-ticket", "ARC-1"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "the tickets",
+      "cli": {
+        "args": ["ticket", "list"],
+        "cwd": "{{WORK}}/arches"
+      }
+    },
+    {
+      "name": "list the worktrees",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git worktree list",
+          "program": "git",
+          "args": ["-c", "core.abbrev=40", "worktree", "list"],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "list": "json.id"
+      }
+    },
+    {
+      "name": "listed",
+      "wait": {
+        "path": "/api/v1/runs/{{list}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the worktrees",
+      "cli": {
+        "args": ["run", "logs", "{{list}}"]
+      }
+    }
+  ]
+}

@@ -9,6 +9,7 @@ import {
 } from '../tickets/labels';
 import type { Ticket, TicketStatus } from '../tickets/queries';
 import { InlineField } from './InlineField';
+import { TicketSpec } from './TicketSpec';
 import type { TicketActions } from './useTicketActions';
 
 function labelText(text: string): string {
@@ -105,6 +106,7 @@ export function TicketProperties({
           onConflict={actions.conflict}
           onSave={(text) => void actions.save({ targetBranch: orNull(text) })}
         />
+        <TicketSpec ticket={ticket} actions={actions} />
         {ticket.status === 'blocked' && (
           <InlineField
             label="Blocked reason"

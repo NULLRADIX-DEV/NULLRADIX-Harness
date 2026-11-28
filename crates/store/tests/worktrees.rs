@@ -16,9 +16,9 @@ use nullradix_app::{
     UuidV7Generator,
 };
 use nullradix_domain::{
-    Actor, ActualState, Board, Checkout, CheckoutPath, DesiredState, Id, Repository,
-    RepositoryName, Runner, Ticket, TicketRecord, Version, Worktree, WorktreeBranch, WorktreeDraft,
-    WorktreePath, WorktreePurpose,
+    Actor, ActualState, Board, Checkout, CheckoutPath, DesiredState, Id, MergeJob, MergeStrategy,
+    Repository, RepositoryName, Runner, Ticket, TicketRecord, Version, Worktree, WorktreeBranch,
+    WorktreeDraft, WorktreePath, WorktreePurpose,
 };
 use nullradix_store::Store;
 
@@ -168,7 +168,7 @@ impl Fixture {
         &self,
         worktree: Id<Worktree>,
         ticket: Id<Ticket>,
-    ) -> Result<Change, AppError> {
+    ) -> Result<Option<Change>, AppError> {
         let mut write = self.write().await;
         let change = write
             .join_worktree(worktree, ticket, SystemClock.now())
@@ -512,6 +512,65 @@ async fn live_branches_are_unique_per_repository_and_runner() {
         .await
         .unwrap_err();
     assert_eq!(missing.code(), "worktree-not-found");
+}
+
+#[tokio::test]
+async fn a_worktree_that_is_merged_or_removed_takes_no_new_ticket() {
+    let fx = fixture().await;
+    let owner = fx.ticket("Owner").await;
+    let merging = fx.worktree("ticket/merging");
+    fx.link_without_ticket_change(&merging, owner.id())
+        .await
+        .unwrap();
+    let open = fx.ticket("Open").await;
+    let job = MergeJob::pending(
+        Id::from_uuid(uuid::Uuid::now_v7()),
+        merging.id(),
+        None,
+        MergeStrategy::Merge,
+        SystemClock.now(),
+    );
+    assert!(
+        nullradix_app::dispatch::merge_jobs::MergeJobRepository::queue(fx.store.as_ref(), &job)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let refused = fx.join_without_ticket_change(merging.id(), open.id()).await;
+    assert_eq!(
+        refused.unwrap(),
+        None,
+        "an open merge job closes the worktree"
+    );
+    assert_eq!(fx.record("ARC-2").await.branch, None);
+
+    let leaving = fx.ticket("Leaving").await;
+    let removed = fx.worktree("ticket/removed");
+    fx.link_without_ticket_change(&removed, leaving.id())
+        .await
+        .unwrap();
+    let mut write = fx.write().await;
+    assert!(
+        write
+            .claim_removal(removed.id(), SystemClock.now())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    write.commit().await.unwrap();
+    let late = fx.ticket("Late").await;
+    let refused = fx.join_without_ticket_change(removed.id(), late.id()).await;
+    assert_eq!(refused.unwrap(), None, "a claimed removal closes it too");
+    assert_eq!(fx.record("ARC-4").await.branch, None);
+
+    let other = fx.ticket("Other").await;
+    let free = fx.worktree("ticket/free");
+    let host = fx.ticket("Host").await;
+    fx.link_without_ticket_change(&free, host.id())
+        .await
+        .unwrap();
+    let joined = fx.join_without_ticket_change(free.id(), other.id()).await;
+    assert!(joined.unwrap().is_some());
 }
 
 #[tokio::test]

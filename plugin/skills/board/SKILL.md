@@ -47,6 +47,8 @@ nullradix ticket create "Title" --description "Context" --acceptance "How to tel
 
 `--label` and `--step` repeat. `--planned` skips planning. A duplicate open title is refused; look first. `--target-branch` names the branch the ticket merges into.
 
+A ticket from a spec carries `--spec 001-login --spec-task T012`. `--touches src/login` (repeat per path) names the paths it changes: tickets of one spec share a worktree only while their paths do not overlap. `--consumes` and `--produces` repeat too and name the interfaces it uses and delivers. `ticket set` takes the same flags and replaces the list (`--touches none` clears it); `ticket show` prints them.
+
 ## Plan
 
 ```bash

@@ -12329,6 +12329,13 @@
             ],
             "description": "Name to write under, such as `claude`; the acting person when left out."
           },
+          "consumes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Interfaces the ticket uses."
+          },
           "dependsOn": {
             "type": "array",
             "items": {
@@ -12370,12 +12377,33 @@
               }
             ]
           },
+          "produces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Interfaces the ticket delivers."
+          },
           "session": {
             "type": [
               "string",
               "null"
             ],
             "description": "Agent session of the caller; a name then writes as a session of that name."
+          },
+          "spec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The spec of the ticket; blank means none."
+          },
+          "specTask": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task inside the spec."
           },
           "status": {
             "oneOf": [
@@ -12403,6 +12431,13 @@
           },
           "title": {
             "type": "string"
+          },
+          "touches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths the ticket changes; entries are trimmed and blank ones dropped."
           }
         },
         "additionalProperties": false
@@ -18137,6 +18172,9 @@
           "labels",
           "dependsOn",
           "needsPlanning",
+          "touches",
+          "consumes",
+          "produces",
           "createdById",
           "createdByName",
           "createdAt",
@@ -18180,6 +18218,13 @@
           },
           "column": {
             "$ref": "#/components/schemas/ColumnDto"
+          },
+          "consumes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Interfaces the ticket uses."
           },
           "createdAt": {
             "type": "integer",
@@ -18281,9 +18326,30 @@
           "priority": {
             "$ref": "#/components/schemas/PriorityDto"
           },
+          "produces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Interfaces the ticket delivers."
+          },
           "projectId": {
             "type": "string",
             "format": "uuid"
+          },
+          "spec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The spec the ticket belongs to, such as `001-login`."
+          },
+          "specTask": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task inside the spec, such as `T012`."
           },
           "status": {
             "$ref": "#/components/schemas/TicketStatusDto"
@@ -18307,6 +18373,13 @@
           },
           "title": {
             "type": "string"
+          },
+          "touches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths the ticket changes; a worktree is shared only while they do not overlap."
           },
           "unlocks": {
             "type": "array",
@@ -18967,6 +19040,16 @@
             ],
             "description": "Only null, which clears both branch and worktree; a value is refused."
           },
+          "consumes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the interfaces the ticket uses."
+          },
           "dependsOn": {
             "type": [
               "array",
@@ -19049,12 +19132,36 @@
               }
             ]
           },
+          "produces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the interfaces the ticket delivers."
+          },
           "session": {
             "type": [
               "string",
               "null"
             ],
             "description": "Agent session of the caller; a name then writes as a session of that name."
+          },
+          "spec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The spec of the ticket; null or blank clears it."
+          },
+          "specTask": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task inside the spec; null or blank clears it."
           },
           "status": {
             "oneOf": [
@@ -19077,6 +19184,16 @@
               "string",
               "null"
             ]
+          },
+          "touches": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the paths the ticket changes."
           },
           "version": {
             "type": "integer",

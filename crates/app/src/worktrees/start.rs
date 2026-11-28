@@ -8,9 +8,9 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use nullradix_domain::Id;
 use nullradix_domain::{
-    Actor, JoinCandidate, Repository, Runner, StatusFacts, StatusRequest, TargetBranch, Ticket,
+    Actor, JoinCandidate, JoinWish, Repository, Runner, StatusFacts, StatusRequest, Ticket,
     TicketKey, TicketStatus, Worktree, WorktreeDraft, WorktreePurpose, check_status_change,
-    pick_join, ticket_branch, ticket_worktree_path,
+    overlapping, pick_join, ticket_branch, ticket_worktree_path,
 };
 
 use super::{
@@ -39,8 +39,10 @@ pub enum StartMode {
     New,
     /// Joins the worktree of this ticket, or falls back to a new one with a warning.
     JoinTicket(String),
-    /// Joins the first open worktree with the same target, else a new one.
+    /// Joins the first open worktree with the same spec and target, else a new one.
     AutoJoin,
+    /// Like `AutoJoin`, but a ticket without a spec always gets its own worktree.
+    AutoJoinSameSpec,
 }
 
 impl StartMode {
@@ -212,17 +214,36 @@ impl WorktreeService {
         let link = match mode {
             StartMode::New => Link::New { warning: None },
             StartMode::JoinTicket(host) => self.host(&ticket, &host, &place).await?,
-            StartMode::AutoJoin => match self.find_join(&ticket, &place).await? {
-                Some(entry) => Link::Join(entry),
-                None => Link::New { warning: None },
-            },
+            StartMode::AutoJoin => self.auto_join(&ticket, &place, false).await?,
+            StartMode::AutoJoinSameSpec => self.auto_join(&ticket, &place, true).await?,
         };
         let rights = Rights { force, from_agent };
-        let started = match link {
-            Link::Join(entry) => self.join(&ticket, entry, rights, actor).await?,
-            Link::New { warning } => self.create(&ticket, &place, warning, rights, actor).await?,
-        };
+        let started = self.link_to(&ticket, &place, link, rights, actor).await?;
         Ok(Started { cleanup, ..started })
+    }
+
+    /// Joins or creates; a join that meets a worktree being merged or removed creates one instead.
+    async fn link_to(
+        &self,
+        ticket: &Ticket,
+        place: &Place,
+        link: Link,
+        rights: Rights,
+        actor: &Actor,
+    ) -> Result<Started, AppError> {
+        let warning = match link {
+            Link::Join(entry) => {
+                if let Some(started) = self.join(ticket, entry, rights, actor).await? {
+                    return Ok(started);
+                }
+                Some(format!(
+                    "the worktree {} would join is being merged or removed; it gets its own worktree",
+                    ticket.key()
+                ))
+            }
+            Link::New { warning } => warning,
+        };
+        self.create(ticket, place, warning, rights, actor).await
     }
 
     /// The checkout of `cwd`, which must be the repository of the ticket's board.
@@ -271,8 +292,29 @@ impl WorktreeService {
                 )),
             });
         }
-        // touches are not ported yet, so no two tickets overlap
+        let list = self.tickets_of(&entry).await?;
+        if let Some(other) = overlapping(ticket, &list) {
+            return Ok(Link::New {
+                warning: Some(format!(
+                    "the areas of {} overlap with {}; it gets its own worktree",
+                    ticket.key(),
+                    other.key()
+                )),
+            });
+        }
         Ok(Link::Join(entry))
+    }
+
+    async fn auto_join(
+        &self,
+        ticket: &Ticket,
+        place: &Place,
+        same_spec_only: bool,
+    ) -> Result<Link, AppError> {
+        Ok(match self.find_join(ticket, place, same_spec_only).await? {
+            Some(entry) => Link::Join(entry),
+            None => Link::New { warning: None },
+        })
     }
 
     /// The first open work worktree in registry order the ticket may join.
@@ -280,6 +322,7 @@ impl WorktreeService {
         &self,
         ticket: &Ticket,
         place: &Place,
+        same_spec_only: bool,
     ) -> Result<Option<WorktreeEntry>, AppError> {
         let mut entries: Vec<WorktreeEntry> = self
             .worktrees
@@ -297,31 +340,45 @@ impl WorktreeService {
         for (entry, folder_exists) in entries.iter().zip(exists) {
             let worktree = &entry.worktree;
             let open = !worktree.removed() && !worktree.record().ready_to_merge && folder_exists;
+            let list = if open {
+                self.tickets_of(entry).await?
+            } else {
+                Vec::new()
+            };
             candidates.push(JoinCandidate {
                 worktree,
                 folder_exists,
-                targets: if open {
-                    self.targets(entry).await?
-                } else {
-                    Vec::new()
-                },
-                overlap: false,
+                targets: list
+                    .iter()
+                    .map(|other| other.record().target_branch.clone())
+                    .collect(),
+                specs: list
+                    .iter()
+                    .map(|other| other.record().spec.clone())
+                    .collect(),
+                overlap: overlapping(ticket, &list).is_some(),
             });
         }
-        let picked = pick_join(&candidates, ticket.record().target_branch.as_ref());
+        let record = ticket.record();
+        let wish = JoinWish {
+            target: record.target_branch.as_ref(),
+            spec: record.spec.as_deref(),
+            same_spec_only,
+        };
+        let picked = pick_join(&candidates, wish);
         drop(candidates);
         Ok(picked.map(|index| entries.swap_remove(index)))
     }
 
-    /// Targets of the entry's tickets; deleted ones drop out as in legacy.
-    async fn targets(&self, entry: &WorktreeEntry) -> Result<Vec<Option<TargetBranch>>, AppError> {
-        let mut targets = Vec::with_capacity(entry.tickets.len());
+    /// The entry's tickets in join order; deleted ones drop out as in legacy.
+    async fn tickets_of(&self, entry: &WorktreeEntry) -> Result<Vec<Ticket>, AppError> {
+        let mut tickets = Vec::with_capacity(entry.tickets.len());
         for link in &entry.tickets {
             if let Some(read) = self.tickets.repository().get(&link.key).await? {
-                targets.push(read.row.ticket.record().target_branch.clone());
+                tickets.push(read.row.ticket);
             }
         }
-        Ok(targets)
+        Ok(tickets)
     }
 
     async fn join(
@@ -330,12 +387,15 @@ impl WorktreeService {
         entry: WorktreeEntry,
         rights: Rights,
         actor: &Actor,
-    ) -> Result<Started, AppError> {
+    ) -> Result<Option<Started>, AppError> {
         let mut write = self.tickets.repository().begin().await?;
         let before = fresh(write.as_mut(), ticket.key(), rights.force).await?;
-        write
+        let joined = write
             .join_worktree(entry.worktree.id(), before.id(), self.clock.now())
             .await?;
+        if joined.is_none() {
+            return Ok(None);
+        }
         self.link(
             write,
             &before,
@@ -345,8 +405,10 @@ impl WorktreeService {
             rights.from_agent,
         )
         .await?;
-        self.started(ticket.key(), &entry.worktree, true, Vec::new(), None)
-            .await
+        let started = self
+            .started(ticket.key(), &entry.worktree, true, Vec::new(), None)
+            .await?;
+        Ok(Some(started))
     }
 
     /// The git step first; the records follow in one write, without rollback as in legacy.

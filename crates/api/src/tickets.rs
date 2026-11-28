@@ -148,6 +148,16 @@ pub struct TicketDto {
     pub blocked_reason: Option<String>,
     /// Branch the ticket merges into; none means the default branch.
     pub target_branch: Option<String>,
+    /// The spec the ticket belongs to, such as `001-login`.
+    pub spec: Option<String>,
+    /// The task inside the spec, such as `T012`.
+    pub spec_task: Option<String>,
+    /// Paths the ticket changes; a worktree is shared only while they do not overlap.
+    pub touches: Vec<String>,
+    /// Interfaces the ticket uses.
+    pub consumes: Vec<String>,
+    /// Interfaces the ticket delivers.
+    pub produces: Vec<String>,
     /// Branch of the worktree the ticket works in right now.
     pub branch: Option<String>,
     /// Folder of that worktree on its runner.
@@ -201,6 +211,11 @@ impl From<TicketView> for TicketDto {
                 .target_branch
                 .as_ref()
                 .map(|branch| branch.as_str().to_owned()),
+            spec: record.spec.clone(),
+            spec_task: record.spec_task.clone(),
+            touches: record.touches.clone(),
+            consumes: record.consumes.clone(),
+            produces: record.produces.clone(),
             branch: record.branch.clone(),
             worktree: record.worktree.clone(),
             planned_by: record.planned.as_ref().map(|(name, _)| name.clone()),
@@ -321,6 +336,19 @@ pub struct CreateTicket {
     pub depends_on: Vec<String>,
     pub needs_planning: Option<bool>,
     pub target_branch: Option<String>,
+    /// The spec of the ticket; blank means none.
+    pub spec: Option<String>,
+    /// The task inside the spec.
+    pub spec_task: Option<String>,
+    /// Paths the ticket changes; entries are trimmed and blank ones dropped.
+    #[serde(default)]
+    pub touches: Vec<String>,
+    /// Interfaces the ticket uses.
+    #[serde(default)]
+    pub consumes: Vec<String>,
+    /// Interfaces the ticket delivers.
+    #[serde(default)]
+    pub produces: Vec<String>,
     /// Lifts the dependency, question and not-needed locks.
     #[serde(default)]
     pub force: bool,
@@ -421,6 +449,31 @@ pub struct UpdateTicket {
     )]
     #[schema(value_type = Option<String>, nullable)]
     pub target_branch: Option<Option<String>>,
+    /// The spec of the ticket; null or blank clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable)]
+    pub spec: Option<Option<String>>,
+    /// The task inside the spec; null or blank clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable)]
+    pub spec_task: Option<Option<String>>,
+    /// Replaces the paths the ticket changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touches: Option<Vec<String>>,
+    /// Replaces the interfaces the ticket uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumes: Option<Vec<String>>,
+    /// Replaces the interfaces the ticket delivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub produces: Option<Vec<String>>,
     /// Only null, which clears both branch and worktree; a value is refused.
     #[serde(
         default,
@@ -814,6 +867,11 @@ pub(crate) async fn create_ticket(
         depends_on: input.depends_on,
         needs_planning: input.needs_planning,
         target_branch: input.target_branch,
+        spec: input.spec,
+        spec_task: input.spec_task,
+        touches: input.touches,
+        consumes: input.consumes,
+        produces: input.produces,
         steps: input.steps,
     };
     let created = TicketDto::from(
@@ -1003,6 +1061,11 @@ pub(crate) async fn update_ticket(
         depends_on_remove: input.depends_on_remove,
         board: input.board_id.map(Id::from_uuid),
         target_branch: input.target_branch,
+        spec: input.spec,
+        spec_task: input.spec_task,
+        touches: input.touches,
+        consumes: input.consumes,
+        produces: input.produces,
         clear_link,
     };
     let detail = state
@@ -1711,6 +1774,81 @@ mod tests {
             .unwrap();
         let (_, _, list) = send(&api.router, request).await;
         assert_eq!(list["items"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
+    async fn spec_and_areas_travel_through_create_read_and_patch() {
+        let api = test_api().await;
+        let path = board_path(&api).await;
+        let call = |request: axum::http::request::Builder, body: serde_json::Value| {
+            bearer(request, &api.token)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let body = json!({
+            "title": "Login", "spec": " 001-login ", "specTask": "T012",
+            "touches": [" src/login ", " "], "consumes": ["GET /me"], "produces": ["a", "b"]
+        });
+        let (status, _, ticket) = send(&api.router, call(Request::post(path.as_str()), body)).await;
+        assert_eq!(status, 201);
+        assert_eq!(ticket["spec"], "001-login");
+        assert_eq!(ticket["specTask"], "T012");
+        assert_eq!(ticket["touches"], json!(["src/login"]));
+        assert_eq!(ticket["produces"], json!(["a", "b"]));
+
+        let plain = json!({ "title": "Plain" });
+        let (_, _, plain) = send(&api.router, call(Request::post(path.as_str()), plain)).await;
+        assert_eq!(plain["spec"], json!(null));
+        assert_eq!(plain["touches"], json!([]));
+
+        let changes = json!({
+            "version": 1, "spec": null, "specTask": "T013", "touches": ["docs", "src"],
+            "consumes": []
+        });
+        let (status, _, detail) = send(
+            &api.router,
+            call(Request::patch("/api/v1/tickets/arc-1"), changes),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let ticket = &detail["ticket"];
+        assert_eq!(
+            (&ticket["spec"], &ticket["specTask"]),
+            (&json!(null), &json!("T013"))
+        );
+        assert_eq!(ticket["touches"], json!(["docs", "src"]));
+        assert_eq!(ticket["consumes"], json!([]));
+        assert_eq!(ticket["produces"], json!(["a", "b"]), "left out stays");
+        let fields: Vec<&str> = detail["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .filter_map(|line| line["field"].as_str())
+            .collect();
+        assert_eq!(fields, ["spec", "specTask", "touches", "consumes"]);
+
+        let too_long = json!({ "version": 2, "spec": "x".repeat(201) });
+        let (status, _, problem) = send(
+            &api.router,
+            call(Request::patch("/api/v1/tickets/arc-1"), too_long),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (422, Some("value-too-long"))
+        );
+        let crowded = json!({ "version": 2, "touches": vec!["x"; 101] });
+        let (status, _, problem) = send(
+            &api.router,
+            call(Request::patch("/api/v1/tickets/arc-1"), crowded),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (422, Some("value-too-long"))
+        );
     }
 
     #[tokio::test]

@@ -263,6 +263,11 @@ mod tests {
             depends_on: Vec::new(),
             needs_planning: true,
             target_branch: None,
+            spec: None,
+            spec_task: None,
+            touches: Vec::new(),
+            consumes: Vec::new(),
+            produces: Vec::new(),
         };
         Ticket::new(
             id(4),

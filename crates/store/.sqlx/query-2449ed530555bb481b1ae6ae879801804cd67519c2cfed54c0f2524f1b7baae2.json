@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT w.id AS \"id: Uuid\" FROM worktrees w\n           WHERE w.id = ? AND w.desired_state = 'present'\n             AND w.actual_state NOT IN ('removing', 'removed')\n             AND NOT EXISTS (SELECT 1 FROM merge_jobs j WHERE j.worktree_id = w.id\n                             AND j.phase IN ('pending', 'waiting', 'conflict_session'))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "worktrees",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2449ed530555bb481b1ae6ae879801804cd67519c2cfed54c0f2524f1b7baae2"
+}
