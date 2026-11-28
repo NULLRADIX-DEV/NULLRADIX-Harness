@@ -15,6 +15,14 @@ function listText(separator: string) {
 const PATHS = listText(',');
 const INTERFACES = listText(';');
 
+// An entry that holds the separator would split on the next edit, so such a list stays as it is.
+function holds(entries: readonly string[], separator: string): boolean {
+  return entries.some((entry) => entry.includes(separator));
+}
+
+const LOCKED = (separator: string) =>
+  `An entry holds "${separator}"; change this list with the CLI or the API`;
+
 // The spec a ticket comes from and the areas it touches, uses and delivers.
 export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: TicketActions }) {
   const { busy } = actions;
@@ -40,7 +48,12 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
         label="Touches"
         value={ticket.touches.join(', ')}
         placeholder="paths, comma separated"
-        hint="Tickets whose paths overlap get their own worktrees"
+        hint={
+          holds(ticket.touches, ',')
+            ? LOCKED(',')
+            : 'Tickets whose paths overlap get their own worktrees'
+        }
+        readOnly={holds(ticket.touches, ',')}
         busy={busy}
         wide
         normalize={PATHS}
@@ -51,6 +64,8 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
         label="Consumes"
         value={ticket.consumes.join('; ')}
         placeholder="interfaces, semicolon separated"
+        hint={holds(ticket.consumes, ';') ? LOCKED(';') : undefined}
+        readOnly={holds(ticket.consumes, ';')}
         busy={busy}
         wide
         normalize={INTERFACES}
@@ -61,6 +76,8 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
         label="Produces"
         value={ticket.produces.join('; ')}
         placeholder="interfaces, semicolon separated"
+        hint={holds(ticket.produces, ';') ? LOCKED(';') : undefined}
+        readOnly={holds(ticket.produces, ';')}
         busy={busy}
         wide
         normalize={INTERFACES}

@@ -74,6 +74,35 @@
       }
     },
     {
+      "name": "none leaves the fields out on create",
+      "cli": {
+        "args": [
+          "ticket",
+          "create",
+          "Plain",
+          "--board",
+          "{{board}}",
+          "--spec",
+          "none",
+          "--spec-task",
+          "none",
+          "--touches",
+          "none",
+          "--consumes",
+          "none",
+          "--produces",
+          "none"
+        ]
+      }
+    },
+    {
+      "name": "nothing was stored",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/arc-3"
+      }
+    },
+    {
       "name": "replace the lists and clear the spec task",
       "cli": {
         "args": [

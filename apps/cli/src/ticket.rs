@@ -307,19 +307,19 @@ pub(crate) struct CreateArgs {
     /// Branch to merge into instead of the default branch
     #[arg(long)]
     target_branch: Option<String>,
-    /// Spec the ticket belongs to, such as 001-login
+    /// Spec the ticket belongs to, such as 001-login; none leaves it out
     #[arg(long)]
     spec: Option<String>,
-    /// Task inside the spec, such as T012
+    /// Task inside the spec, such as T012; none leaves it out
     #[arg(long)]
     spec_task: Option<String>,
-    /// A path the ticket changes; repeat the flag for more
+    /// A path the ticket changes; repeat the flag for more, a lone none leaves them out
     #[arg(long = "touches")]
     touches: Vec<String>,
-    /// An interface the ticket uses; repeat the flag for more
+    /// An interface the ticket uses; repeat the flag for more, a lone none leaves them out
     #[arg(long = "consumes")]
     consumes: Vec<String>,
-    /// An interface the ticket delivers; repeat the flag for more
+    /// An interface the ticket delivers; repeat the flag for more, a lone none leaves them out
     #[arg(long = "produces")]
     produces: Vec<String>,
     /// A work step; repeat the flag for more
@@ -749,11 +749,11 @@ fn create(args: CreateArgs, client: &Client, choice: &BoardChoice) -> anyhow::Re
             .map_or_else(Vec::new, dependency_list),
         needs_planning: args.planned.then_some(false),
         target_branch: args.target_branch,
-        spec: args.spec,
-        spec_task: args.spec_task,
-        touches: args.touches,
-        consumes: args.consumes,
-        produces: args.produces,
+        spec: args.spec.as_deref().and_then(none_or),
+        spec_task: args.spec_task.as_deref().and_then(none_or),
+        touches: area_list(args.touches).unwrap_or_default(),
+        consumes: area_list(args.consumes).unwrap_or_default(),
+        produces: area_list(args.produces).unwrap_or_default(),
         force: args.force,
         allow_duplicate: args.force,
         steps: args.steps,
@@ -1140,5 +1140,6 @@ mod tests {
             (Some("001-login"), Some("T012"))
         );
         assert_eq!(create.touches, ["src/a"]);
+        assert_eq!(area_list(vec![String::from("none")]), Some(Vec::new()));
     }
 }

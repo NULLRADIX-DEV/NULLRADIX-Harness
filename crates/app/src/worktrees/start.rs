@@ -218,11 +218,32 @@ impl WorktreeService {
             StartMode::AutoJoinSameSpec => self.auto_join(&ticket, &place, true).await?,
         };
         let rights = Rights { force, from_agent };
-        let started = match link {
-            Link::Join(entry) => self.join(&ticket, entry, rights, actor).await?,
-            Link::New { warning } => self.create(&ticket, &place, warning, rights, actor).await?,
-        };
+        let started = self.link_to(&ticket, &place, link, rights, actor).await?;
         Ok(Started { cleanup, ..started })
+    }
+
+    /// Joins or creates; a join that meets a worktree being merged or removed creates one instead.
+    async fn link_to(
+        &self,
+        ticket: &Ticket,
+        place: &Place,
+        link: Link,
+        rights: Rights,
+        actor: &Actor,
+    ) -> Result<Started, AppError> {
+        let warning = match link {
+            Link::Join(entry) => {
+                if let Some(started) = self.join(ticket, entry, rights, actor).await? {
+                    return Ok(started);
+                }
+                Some(format!(
+                    "the worktree {} would join is being merged or removed; it gets its own worktree",
+                    ticket.key()
+                ))
+            }
+            Link::New { warning } => warning,
+        };
+        self.create(ticket, place, warning, rights, actor).await
     }
 
     /// The checkout of `cwd`, which must be the repository of the ticket's board.
@@ -366,12 +387,15 @@ impl WorktreeService {
         entry: WorktreeEntry,
         rights: Rights,
         actor: &Actor,
-    ) -> Result<Started, AppError> {
+    ) -> Result<Option<Started>, AppError> {
         let mut write = self.tickets.repository().begin().await?;
         let before = fresh(write.as_mut(), ticket.key(), rights.force).await?;
-        write
+        let joined = write
             .join_worktree(entry.worktree.id(), before.id(), self.clock.now())
             .await?;
+        if joined.is_none() {
+            return Ok(None);
+        }
         self.link(
             write,
             &before,
@@ -381,8 +405,10 @@ impl WorktreeService {
             rights.from_agent,
         )
         .await?;
-        self.started(ticket.key(), &entry.worktree, true, Vec::new(), None)
-            .await
+        let started = self
+            .started(ticket.key(), &entry.worktree, true, Vec::new(), None)
+            .await?;
+        Ok(Some(started))
     }
 
     /// The git step first; the records follow in one write, without rollback as in legacy.

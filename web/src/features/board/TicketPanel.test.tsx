@@ -203,6 +203,27 @@ describe('TicketPanel', () => {
     expect(panel.getByRole('textbox', { name: 'Consumes' })).toHaveValue('');
   });
 
+  it('locks a list whose entry holds its separator', async () => {
+    boardServer({
+      entries: [
+        entry(
+          ticket({
+            touches: ['docs/a,b.md'],
+            consumes: ['GET /me; returns the user'],
+            produces: ['POST /login, sets a cookie'],
+          }),
+        ),
+      ],
+    });
+    renderApp('/board');
+    const panel = await openTicket();
+    expect(panel.getByRole('textbox', { name: 'Touches' })).toHaveAttribute('readonly');
+    expect(panel.getByRole('textbox', { name: 'Consumes' })).toHaveAttribute('readonly');
+    const produces = panel.getByRole('textbox', { name: 'Produces' });
+    expect(produces).not.toHaveAttribute('readonly');
+    expect(produces).toHaveValue('POST /login, sets a cookie');
+  });
+
   it('shows why the daemon refused a spec', async () => {
     const { api } = server();
     renderApp('/board');

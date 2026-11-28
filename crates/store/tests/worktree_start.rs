@@ -647,6 +647,32 @@ async fn auto_join_needs_the_same_spec_and_paths_that_do_not_overlap() {
 }
 
 #[tokio::test]
+async fn a_join_that_meets_a_worktree_being_removed_starts_a_new_one() {
+    let fixture = fixture().await;
+    let (host, started) = fixture.started("Host").await;
+    let id = fixture.worktree_of(&host).await.id();
+    let mut write = nullradix_app::tickets::TicketRepository::begin(fixture.store.as_ref())
+        .await
+        .unwrap();
+    let at = nullradix_domain::Timestamp::from_millis(i64::MAX / 2);
+    assert!(write.claim_removal(id, at).await.unwrap().is_some());
+    write.commit().await.unwrap();
+    let guest = fixture.ticket("Guest").await;
+    let apart = fixture
+        .start(&guest, "/work/arches", StartMode::JoinTicket(host))
+        .await
+        .unwrap();
+    assert!(!apart.joined);
+    assert_ne!(apart.worktree, started.worktree);
+    assert_eq!(
+        apart.warnings,
+        ["the worktree ARC-0002 would join is being merged or removed; it gets its own worktree"]
+    );
+    let record = apart.ticket.ticket.record();
+    assert_eq!(record.worktree.as_deref(), Some(apart.worktree.as_str()));
+}
+
+#[tokio::test]
 async fn the_dispatcher_start_joins_only_tickets_with_a_spec() {
     let fixture = fixture().await;
     let host = fixture.ticket_in("Host", None, &[]).await;

@@ -2095,7 +2095,7 @@ impl WorktreeWrite for Counting {
         worktree: Id<Worktree>,
         ticket: Id<Ticket>,
         at: Timestamp,
-    ) -> Result<Change, AppError> {
+    ) -> Result<Option<Change>, AppError> {
         self.inner.join_worktree(worktree, ticket, at).await
     }
     async fn release_link(

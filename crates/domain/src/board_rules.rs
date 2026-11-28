@@ -86,9 +86,9 @@ pub fn normalize_areas<S: AsRef<str>>(
 /// Whether two lists of paths share a path or one lies inside a folder of the other.
 #[must_use]
 pub fn areas_overlap<A: AsRef<str>, B: AsRef<str>>(one: &[A], other: &[B]) -> bool {
-    let one: HashSet<String> = one.iter().map(|path| plain_path(path.as_ref())).collect();
-    let other: HashSet<String> = other.iter().map(|path| plain_path(path.as_ref())).collect();
-    lies_inside(&one, &other) || lies_inside(&other, &one)
+    let one: Vec<String> = one.iter().map(|path| plain_path(path.as_ref())).collect();
+    let other: Vec<String> = other.iter().map(|path| plain_path(path.as_ref())).collect();
+    reaches_folder(&one, &other) || reaches_folder(&other, &one)
 }
 
 /// Slashes forward, no `./` in front and no `/` at the end.
@@ -98,13 +98,33 @@ fn plain_path(path: &str) -> String {
     plain.trim_end_matches('/').to_owned()
 }
 
-/// Whether a path equals a folder or lies below it, by whole path parts.
-fn lies_inside(paths: &HashSet<String>, folders: &HashSet<String>) -> bool {
+/// Folders by path part; `end` marks a path that ends here.
+#[derive(Default)]
+struct Folders<'a> {
+    below: HashMap<&'a str, Folders<'a>>,
+    end: bool,
+}
+
+/// Whether a path equals a folder or lies below it, by whole path parts, in one walk per path.
+fn reaches_folder(paths: &[String], folders: &[String]) -> bool {
+    let mut root = Folders::default();
+    for folder in folders {
+        let mut node = &mut root;
+        for part in folder.split('/') {
+            node = node.below.entry(part).or_default();
+        }
+        node.end = true;
+    }
     paths.iter().any(|path| {
-        folders.contains(path.as_str())
-            || path
-                .match_indices('/')
-                .any(|(at, _)| folders.contains(&path[..at]))
+        let mut node = &root;
+        for part in path.split('/') {
+            match node.below.get(part) {
+                Some(next) if next.end => return true,
+                Some(next) => node = next,
+                None => return false,
+            }
+        }
+        false
     })
 }
 
@@ -357,6 +377,22 @@ mod tests {
     fn areas_overlap_ignores_slash_direction_dot_and_trailing_slash() {
         assert!(areas_overlap(&["./src\\login/"], &["src/login"]));
         assert!(areas_overlap(&["src\\login\\form"], &["src/login/"]));
+    }
+
+    #[test]
+    fn areas_overlap_through_the_empty_path_like_legacy() {
+        assert!(areas_overlap(&["./"], &["/"]), "both are the empty path");
+        assert!(!areas_overlap(&["/"], &["src"]));
+    }
+
+    #[test]
+    fn deep_paths_overlap_by_their_parts() {
+        let deep = "a/".repeat(AREA_MAX / 2);
+        let folder = format!("{}b", "a/".repeat(AREA_MAX / 2 - 1));
+        let paths = vec![deep.clone(); AREA_ENTRIES_MAX];
+        assert!(!areas_overlap(&paths, &[folder.as_str()]));
+        let root = ["a"];
+        assert!(areas_overlap(&paths, &root));
     }
 
     #[test]
