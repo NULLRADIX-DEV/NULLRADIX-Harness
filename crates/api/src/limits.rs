@@ -11,7 +11,7 @@ use crate::{API_PREFIX, problem};
 
 /// A client gets this long for a request head, also between requests on one connection.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
-/// Above a theme download budget of 120 s; a queued download may still time out.
+/// Above the 140 s a theme download gets with its queue.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 /// Far above a person's tabs, CLI and hooks, and below a Unix soft limit of 256 files.
 const MAX_CONNECTIONS: usize = 128;
@@ -140,6 +140,11 @@ mod tests {
             StatusCode::OK
         );
         assert_eq!(status(router(limit), "/api/v1/quick").await, StatusCode::OK);
+    }
+
+    #[test]
+    fn a_theme_download_with_its_queue_ends_before_the_request_does() {
+        assert!(nullradix_app::theme_fetch::FETCH_BUDGET < REQUEST_TIMEOUT);
     }
 
     #[test]

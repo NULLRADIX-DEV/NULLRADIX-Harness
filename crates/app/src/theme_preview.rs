@@ -12,8 +12,8 @@ use crate::theme_catalog::{
     CatalogFetcher, CatalogService, FetchError, PreviewTarget, fetch_failed, theme_not_offered,
     verify_download,
 };
-use crate::theme_fetch::Stored;
-use crate::{AppError, ErrorKind, auth};
+use crate::theme_fetch::{FETCH_BUDGET, Stored};
+use crate::{AppError, auth};
 
 /// Previews fetched at the same time, all sources together.
 pub const MAX_PARALLEL_PREVIEWS: usize = 4;
@@ -118,6 +118,13 @@ impl ThemePreviews {
 
     /// The image the source names for the theme, from the cache or the address of the index.
     pub async fn get(&self, source: &str, theme: &str) -> Result<Preview, AppError> {
+        // the queue for a place counts too, so a request ends here before the request limit does
+        tokio::time::timeout(FETCH_BUDGET, self.load(source, theme))
+            .await
+            .unwrap_or_else(|_| Err(fetch_failed(FetchError::Timeout, "the preview")))
+    }
+
+    async fn load(&self, source: &str, theme: &str) -> Result<Preview, AppError> {
         let target = self.catalog.preview_of(source, theme).await?;
         let key = cache_key(
             &target.theme,
@@ -150,12 +157,12 @@ impl ThemePreviews {
         self.still_current(&target).await?;
         let stored = self.cache.put(&target.source, &key, bytes).await?;
         // a removal during the write has run its forget already
-        if let Err(gone) = self.still_current(&target).await {
-            // a passing database error must not empty a live source
-            if gone.kind() == ErrorKind::NotFound {
+        if let Err(error) = self.still_current(&target).await {
+            // a database error or a theme left out of the index must not empty a live source
+            if self.catalog.source_dropped(&target.source, &error) {
                 self.empty(&target.source).await;
             }
-            return Err(gone);
+            return Err(error);
         }
         if let Some(error) = stored.error {
             tracing::warn!(%error, source = %target.source, "cannot cache a theme preview");

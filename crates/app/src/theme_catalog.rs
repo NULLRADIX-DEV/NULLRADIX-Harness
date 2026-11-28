@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::flights::Flights;
 use crate::themes::{Installed, Origin, ThemeService};
-use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem};
+use crate::{AppError, Change, ChangeSignal, Clock, ErrorKind, FieldProblem};
 
 /// Entity id of the catalog sources in the change feed, which only takes UUIDs.
 pub const SOURCES_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6361_7461_6c67);
@@ -318,8 +318,10 @@ fn key_invalid(error: &KeyError) -> AppError {
     }])
 }
 
+const SOURCE_NOT_FOUND: &str = "catalog-source-not-found";
+
 fn source_not_found() -> AppError {
-    AppError::not_found("catalog-source-not-found", "no such catalog source")
+    AppError::not_found(SOURCE_NOT_FOUND, "no such catalog source")
 }
 
 /// Why a file of a signed source cannot be trusted.
@@ -400,10 +402,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// The previews of the last read index, `None` for a theme without one.
 type Offered = HashMap<ThemeId, Option<CatalogPreview>>;
 
-/// The offers kept per source and how often a source was added or removed.
+/// How often each source was added or removed.
+type Epochs = HashMap<SourceId, u64>;
+
+/// The offers kept per source and its counters.
 #[derive(Default)]
 struct Remembered {
-    changes: u64,
+    changes: Epochs,
     sources: HashMap<SourceId, Arc<Offered>>,
 }
 
@@ -612,7 +617,7 @@ impl CatalogService {
                 Some(offered) => offered,
                 None => Arc::new(offers(
                     &self
-                        .read_index(&known, started)
+                        .read_index(&known, &started)
                         .await
                         .map_err(index_failed)?,
                 )),
@@ -634,6 +639,13 @@ impl CatalogService {
         target_of(&offered, &known, theme.clone())
     }
 
+    /// Whether a failed offer check means the source was removed, even if it came back.
+    #[must_use]
+    pub fn source_dropped(&self, source: &SourceId, error: &AppError) -> bool {
+        error.code() == SOURCE_NOT_FOUND
+            || (error.kind() == ErrorKind::NotFound && self.offered_by(source).is_none())
+    }
+
     #[cfg(test)]
     pub(crate) fn reads_are_idle(&self) -> bool {
         self.reads.is_empty()
@@ -650,7 +662,7 @@ impl CatalogService {
     /// Drops the offers of a source and bars reads in flight from restoring them.
     fn forget_offered(&self, source: &SourceId) {
         let mut remembered = self.offered.lock();
-        remembered.changes += 1;
+        *remembered.changes.entry(source.clone()).or_default() += 1;
         remembered.sources.remove(source);
     }
 
@@ -679,6 +691,7 @@ impl CatalogService {
             })
             .collect();
         let origins = self.themes.origins().await?;
+        let started = &started;
         let answers: Vec<(CatalogSource, Result<ParsedIndex, SourceProblem>)> =
             futures_util::stream::iter(sources)
                 .map(|source| async move {
@@ -750,7 +763,7 @@ impl CatalogService {
         let started = self.changes();
         let source = self.source(&id).await?;
         let parsed = self
-            .read_index(&source, started)
+            .read_index(&source, &started)
             .await
             .map_err(index_failed)?;
         let entry = parsed
@@ -838,15 +851,15 @@ impl CatalogService {
         }
     }
 
-    /// The counter to take before the sources are looked at, for `read_index`.
-    fn changes(&self) -> u64 {
-        self.offered.lock().changes
+    /// The counters to take before the sources are looked at, for `read_index`.
+    fn changes(&self) -> Epochs {
+        self.offered.lock().changes.clone()
     }
 
     async fn read_index(
         &self,
         source: &CatalogSource,
-        started: u64,
+        started: &Epochs,
     ) -> Result<ParsedIndex, SourceProblem> {
         // a stored address that the current reach refuses is never fetched
         let url = CatalogUrl::parse(source.url().as_str(), self.reach)
@@ -857,7 +870,7 @@ impl CatalogService {
             message: error.to_string(),
         })?;
         let mut remembered = self.offered.lock();
-        if remembered.changes == started {
+        if remembered.changes.get(source.id()) == started.get(source.id()) {
             remembered
                 .sources
                 .insert(source.id().clone(), Arc::new(offers(&parsed)));
@@ -885,6 +898,7 @@ pub(crate) mod tests {
     pub(crate) struct MemorySources {
         stored: Mutex<Option<StoredSources>>,
         feed: Mutex<i64>,
+        down: Mutex<bool>,
     }
 
     struct SourcesTx {
@@ -950,6 +964,9 @@ pub(crate) mod tests {
         }
 
         async fn sources(&self) -> Result<Option<StoredSources>, AppError> {
+            if *self.down.lock() {
+                return Err(AppError::internal(std::io::Error::other("database down")));
+            }
             Ok(self.stored.lock().clone())
         }
     }
@@ -1004,6 +1021,13 @@ pub(crate) mod tests {
         pub(crate) fetcher: Arc<FakeFetcher>,
         pub(crate) themes: Arc<ThemeService>,
         pub(crate) sources: Arc<MemorySources>,
+    }
+
+    impl World {
+        /// Lets reads of the stored sources fail like a broken database.
+        pub(crate) fn database_down(&self, down: bool) {
+            *self.sources.down.lock() = down;
+        }
     }
 
     pub(crate) fn world(reach: Reach) -> World {
