@@ -948,3 +948,39 @@ fn the_cache_key_follows_the_public_key() {
     let distinct: std::collections::BTreeSet<_> = keys.iter().collect();
     assert_eq!(distinct.len(), 3);
 }
+
+#[tokio::test]
+async fn a_download_that_began_before_the_source_got_a_key_is_not_served() {
+    let setup = browsed(&[entry("ocean", Some(SHEET), 'a')]).await;
+    setup.hosts.serve(SHEET, Ok(png(10)));
+    *setup.hosts.gate.lock() = true;
+    let asking = {
+        let (previews, source) = (setup.previews.clone(), setup.source.clone());
+        tokio::spawn(async move { previews.get(&source, "ocean").await })
+    };
+    setup.hosts.entered.arrived().await;
+
+    // the source is replaced by a signed one and a verified browse has read it
+    let service = &setup.world.service;
+    service
+        .remove_source(&setup.source, Some(Version::from_stored(1)))
+        .await
+        .unwrap();
+    let key = TestKey::new(1);
+    service
+        .add_keyed_source(SOURCE, Some(&key.public()))
+        .await
+        .unwrap();
+    let index = serde_json::to_vec(&[entry("ocean", Some(SHEET), 'a')]).unwrap();
+    setup.world.fetcher.answer(SOURCE, Ok(index.clone()));
+    setup.world.fetcher.answer(
+        &format!("{SOURCE}.minisig"),
+        Ok(key.sign(&index, "index.json")),
+    );
+    assert!(service.browse().await.unwrap().themes[0].verified);
+
+    setup.hosts.release.0.add_permits(1);
+    let error = asking.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "catalog-theme-not-found");
+    assert_eq!(setup.cache.kept(), 0);
+}

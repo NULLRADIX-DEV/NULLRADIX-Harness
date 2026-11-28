@@ -645,7 +645,7 @@ mod tests {
         }
     }
 
-    /// The official source with its real index, so previews and packages need signatures.
+    /// The official source with its real signed index.
     async fn official(api: &TestApi) -> (String, String, String) {
         let official = nullradix_domain::DEFAULT_SOURCE_URL;
         let (_, added) = add(api, official).await;

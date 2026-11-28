@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 
 use crate::flights::Flights;
 use crate::theme_catalog::{
-    CatalogFetcher, CatalogService, FetchError, PreviewTarget, fetch_failed, verify_download,
+    CatalogFetcher, CatalogService, FetchError, PreviewTarget, fetch_failed, theme_not_offered,
+    verify_download,
 };
 use crate::theme_fetch::Stored;
 use crate::{AppError, ErrorKind, auth};
@@ -145,17 +146,11 @@ impl ThemePreviews {
             return Err(too_large());
         }
         let image = PreviewImage::sniff(&bytes).ok_or_else(not_an_image)?;
-        // a source removed during the download keeps no file
-        self.catalog
-            .offered_preview(&target.source, &target.theme)
-            .await?;
+        // a source removed or given another key during the download keeps no file
+        self.still_current(&target).await?;
         let stored = self.cache.put(&target.source, &key, bytes).await?;
         // a removal during the write has run its forget already
-        if let Err(gone) = self
-            .catalog
-            .offered_preview(&target.source, &target.theme)
-            .await
-        {
+        if let Err(gone) = self.still_current(&target).await {
             // a passing database error must not empty a live source
             if gone.kind() == ErrorKind::NotFound {
                 self.empty(&target.source).await;
@@ -170,6 +165,19 @@ impl ThemePreviews {
             content_type: image.content_type(),
             version,
         })
+    }
+
+    /// The target as the source offers it now; another key than the download used is refused.
+    async fn still_current(&self, target: &PreviewTarget) -> Result<(), AppError> {
+        let now = self
+            .catalog
+            .offered_preview(&target.source, &target.theme)
+            .await?;
+        if now.key == target.key {
+            Ok(())
+        } else {
+            Err(theme_not_offered(&target.theme))
+        }
     }
 
     /// The image bytes, checked against their signature when the source has a key.

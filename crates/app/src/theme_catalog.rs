@@ -425,7 +425,7 @@ fn offers(parsed: &ParsedIndex) -> Offered {
         .collect()
 }
 
-fn theme_not_offered(theme: &ThemeId) -> AppError {
+pub(crate) fn theme_not_offered(theme: &ThemeId) -> AppError {
     AppError::not_found(
         "catalog-theme-not-found",
         format!("the source does not offer {theme}"),
