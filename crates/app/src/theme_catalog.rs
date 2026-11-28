@@ -310,7 +310,7 @@ fn index_failed(problem: SourceProblem) -> AppError {
     }
 }
 
-fn key_invalid(error: KeyError) -> AppError {
+fn key_invalid(error: &KeyError) -> AppError {
     let message = error.to_string();
     AppError::invalid("catalog-key-invalid", message.clone()).with_fields(vec![FieldProblem {
         field: String::from("publicKey"),
@@ -529,8 +529,9 @@ impl CatalogService {
         let source = match public_key {
             None => CatalogSource::new(url, self.clock.now()),
             Some(raw) => {
-                let key = CatalogKey::parse(raw).map_err(key_invalid)?;
-                CatalogSource::signed(url, key, self.clock.now()).map_err(key_invalid)?
+                let key = CatalogKey::parse(raw).map_err(|error| key_invalid(&error))?;
+                CatalogSource::signed(url, key, self.clock.now())
+                    .map_err(|error| key_invalid(&error))?
             }
         };
         let mut write = self.repository.begin().await?;
@@ -848,6 +849,8 @@ mod signed;
 #[cfg(test)]
 pub(crate) mod tests {
     use nullradix_domain::DEFAULT_SOURCE_URL;
+    use std::collections::VecDeque;
+
     use parking_lot::Mutex;
 
     use super::*;
@@ -928,12 +931,14 @@ pub(crate) mod tests {
         }
     }
 
+    type Fetched = Result<Vec<u8>, FetchError>;
+
     /// Answers by address; a missing answer is unreachable.
     #[derive(Default)]
     pub(crate) struct FakeFetcher {
         answers: Mutex<BTreeMap<String, Result<Vec<u8>, FetchError>>>,
         /// Answers used up in order before `answers` counts.
-        queued: Mutex<BTreeMap<String, std::collections::VecDeque<Result<Vec<u8>, FetchError>>>>,
+        queued: Mutex<BTreeMap<String, VecDeque<Fetched>>>,
         pub(crate) asked: Mutex<Vec<(String, u64)>>,
     }
 
@@ -959,7 +964,7 @@ pub(crate) mod tests {
                 .queued
                 .lock()
                 .get_mut(url.as_str())
-                .and_then(std::collections::VecDeque::pop_front);
+                .and_then(VecDeque::pop_front);
             if let Some(next) = next {
                 return next;
             }
@@ -1184,7 +1189,7 @@ pub(crate) mod tests {
         let signature = include_bytes!("../../domain/src/fixtures/official-index.json.minisig");
         world.fetcher.answer(DEFAULT_SOURCE_URL, Ok(index.to_vec()));
         let catalog = world.service.browse().await.unwrap();
-        assert!(catalog.themes.is_empty());
+        assert_eq!(catalog.themes.len(), 0);
         assert_eq!(
             catalog.sources[0].problem.as_ref().map(|p| p.code),
             Some("catalog-unreachable")
@@ -1194,7 +1199,7 @@ pub(crate) mod tests {
             Ok(signature.to_vec()),
         );
         let catalog = world.service.browse().await.unwrap();
-        assert!(!catalog.themes.is_empty());
+        assert_eq!(!catalog.themes.len(), 0);
         assert!(catalog.themes.iter().all(|theme| theme.verified));
     }
 

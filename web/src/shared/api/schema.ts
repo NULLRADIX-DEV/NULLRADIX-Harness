@@ -2003,7 +2003,7 @@ export interface components {
         /** @enum {string} */
         ActorKindDto: "human" | "session" | "subagent" | "dispatcher" | "system";
         AddCatalogSource: {
-            /** @description A minisign public key, the base64 line starting with `RW`; files of the source must be signed. */
+            /** @description Minisign public key; every file of the source must then be signed with it. */
             publicKey?: string | null;
             /** @description An https address of an index file, a JSON list of themes. */
             url: string;

@@ -48,7 +48,7 @@ async fn signed() -> Signed {
 impl Signed {
     async fn problem(&self) -> SourceProblem {
         let catalog = self.world.service.browse().await.unwrap();
-        assert!(catalog.themes.is_empty());
+        assert_eq!(catalog.themes.len(), 0);
         catalog.sources[0].problem.clone().unwrap()
     }
 
@@ -361,7 +361,7 @@ async fn keys_are_checked_when_a_source_is_added() {
         assert_eq!(error.code(), "catalog-key-invalid", "{bad}");
         assert_eq!(error.fields()[0].field, "publicKey");
     }
-    assert!(world.service.sources().await.unwrap().sources.is_empty());
+    assert_eq!(world.service.sources().await.unwrap().sources.len(), 0);
 }
 
 #[tokio::test]
@@ -391,7 +391,7 @@ async fn the_official_source_accepts_only_what_the_official_key_signed() {
         Ok(impostor.sign(&bytes, "index.json")),
     );
     let catalog = world.service.browse().await.unwrap();
-    assert!(catalog.themes.is_empty());
+    assert_eq!(catalog.themes.len(), 0);
     assert_eq!(
         catalog.sources[0].problem.as_ref().map(|p| p.code),
         Some("catalog-signature-invalid")

@@ -10967,7 +10967,7 @@
               "string",
               "null"
             ],
-            "description": "A minisign public key, the base64 line starting with `RW`; files of the source must be signed."
+            "description": "Minisign public key; every file of the source must then be signed with it."
           },
           "url": {
             "type": "string",
