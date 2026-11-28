@@ -1,0 +1,53 @@
+name: Bench
+
+on:
+  pull_request:
+    paths:
+      - crates/**
+      - apps/cli/**
+      - tests/bench/**
+      - xtask/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/**
+      - .github/workflows/bench.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo xtask bench run
+      - id: first
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: cargo xtask bench check
+      - if: github.event_name == 'pull_request' && steps.first.outcome == 'failure'
+        run: |
+          cargo xtask bench run
+          cargo xtask bench check
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-measured
+          path: target/bench/measured.json
+          retention-days: 30
+          if-no-files-found: ignore

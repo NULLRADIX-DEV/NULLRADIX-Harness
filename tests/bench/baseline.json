@@ -1,0 +1,15 @@
+{
+  "runner": "Linux-X64-ubuntu26",
+  "benchmarks": {
+    "api/board_list": 416958,
+    "api/dispatcher_readiness": 10042592,
+    "api/event_feed": 5836919,
+    "api/health": 174772,
+    "api/ticket_detail": 2514287,
+    "api/ticket_list": 10872556,
+    "api/ticket_write": 11492977,
+    "calibration/workload": 17244529,
+    "startup/first_health_new_home": 87571893,
+    "startup/first_health_seeded_home": 30672141
+  }
+}
