@@ -166,8 +166,11 @@ test('a source with a public key shows verified themes and only signed previews'
     const list = page.getByRole('list', { name: 'Available themes' });
     await expect(list.getByText('Verified')).toHaveCount(2);
     const image = page.getByRole('img', { name: 'Preview of Ocean' });
-    await image.scrollIntoViewIfNeeded();
-    await expect(image).toHaveJSProperty('naturalWidth', 1);
+    // the list can render again while the images load
+    await expect(async () => {
+      await image.scrollIntoViewIfNeeded();
+      await expect(image).toHaveJSProperty('naturalWidth', 1);
+    }).toPass();
     await expect(page.getByRole('img', { name: 'Preview of Cliff' })).toHaveCount(0);
   } finally {
     source.server.close();
