@@ -22,7 +22,7 @@ export class FieldConflict {
 
 const TICKET_MESSAGES: ProblemMessages = {
   'version-conflict': CONFLICT_MESSAGE,
-  conflict: STEP_CONFLICT_MESSAGE,
+  'step-changed': STEP_CONFLICT_MESSAGE,
   'ticket-not-found': GONE_MESSAGE,
   'step-not-found': 'This step no longer exists. The steps are up to date now.',
   'acceptance-missing': `Done needs acceptance criteria. ${ACCEPTANCE_QUESTION}`,
