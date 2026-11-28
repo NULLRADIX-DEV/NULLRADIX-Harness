@@ -49,7 +49,7 @@ async function vouches(key: string): Promise<Verdict> {
     const url = `${window.location.origin}/api/v1/auth/me`;
     const response = await fetch(new Request(url, { headers: { [KEY_HEADER]: key } }));
     if (response.ok) return 'accepted';
-    // a server that fails or is busy says nothing about the key
+    // a failing or busy server says nothing about the key
     return response.status >= 500 || response.status === 408 || response.status === 429
       ? 'unknown'
       : 'refused';

@@ -46,38 +46,33 @@ impl WorktreeSetupPort for LocalSetup {
         let shares = self.shares.clone();
         tokio::task::spawn_blocking(move || run_steps(&request, &cancel, &shares))
             .await
-            .map_err(AppError::internal)?
-            .map_err(|refused| network_path_refused(&refused))
+            .map_err(AppError::internal)
     }
 }
 
-/// Runs the steps, or gives the text of the folder of a step that is on an unlisted share.
 fn run_steps(
     request: &SetupRequest,
     cancel: &CancellationToken,
     shares: &NetworkShares,
-) -> Result<SetupOutcome, String> {
+) -> SetupOutcome {
     let root = PathBuf::from(&request.root);
     for step in &request.steps {
         if cancel.is_cancelled() {
-            return Ok(SetupOutcome::Cancelled);
+            return SetupOutcome::Cancelled;
         }
         match run_step(&root, step, request, cancel, shares) {
             StepEnd::Done => {}
-            StepEnd::Refused(refused) => return Err(refused),
-            StepEnd::Cancelled => return Ok(SetupOutcome::Cancelled),
-            StepEnd::Failed(failure) => return Ok(SetupOutcome::Failed(failure)),
+            StepEnd::Cancelled => return SetupOutcome::Cancelled,
+            StepEnd::Failed(failure) => return SetupOutcome::Failed(failure),
         }
     }
-    Ok(SetupOutcome::Done)
+    SetupOutcome::Done
 }
 
 enum StepEnd {
     Done,
     Cancelled,
     Failed(SetupFailure),
-    /// The folder is on a share the person did not list.
-    Refused(String),
 }
 
 fn failure(
@@ -101,7 +96,7 @@ fn folder_in(
     relative: &str,
     shares: &NetworkShares,
 ) -> Result<Option<PathBuf>, String> {
-    // the name is checked before the folder is resolved, which already reaches a share
+    // check the name first, resolving a share already sends the login of the user
     let (Some(root), Some(folder)) = (
         crate::git::resolve(root, shares)?,
         crate::git::resolve(&root.join(relative), shares)?,
@@ -192,7 +187,11 @@ fn run_step(
             let output = format!("The folder {} does not exist in the worktree.", step.cwd);
             return StepEnd::Failed(failure(step, None, false, output));
         }
-        Err(refused) => return StepEnd::Refused(refused),
+        // a failed setup blocks the ticket once, an error would start the attempts over
+        Err(refused) => {
+            let message = network_path_refused(&refused).message().to_owned();
+            return StepEnd::Failed(failure(step, None, false, message));
+        }
     };
     let mut command = match shell(&step.run, request.git_bash.as_deref()) {
         Ok(command) => command,
@@ -491,23 +490,25 @@ mod tests {
     async fn a_step_folder_on_an_unlisted_share_is_refused_before_it_is_resolved() {
         let dir = tempfile::tempdir().unwrap();
         // a backslash separates folders on Windows only
-        let backslashed = if cfg!(windows) {
+        let other_spelling = if cfg!(windows) {
             "\\\\srv\\share\\tools"
         } else {
             "//srv/other/tools"
         };
-        for folder in ["//srv/share/tools", backslashed] {
+        for folder in ["//srv/share/tools", other_spelling] {
             let asked = request(
                 dir.path(),
                 &[(".", "echo first> first.txt"), (folder, "echo x> late.txt")],
                 Duration::from_secs(30),
             );
-            let error = LocalSetup::default()
-                .run(&asked, &CancellationToken::new())
-                .await
-                .unwrap_err();
-            assert_eq!(error.code(), "network-path-refused", "{folder}");
-            assert!(error.message().contains("srv"), "{}", error.message());
+            let outcome = run(&asked).await;
+            // a failed setup blocks the ticket once, an error would start the attempts over
+            let SetupOutcome::Failed(found) = outcome else {
+                panic!("{folder}: the setup must fail, not end in an error");
+            };
+            assert_eq!((found.cwd.as_str(), found.code), (folder, None), "{folder}");
+            assert!(found.output.contains("srv"), "{}", found.output);
+            assert!(found.output.contains("network_shares"), "{}", found.output);
         }
         assert!(!dir.path().join("late.txt").exists());
     }

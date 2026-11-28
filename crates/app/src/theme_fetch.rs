@@ -261,10 +261,15 @@ impl ThemeAssets {
 
     /// A resource, or a file of an archive, from a domain the installed theme declares.
     pub async fn fetch(&self, request: AssetRequest<'_>) -> Result<Asset, AppError> {
-        // the wait for a place counts too, so this ends before the request limit does
+        // the wait for a place counts, ending before the request limit
         tokio::time::timeout(FETCH_BUDGET, self.serve(request))
             .await
-            .unwrap_or_else(|_| Err(fetch_failed(FetchError::Timeout, 0)))
+            .unwrap_or_else(|_| {
+                Err(AppError::unavailable(
+                    "theme-fetch-timeout",
+                    "waited too long for a free download place",
+                ))
+            })
     }
 
     async fn serve(&self, request: AssetRequest<'_>) -> Result<Asset, AppError> {
@@ -1471,12 +1476,17 @@ mod tests {
                 task.await
                     .unwrap()
                     .map(|_| ())
-                    .map_err(|error| error.code()),
+                    .map_err(|error| (error.code(), error.message().to_owned())),
             );
         }
         // the fifth would finish after 200 s, behind the first four
         assert_eq!(codes.iter().filter(|code| code.is_ok()).count(), 4);
-        assert_eq!(codes.last(), Some(&Err("theme-fetch-timeout")));
+        let Some(Err((code, message))) = codes.last() else {
+            panic!("the fifth request must fail");
+        };
+        assert_eq!(*code, "theme-fetch-timeout");
+        // the host was never asked: the message cannot blame it
+        assert!(message.contains("free download place"), "{message}");
         assert!(started.elapsed() <= FETCH_BUDGET);
         assert_eq!(
             setup.assets.downloads.available_permits(),

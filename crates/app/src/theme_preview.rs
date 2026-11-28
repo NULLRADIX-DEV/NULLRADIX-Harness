@@ -118,10 +118,15 @@ impl ThemePreviews {
 
     /// The image the source names for the theme, from the cache or the address of the index.
     pub async fn get(&self, source: &str, theme: &str) -> Result<Preview, AppError> {
-        // the wait for a place counts too, so this ends before the request limit does
+        // the wait for a place counts, ending before the request limit
         tokio::time::timeout(FETCH_BUDGET, self.load(source, theme))
             .await
-            .unwrap_or_else(|_| Err(fetch_failed(FetchError::Timeout, "the preview")))
+            .unwrap_or_else(|_| {
+                Err(AppError::unavailable(
+                    "catalog-timeout",
+                    "waited too long for a free download place",
+                ))
+            })
     }
 
     async fn load(&self, source: &str, theme: &str) -> Result<Preview, AppError> {

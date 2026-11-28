@@ -214,7 +214,7 @@ async fn session_principal(
     key: &TabKey,
 ) -> Result<Principal, AppError> {
     if is_theme_asset(method, route) {
-        // the cookie alone is all these requests bring, so a sibling page must not use it
+        // cookie-only routes refuse a page of another port
         if from_a_sibling_site(headers) {
             return Err(AppError::forbidden(
                 "cross-site-request",

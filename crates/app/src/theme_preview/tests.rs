@@ -1091,12 +1091,17 @@ async fn a_preview_that_waits_for_a_place_ends_before_the_request_limit() {
             task.await
                 .unwrap()
                 .map(|_| ())
-                .map_err(|error| error.code()),
+                .map_err(|error| (error.code(), error.message().to_owned())),
         );
     }
     // the last one would finish after 165 s, behind two rounds of four
     assert_eq!(codes.iter().filter(|code| code.is_ok()).count(), 8);
-    assert_eq!(codes.last(), Some(&Err("catalog-timeout")));
+    let Some(Err((code, message))) = codes.last() else {
+        panic!("the last request must fail");
+    };
+    assert_eq!(*code, "catalog-timeout");
+    // the host was never asked: the message cannot blame it
+    assert!(message.contains("free download place"), "{message}");
     assert!(started.elapsed() <= FETCH_BUDGET);
     assert!(setup.previews.flights.is_empty());
 }
