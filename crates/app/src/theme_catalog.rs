@@ -1199,7 +1199,7 @@ pub(crate) mod tests {
             Ok(signature.to_vec()),
         );
         let catalog = world.service.browse().await.unwrap();
-        assert_eq!(!catalog.themes.len(), 0);
+        assert_ne!(catalog.themes.len(), 0);
         assert!(catalog.themes.iter().all(|theme| theme.verified));
     }
 
