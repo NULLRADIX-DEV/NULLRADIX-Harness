@@ -36,8 +36,8 @@ const INSTALL_MESSAGES = {
   'catalog-http-error': 'The source answered with an error.',
   'catalog-too-large': 'The download is larger than allowed.',
   'catalog-address-refused': 'The download address is not allowed.',
-  'catalog-signature-missing': 'The download has no signature and was not installed.',
-  'catalog-signature-invalid': 'The signature of the download is wrong and it was not installed.',
+  'catalog-signature-missing': 'A file of the source has no signature. Nothing was installed.',
+  'catalog-signature-invalid': 'A file of the source has a wrong signature. Nothing was installed.',
 };
 
 // The message the server gave for one field of the add form.

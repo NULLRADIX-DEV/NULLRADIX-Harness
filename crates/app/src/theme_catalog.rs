@@ -328,6 +328,8 @@ pub(crate) enum SignedError {
     /// The signature file is not there.
     Missing,
     Oversized,
+    /// The check itself could not run.
+    Broken,
     Fetch(FetchError),
     Bad(SignatureError),
 }
@@ -346,6 +348,10 @@ impl SignedError {
             Self::Bad(error) => SourceProblem {
                 code: "catalog-signature-invalid",
                 message: format!("the signature of {what} is refused: {error}"),
+            },
+            Self::Broken => SourceProblem {
+                code: "catalog-signature-failed",
+                message: format!("the signature of {what} could not be checked"),
             },
             Self::Fetch(error) => fetch_problem(error, "the signature"),
         }
@@ -376,14 +382,14 @@ pub(crate) async fn verify_download(
     };
     let file = url
         .file_name()
-        .ok_or(SignedError::Bad(SignatureError::WrongFile))?;
+        .ok_or(SignedError::Bad(SignatureError::NoFileName))?;
     let key = key.clone();
     // hashing a package takes a moment
     tokio::task::spawn_blocking(move || {
         verify_file(&key, &bytes, &signature, &file, sha256.as_deref()).map(|()| bytes)
     })
     .await
-    .map_err(|_| SignedError::Bad(SignatureError::Invalid))?
+    .map_err(|_| SignedError::Broken)?
     .map_err(SignedError::Bad)
 }
 
@@ -595,6 +601,7 @@ impl CatalogService {
         let id = SourceId::parse(source).ok_or_else(source_not_found)?;
         let theme = ThemeId::parse(theme)
             .map_err(|error| AppError::invalid("theme-id-invalid", error.to_string()))?;
+        let started = self.changes();
         let known = self.source(&id).await?;
         let offered = if let Some(offered) = self.offered_by(&id) {
             offered
@@ -604,7 +611,10 @@ impl CatalogService {
             match self.offered_by(&id) {
                 Some(offered) => offered,
                 None => Arc::new(offers(
-                    &self.read_index(&known).await.map_err(index_failed)?,
+                    &self
+                        .read_index(&known, started)
+                        .await
+                        .map_err(index_failed)?,
                 )),
             }
         };
@@ -655,6 +665,7 @@ impl CatalogService {
 
     /// Asks every source for its themes; a failing source shows as a problem, not an error.
     pub async fn browse(&self) -> Result<Catalog, AppError> {
+        let started = self.changes();
         let sources = self.sources().await?.sources;
         let installed: BTreeMap<String, String> = self
             .themes
@@ -671,7 +682,7 @@ impl CatalogService {
         let answers: Vec<(CatalogSource, Result<ParsedIndex, SourceProblem>)> =
             futures_util::stream::iter(sources)
                 .map(|source| async move {
-                    let result = self.read_index(&source).await;
+                    let result = self.read_index(&source, started).await;
                     (source, result)
                 })
                 .buffered(PARALLEL_SOURCES)
@@ -736,8 +747,12 @@ impl CatalogService {
         let id = SourceId::parse(source).ok_or_else(source_not_found)?;
         let theme_id = ThemeId::parse(theme)
             .map_err(|error| AppError::invalid("theme-id-invalid", error.to_string()))?;
+        let started = self.changes();
         let source = self.source(&id).await?;
-        let parsed = self.read_index(&source).await.map_err(index_failed)?;
+        let parsed = self
+            .read_index(&source, started)
+            .await
+            .map_err(index_failed)?;
         let entry = parsed
             .entries
             .into_iter()
@@ -823,8 +838,16 @@ impl CatalogService {
         }
     }
 
-    async fn read_index(&self, source: &CatalogSource) -> Result<ParsedIndex, SourceProblem> {
-        let started = self.offered.lock().changes;
+    /// The counter to take before the sources are looked at, for `read_index`.
+    fn changes(&self) -> u64 {
+        self.offered.lock().changes
+    }
+
+    async fn read_index(
+        &self,
+        source: &CatalogSource,
+        started: u64,
+    ) -> Result<ParsedIndex, SourceProblem> {
         // a stored address that the current reach refuses is never fetched
         let url = CatalogUrl::parse(source.url().as_str(), self.reach)
             .map_err(|_| fetch_problem(FetchError::Refused, "the source"))?;

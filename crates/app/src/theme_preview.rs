@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nullradix_domain::{MAX_PREVIEW_BYTES, PreviewImage, SourceId, ThemeId};
+use nullradix_domain::{CatalogKey, MAX_PREVIEW_BYTES, PreviewImage, SourceId, ThemeId};
 use sha2::{Digest, Sha256};
 
 use crate::flights::Flights;
@@ -77,9 +77,9 @@ fn not_an_image() -> AppError {
     )
 }
 
-/// Signed previews are kept apart: what an unsigned source cached was never checked.
-fn cache_key(theme: &ThemeId, fingerprint: &str, signed: bool) -> String {
-    let mark = if signed { "\nsigned" } else { "" };
+/// The key is part of it: images kept before a source had this key were never checked.
+fn cache_key(theme: &ThemeId, fingerprint: &str, key: Option<&CatalogKey>) -> String {
+    let mark = key.map_or_else(String::new, |key| format!("\nkey:{}", key.as_str()));
     auth::hex(&Sha256::digest(
         format!("{theme}\n{fingerprint}{mark}").as_bytes(),
     ))
@@ -121,7 +121,7 @@ impl ThemePreviews {
         let key = cache_key(
             &target.theme,
             target.preview.fingerprint(),
-            target.key.is_some(),
+            target.key.as_ref(),
         );
         let version = target.preview.version().to_owned();
         if let Some(found) = self.cached(&target.source, &key, &version).await {

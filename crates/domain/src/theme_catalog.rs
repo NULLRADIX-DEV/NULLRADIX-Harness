@@ -3,6 +3,7 @@
 use std::fmt::{self, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use percent_encoding::percent_decode_str;
 use sha2::{Digest, Sha256};
 use url::{Host, Url};
 
@@ -23,6 +24,9 @@ const SOURCE_ID_CHARS: usize = 12;
 /// The official catalog, offered while the person never changed the list of sources.
 pub const DEFAULT_SOURCE_URL: &str =
     "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/index.json";
+
+/// Where the official catalog publishes, compared in lower case.
+const OFFICIAL_RELEASES: &str = "/nullradix-dev/nullradix-themes/releases/download/";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CatalogError {
@@ -108,24 +112,27 @@ impl CatalogUrl {
         Self::parse(url.as_str(), reach)
     }
 
-    /// The last path segment, which a signature must name.
+    /// The last path segment, the name a signature must give.
     #[must_use]
     pub fn file_name(&self) -> Option<String> {
         let url = Url::parse(&self.0).ok()?;
         let segment = url.path_segments()?.next_back()?;
-        let mut bytes = Vec::new();
-        let mut rest = segment.bytes();
-        while let Some(byte) = rest.next() {
-            if byte == b'%' {
-                let pair = [rest.next()?, rest.next()?];
-                let digits = std::str::from_utf8(&pair).ok()?;
-                bytes.push(u8::from_str_radix(digits, 16).ok()?);
-            } else {
-                bytes.push(byte);
-            }
-        }
-        let name = String::from_utf8(bytes).ok()?;
-        (!name.is_empty()).then_some(name)
+        let name = percent_decode_str(segment).decode_utf8().ok()?;
+        (!name.is_empty()).then(|| name.into_owned())
+    }
+
+    /// Whether the address reaches the official releases, however it is spelled.
+    #[must_use]
+    pub fn is_official(&self) -> bool {
+        let Ok(url) = Url::parse(&self.0) else {
+            return false;
+        };
+        let host = url.host_str().map(|host| host.trim_end_matches('.'));
+        let path = percent_decode_str(url.path())
+            .decode_utf8_lossy()
+            .to_lowercase();
+        host.is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+            && path.starts_with(OFFICIAL_RELEASES)
     }
 
     /// The host and port a request goes to.
@@ -279,9 +286,7 @@ impl CatalogSource {
     /// The official address always gets the built-in key.
     #[must_use]
     pub fn new(url: CatalogUrl, added_at: Timestamp) -> Self {
-        let key = (url.as_str() == DEFAULT_SOURCE_URL)
-            .then(CatalogKey::official)
-            .flatten();
+        let key = url.is_official().then(CatalogKey::official);
         Self {
             id: SourceId::of(&url),
             url,
@@ -292,7 +297,7 @@ impl CatalogSource {
 
     /// A source whose files must be signed with `key`; the official address takes none.
     pub fn signed(url: CatalogUrl, key: CatalogKey, added_at: Timestamp) -> Result<Self, KeyError> {
-        if url.as_str() == DEFAULT_SOURCE_URL {
+        if url.is_official() {
             return Err(KeyError::Official);
         }
         Ok(Self {
@@ -332,9 +337,7 @@ impl CatalogSource {
     /// The key the person gave; the built-in one of the official source is not stored.
     #[must_use]
     pub fn stored_key(&self) -> Option<&CatalogKey> {
-        self.key
-            .as_ref()
-            .filter(|_| self.url.as_str() != DEFAULT_SOURCE_URL)
+        self.key.as_ref().filter(|_| !self.url.is_official())
     }
 }
 
@@ -566,9 +569,52 @@ mod tests {
             None
         );
         assert_eq!(
-            public("https://x.example.com/a/%zz").unwrap().file_name(),
+            public("https://x.example.com/a/%ff").unwrap().file_name(),
             None
         );
+    }
+
+    #[test]
+    fn every_spelling_of_the_official_address_is_official() {
+        let release = "NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog";
+        for variant in [
+            DEFAULT_SOURCE_URL.to_owned(),
+            format!("{DEFAULT_SOURCE_URL}?"),
+            format!("{DEFAULT_SOURCE_URL}?x=1"),
+            "https://github.com/nullradix-dev/nullradix-themes/releases/download/catalog/index.json"
+                .to_owned(),
+            format!("https://github.com/{release}/%69ndex.json"),
+            format!("https://github.com./{release}/index.json"),
+            format!("https://GITHUB.com/{release}/index.json"),
+            "https://github.com/%4eULLRADIX-DEV/NULLRADIX-Themes/releases/download/x/i.json"
+                .to_owned(),
+        ] {
+            let url = public(&variant).unwrap();
+            assert!(url.is_official(), "{variant}");
+            let source = CatalogSource::new(url.clone(), Timestamp::from_millis(0));
+            assert_eq!(
+                source.key().map(CatalogKey::as_str),
+                Some(crate::OFFICIAL_KEY),
+                "{variant}"
+            );
+            assert!(source.stored_key().is_none(), "{variant}");
+            let own =
+                CatalogKey::parse("RWSbZumEsE5Wt2V7vh9CiH3DRp/bOQp8sIO/ExEj6/2PJQCw/qyKvdMc")
+                    .unwrap();
+            assert_eq!(
+                CatalogSource::signed(url, own, Timestamp::from_millis(0)),
+                Err(KeyError::Official),
+                "{variant}"
+            );
+        }
+        for other in [
+            "https://github.com/someone/NULLRADIX-Themes/releases/download/catalog/index.json",
+            "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/issues/index.json",
+            "https://evilgithub.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/c/i.json",
+            "https://github.com.evil.example/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/c/i",
+        ] {
+            assert!(!public(other).unwrap().is_official(), "{other}");
+        }
     }
 
     #[test]

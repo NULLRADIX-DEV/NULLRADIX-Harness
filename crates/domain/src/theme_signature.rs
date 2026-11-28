@@ -40,10 +40,10 @@ impl CatalogKey {
         Ok(Self(text.to_owned()))
     }
 
-    /// The built-in key of the official catalog.
+    /// The built-in key of the official catalog; a bad constant fails every check.
     #[must_use]
-    pub fn official() -> Option<Self> {
-        Self::parse(OFFICIAL_KEY).ok()
+    pub fn official() -> Self {
+        Self(OFFICIAL_KEY.to_owned())
     }
 
     #[must_use]
@@ -67,6 +67,8 @@ pub enum SignatureError {
     Comment,
     #[error("the signature is for another file name")]
     WrongFile,
+    #[error("the address names no file that a signature could name")]
+    NoFileName,
     #[error("the signature is for other content")]
     WrongDigest,
 }
@@ -118,7 +120,7 @@ pub fn verify_file(
         return Err(SignatureError::WrongFile);
     }
     let expected = sha256.map_or_else(|| hex(&Sha256::digest(bytes)), str::to_ascii_lowercase);
-    if digest != expected {
+    if !digest.eq_ignore_ascii_case(&expected) {
         return Err(SignatureError::WrongDigest);
     }
     Ok(())
@@ -196,6 +198,13 @@ mod tests {
     }
 
     #[test]
+    fn the_digest_is_compared_without_regard_to_case() {
+        let upper = DIGEST.to_uppercase();
+        let named = verify_file(&key(KEY), BYTES, GOOD.as_bytes(), "f.bin", Some(&upper));
+        assert_eq!(named, Ok(()));
+    }
+
+    #[test]
     fn the_trusted_comment_must_carry_the_digest() {
         assert_eq!(check(OTHER_DIGEST), Err(SignatureError::WrongDigest));
         let named = verify_file(
@@ -231,6 +240,7 @@ mod tests {
             SignatureError::Legacy,
             SignatureError::WrongKey,
             SignatureError::Comment,
+            SignatureError::NoFileName,
         ] {
             assert!(!other.is_mismatch());
         }
@@ -258,7 +268,7 @@ mod tests {
             OFFICIAL_KEY,
             "RWRrFYIGNQ1Y+v/sUvwHsMKR6MxtVZiBDS8+66dCgs1tIQ5BeO7kd9t5"
         );
-        let official = CatalogKey::official().unwrap();
+        let official = CatalogKey::official();
         assert_eq!(
             verify_file(
                 &official,

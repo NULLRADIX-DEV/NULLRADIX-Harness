@@ -4,6 +4,7 @@ use nullradix_domain::{DEFAULT_SOURCE_URL, MAX_SIGNATURE_BYTES, OFFICIAL_KEY};
 
 use super::tests::{PACKAGE_URL, SOURCE, World, entry, index, night_blue, world};
 use super::*;
+use crate::ErrorKind;
 use crate::test_signing::TestKey;
 
 const INDEX_SIG: &str = "https://themes.example.com/index.json.minisig";
@@ -112,6 +113,7 @@ async fn a_missing_index_signature_refuses_the_whole_index() {
     assert_eq!(world.problem().await.code, "catalog-signature-missing");
     let error = world.install().await.unwrap_err();
     assert_eq!(error.code(), "catalog-signature-missing");
+    assert_eq!(error.kind(), ErrorKind::Invalid);
     assert_eq!(world.installed().await, 0);
 }
 
@@ -269,6 +271,7 @@ async fn a_package_without_a_signature_is_not_installed() {
         .answer(PACKAGE_SIG, Err(FetchError::Status(404)));
     let error = world.install().await.unwrap_err();
     assert_eq!(error.code(), "catalog-signature-missing");
+    assert_eq!(error.kind(), ErrorKind::Invalid);
     assert_eq!(world.installed().await, 0);
 }
 
@@ -282,6 +285,7 @@ async fn a_package_signed_by_another_key_is_not_installed() {
         .answer(PACKAGE_SIG, Ok(other.sign(&world.package, PACKAGE_FILE)));
     let error = world.install().await.unwrap_err();
     assert_eq!(error.code(), "catalog-signature-invalid");
+    assert_eq!(error.kind(), ErrorKind::Invalid);
     assert_eq!(world.installed().await, 0);
 }
 
@@ -294,6 +298,7 @@ async fn changed_package_bytes_fail_the_signature_before_the_checksum() {
         .answer(PACKAGE_URL, Ok(b"tampered".to_vec()));
     let error = world.install().await.unwrap_err();
     assert_eq!(error.code(), "catalog-signature-invalid");
+    assert_eq!(error.kind(), ErrorKind::Invalid);
 }
 
 #[tokio::test]
@@ -305,6 +310,7 @@ async fn a_package_signature_must_name_the_asset() {
     );
     let error = world.install().await.unwrap_err();
     assert_eq!(error.code(), "catalog-signature-invalid");
+    assert_eq!(error.kind(), ErrorKind::Invalid);
     assert!(
         error.message().contains("another file name"),
         "{}",
@@ -323,6 +329,7 @@ async fn a_package_signature_must_carry_the_checksum_of_the_index() {
     );
     let error = world.install().await.unwrap_err();
     assert_eq!(error.code(), "catalog-signature-invalid");
+    assert_eq!(error.kind(), ErrorKind::Invalid);
     assert!(
         error.message().contains("other content"),
         "{}",
@@ -430,4 +437,52 @@ fn the_official_source_keeps_the_built_in_key_whatever_is_stored() {
     let bare = format!(r#"[{{"url":"{DEFAULT_SOURCE_URL}","addedAt":0}}]"#);
     let parsed = parse_sources(&bare).unwrap();
     assert_eq!(parsed[0].key().map(CatalogKey::as_str), Some(OFFICIAL_KEY));
+}
+
+#[tokio::test]
+async fn an_address_without_a_file_name_cannot_carry_a_signature() {
+    let world = signed().await;
+    let key = TestKey::new(1);
+    let url = CatalogUrl::parse("https://themes.example.com/dir/", Reach::Public).unwrap();
+    world.world.fetcher.answer(
+        "https://themes.example.com/dir/.minisig",
+        Ok(key.sign(b"x", "x")),
+    );
+    let key = CatalogKey::parse(&key.public()).unwrap();
+    let result = verify_download(
+        world.world.fetcher.as_ref(),
+        Reach::Public,
+        &key,
+        &url,
+        b"x".to_vec(),
+        None,
+    )
+    .await;
+    assert_eq!(result, Err(SignedError::Bad(SignatureError::NoFileName)));
+}
+
+#[tokio::test]
+async fn every_spelling_of_the_official_address_is_pinned_to_the_official_key() {
+    let world = world(Reach::Public);
+    let own = TestKey::new(1).public();
+    for variant in [
+        format!("{DEFAULT_SOURCE_URL}?"),
+        format!("{DEFAULT_SOURCE_URL}?x=1"),
+        DEFAULT_SOURCE_URL.replace("NULLRADIX", "nullradix"),
+        DEFAULT_SOURCE_URL.replace("index", "%69ndex"),
+        DEFAULT_SOURCE_URL.replace("github.com", "github.com."),
+    ] {
+        let error = world
+            .service
+            .add_keyed_source(&variant, Some(&own))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "catalog-key-invalid", "{variant}");
+        let added = world.service.add_source(&variant).await.unwrap();
+        assert_eq!(
+            added.key().map(CatalogKey::as_str),
+            Some(OFFICIAL_KEY),
+            "{variant}"
+        );
+    }
 }

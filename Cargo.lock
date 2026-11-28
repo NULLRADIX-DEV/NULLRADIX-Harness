@@ -1423,6 +1423,7 @@ version = "0.2.0"
 dependencies = [
  "cssparser",
  "minisign-verify",
+ "percent-encoding",
  "semver",
  "sha2",
  "strum",

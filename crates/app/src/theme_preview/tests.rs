@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use nullradix_domain::{CatalogUrl, MAX_SIGNATURE_BYTES, Reach, Version};
+use nullradix_domain::{CatalogKey, CatalogUrl, MAX_SIGNATURE_BYTES, Reach, Version};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -924,7 +924,7 @@ async fn an_image_kept_by_an_unsigned_source_is_not_trusted_by_a_signed_one() {
         .preview_of(&setup.source, "ocean")
         .await
         .unwrap();
-    let old = cache_key(&target.theme, target.preview.fingerprint(), false);
+    let old = cache_key(&target.theme, target.preview.fingerprint(), None);
     let id = SourceId::parse(&setup.source).unwrap();
     setup.cache.put(&id, &old, png(50)).await.unwrap();
     setup.hosts.serve(SHEET, Ok(png(100)));
@@ -933,4 +933,18 @@ async fn an_image_kept_by_an_unsigned_source_is_not_trusted_by_a_signed_one() {
         .serve(SHEET_SIG, Ok(key.sign(&png(100), "ocean.png")));
     let preview = setup.previews.get(&setup.source, "ocean").await.unwrap();
     assert_eq!(preview.data, png(100));
+}
+
+#[test]
+fn the_cache_key_follows_the_public_key() {
+    let theme = ThemeId::parse("ocean").unwrap();
+    let first = CatalogKey::parse(&TestKey::new(1).public()).unwrap();
+    let second = CatalogKey::parse(&TestKey::new(2).public()).unwrap();
+    let keys = [
+        cache_key(&theme, "f", None),
+        cache_key(&theme, "f", Some(&first)),
+        cache_key(&theme, "f", Some(&second)),
+    ];
+    let distinct: std::collections::BTreeSet<_> = keys.iter().collect();
+    assert_eq!(distinct.len(), 3);
 }

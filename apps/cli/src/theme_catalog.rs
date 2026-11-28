@@ -20,7 +20,7 @@ pub(crate) enum CatalogCommand {
     /// Add a source: an https address of an index file
     Add {
         url: String,
-        /// Minisign public key (the line starting with RW); every file must be signed with it
+        /// Minisign public key, the line starting with RW; every file must be signed with it
         #[arg(long)]
         public_key: Option<String>,
     },
