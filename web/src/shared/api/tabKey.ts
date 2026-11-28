@@ -113,8 +113,7 @@ export function onTabKey(listener: (key: string) => void): () => void {
   };
 }
 
-// Clears the address at once, then keeps the key from `/#k=<key>` once the daemon vouches for it.
-// A daemon that does not answer leaves the key in the address for the next load.
+// Clears the address at once, keeps the key once the daemon vouches; a silent daemon gets it back.
 export function adoptTabKey(): Promise<boolean> {
   const found = FRAGMENT.exec(window.location.hash);
   if (!found?.[1]) return Promise.resolve(false);
