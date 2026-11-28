@@ -126,6 +126,14 @@ fn same_origin(headers: &HeaderMap) -> bool {
     matches!((origin, host), (Some(origin), Some(host)) if origin.eq_ignore_ascii_case(host))
 }
 
+/// A page of another port on the same host is same-site and still gets the cookie.
+fn from_a_sibling_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .and_then(|site| site.to_str().ok())
+        .is_some_and(|site| site.eq_ignore_ascii_case("same-site"))
+}
+
 /// Refuses browser sessions where only local token holders may act.
 pub(crate) fn require_token(principal: &Principal, action: &str) -> Result<(), ApiError> {
     if matches!(principal, Principal::Token { .. }) {
@@ -206,6 +214,13 @@ async fn session_principal(
     key: &TabKey,
 ) -> Result<Principal, AppError> {
     if is_theme_asset(method, route) {
+        // cookie-only routes refuse a page of another port
+        if from_a_sibling_site(headers) {
+            return Err(AppError::forbidden(
+                "cross-site-request",
+                "files of themes load only from a page of this very origin",
+            ));
+        }
         return state.auth.authenticate_asset_session(cookie).await;
     }
     let safe = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
@@ -861,6 +876,28 @@ mod tests {
             assert!(!is_theme_asset(&Method::POST, route), "{route}");
             assert!(!is_theme_asset(&Method::DELETE, route), "{route}");
         }
+        let preview = "/theme-catalog/sources/abc/themes/night/preview";
+        assert!(is_theme_asset(&get, preview));
+        assert!(is_theme_asset(&Method::HEAD, preview));
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            assert!(!is_theme_asset(&method, preview), "{method}");
+        }
+        for route in [
+            "/theme-catalog/sources",
+            "/theme-catalog/sources/abc",
+            "/theme-catalog/sources/abc/themes",
+            "/theme-catalog/sources/abc/themes/night",
+            "/theme-catalog/sources/abc/themes/night/install",
+            "/theme-catalog/sources/abc/themes/night/preview/more",
+            "/theme-catalog/sources/abc/themes/night/preview/",
+            "/theme-catalog/sources//themes/night/preview",
+            "/theme-catalog/sources/abc/themes//preview",
+            "/theme-catalog/sources/abc/other/night/preview",
+            "/theme-catalog/preview",
+            "/theme-catalog/sources/abc/themes/night/preview/../install",
+        ] {
+            assert!(!is_theme_asset(&get, route), "{route}");
+        }
         for route in [
             "/themes",
             "/themes/night",
@@ -905,6 +942,55 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let (status, _, _) = send(&api.router, get_with("/api/v1/themes", &cookie, None)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn theme_files_and_previews_refuse_other_credentials_and_foreign_pages() {
+        let api = test_api().await;
+        let cookie = without_key(&open_session(&api).await);
+        let routes = [
+            "/api/v1/themes/none/files/theme.css",
+            "/api/v1/theme-catalog/sources/abc/themes/night/preview",
+        ];
+        for route in routes {
+            // no cookie, a cookie of nobody and a malformed one
+            let bare = local(Request::get(route)).body(Body::empty()).unwrap();
+            let nobody = get_with(route, &format!("{SESSION_COOKIE}={}", "d".repeat(64)), None);
+            let junk = get_with(route, &format!("{SESSION_COOKIE}=junk"), None);
+            for request in [bare, nobody, junk] {
+                assert_eq!(
+                    send(&api.router, request).await.0,
+                    StatusCode::UNAUTHORIZED,
+                    "{route}"
+                );
+            }
+            // a page of another port is same-site and gets the cookie from the browser
+            for site in ["same-site", "Same-Site"] {
+                let mut request = get_with(route, &cookie, None);
+                request
+                    .headers_mut()
+                    .insert("sec-fetch-site", site.parse().unwrap());
+                let (status, _, json) = send(&api.router, request).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{route}");
+                assert_eq!(json["code"], "cross-site-request");
+            }
+            for site in ["same-origin", "none"] {
+                let mut request = get_with(route, &cookie, None);
+                request
+                    .headers_mut()
+                    .insert("sec-fetch-site", site.parse().unwrap());
+                let (status, _, _) = send(&api.router, request).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{route} {site}");
+            }
+            // a token holder is no browser page
+            let mut request = bearer(Request::get(route), &api.token)
+                .body(Body::empty())
+                .unwrap();
+            request
+                .headers_mut()
+                .insert("sec-fetch-site", "same-site".parse().unwrap());
+            assert_eq!(send(&api.router, request).await.0, StatusCode::NOT_FOUND);
+        }
     }
 
     async fn post_json(

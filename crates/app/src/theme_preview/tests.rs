@@ -12,6 +12,7 @@ use crate::test_signing::TestKey;
 use crate::theme_catalog::tests::{FakeFetcher, SOURCE, World, world, world_with};
 
 const SHEET: &str = "https://themes.example.com/ocean.png";
+const FOREST: &str = "https://themes.example.com/forest.png";
 const PNG_HEAD: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_HEAD: [u8; 4] = [0xff, 0xd8, 0xff, 0xe0];
 
@@ -63,6 +64,8 @@ struct Hosts {
     release: Permits,
     inflight: AtomicUsize,
     peak: AtomicUsize,
+    /// How long a request takes to answer.
+    delay: Mutex<Duration>,
 }
 
 impl Hosts {
@@ -83,6 +86,10 @@ impl Hosts {
 impl CatalogFetcher for Hosts {
     async fn fetch(&self, url: &CatalogUrl, max_bytes: u64) -> Result<Vec<u8>, FetchError> {
         self.asked.lock().push((url.to_string(), max_bytes));
+        let delay = *self.delay.lock();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let now = self.inflight.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
         let held = *self.gate.lock();
@@ -983,4 +990,135 @@ async fn a_download_that_began_before_the_source_got_a_key_is_not_served() {
     let error = asking.await.unwrap().unwrap_err();
     assert_eq!(error.code(), "catalog-theme-not-found");
     assert_eq!(setup.cache.kept(), 0);
+}
+
+#[tokio::test]
+async fn a_database_error_after_the_write_empties_no_source() {
+    let setup = browsed(&[entry("ocean", Some(SHEET), 'a')]).await;
+    setup.hosts.serve(SHEET, Ok(png(10)));
+    let source = SourceId::parse(&setup.source).unwrap();
+    setup.cache.put(&source, "kept", png(10)).await.unwrap();
+    *setup.cache.hold_puts.lock() = true;
+    let asking = {
+        let (previews, source) = (setup.previews.clone(), setup.source.clone());
+        tokio::spawn(async move { previews.get(&source, "ocean").await })
+    };
+    setup.cache.put_entered.arrived().await;
+    setup.world.database_down(true);
+    setup.cache.put_release.0.add_permits(1);
+    let error = asking.await.unwrap().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Internal);
+    assert_eq!(setup.cache.kept(), 2);
+}
+
+#[tokio::test]
+async fn a_theme_left_out_of_the_index_during_the_write_empties_no_source() {
+    let setup = browsed(&[
+        entry("ocean", Some(SHEET), 'a'),
+        entry("forest", Some(FOREST), 'b'),
+    ])
+    .await;
+    setup.hosts.serve(SHEET, Ok(png(10)));
+    setup.hosts.serve(FOREST, Ok(png(20)));
+    setup.previews.get(&setup.source, "forest").await.unwrap();
+    *setup.cache.hold_puts.lock() = true;
+    let asking = {
+        let (previews, source) = (setup.previews.clone(), setup.source.clone());
+        tokio::spawn(async move { previews.get(&source, "ocean").await })
+    };
+    setup.cache.put_entered.arrived().await;
+    offer(&setup, &[entry("forest", Some(FOREST), 'b')]);
+    setup.world.service.browse().await.unwrap();
+    setup.cache.put_release.0.add_permits(1);
+    let error = asking.await.unwrap().unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::NotFound, "catalog-theme-not-found")
+    );
+    // the preview of forest stays next to the file just written
+    assert_eq!(setup.cache.kept(), 2);
+}
+
+#[tokio::test]
+async fn a_source_removed_and_added_again_while_its_file_is_written_leaves_no_file() {
+    let setup = browsed(&[entry("ocean", Some(SHEET), 'a')]).await;
+    setup.hosts.serve(SHEET, Ok(png(10)));
+    *setup.cache.hold_puts.lock() = true;
+    let asking = {
+        let (previews, source) = (setup.previews.clone(), setup.source.clone());
+        tokio::spawn(async move { previews.get(&source, "ocean").await })
+    };
+    setup.cache.put_entered.arrived().await;
+    let service = &setup.world.service;
+    service
+        .remove_source(&setup.source, Some(Version::from_stored(1)))
+        .await
+        .unwrap();
+    setup.previews.forget(&setup.source).await;
+    service.add_source(SOURCE).await.unwrap();
+    setup.cache.put_release.0.add_permits(1);
+    let error = asking.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "catalog-theme-not-found");
+    assert_eq!(setup.cache.kept(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_preview_that_waits_for_a_place_ends_before_the_request_limit() {
+    let ids: Vec<String> = (0..=2 * MAX_PARALLEL_PREVIEWS)
+        .map(|number| format!("theme-{number}"))
+        .collect();
+    let address = |id: &str| format!("https://themes.example.com/{id}.png");
+    let entries: Vec<Value> = ids
+        .iter()
+        .map(|id| entry(id, Some(&address(id)), 'a'))
+        .collect();
+    let setup = browsed(&entries).await;
+    for id in &ids {
+        setup.hosts.serve(&address(id), Ok(png(10)));
+    }
+    *setup.hosts.delay.lock() = Duration::from_secs(55);
+    let started = tokio::time::Instant::now();
+    let asking: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let (previews, source, id) = (setup.previews.clone(), setup.source.clone(), id.clone());
+            tokio::spawn(async move { previews.get(&source, &id).await })
+        })
+        .collect();
+    let mut codes = Vec::new();
+    for task in asking {
+        codes.push(
+            task.await
+                .unwrap()
+                .map(|_| ())
+                .map_err(|error| (error.code(), error.message().to_owned())),
+        );
+    }
+    // the last one would finish after 165 s, behind two rounds of four
+    assert_eq!(codes.iter().filter(|code| code.is_ok()).count(), 8);
+    let Some(Err((code, message))) = codes.last() else {
+        panic!("the last request must fail");
+    };
+    assert_eq!(*code, "catalog-timeout");
+    // the host was never asked: the message cannot blame it
+    assert!(message.contains("free download place"), "{message}");
+    assert!(started.elapsed() <= FETCH_BUDGET);
+    assert!(setup.previews.flights.is_empty());
+}
+
+#[tokio::test]
+async fn adding_another_source_during_an_index_read_keeps_what_the_read_found() {
+    let (setup, reads) = slow_index().await;
+    let service = setup.world.service.clone();
+    let browsing = tokio::spawn(async move { service.browse().await });
+    reads.entered.arrived().await;
+    setup
+        .world
+        .service
+        .add_source("https://other.example.com/index.json")
+        .await
+        .unwrap();
+    reads.release.0.add_permits(1);
+    browsing.await.unwrap().unwrap();
+    assert_eq!(offered_code(&setup).await, None);
 }

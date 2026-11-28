@@ -64,7 +64,7 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
             .mode(0o700)
             .create(dir)?;
         let me = nix::unistd::Uid::effective().as_raw();
-        tighten_dir(dir, me, me)
+        tighten_dir(dir, |_, owner| owned_by(dir, "the link", owner, me), me)
     }
     #[cfg(windows)]
     {
@@ -73,16 +73,37 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Sets mode 0700 on the folder behind `dir`, also through a link of its owner.
+/// Longest chain of links followed, as many as Linux does.
 #[cfg(unix)]
-fn tighten_dir(dir: &Path, link_owner: u32, folder_owner: u32) -> io::Result<()> {
+const MAX_LINKS: usize = 40;
+
+/// Sets mode 0700 on the folder behind `dir`, once `link_ok` accepted every link on the way.
+#[cfg(unix)]
+fn tighten_dir(
+    dir: &Path,
+    mut link_ok: impl FnMut(&Path, u32) -> io::Result<()>,
+    folder_owner: u32,
+) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-    let link = fs::symlink_metadata(dir)?;
-    let linked = link.file_type().is_symlink();
-    if linked {
-        owned_by(dir, "the link", link.uid(), link_owner)?;
+    let mut hop = dir.to_path_buf();
+    let mut links = 0;
+    let mut found = fs::symlink_metadata(&hop)?;
+    while found.file_type().is_symlink() {
+        links += 1;
+        if links > MAX_LINKS {
+            return Err(io::Error::other(format!(
+                "cannot make {} private, it is behind too many links",
+                dir.display()
+            )));
+        }
+        link_ok(&hop, found.uid())?;
+        let next = fs::read_link(&hop)?;
+        hop = hop
+            .parent()
+            .map_or_else(|| next.clone(), |parent| parent.join(&next));
+        found = fs::symlink_metadata(&hop)?;
     }
-    let target = if linked {
+    let target = if links > 0 {
         fs::canonicalize(dir)?
     } else {
         dir.to_path_buf()
@@ -298,15 +319,61 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (link, target) = linked_folder(dir.path());
         let mine = fs::symlink_metadata(&link).unwrap().uid();
-        let error = tighten_dir(&link, mine + 1, mine).unwrap_err();
+        let links_of =
+            |owner| move |_: &Path, found| owned_by(Path::new("data"), "the link", found, owner);
+        let error = tighten_dir(&link, links_of(mine + 1), mine).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(error.to_string().contains("cannot make"), "{error}");
         assert!(error.to_string().contains("owns the link"), "{error}");
-        let error = tighten_dir(&link, mine, mine + 1).unwrap_err();
+        let error = tighten_dir(&link, links_of(mine), mine + 1).unwrap_err();
         assert!(error.to_string().contains("owns the folder"), "{error}");
-        let error = tighten_dir(&target, mine, mine + 1).unwrap_err();
+        let error = tighten_dir(&target, links_of(mine), mine + 1).unwrap_err();
         assert!(error.to_string().contains("owns the folder"), "{error}");
         assert_eq!(mode_of(&target), 0o755);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_link_of_a_chain_is_checked_and_a_long_chain_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, target) = linked_folder(dir.path());
+        let second = dir.path().join("second");
+        std::os::unix::fs::symlink(&first, &second).unwrap();
+        let third = dir.path().join("third");
+        std::os::unix::fs::symlink("second", &third).unwrap();
+        let mut seen = Vec::new();
+        tighten_dir(
+            &third,
+            |link, _| {
+                seen.push(link.to_path_buf());
+                Ok(())
+            },
+            nix::unistd::Uid::effective().as_raw(),
+        )
+        .unwrap();
+        assert_eq!(seen, [third.clone(), second.clone(), first.clone()]);
+        assert_eq!(mode_of(&target), 0o700);
+        // a link of another user behind one of the owner is refused before any mode changes
+        fs::set_permissions(&target, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let error = tighten_dir(
+            &third,
+            |link, _| {
+                if link == first {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+                }
+                Ok(())
+            },
+            nix::unistd::Uid::effective().as_raw(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(mode_of(&target), 0o755);
+        // a loop of links ends in an error
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        std::os::unix::fs::symlink(&two, &one).unwrap();
+        std::os::unix::fs::symlink(&one, &two).unwrap();
+        let error = tighten_dir(&one, |_, _| Ok(()), 0).unwrap_err();
+        assert!(error.to_string().contains("too many links"), "{error}");
     }
 
     #[cfg(unix)]

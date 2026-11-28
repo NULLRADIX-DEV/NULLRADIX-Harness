@@ -1,0 +1,48 @@
+{
+  "title": "A confirmed session still cannot put an account folder on another machine or a device",
+  "steps": [
+    {
+      "name": "a code to confirm the session",
+      "http": { "method": "POST", "path": "/api/v1/auth/step-up-codes", "keep": ["none"] },
+      "save": { "code": "json.code" }
+    },
+    {
+      "name": "the person confirms the session",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/auth/step-up",
+        "body": { "code": "{{code}}" },
+        "auth": "session",
+        "keep": ["none"]
+      }
+    },
+    {
+      "name": "a folder on another machine",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/accounts",
+        "auth": "session",
+        "body": { "name": "Share", "configDir": "//attacker.example/share/claude" }
+      }
+    },
+    {
+      "name": "a device path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/accounts",
+        "auth": "session",
+        "body": { "name": "Pipe", "configDir": "\\\\.\\pipe\\claude" }
+      }
+    },
+    {
+      "name": "a relative folder",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/accounts",
+        "auth": "session",
+        "body": { "name": "Odd", "configDir": "relative/folder" }
+      }
+    },
+    { "name": "no account was added", "http": { "method": "GET", "path": "/api/v1/accounts" } }
+  ]
+}

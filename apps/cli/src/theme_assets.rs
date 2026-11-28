@@ -102,13 +102,19 @@ impl FolderPreviews {
             self.dir.clone(),
             keep.iter().map(ToString::to_string).collect::<Vec<_>>(),
         );
-        tokio::task::spawn_blocking(move || prune_folders(&dir, &keep))
-            .await
-            .map_err(std::io::Error::other)?
+        tokio::task::spawn_blocking(move || {
+            prune_folders(&dir, &keep, |path| std::fs::remove_dir_all(path))
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 }
 
-fn prune_folders(dir: &std::path::Path, keep: &[String]) -> std::io::Result<usize> {
+fn prune_folders(
+    dir: &std::path::Path,
+    keep: &[String],
+    remove: impl Fn(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<usize> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -125,7 +131,7 @@ fn prune_folders(dir: &std::path::Path, keep: &[String]) -> std::io::Result<usiz
         if owned || !entry.file_type()?.is_dir() {
             continue;
         }
-        match std::fs::remove_dir_all(entry.path()) {
+        match remove(&entry.path()) {
             Ok(()) => removed += 1,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -262,6 +268,23 @@ mod tests {
         assert_eq!(cache.prune(&[kept]).await.unwrap(), 0);
         let absent = FolderPreviews::new(dir.path().join("absent"));
         assert_eq!(absent.prune(&[]).await.unwrap(), 0);
+    }
+
+    #[test]
+    fn pruning_goes_on_after_a_folder_cannot_be_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let first = std::cell::Cell::new(true);
+        let stuck = |path: &std::path::Path| {
+            if first.replace(false) {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
+            std::fs::remove_dir_all(path)
+        };
+        assert_eq!(prune_folders(dir.path(), &[], stuck).unwrap(), 2);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]

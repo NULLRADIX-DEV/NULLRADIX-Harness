@@ -355,10 +355,20 @@ mod tests {
             Ok(None)
         );
         let stale = Ticket::restore(record);
+        let plan = PlanChange {
+            plan: Some("plan"),
+            handbook: None,
+            diagram: None,
+            acceptance: None,
+            status: TicketStatus::Blocked,
+            by: "tristan",
+            at: Timestamp::from_millis(50),
+        };
         for after in [
             stale.moved(TicketStatus::Blocked, None),
             stale.claimed(String::from("max"), TicketStatus::Blocked),
             stale.released(Some(TicketStatus::Blocked)),
+            stale.planned(&plan),
         ] {
             assert_eq!(after.blocked_reason, None);
             assert!(!after.awaits_a_person());

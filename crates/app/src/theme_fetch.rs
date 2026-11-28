@@ -18,6 +18,9 @@ use crate::{AppError, auth};
 /// The whole download of one resource, across redirects.
 const DOWNLOAD_BUDGET: Duration = Duration::from_secs(120);
 
+/// Time for a whole request with its queue, below the request limit of the daemon.
+pub const FETCH_BUDGET: Duration = Duration::from_secs(140);
+
 /// What one request to a host brought; adapters never follow redirects themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hop {
@@ -258,6 +261,18 @@ impl ThemeAssets {
 
     /// A resource, or a file of an archive, from a domain the installed theme declares.
     pub async fn fetch(&self, request: AssetRequest<'_>) -> Result<Asset, AppError> {
+        // the wait for a place counts, ending before the request limit
+        tokio::time::timeout(FETCH_BUDGET, self.serve(request))
+            .await
+            .unwrap_or_else(|_| {
+                Err(AppError::unavailable(
+                    "theme-fetch-timeout",
+                    "waited too long for a free download place",
+                ))
+            })
+    }
+
+    async fn serve(&self, request: AssetRequest<'_>) -> Result<Asset, AppError> {
         let grant = self.themes.asset_grant(request.theme).await?;
         let sum = request
             .sha256
@@ -527,6 +542,8 @@ mod tests {
         inflight: AtomicUsize,
         peak: AtomicUsize,
         silent: Mutex<bool>,
+        /// How long a request takes to answer.
+        delay: Mutex<Duration>,
     }
 
     impl Hosts {
@@ -553,6 +570,10 @@ mod tests {
             self.asked.lock().push((url.to_string(), max_bytes));
             if *self.silent.lock() {
                 std::future::pending::<()>().await;
+            }
+            let delay = *self.delay.lock();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
             }
             let now = self.inflight.fetch_add(1, Ordering::SeqCst) + 1;
             self.peak.fetch_max(now, Ordering::SeqCst);
@@ -1429,6 +1450,49 @@ mod tests {
             setup.hosts.peak.load(Ordering::SeqCst),
             MAX_PARALLEL_DOWNLOADS
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_waits_for_a_place_ends_before_the_request_limit() {
+        let setup = setup(true).await;
+        *setup.hosts.delay.lock() = Duration::from_secs(100);
+        let urls: Vec<String> = (0..=MAX_PARALLEL_DOWNLOADS)
+            .map(|n| format!("https://cdn.example.com/{n}.png"))
+            .collect();
+        for url in &urls {
+            setup.hosts.body(url, b"PNG");
+        }
+        let started = tokio::time::Instant::now();
+        let fetching: Vec<_> = urls
+            .iter()
+            .map(|url| {
+                let (assets, url) = (setup.assets.clone(), url.clone());
+                tokio::spawn(async move { assets.fetch(request(&url)).await })
+            })
+            .collect();
+        let mut codes = Vec::new();
+        for task in fetching {
+            codes.push(
+                task.await
+                    .unwrap()
+                    .map(|_| ())
+                    .map_err(|error| (error.code(), error.message().to_owned())),
+            );
+        }
+        // the fifth would finish after 200 s, behind the first four
+        assert_eq!(codes.iter().filter(|code| code.is_ok()).count(), 4);
+        let Some(Err((code, message))) = codes.last() else {
+            panic!("the fifth request must fail");
+        };
+        assert_eq!(*code, "theme-fetch-timeout");
+        // the host was never asked: the message cannot blame it
+        assert!(message.contains("free download place"), "{message}");
+        assert!(started.elapsed() <= FETCH_BUDGET);
+        assert_eq!(
+            setup.assets.downloads.available_permits(),
+            MAX_PARALLEL_DOWNLOADS
+        );
+        assert!(setup.assets.flights.is_empty());
     }
 
     #[tokio::test]
