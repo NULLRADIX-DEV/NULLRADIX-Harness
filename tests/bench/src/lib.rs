@@ -5,5 +5,5 @@ mod daemon;
 mod seed;
 
 pub use api::Api;
-pub use daemon::{Daemon, locate_daemon};
+pub use daemon::{Daemon, copy_dir, locate_daemon};
 pub use seed::{Seeded, seed};

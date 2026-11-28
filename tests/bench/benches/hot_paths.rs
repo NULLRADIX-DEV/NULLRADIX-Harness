@@ -5,11 +5,11 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nullradix_bench::{Daemon, locate_daemon, seed};
+use nullradix_bench::{Daemon, copy_dir, locate_daemon, seed};
 use serde_json::{Value, json};
 
 const TICKETS: usize = 300;
-const REPLAY: i64 = 1_000;
+const REPLAY: i64 = 900;
 
 fn version_of(detail: &Value) -> i64 {
     detail["ticket"]["version"].as_i64().unwrap()
@@ -21,6 +21,11 @@ fn hot_paths(c: &mut Criterion) {
     let (daemon, _) = Daemon::start(&binary, home.path()).unwrap();
     let api = daemon.api();
     let seeded = seed(&api, TICKETS).unwrap();
+    daemon.stop().unwrap();
+    let snapshot = tempfile::tempdir().unwrap();
+    copy_dir(home.path(), snapshot.path()).unwrap();
+    let (daemon, _) = Daemon::start(&binary, home.path()).unwrap();
+    let api = daemon.api();
     let board = seeded.board.clone();
     let key = seeded.keys[0].clone();
 
@@ -47,8 +52,14 @@ fn hot_paths(c: &mut Criterion) {
         let path = format!("/api/v1/dispatcher?boardId={board}");
         b.iter(|| black_box(api.get(&path).unwrap()));
     });
+    let since = seeded.head - REPLAY;
+    let events = api.replay_events(since, seeded.head).unwrap();
+    assert_eq!(
+        events,
+        u32::try_from(REPLAY).unwrap() + 1,
+        "ready and every change"
+    );
     group.bench_function("event_feed", |b| {
-        let since = seeded.head - REPLAY;
         b.iter(|| black_box(api.replay_events(since, seeded.head).unwrap()));
     });
     let written = format!("/api/v1/tickets/{}", seeded.keys[1]);
@@ -87,7 +98,7 @@ fn hot_paths(c: &mut Criterion) {
         b.iter_custom(|runs| {
             (0..runs)
                 .map(|_| {
-                    let (daemon, took) = Daemon::start(&binary, home.path()).unwrap();
+                    let (daemon, took) = Daemon::start(&binary, snapshot.path()).unwrap();
                     daemon.stop().unwrap();
                     took
                 })

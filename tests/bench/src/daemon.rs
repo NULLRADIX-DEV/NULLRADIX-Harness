@@ -26,6 +26,7 @@ const SCRUBBED: &[&str] = &[
     "NULLRADIX_RUN",
     "NULLRADIX_SESSION",
     "NULLRADIX_CLAUDE",
+    "NULLRADIX_THEME_CATALOG_LOCAL",
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_ENV_FILE",
     "ANTHROPIC_API_KEY",
@@ -77,7 +78,7 @@ impl Daemon {
         let mut found = false;
         loop {
             if !found && let Some(record) = read_json(&discovery) {
-                // a stopped daemon leaves its file behind, so wait for ours
+                // the file of a killed daemon may be read before the new one replaces it
                 if record["pid"].as_u64() == Some(pid) {
                     daemon.address = record["address"]
                         .as_str()
@@ -149,4 +150,19 @@ fn command(binary: &Path, home: &Path) -> Command {
 
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+/// Copies a stopped daemon's home, so a later start finds the same data.
+pub fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }

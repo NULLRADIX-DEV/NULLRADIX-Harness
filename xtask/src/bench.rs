@@ -23,12 +23,37 @@ struct Report {
     benchmarks: BTreeMap<String, u64>,
 }
 
-/// The runner type of a GitHub job, or `local` anywhere else.
+/// A benchmark this much faster than its baseline is flagged, never failed.
+const FASTER_BY: f64 = 0.5;
+
+/// The runner type of a GitHub job with its image, or `local` anywhere else.
 fn runner() -> String {
-    match (env::var("RUNNER_OS"), env::var("RUNNER_ARCH")) {
-        (Ok(os), Ok(arch)) => format!("{os}-{arch}"),
+    match (
+        env::var("RUNNER_OS"),
+        env::var("RUNNER_ARCH"),
+        env::var("ImageOS"),
+    ) {
+        (Ok(os), Ok(arch), Ok(image)) => format!("{os}-{arch}-{image}"),
+        (Ok(os), Ok(arch), Err(_)) => format!("{os}-{arch}"),
         _ => "local".to_owned(),
     }
+}
+
+/// Numbers of another machine type or image are no baseline.
+fn same_runner(baseline: &str, measured: &str) -> Result<()> {
+    if baseline != measured {
+        bail!(
+            "the baseline is from {baseline} but this run is on {measured}; numbers of another              machine cannot be compared"
+        );
+    }
+    Ok(())
+}
+
+fn valid_threshold(threshold: f64) -> Result<()> {
+    if !threshold.is_finite() || threshold <= 0.0 || threshold >= 1.0 {
+        bail!("the threshold must be a share between 0 and 1, not {threshold}");
+    }
+    Ok(())
 }
 
 fn target_dir(root: &Path) -> PathBuf {
@@ -221,6 +246,8 @@ fn render(comparison: &Comparison) -> String {
     for row in &comparison.rows {
         let flag = if row.change() > comparison.threshold {
             " SLOWER"
+        } else if row.change() <= -FASTER_BY {
+            " FASTER"
         } else {
             ""
         };
@@ -253,6 +280,9 @@ fn read(path: &Path) -> Result<Report> {
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
     let report: Report = serde_json::from_str(&text)
         .with_context(|| format!("failed to parse {}", path.display()))?;
+    if report.benchmarks.is_empty() {
+        bail!("{} holds no benchmark", path.display());
+    }
     if report.benchmarks.values().any(|nanos| *nanos == 0) {
         bail!("{} holds a benchmark of zero time", path.display());
     }
@@ -261,6 +291,7 @@ fn read(path: &Path) -> Result<Report> {
 
 /// Fails when a benchmark is more than `threshold` slower than the baseline of the same runner.
 pub(crate) fn check(root: &Path, threshold: f64) -> Result<ExitCode> {
+    valid_threshold(threshold)?;
     let baseline_path = root.join(BASELINE);
     if !baseline_path.is_file() {
         bail!("there is no baseline at {BASELINE}; commit the measured file of a CI run there");
@@ -268,14 +299,7 @@ pub(crate) fn check(root: &Path, threshold: f64) -> Result<ExitCode> {
     let baseline = read(&baseline_path)?;
     let measured =
         read(&measured_path(root)).context("run `cargo xtask bench run` first to measure")?;
-    if baseline.runner != measured.runner {
-        bail!(
-            "the baseline is from {} but this run is on {}; numbers of another machine \
-             cannot be compared",
-            baseline.runner,
-            measured.runner
-        );
-    }
+    same_runner(&baseline.runner, &measured.runner)?;
     let comparison = compare(&baseline, &measured, threshold);
     let table = render(&comparison);
     print!("{table}");
@@ -395,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn a_baseline_of_another_runner_or_with_zero_time_is_refused() {
+    fn a_report_with_zero_time_no_benchmark_or_unknown_fields_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let zero = dir.path().join("zero.json");
         fs::write(&zero, r#"{"runner":"ci","benchmarks":{"a":0}}"#).unwrap();
@@ -403,8 +427,47 @@ mod tests {
         let extra = dir.path().join("extra.json");
         fs::write(&extra, r#"{"runner":"ci","benchmarks":{},"more":1}"#).unwrap();
         assert!(read(&extra).is_err());
+        let empty = dir.path().join("empty.json");
+        fs::write(&empty, r#"{"runner":"ci","benchmarks":{}}"#).unwrap();
+        assert!(read(&empty).is_err());
         let good = dir.path().join("good.json");
         fs::write(&good, r#"{"runner":"ci","benchmarks":{"a":5}}"#).unwrap();
         assert_eq!(read(&good).unwrap(), report("ci", &[("a", 5)]));
+    }
+
+    #[test]
+    fn another_runner_or_image_is_refused() {
+        assert!(same_runner("Linux-X64-ubuntu24", "Linux-X64-ubuntu24").is_ok());
+        assert!(same_runner("Linux-X64-ubuntu24", "Linux-X64-ubuntu26").is_err());
+        assert!(same_runner("Linux-X64-ubuntu24", "local").is_err());
+    }
+
+    #[test]
+    fn only_a_share_between_zero_and_one_is_a_threshold() {
+        assert!(valid_threshold(0.25).is_ok());
+        for bad in [0.0, 1.0, -0.1, 2.0, f64::NAN, f64::INFINITY] {
+            assert!(valid_threshold(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_big_speed_up_is_flagged_and_does_not_fail() {
+        let baseline = report("ci", &[("fast", 1_000), ("same", 1_000), ("some", 1_000)]);
+        let measured = report("ci", &[("fast", 500), ("same", 1_000), ("some", 501)]);
+        let comparison = compare(&baseline, &measured, 0.25);
+        assert!(!comparison.failed());
+        let table = render(&comparison);
+        assert!(
+            table.contains("| fast | 1.0 us | 0.5 us | -50.0% FASTER |"),
+            "{table}"
+        );
+        assert!(
+            table.contains("| some | 1.0 us | 0.5 us | -49.9% |"),
+            "{table}"
+        );
+        assert!(
+            table.contains("| same | 1.0 us | 1.0 us | +0.0% |"),
+            "{table}"
+        );
     }
 }

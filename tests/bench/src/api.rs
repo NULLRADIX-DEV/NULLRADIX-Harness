@@ -141,6 +141,9 @@ impl EventStream {
         if self.0.read_line(&mut line)? == 0 {
             bail!("the event stream ended early");
         }
+        if line.trim() == "event: reset" {
+            bail!("the daemon asked the stream to reset; the replay is longer than it allows");
+        }
         Ok(line
             .strip_prefix("id:")
             .and_then(|id| id.trim().parse().ok()))
