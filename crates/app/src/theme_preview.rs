@@ -118,7 +118,7 @@ impl ThemePreviews {
 
     /// The image the source names for the theme, from the cache or the address of the index.
     pub async fn get(&self, source: &str, theme: &str) -> Result<Preview, AppError> {
-        // the queue for a place counts too, so a request ends here before the request limit does
+        // the wait for a place counts too, so this ends before the request limit does
         tokio::time::timeout(FETCH_BUDGET, self.load(source, theme))
             .await
             .unwrap_or_else(|_| Err(fetch_failed(FetchError::Timeout, "the preview")))

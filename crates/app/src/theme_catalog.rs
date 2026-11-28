@@ -639,7 +639,7 @@ impl CatalogService {
         target_of(&offered, &known, theme.clone())
     }
 
-    /// Whether a failed offer check means the source was removed, even if it came back.
+    /// Whether a failed offer check means the source was removed, even if it came back since.
     #[must_use]
     pub fn source_dropped(&self, source: &SourceId, error: &AppError) -> bool {
         error.code() == SOURCE_NOT_FOUND

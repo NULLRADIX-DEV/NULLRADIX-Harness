@@ -261,7 +261,7 @@ impl ThemeAssets {
 
     /// A resource, or a file of an archive, from a domain the installed theme declares.
     pub async fn fetch(&self, request: AssetRequest<'_>) -> Result<Asset, AppError> {
-        // the queue for a place counts too, so a request ends here before the request limit does
+        // the wait for a place counts too, so this ends before the request limit does
         tokio::time::timeout(FETCH_BUDGET, self.serve(request))
             .await
             .unwrap_or_else(|_| Err(fetch_failed(FetchError::Timeout, 0)))

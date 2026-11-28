@@ -77,9 +77,7 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
 #[cfg(unix)]
 const MAX_LINKS: usize = 40;
 
-/// Sets mode 0700 on the folder behind `dir`, also through links of its owner.
-///
-/// `link_ok` judges every link of a chain by its path and owner.
+/// Sets mode 0700 on the folder behind `dir`, once `link_ok` accepted every link on the way.
 #[cfg(unix)]
 fn tighten_dir(
     dir: &Path,
