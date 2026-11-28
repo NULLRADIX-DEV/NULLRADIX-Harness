@@ -37,15 +37,35 @@ function writeTabKey(key: string): void {
   }
 }
 
+// How often and how long the key from the address is checked while the daemon cannot answer.
+const CHECK_ATTEMPTS = 3;
+export const CHECK_RETRY_MS = 500;
+
+type Verdict = 'accepted' | 'refused' | 'unknown';
+
 // Whether the daemon accepts the cookie with this key: a bogus key is never kept.
-async function vouches(key: string): Promise<boolean> {
+async function vouches(key: string): Promise<Verdict> {
   try {
     const url = `${window.location.origin}/api/v1/auth/me`;
     const response = await fetch(new Request(url, { headers: { [KEY_HEADER]: key } }));
-    return response.ok;
+    if (response.ok) return 'accepted';
+    // a server that fails or is busy says nothing about the key
+    return response.status >= 500 || response.status === 408 || response.status === 429
+      ? 'unknown'
+      : 'refused';
   } catch {
-    return false;
+    return 'unknown';
   }
+}
+
+// The same, asked again a few times while the daemon does not answer.
+async function vouchesAfterRetries(key: string): Promise<Verdict> {
+  let verdict = await vouches(key);
+  for (let attempt = 1; attempt < CHECK_ATTEMPTS && verdict === 'unknown'; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, CHECK_RETRY_MS));
+    verdict = await vouches(key);
+  }
+  return verdict;
 }
 
 // Keeps a key another tab announced and returns true when it replaced the old one.
@@ -65,7 +85,8 @@ function takeChecked(key: string): Promise<boolean> {
   const running = checking.get(key);
   if (running) return running;
   const check = vouches(key)
-    .then((good) => {
+    .then((verdict) => {
+      const good = verdict === 'accepted';
       if (good) adopt(key);
       return good;
     })
@@ -93,6 +114,7 @@ export function onTabKey(listener: (key: string) => void): () => void {
 }
 
 // Clears the address at once, then keeps the key from `/#k=<key>` once the daemon vouches for it.
+// A daemon that does not answer leaves the key in the address for the next load.
 export function adoptTabKey(): Promise<boolean> {
   const found = FRAGMENT.exec(window.location.hash);
   if (!found?.[1]) return Promise.resolve(false);
@@ -103,8 +125,15 @@ export function adoptTabKey(): Promise<boolean> {
     window.location.pathname + window.location.search,
   );
   // any page can open the address with a made-up key, and it must not sign the other tabs out
-  return vouches(key).then((good) => {
-    if (!good) return false;
+  return vouchesAfterRetries(key).then((verdict) => {
+    if (verdict === 'unknown' && window.location.hash === '') {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}#k=${key}`,
+      );
+    }
+    if (verdict !== 'accepted') return false;
     writeTabKey(key);
     postTab({ type: 'key', key });
     return true;

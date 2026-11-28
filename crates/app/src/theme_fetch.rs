@@ -1467,13 +1467,21 @@ mod tests {
             .collect();
         let mut codes = Vec::new();
         for task in fetching {
-            codes.push(task.await.unwrap().map(|_| ()).map_err(|error| error.code()));
+            codes.push(
+                task.await
+                    .unwrap()
+                    .map(|_| ())
+                    .map_err(|error| error.code()),
+            );
         }
         // the fifth would finish after 200 s, behind the first four
         assert_eq!(codes.iter().filter(|code| code.is_ok()).count(), 4);
         assert_eq!(codes.last(), Some(&Err("theme-fetch-timeout")));
         assert!(started.elapsed() <= FETCH_BUDGET);
-        assert_eq!(setup.assets.downloads.available_permits(), MAX_PARALLEL_DOWNLOADS);
+        assert_eq!(
+            setup.assets.downloads.available_permits(),
+            MAX_PARALLEL_DOWNLOADS
+        );
         assert!(setup.assets.flights.is_empty());
     }
 

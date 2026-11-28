@@ -8,6 +8,7 @@ import { api } from './client';
 import { TAB_CHANNEL, closeTabChannel } from './tabChannel';
 import {
   ASK_WAIT_MS,
+  CHECK_RETRY_MS,
   KEY_HEADER,
   adoptTabKey,
   askForTabKey,
@@ -112,11 +113,50 @@ describe('the key of a tab', () => {
     expect(window.location.hash).toBe('');
   });
 
-  it('is not kept when the daemon cannot be asked', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+  it('stays in the address when the daemon cannot be asked, and is not kept', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    const other = new FakeChannel(TAB_CHANNEL);
+    const heard = listen(other);
     open(`#k=${KEY}`);
-    expect(await adoptTabKey()).toBe(false);
+    const adopted = adoptTabKey();
+    await vi.advanceTimersByTimeAsync(CHECK_RETRY_MS * 3);
+    expect(await adopted).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(readTabKey()).toBeNull();
+    expect(heard).toEqual([]);
+    expect(window.location.hash).toBe(`#k=${KEY}`);
+    expect(window.location.pathname + window.location.search).toBe('/board?x=1');
+  });
+
+  it('is kept when the daemon fails at first and then vouches for it', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const daemon = fakeApi({
+      'GET /api/v1/auth/me': () => {
+        calls += 1;
+        if (calls === 1) return json(503, {});
+        if (calls === 2) return problem(429, 'rate-limited', 'slow down');
+        return json(200, { kind: 'session', elevatedUntil: null });
+      },
+    });
+    open(`#k=${KEY}`);
+    const adopted = adoptTabKey();
+    expect(window.location.hash).toBe('');
+    await vi.advanceTimersByTimeAsync(CHECK_RETRY_MS * 3);
+    expect(await adopted).toBe(true);
+    expect(readTabKey()).toBe(KEY);
+    expect(daemon.requests('GET /api/v1/auth/me')).toHaveLength(3);
+    expect(window.location.hash).toBe('');
+  });
+
+  it('is dropped without a second try when the daemon says no', async () => {
+    const daemon = daemonKnowing(KEY);
+    open(`#k=${OTHER_KEY}`);
+    expect(await adoptTabKey()).toBe(false);
+    expect(daemon.requests('GET /api/v1/auth/me')).toHaveLength(1);
+    expect(window.location.hash).toBe('');
   });
 
   it('ignores anything that is not a key', async () => {
