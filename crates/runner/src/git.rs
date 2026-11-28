@@ -68,7 +68,7 @@ fn checked_root(root: String, shares: &NetworkShares) -> Result<String, AppError
 type Refused = String;
 
 /// The resolved path, `None` when missing, or the text of a refused one.
-fn resolve(path: &Path, shares: &NetworkShares) -> Result<Option<PathBuf>, Refused> {
+pub(crate) fn resolve(path: &Path, shares: &NetworkShares) -> Result<Option<PathBuf>, Refused> {
     let text = path.to_string_lossy();
     if shares.refuses(&text) {
         return Err(text.into_owned());

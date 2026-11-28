@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::dispatch::setup::{SetupFailure, SetupOutcome, SetupRequest, WorktreeSetupPort};
+use nullradix_app::repositories::network_path_refused;
 use nullradix_domain::{NetworkShares, WorktreeSetupStep};
 use nullradix_os::ProcessTree;
 use tokio_util::sync::CancellationToken;
@@ -42,31 +43,41 @@ impl WorktreeSetupPort for LocalSetup {
         crate::git::refuse_networks(&self.shares, &[&request.root])?;
         let request = request.clone();
         let cancel = cancel.clone();
-        tokio::task::spawn_blocking(move || run_steps(&request, &cancel))
+        let shares = self.shares.clone();
+        tokio::task::spawn_blocking(move || run_steps(&request, &cancel, &shares))
             .await
-            .map_err(AppError::internal)
+            .map_err(AppError::internal)?
+            .map_err(|refused| network_path_refused(&refused))
     }
 }
 
-fn run_steps(request: &SetupRequest, cancel: &CancellationToken) -> SetupOutcome {
+/// Runs the steps, or gives the text of the folder of a step that is on an unlisted share.
+fn run_steps(
+    request: &SetupRequest,
+    cancel: &CancellationToken,
+    shares: &NetworkShares,
+) -> Result<SetupOutcome, String> {
     let root = PathBuf::from(&request.root);
     for step in &request.steps {
         if cancel.is_cancelled() {
-            return SetupOutcome::Cancelled;
+            return Ok(SetupOutcome::Cancelled);
         }
-        match run_step(&root, step, request, cancel) {
+        match run_step(&root, step, request, cancel, shares) {
             StepEnd::Done => {}
-            StepEnd::Cancelled => return SetupOutcome::Cancelled,
-            StepEnd::Failed(failure) => return SetupOutcome::Failed(failure),
+            StepEnd::Refused(refused) => return Err(refused),
+            StepEnd::Cancelled => return Ok(SetupOutcome::Cancelled),
+            StepEnd::Failed(failure) => return Ok(SetupOutcome::Failed(failure)),
         }
     }
-    SetupOutcome::Done
+    Ok(SetupOutcome::Done)
 }
 
 enum StepEnd {
     Done,
     Cancelled,
     Failed(SetupFailure),
+    /// The folder is on a share the person did not list.
+    Refused(String),
 }
 
 fn failure(
@@ -84,11 +95,20 @@ fn failure(
     }
 }
 
-/// The folder of a step when it lies inside the worktree.
-fn folder_in(root: &Path, relative: &str) -> Option<PathBuf> {
-    let root = root.canonicalize().ok()?;
-    let folder = root.join(relative).canonicalize().ok()?;
-    (folder.starts_with(&root) && folder.is_dir()).then_some(folder)
+/// The folder of a step when it lies inside the worktree, or the text of a refused path.
+fn folder_in(
+    root: &Path,
+    relative: &str,
+    shares: &NetworkShares,
+) -> Result<Option<PathBuf>, String> {
+    // the name is checked before the folder is resolved, which already reaches a share
+    let (Some(root), Some(folder)) = (
+        crate::git::resolve(root, shares)?,
+        crate::git::resolve(&root.join(relative), shares)?,
+    ) else {
+        return Ok(None);
+    };
+    Ok((folder.starts_with(&root) && folder.is_dir()).then_some(folder))
 }
 
 /// The configured Git Bash, which must exist when one is configured.
@@ -164,10 +184,15 @@ fn run_step(
     step: &WorktreeSetupStep,
     request: &SetupRequest,
     cancel: &CancellationToken,
+    shares: &NetworkShares,
 ) -> StepEnd {
-    let Some(folder) = folder_in(root, &step.cwd) else {
-        let output = format!("The folder {} does not exist in the worktree.", step.cwd);
-        return StepEnd::Failed(failure(step, None, false, output));
+    let folder = match folder_in(root, &step.cwd, shares) {
+        Ok(Some(folder)) => folder,
+        Ok(None) => {
+            let output = format!("The folder {} does not exist in the worktree.", step.cwd);
+            return StepEnd::Failed(failure(step, None, false, output));
+        }
+        Err(refused) => return StepEnd::Refused(refused),
     };
     let mut command = match shell(&step.run, request.git_bash.as_deref()) {
         Ok(command) => command,
@@ -460,5 +485,30 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code(), "network-path-refused");
+    }
+
+    #[tokio::test]
+    async fn a_step_folder_on_an_unlisted_share_is_refused_before_it_is_resolved() {
+        let dir = tempfile::tempdir().unwrap();
+        // a backslash separates folders on Windows only
+        let backslashed = if cfg!(windows) {
+            "\\\\srv\\share\\tools"
+        } else {
+            "//srv/other/tools"
+        };
+        for folder in ["//srv/share/tools", backslashed] {
+            let asked = request(
+                dir.path(),
+                &[(".", "echo first> first.txt"), (folder, "echo x> late.txt")],
+                Duration::from_secs(30),
+            );
+            let error = LocalSetup::default()
+                .run(&asked, &CancellationToken::new())
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), "network-path-refused", "{folder}");
+            assert!(error.message().contains("srv"), "{}", error.message());
+        }
+        assert!(!dir.path().join("late.txt").exists());
     }
 }
