@@ -19038,7 +19038,7 @@
               "string",
               "null"
             ],
-            "description": "Only null, which clears both branch and worktree; a value is refused."
+            "description": "Only null, clearing both branch and worktree; a value is refused."
           },
           "consumes": {
             "type": [
@@ -19205,7 +19205,7 @@
               "string",
               "null"
             ],
-            "description": "Only null, which clears both branch and worktree; a value is refused."
+            "description": "Only null, clearing both branch and worktree; a value is refused."
           }
         },
         "additionalProperties": false

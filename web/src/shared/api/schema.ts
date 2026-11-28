@@ -4536,7 +4536,7 @@ export interface components {
              * @description Moves the ticket to another board of its project.
              */
             boardId?: string | null;
-            /** @description Only null, which clears both branch and worktree; a value is refused. */
+            /** @description Only null, clearing both branch and worktree; a value is refused. */
             branch?: string | null;
             /** @description Replaces the interfaces the ticket uses. */
             consumes?: string[] | null;
@@ -4572,7 +4572,7 @@ export interface components {
              * @description Version the change is based on.
              */
             version: number;
-            /** @description Only null, which clears both branch and worktree; a value is refused. */
+            /** @description Only null, clearing both branch and worktree; a value is refused. */
             worktree?: string | null;
         };
         /** @description The limits of the subscription behind an account; without numbers `reason` says why. */

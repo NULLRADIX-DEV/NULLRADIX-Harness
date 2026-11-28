@@ -474,7 +474,7 @@ pub struct UpdateTicket {
     /// Replaces the interfaces the ticket delivers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub produces: Option<Vec<String>>,
-    /// Only null, which clears both branch and worktree; a value is refused.
+    /// Only null, clearing both branch and worktree; a value is refused.
     #[serde(
         default,
         deserialize_with = "present",
@@ -482,7 +482,7 @@ pub struct UpdateTicket {
     )]
     #[schema(value_type = Option<String>, nullable)]
     pub branch: Option<Option<String>>,
-    /// Only null, which clears both branch and worktree; a value is refused.
+    /// Only null, clearing both branch and worktree; a value is refused.
     #[serde(
         default,
         deserialize_with = "present",
