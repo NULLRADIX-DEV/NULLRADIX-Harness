@@ -206,7 +206,6 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  # drives the real UI against a real daemon and the fake Claude, so it needs the built parts
   e2e:
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
@@ -263,7 +262,6 @@ jobs:
       - run: cargo xtask codegen
       - run: git status --porcelain && test -z "$(git status --porcelain)"
 
-  # the desktop shell is its own workspace with the webview stack, checked only when it may change
   desktop:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'

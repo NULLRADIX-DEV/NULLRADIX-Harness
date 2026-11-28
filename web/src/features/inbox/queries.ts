@@ -36,7 +36,7 @@ export const inboxKeys = {
   list: (boardId: string | null) => [...inboxKeys.all, 'list', boardId ?? 'all'] as const,
 };
 
-// Tickets, questions, notes and the saved order make up the inbox, so any change refetches it.
+// Tickets, questions, notes and the saved order make up the inbox; any change refetches it.
 export const inboxLive: ChangeRegistry = {
   ticket: [inboxKeys.all],
   question: [inboxKeys.all],
@@ -80,7 +80,7 @@ export function useSaveOrder(boardId: string | null) {
   const queryClient = useQueryClient();
   const key = inboxKeys.list(boardId);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  // versions only grow, so the newest one this hook saw beats an older cached one
+  // versions only grow; the newest one this hook saw beats an older cached one
   const latest = useRef(0);
   return useMutation({
     mutationKey: ORDER_MUTATION,

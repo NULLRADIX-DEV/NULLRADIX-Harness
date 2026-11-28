@@ -399,7 +399,7 @@ fn detail_lines(detail: &SessionDetailDto) -> Vec<String> {
             facts.push(format!("  [{mark}] {}", todo.content));
         }
     }
-    // the figures go before the subagents, which end the list
+    // the figures go before the subagents; they end the list
     let at = lines
         .iter()
         .position(|line| line == "Subagents:")

@@ -82,7 +82,7 @@ impl TicketRecord {
         self
     }
 
-    /// The state on `target`, which must be another board of the same project.
+    /// The state on `target`, another board of the same project.
     pub fn on_board(&self, target: &Board) -> Result<Self, BoardMoveError> {
         if self.board == target.id() {
             return Err(BoardMoveError::AlreadyThere {

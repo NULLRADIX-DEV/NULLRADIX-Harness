@@ -17,15 +17,15 @@ static MERGED: LazyLock<Option<Regex>> =
 /// A moment as the CLI prints it, such as `2026-11-25T10:00:00.000Z`.
 static MOMENT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\b").ok());
-/// A local clock time in a pause comment, which follows the wall clock.
+/// A local clock time in a pause comment; it follows the wall clock.
 static CLOCK: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(until|from) (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}").ok());
 static PID: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\bpid \d+").ok());
-/// The rest of a path behind a placeholder, so Windows and Unix record the same separators.
+/// The rest of a path behind a placeholder; Windows and Unix record the same separators.
 static PATH_TAIL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"(<[A-Z]+>)((?:[\\/][^\s"'<>]*)+)"#).ok());
 
-/// The resume command of a Windows folder, which Linux and macOS spell with `cd`.
+/// The resume command of a Windows folder; Linux and macOS spell it with `cd`.
 static POWERSHELL_RESUME: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"Set-Location -LiteralPath ('<[A-Z]+>[^']*'); claude").ok());
 
@@ -47,9 +47,9 @@ impl Normalizer {
                 rules.push((spelling, format!("<{name}>")));
             }
         }
-        // the longest spelling first, so a parent never eats part of its child
+        // the longest spelling first; a parent never eats part of its child
         rules.sort_by_key(|(spelling, _)| std::cmp::Reverse(spelling.len()));
-        // whole words only, so a version never matches inside a longer number
+        // whole words only; a version never matches inside a longer number
         let literals = literals
             .iter()
             .filter_map(|(name, literal)| {

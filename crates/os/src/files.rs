@@ -10,7 +10,7 @@ const RENAME_PAUSE: Duration = Duration::from_millis(50);
 
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
-/// Replaces `path` with `bytes` in one rename, so readers never see a partial file.
+/// Replaces `path` with `bytes` in one rename; readers never see a partial file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, bytes, false)
 }
@@ -32,7 +32,7 @@ fn create(path: &Path, private: bool) -> io::Result<File> {
     #[cfg(windows)]
     if private {
         use std::os::windows::fs::OpenOptionsExt;
-        // no sharing, so nobody reads the file before its access list is set
+        // no sharing; nobody reads the file before its access list is set
         options
             .share_mode(0)
             .access_mode(crate::windows::RESTRICT_ACCESS);
@@ -108,7 +108,7 @@ fn tighten_dir(
     } else {
         dir.to_path_buf()
     };
-    // no link is followed on the way in, so the mode goes to the folder that was checked
+    // no link is followed on the way in; the mode goes to the folder that was checked
     let flags = nix::fcntl::OFlag::O_DIRECTORY | nix::fcntl::OFlag::O_NOFOLLOW;
     let folder = OpenOptions::new()
         .read(true)
@@ -176,7 +176,7 @@ pub fn tighten_private_file(path: &Path) -> io::Result<()> {
     }
 }
 
-/// A staging name of its own per call, so writers of one path never meet.
+/// A staging name of its own per call; writers of one path never meet.
 fn staging_for(path: &Path) -> PathBuf {
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     path.with_extension(format!("{}-{serial}.tmp", std::process::id()))
@@ -416,7 +416,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cli-token");
         let staging = path.with_extension("planted.tmp");
-        // a folder cannot be removed as a leftover file, so create_new meets it
+        // a folder cannot be removed as a leftover file; create_new meets it
         fs::create_dir(&staging).unwrap();
         fs::write(staging.join("keep"), b"theirs").unwrap();
         assert!(replace_via(&path, &staging, b"secret", true).is_err());

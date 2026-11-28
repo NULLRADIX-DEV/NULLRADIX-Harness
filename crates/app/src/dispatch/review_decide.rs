@@ -142,7 +142,7 @@ impl ReviewDecisions {
             .accept(key, actor, expected, by_person)
             .await?;
         let record = view.ticket.record();
-        // only reviews of this ticket's own runs are decided, so a worktree mate stays pending
+        // only reviews of this ticket's own runs are decided; a worktree mate stays pending
         self.reviews
             .decide(&text, ReviewState::Approved, actor.id())
             .await?;
@@ -261,7 +261,7 @@ impl ReviewDecisions {
             ..WriteOptions::default()
         };
         for _ in 0..MOVE_TRIES {
-            // the comment moves the version, so each try reads it afresh
+            // the comment moves the version; each try reads it afresh
             let fresh = self.tickets.get(key).await?;
             let version = fresh.view.ticket.record().version;
             match self

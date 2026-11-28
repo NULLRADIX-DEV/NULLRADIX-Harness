@@ -1699,7 +1699,7 @@ async fn plans_and_planning_claims_follow_the_legacy_rules() {
     let history = tickets.get("ARC-1").await.unwrap().history;
     let last = history.last().unwrap();
     assert_eq!(last.note.as_deref(), Some("planned"));
-    // the claim on ARC-2 is fifteen minutes old by now, so ARC-2 is free again
+    // the claim on ARC-2 is fifteen minutes old by now; ARC-2 is free again
     let next = tickets
         .next_planning(TicketScope::default(), None, &fx.person, false)
         .await
@@ -2308,7 +2308,10 @@ async fn a_claim_reads_dependencies_and_questions_only_when_the_checks_before_th
         )
     };
     let (result, seen) = claim("ARC-2", None, false).await;
-    assert_eq!((result, seen), (Err(String::from("ticket-assigned")), vec![]));
+    assert_eq!(
+        (result, seen),
+        (Err(String::from("ticket-assigned")), vec![])
+    );
     let (result, seen) = claim("ARC-3", Some("not_needed"), false).await;
     assert_eq!(
         (result, seen),

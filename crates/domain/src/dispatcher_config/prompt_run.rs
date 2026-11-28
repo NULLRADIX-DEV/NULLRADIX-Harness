@@ -23,7 +23,7 @@ pub struct WorkRun {
     pub answers: Vec<AnsweredQuestion>,
     /// Review feedback since the last start.
     pub feedback: Vec<String>,
-    /// No person accepts the result, so the run has no Human Interaction outcome.
+    /// No person accepts the result; the run has no Human Interaction outcome.
     pub autopilot: bool,
 }
 

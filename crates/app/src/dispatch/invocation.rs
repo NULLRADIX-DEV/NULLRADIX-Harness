@@ -128,7 +128,7 @@ pub const PLANNING_ONLY_DENIED_TOOLS: [&str; 14] = [
     "Bash(nullradix plan next:*)",
 ];
 
-/// Claude Code backgrounds long Bash calls and `-p` then ends early, so raise the limits.
+/// Claude Code backgrounds long Bash calls and `-p` then ends early; raise the limits.
 const BASH_DEFAULT_TIMEOUT_MS: &str = "900000";
 const BASH_MAX_TIMEOUT_MS: &str = "1800000";
 
@@ -210,7 +210,7 @@ fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
     tools
 }
 
-/// Both tool lists take every value up to the next option, so they come last.
+/// Both tool lists take every value up to the next option; they come last.
 fn args(input: &InvocationInput<'_>) -> Vec<String> {
     let claude = input.claude;
     let restricted = input.kind.is_restricted();
@@ -287,7 +287,7 @@ fn env(input: &InvocationInput<'_>) -> RunEnv {
         String::from("BASH_MAX_TIMEOUT_MS"),
         BASH_MAX_TIMEOUT_MS.to_owned(),
     );
-    // without these Claude Code uses the PowerShell tool, which the Bash rules do not cover
+    // without these Claude Code uses the PowerShell tool and the Bash rules do not cover it
     if let Some(path) = input.git_bash {
         env.set.insert(
             String::from("CLAUDE_CODE_USE_POWERSHELL_TOOL"),
@@ -299,7 +299,7 @@ fn env(input: &InvocationInput<'_>) -> RunEnv {
     env
 }
 
-/// The call of a run; pure, so every rule has a test.
+/// The call of a run; pure and tested rule by rule.
 #[must_use]
 pub fn build(input: &InvocationInput<'_>) -> Invocation {
     Invocation {

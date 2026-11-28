@@ -11,7 +11,7 @@ import { useHostUsage } from './hostUsage';
 
 const openNothing = () => undefined;
 
-// What theme code may use of the app; values read the query cache, so live changes show.
+// What theme code may use of the app; values read the query cache and show live changes.
 export function NullradixThemeHost({
   parts,
   children,

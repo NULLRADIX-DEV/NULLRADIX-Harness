@@ -387,7 +387,7 @@ fn last_lines() -> Vec<Value> {
     ]
 }
 
-/// The sample without its `cost-state` line, so tokens come from the answers.
+/// The sample without its `cost-state` line; tokens come from the answers.
 pub(crate) fn transcript_without_costs() -> String {
     transcript()
         .lines()

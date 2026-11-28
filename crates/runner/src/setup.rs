@@ -106,7 +106,7 @@ fn folder_in(
     Ok((folder.starts_with(&root) && folder.is_dir()).then_some(folder))
 }
 
-/// The configured Git Bash, which must exist when one is configured.
+/// The configured Git Bash; it must exist when one is configured.
 #[cfg_attr(not(windows), allow(dead_code, reason = "only Windows runs Git Bash"))]
 fn configured_bash(git_bash: Option<&str>) -> Result<Option<&str>, String> {
     match git_bash {

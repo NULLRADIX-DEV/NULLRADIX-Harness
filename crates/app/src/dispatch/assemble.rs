@@ -1,4 +1,4 @@
-//! Puts the dispatcher's parts together, so every composition root wires them alike.
+//! Puts the dispatcher's parts together; every composition root wires them alike.
 
 use std::sync::Arc;
 use std::time::Duration;

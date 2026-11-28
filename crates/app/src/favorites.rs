@@ -22,7 +22,7 @@ pub struct StoredFavorite {
 pub struct FavoriteLine {
     pub favorite: Favorite,
     pub live: Option<SessionLine>,
-    /// Whether the folder still exists on the runner, so the resume command can work.
+    /// Whether the folder still exists on the runner; the resume command can work.
     pub cwd_exists: bool,
 }
 
@@ -151,7 +151,7 @@ impl FavoriteService {
             .map(|item| item.favorite.record().cwd.clone())
             .collect();
         let local = self.runners.local().id();
-        // the folder check only guides the person, so a failing runner must not hide the list
+        // the folder check only guides the person; a failing runner must not hide the list
         let exists = match self.runners.folders_exist(local, &folders).await {
             Ok(exists) => exists,
             Err(error) => {

@@ -9,7 +9,7 @@ export type ReviewPatch = components['schemas']['ReviewPatchDto'];
 export type ReviewFileContent = components['schemas']['ReviewFileContentDto'];
 export type TestRun = components['schemas']['TestRunDto'];
 
-// Apart from the ticket keys, so a change of any ticket does not reload patches and files.
+// Apart from the ticket keys; a change of any ticket does not reload patches and files.
 export const reviewKeys = {
   all: ['review'] as const,
   of: (ticketKey: string) => [...reviewKeys.all, ticketKey] as const,
@@ -47,7 +47,7 @@ export function patchQuery(ticketKey: string, path: string) {
   });
 }
 
-// The route has a wildcard path, which the client does not fill in, so the path is made here.
+// The route has a wildcard path the client does not fill in; the path is made here.
 type FileRoute = '/api/v1/tickets/{ticketKey}/review/files/{*path}';
 
 export function fileQuery(ticketKey: string, path: string) {

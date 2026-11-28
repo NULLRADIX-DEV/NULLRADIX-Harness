@@ -22,7 +22,7 @@ pub(crate) struct FetchPath {
 pub(crate) struct FetchQuery {
     /// https address of the resource; its host must be a domain the theme declares.
     url: String,
-    /// Expected sha256 checksum (hex) of the resource, or of the archive when `entry` is set.
+    /// Expected hex sha256 checksum of the resource, or of the archive when `entry` is set.
     sha256: Option<String>,
     /// Path of a file inside the zip archive at `url`.
     entry: Option<String>,

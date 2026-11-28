@@ -79,7 +79,7 @@ pub(crate) fn process_alive(pid: u32) -> bool {
 const QUOTE: u16 = b'"' as u16;
 const BACKSLASH: u16 = b'\\' as u16;
 
-/// `CreateProcessW` without handle inheritance, which `std::process` cannot do.
+/// `CreateProcessW` without handle inheritance; `std::process` cannot do that.
 pub(crate) fn spawn_detached(program: &Path, args: &[OsString], cwd: &Path) -> io::Result<u32> {
     let cwd: Vec<u16> = cwd.as_os_str().encode_wide().chain(iter::once(0)).collect();
     // a hidden console, not none: console programs it starts would each open a window
@@ -132,7 +132,7 @@ fn create_process(line: &mut [u16], cwd: &[u16], flags: u32) -> io::Result<u32> 
     Ok(info.dwProcessId)
 }
 
-/// Quotes like the Microsoft C runtime parses, so the child sees the exact arguments.
+/// Quotes like the Microsoft C runtime parses; the child sees the exact arguments.
 fn command_line(program: &Path, args: &[OsString]) -> Vec<u16> {
     let mut line = vec![QUOTE];
     line.extend(program.as_os_str().encode_wide());
@@ -179,13 +179,13 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    /// Spawns `command` suspended and resumes it only inside the job, so nothing escapes.
+    /// Spawns `command` suspended and resumes it only inside the job; nothing escapes.
     pub(crate) fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
         let job = Self::create()?;
         command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
         let mut child = command.spawn()?;
         if let Err(error) = job.assign(&child).and_then(|()| resume(child.id())) {
-            // the suspended child never ran, so killing it loses nothing
+            // the suspended child never ran; killing it loses nothing
             let _ = child.kill();
             let _ = child.wait();
             return Err(error);
@@ -318,7 +318,7 @@ pub(crate) fn credential_read(target: &str) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(blob))
 }
 
-/// The text value `name` of `HKCU\subkey`, as Windows stores it (UTF-16), if there is one.
+/// The text value `name` of `HKCU\subkey`, stored by Windows as UTF-16, if there is one.
 pub(crate) fn registry_read_string(subkey: &str, name: &str) -> io::Result<Option<String>> {
     let (subkey, name) = (wide(subkey), wide(name));
     let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
@@ -374,7 +374,7 @@ fn expand_environment(text: &str) -> String {
         return text.to_owned();
     }
     let mut buffer = vec![0u16; usize::try_from(needed).unwrap_or(0)];
-    // SAFETY: buffer holds `needed` units, which the call is told.
+    // SAFETY: buffer holds `needed` units, as the call is told.
     let written =
         unsafe { ExpandEnvironmentStringsW(source.as_ptr(), buffer.as_mut_ptr(), needed) };
     if written == 0 || written > needed {
@@ -483,7 +483,7 @@ fn sid_text(sid: PSID) -> io::Result<String> {
         return Err(io::Error::last_os_error());
     }
     let mut length = 0;
-    // SAFETY: raw is NUL-terminated, so the scan stops inside the allocation.
+    // SAFETY: raw is NUL-terminated; the scan stops inside the allocation.
     while unsafe { *raw.add(length) } != 0 {
         length += 1;
     }
@@ -494,7 +494,7 @@ fn sid_text(sid: PSID) -> io::Result<String> {
     Ok(text)
 }
 
-/// The user of this process: the SID in the token, which stays the same when run elevated.
+/// The user of this process: the SID in the token; it stays the same when run elevated.
 pub(crate) struct UserSid {
     // u64 units keep the TOKEN_USER structure aligned
     buffer: Vec<u64>,
@@ -582,7 +582,7 @@ pub(crate) fn restrict_to_current_user(path: &Path) -> io::Result<()> {
 /// Access rights a handle needs for [`restrict_handle_to_current_user`].
 pub(crate) const RESTRICT_ACCESS: u32 = 0x4000_0000 | 0x0004_0000 | 0x0008_0000;
 
-/// Like [`restrict_to_current_user`] through an open handle, so no sharing is needed.
+/// Like [`restrict_to_current_user`] through an open handle; no sharing is needed.
 pub(crate) fn restrict_handle_to_current_user(file: &File) -> io::Result<()> {
     restrict_with(|owner, dacl| {
         // SAFETY: the handle has write-DAC and write-owner rights; owner and dacl outlive the call.
@@ -648,7 +648,7 @@ fn restrict_with(apply: impl FnOnce(PSID, *const ACL) -> u32) -> io::Result<()> 
     result
 }
 
-/// Owner, protection and allow entries (SID text and access mask) of a file or folder.
+/// Owner, protection and allow entries, as SID text and access mask, of a file or folder.
 #[cfg(test)]
 pub(crate) struct AclSummary {
     pub(crate) owner: String,
@@ -703,7 +703,7 @@ fn read_summary(
     if dacl.is_null() {
         return Err(io::Error::other("no access list"));
     }
-    // SAFETY: dacl points into the descriptor, which is still allocated.
+    // SAFETY: dacl points into the descriptor; it is still allocated.
     let entries = unsafe { (*dacl).AceCount };
     let mut allowed = Vec::new();
     for index in 0..u32::from(entries) {
@@ -808,7 +808,7 @@ mod tests {
         let args = ["--exact", "windows::tests::console_probe", "--ignored"].map(OsString::from);
         let pid = spawn_detached(&std::env::current_exe().unwrap(), &args, dir.path()).unwrap();
         let started = Instant::now();
-        // the probe's working folder is the temp folder, which cannot go while it runs
+        // the probe's working folder is the temp folder; it cannot go while the probe runs
         while process_alive(pid) {
             assert!(
                 started.elapsed() < Duration::from_secs(30),

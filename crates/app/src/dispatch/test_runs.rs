@@ -119,7 +119,7 @@ impl TestRuns {
             };
             let failed = block.get("is_error") == Some(&Value::Bool(true));
             let content = text(block.get("content"));
-            // refused by the permission check: the command never ran, so it is no test run
+            // refused by the permission check: the command never ran; it is no test run
             if failed && is_denial(&content) {
                 self.runs.remove(at);
                 return;
@@ -161,7 +161,7 @@ fn command(input: Option<&Value>) -> String {
         .to_owned()
 }
 
-/// Text of a tool result, which is a string or a list of text blocks.
+/// Text of a tool result, a string or a list of text blocks.
 fn text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(text)) => text.clone(),

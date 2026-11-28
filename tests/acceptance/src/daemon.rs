@@ -75,7 +75,7 @@ impl Binaries {
         Ok(found)
     }
 
-    /// Refuses binaries older than their sources, which would test or record old behaviour.
+    /// Refuses binaries older than their sources; they would test or record old behaviour.
     fn ensure_fresh(&self) -> anyhow::Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

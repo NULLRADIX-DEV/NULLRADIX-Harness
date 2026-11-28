@@ -5,7 +5,7 @@ use crate::theme::{ManifestRecord, extension, is_claude_path};
 /// Facts about a package that a person confirms before it is installed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThemeRisk {
-    /// The package holds script files (`js`, `mjs`, or `ts` and `tsx` below `claude/`).
+    /// The package holds script files: `js`, `mjs`, or `ts` and `tsx` below `claude/`.
     pub has_code: bool,
     /// Domains the theme declares in `permissions.network`, lowercase and without repeats.
     pub network: Vec<String>,

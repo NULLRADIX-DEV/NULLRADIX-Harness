@@ -23,7 +23,7 @@ export const questionKeys = {
   detail: (key: string) => [...questionKeys.all, 'detail', key] as const,
 };
 
-// A decision frees or holds tickets, so their cards and panels refetch with the question.
+// A decision frees or holds tickets; their cards and panels refetch with the question.
 export const questionsLive: ChangeRegistry = {
   question: [questionKeys.all, ticketKeys.all],
   comment: [questionKeys.all],

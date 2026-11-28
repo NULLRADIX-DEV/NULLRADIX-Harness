@@ -9,7 +9,7 @@ use super::values::PromptKind;
 /// Hex characters of a hash: short enough to show, long enough against collisions.
 pub const FINGERPRINT_HASH_LEN: usize = 16;
 
-/// Canonical JSON with sorted keys, so the order of keys never changes a hash.
+/// Canonical JSON with sorted keys; the order of keys never changes a hash.
 enum Json {
     Null,
     Bool(bool),

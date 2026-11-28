@@ -17,7 +17,7 @@ export const themeKeys = {
   claude: () => [...themeKeys.all, 'claude'] as const,
 };
 
-// The chosen theme is a setting of the daemon, so its changes arrive as setting changes.
+// The chosen theme is a setting of the daemon; its changes arrive as setting changes.
 export const themesLive: ChangeRegistry = {
   theme: [themeKeys.all],
   setting: [themeKeys.all],

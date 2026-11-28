@@ -1,4 +1,4 @@
-//! Runs one process to completion on behalf of the daemon, which may come and go meanwhile.
+//! Runs one process to completion for the daemon; the daemon may come and go meanwhile.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -25,7 +25,7 @@ use crate::protocol::{
 };
 
 const TICK: Duration = Duration::from_millis(100);
-/// Longer lines are split, so a child without newlines cannot exhaust memory.
+/// Longer lines are split; a child without newlines cannot exhaust memory.
 const MAX_LINE: u64 = 64 * 1024;
 /// Grandchildren may hold the pipes open after the child exits; stop waiting after this.
 const DRAIN: Duration = Duration::from_secs(10);
@@ -36,7 +36,7 @@ const MAX_SCREENSHOT_BYTES: usize = 20 * 1024 * 1024;
 /// Executes the run described in `dir` and always leaves a `result.json` behind.
 pub fn supervise(dir: &Path) -> io::Result<()> {
     let files = RunFiles::at(dir);
-    // held until the exit, which is how the runner learns that this process is gone
+    // held until the exit; that is how the runner sees this process gone
     let lock = hold_lock(&files);
     let result = match (&lock, read_json::<SpecFile>(&files.spec())) {
         (Err(error), _) => Err(io::Error::new(
@@ -209,7 +209,7 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
         }
     };
     if let (Some(mut pipe), Some(text)) = (tree.take_stdin(), spec.stdin.clone()) {
-        // a thread, so a long prompt cannot block while the child is still starting
+        // a thread; a long prompt cannot block while the child is still starting
         thread::spawn(move || {
             let _ = pipe.write_all(text.as_bytes());
         });
@@ -383,7 +383,7 @@ impl ClaudeWatch {
         };
         match self.joiners[index].push(&piece.text, piece.continues) {
             Some(Joined::Line(line)) => self.line(pipe, &line),
-            // never parsed in part, which could read as something else
+            // never parsed in part; it could read as something else
             Some(Joined::Dropped) => self.stream.feed(pipe, DROPPED_LINE),
             None => {}
         }
@@ -936,7 +936,7 @@ next",
     #[test]
     fn a_screenshot_line_over_the_piece_size_is_still_saved() {
         let dir = tempfile::tempdir().unwrap();
-        // about 150 KB of bytes, which is over 200 KB of base64
+        // about 150 KB of bytes; over 200 KB of base64
         let data = "A".repeat(200_000);
         let image = image_line("image/png", &data);
         assert!(image.len() > 2 * usize::try_from(MAX_LINE).unwrap());

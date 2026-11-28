@@ -11,7 +11,7 @@ use crate::accounts::AccountRepository;
 use crate::themes::ThemeService;
 use crate::{AppError, Change, ChangeSignal, Clock};
 
-/// Entity id of the switch in the change feed, which only takes UUIDs.
+/// Entity id of the switch in the change feed; the feed takes only UUIDs.
 pub const CLAUDE_THEME_FEED_ID: uuid::Uuid =
     uuid::Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_636c_6175_6465);
 
@@ -31,7 +31,7 @@ pub trait ClaudeThemeRepository: Send + Sync {
     async fn enabled(&self) -> Result<bool, AppError>;
     /// `None` when the switch stays as it is.
     async fn set_enabled(&self, enabled: bool, at: Timestamp) -> Result<Option<Change>, AppError>;
-    /// Config folders that may still hold the Claude part, so a removal finds them again.
+    /// Config folders that may still hold the Claude part; a removal finds them again.
     async fn targets(&self) -> Result<Vec<String>, AppError>;
     async fn set_targets(&self, targets: &[String], at: Timestamp) -> Result<(), AppError>;
 }
@@ -165,7 +165,7 @@ pub struct ClaudeThemeService {
     slots: Arc<dyn ClaudeSlots>,
     clock: Arc<dyn Clock>,
     signal: ChangeSignal,
-    /// One reconcile at a time, so two runs never write the same folder.
+    /// One reconcile at a time; two runs never write the same folder.
     run: tokio::sync::Mutex<()>,
     /// Why the last reconcile failed, by folder.
     failures: Mutex<BTreeMap<String, String>>,
@@ -237,7 +237,7 @@ impl ClaudeThemeService {
         let targets = self.targets().await?;
         let keys: BTreeSet<String> = targets.iter().map(|dir| self.slots.key(dir)).collect();
         let mut kept = BTreeSet::new();
-        // folders that left the list (a removed account) are cleaned like the others
+        // folders that left the list, such as a removed account, are cleaned like the others
         for old in self.repository.targets().await? {
             if !keys.contains(&self.slots.key(&old)) {
                 match self.slots.clear(&old).await {

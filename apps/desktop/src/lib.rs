@@ -17,9 +17,9 @@ use url::Url;
 use crate::launch::{LaunchError, Setup};
 
 const MAIN: &str = "main";
-/// Passed by the login entry the daemon writes, so a login does not open the window.
+/// Passed by the login entry the daemon writes; a login does not open the window.
 const HIDDEN: &str = "--hidden";
-/// Release builds only, so a development shell never takes over the installed one.
+/// Release builds only; a development shell never takes over the installed one.
 const INSTALLED: bool = !cfg!(debug_assertions);
 
 /// What the shell knows while it runs.
@@ -307,7 +307,7 @@ fn tray(app: &App) -> tauri::Result<(tray::Rows<tauri::Wry>, MenuItem<tauri::Wry
     let mut builder = TrayIconBuilder::with_id(tray::TRAY_ID)
         .tooltip(&initial.tooltip)
         .menu(&menu)
-        // on macOS a left click opens the menu, so the window needs no click of its own there
+        // on macOS a left click opens the menu; the window needs no click of its own there
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show(app),
@@ -338,7 +338,7 @@ fn tray(app: &App) -> tauri::Result<(tray::Rows<tauri::Wry>, MenuItem<tauri::Wry
     Ok((tray::Rows { dispatcher, inbox }, update_item))
 }
 
-/// Leaves a failure where a windowed build, which has no console, can show it later.
+/// Leaves a failure where a windowed build without a console can show it later.
 pub fn report_failure(error: &dyn std::error::Error) {
     eprintln!("error: {error}");
     let logs = Setup::from_env()

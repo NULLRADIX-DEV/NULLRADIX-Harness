@@ -320,7 +320,7 @@ impl Account {
         &self.name
     }
 
-    /// `None` for the default account, which uses the server's own environment.
+    /// `None` for the default account; it uses the server's own environment.
     #[must_use]
     pub const fn config_dir(&self) -> Option<&ConfigDir> {
         self.config_dir.as_ref()

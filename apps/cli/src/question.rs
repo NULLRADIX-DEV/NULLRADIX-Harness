@@ -45,7 +45,7 @@ pub(crate) struct DecideArgs {
     /// Why; discarding needs one
     #[arg(long)]
     reason: Option<String>,
-    /// Name of the person who decides; the person the daemon acts for when left out
+    /// Name of the deciding person; the person the daemon acts for when left out
     #[arg(long)]
     author: Option<String>,
 }
@@ -124,7 +124,7 @@ pub(crate) struct AnswerArgs {
     /// Why; optional
     #[arg(long)]
     reason: Option<String>,
-    /// Name of the person who decides; the person the daemon acts for when left out
+    /// Name of the deciding person; the person the daemon acts for when left out
     #[arg(long)]
     author: Option<String>,
 }

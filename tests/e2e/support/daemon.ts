@@ -108,7 +108,7 @@ export class Daemon {
     };
   }
 
-  // Starts the process; a restart keeps the port, so an open page reconnects to the same origin.
+  // Starts the process; a restart keeps the port and an open page reconnects.
   private async launch(): Promise<void> {
     const log = openSync(join(this.home, 'daemon.stderr'), 'a');
     const child = spawn(
@@ -176,7 +176,7 @@ export class Daemon {
     await Promise.race([this.ended, sleep(KILL_MS)]);
   }
 
-  // Crashes the daemon (SIGKILL) and starts it again on the same home and port.
+  // Crashes the daemon with SIGKILL and starts it again on the same home and port.
   async restart(): Promise<void> {
     await this.kill();
     await this.launch();

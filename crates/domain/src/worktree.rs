@@ -249,7 +249,7 @@ pub(crate) fn slug_from(title: &str, max: usize) -> String {
     shorten(dashed.trim_matches('-'), max)
 }
 
-/// Cuts at the last dash within the limit, so no word is split.
+/// Cuts at the last dash within the limit; no word is split.
 fn shorten(slug: &str, max: usize) -> String {
     if slug.len() <= max {
         return slug.to_owned();

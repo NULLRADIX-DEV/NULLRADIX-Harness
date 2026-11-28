@@ -39,7 +39,7 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
   );
 }
 
-// Every change names the step text it saw, so the daemon refuses it on a changed list.
+// Every change names the step text it saw; the daemon refuses it on a changed list.
 export function TicketSteps({
   steps,
   actions,

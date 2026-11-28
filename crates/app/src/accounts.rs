@@ -48,7 +48,7 @@ pub trait AccountFolders: Send + Sync {
     fn key(&self, dir: &ConfigDir) -> String;
     /// Comparable spelling of the folder a new account with this slug would get.
     fn slug_key(&self, slug: &AccountSlug) -> String;
-    /// Whether the folder lies below [`root`](Self::root), so deleting it is allowed.
+    /// Whether the folder lies below [`root`](Self::root); deleting it is allowed.
     fn owns(&self, dir: &ConfigDir) -> bool;
     /// Deletes the folder with everything in it.
     async fn remove(&self, dir: &ConfigDir) -> Result<(), AppError>;
@@ -205,7 +205,7 @@ pub struct AccountService {
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
     renewal: Option<Arc<dyn LoginRenewal>>,
-    /// One lock per account, so token and row changes of an account never interleave.
+    /// One lock per account; token and row changes of an account never interleave.
     locks: Mutex<HashMap<Id<Account>, Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -450,7 +450,7 @@ impl AccountService {
         let current = self.current(id, expected).await?;
         let key = token_key(id);
         let previous = self.secrets.get(&key).await?;
-        // the secret goes first, so a failing store leaves the account as it was
+        // the secret goes first; a failing store leaves the account as it was
         for reference in Self::token_refs(id, &current) {
             self.secrets.delete(&reference).await?;
         }

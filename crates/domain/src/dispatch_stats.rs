@@ -167,7 +167,7 @@ pub struct StatsRun {
     pub profile: String,
     pub outcome: Option<DispatchOutcome>,
     pub abort_category: Option<AbortCategory>,
-    /// An earlier run of the subject was aborted, so this one is a retry or an escalation.
+    /// An earlier run of the subject was aborted; this one is a retry or an escalation.
     pub retried: bool,
     pub started_at: Timestamp,
     /// Minutes the local day was ahead of UTC when the run started; the store leaves 0.

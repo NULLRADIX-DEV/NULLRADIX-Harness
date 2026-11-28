@@ -1,4 +1,4 @@
-//! Downloads catalog indexes and theme packages through `curl`, which every supported system ships.
+//! Downloads catalog indexes and theme packages through `curl`; every supported system ships it.
 
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -99,7 +99,7 @@ impl CurlCatalogFetcher {
         Ok(Some((host, endpoint.port, addresses)))
     }
 
-    /// The request as a curl config, so nothing about it appears on a command line.
+    /// The request as a curl config; nothing about it appears on a command line.
     fn config(
         &self,
         url: &CatalogUrl,

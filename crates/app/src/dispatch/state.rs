@@ -139,7 +139,7 @@ impl DispatcherStateService {
         self.pause_until(until).await
     }
 
-    /// Pauses until a moment, which must lie in the future.
+    /// Pauses until a moment in the future.
     pub async fn pause_until(&self, until: Timestamp) -> Result<DispatcherState, AppError> {
         let now = self.clock.now();
         if until <= now {
@@ -213,7 +213,7 @@ impl DispatcherStateService {
         .await
     }
 
-    /// Keeps what a pass did, so the status survives a restart.
+    /// Keeps what a pass did; the status survives a restart.
     pub async fn record_pass(&self, report: &PassReport) -> Result<(), AppError> {
         let text = report.to_json();
         let at = Timestamp::from_millis(report.at);

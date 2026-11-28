@@ -109,7 +109,7 @@ impl ProcessTree {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            // macOS has no subreaper or parent-death signal, so only the group ends a tree there
+            // macOS has no subreaper or parent-death signal; only the group ends a tree there
             #[cfg(target_os = "linux")]
             let mut guard = crate::linux::Guard::start()?;
             #[cfg(target_os = "linux")]
@@ -244,7 +244,7 @@ impl ProcessTree {
         }
     }
 
-    /// Whether the main process exited; waitid is missing here, so it is reaped.
+    /// Whether the main process exited, reaping it here for lack of waitid.
     #[cfg(not(target_os = "linux"))]
     fn main_exited(&mut self, block: bool) -> io::Result<bool> {
         if block {

@@ -214,7 +214,7 @@ describe('the way out of a theme shell', () => {
       const bar = container.querySelector('nav.shell-escape');
       expect(show).toHaveBeenCalled();
       expect(bar).toHaveAttribute('popover', 'manual');
-      // before the theme shell, so keyboard users reach it first
+      // before the theme shell; keyboard users reach it first
       expect(container.firstElementChild).toBe(bar);
       expect(bar?.querySelector('.btn')).toBeNull();
     } finally {

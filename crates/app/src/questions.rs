@@ -153,7 +153,7 @@ pub struct QuestionList {
     pub counts: QuestionCounts,
 }
 
-/// Question changes inside a ticket write, so tickets and questions commit together.
+/// Question changes inside a ticket write; tickets and questions commit together.
 #[async_trait]
 pub trait QuestionWrite: Send {
     /// The next question number of the project; never handed out twice.
@@ -831,7 +831,7 @@ impl QuestionService {
     }
 }
 
-/// The decision of a question in words with the name of who made it.
+/// The decision of a question in words, with the name of its author.
 fn earlier_decision(detail: &QuestionDetail) -> Option<(String, String)> {
     let row = &detail.view.row;
     let record = row.question.record();
@@ -845,7 +845,7 @@ fn earlier_decision(detail: &QuestionDetail) -> Option<(String, String)> {
     Some((describe(record.state, decision, &options), by))
 }
 
-/// The question with this key, which must still have `expected` when one is given.
+/// The question with this key, still at `expected` when one is given.
 async fn load(
     write: &mut dyn TicketWrite,
     key: &QuestionKey,
@@ -876,7 +876,7 @@ async fn check_tickets(
     Ok(())
 }
 
-/// A new question cannot be a dependency yet, so only unknown targets are refused.
+/// A new question cannot be a dependency yet; only unknown targets are refused.
 async fn check_dependencies(
     write: &mut dyn TicketWrite,
     references: &[QuestionRef],

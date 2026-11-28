@@ -74,7 +74,7 @@ impl From<HookKind> for HookKindDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HookEventDto {
-    /// Chosen by the reporter, so a resend is recognised.
+    /// Chosen by the reporter; a resend is recognised.
     pub id: Uuid,
     pub session_id: String,
     /// Absolute working directory of the session.
@@ -111,7 +111,7 @@ pub struct HookEventDto {
 }
 
 impl HookEventDto {
-    /// The event with long texts cut as the daemon cuts them, so it stays small on the wire.
+    /// The event with long texts cut as the daemon cuts them; it stays small on the wire.
     #[must_use]
     pub fn clipped(mut self) -> Self {
         let details = self.take_details().clipped();
@@ -316,7 +316,7 @@ mod tests {
         let api = test_api().await;
         let id = uuid::Uuid::now_v7().to_string();
         let first = json!({ "additionalContext": null, "env": {}, "sessionTitle": "fix it" });
-        // a resend changes nothing, so it names nothing either
+        // a resend changes nothing; it names nothing either
         let again = json!({ "additionalContext": null, "env": {} });
         for expected in [first, again] {
             let request = bearer(Request::post("/api/v1/hooks/user-prompt"), &api.token)

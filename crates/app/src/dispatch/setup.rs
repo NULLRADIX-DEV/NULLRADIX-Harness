@@ -61,7 +61,7 @@ pub enum SetupOutcome {
 
 #[async_trait]
 pub trait WorktreeSetupPort: Send + Sync {
-    /// Runs the steps in order; stops at a failure, or at `cancel`, which kills the step.
+    /// Runs the steps in order; stops at a failure, or at `cancel`, killing the step.
     async fn run(
         &self,
         request: &SetupRequest,

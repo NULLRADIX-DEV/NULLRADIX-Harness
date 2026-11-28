@@ -348,7 +348,7 @@ pub struct AnswerQuestion {
     /// Version the answer is based on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<i64>,
-    /// Name of the person who decides; the acting person when left out.
+    /// Name of the deciding person; the acting person when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
     /// Agent session of the caller; agents never decide.

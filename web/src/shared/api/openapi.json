@@ -7199,7 +7199,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "`work` (default), `merge` or `research`.",
+            "description": "`work` by default, `merge` or `research`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7979,7 +7979,7 @@
           {
             "name": "sha256",
             "in": "query",
-            "description": "Expected sha256 checksum (hex) of the resource, or of the archive when `entry` is set.",
+            "description": "Expected hex sha256 checksum of the resource, or of the archive when `entry` is set.",
             "required": false,
             "schema": {
               "type": "string"
@@ -10774,7 +10774,7 @@
               "string",
               "null"
             ],
-            "description": "Claude folder as typed; none for the default account, which uses the server login."
+            "description": "Claude folder as typed; none for the default account, using the server login."
           },
           "createdAt": {
             "type": "integer",
@@ -10827,7 +10827,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Unix milliseconds until which the dispatcher keeps runs off the account, if it does."
+            "description": "End of the dispatcher's pause for the account in Unix milliseconds, if one is set."
           },
           "slug": {
             "type": "string",
@@ -11117,7 +11117,7 @@
               "string",
               "null"
             ],
-            "description": "Name of the person who decides; the acting person when left out."
+            "description": "Name of the deciding person; the acting person when left out."
           },
           "option": {
             "type": [
@@ -11916,7 +11916,7 @@
       },
       "ColumnDto": {
         "type": "string",
-        "description": "A board column: the statuses plus waiting, which open dependencies derive.",
+        "description": "A board column: the statuses plus waiting, derived from open dependencies.",
         "enum": [
           "backlog",
           "waiting",
@@ -12370,7 +12370,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PriorityDto",
-                "description": "Read as text, so an unknown priority is `priority-invalid`."
+                "description": "Read as text; an unknown priority is `priority-invalid`."
               },
               {
                 "type": "null"
@@ -12409,7 +12409,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TicketStatusDto",
-                "description": "Read as text, so an unknown status is `status-invalid` as on the legacy board."
+                "description": "Read as text; an unknown status is `status-invalid` as on the legacy board."
               },
               {
                 "type": "null"
@@ -13276,7 +13276,7 @@
           },
           "cwdExists": {
             "type": "boolean",
-            "description": "Whether the folder still exists, so the command can work."
+            "description": "Whether the folder still exists; the command can work."
           },
           "displayState": {
             "$ref": "#/components/schemas/DisplayStateDto"
@@ -13616,7 +13616,7 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "Chosen by the reporter, so a resend is recognised."
+            "description": "Chosen by the reporter; a resend is recognised."
           },
           "message": {
             "type": [
@@ -15158,7 +15158,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TicketStatusDto",
-                "description": "Backlog when left out; read as text, so an unknown one is `status-invalid`."
+                "description": "Backlog when left out; an unknown text is `status-invalid`."
               },
               {
                 "type": "null"
@@ -17145,7 +17145,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Version of the theme the person saw, so a later update cannot slip in; needed to turn on."
+            "description": "Version of the theme the person saw, needed to turn it on; a later update cannot slip in."
           }
         },
         "additionalProperties": false
@@ -18457,7 +18457,7 @@
       },
       "TimeWindowDto": {
         "type": "object",
-        "description": "Local time window in which new runs may start; `to` before `from` wraps past midnight.",
+        "description": "Local time window for starting new runs; `to` before `from` wraps past midnight.",
         "required": [
           "from",
           "to"

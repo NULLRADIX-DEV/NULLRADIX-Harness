@@ -11,7 +11,7 @@ type Listener = () => void;
 let notice: ThemeNoticeEntry | undefined;
 const listeners = new Set<Listener>();
 
-// Sets the note (a text is an error, undefined removes it).
+// Sets the note; a text is an error, undefined removes it.
 export function setThemeNotice(value: string | ThemeNoticeEntry | undefined): void {
   notice = typeof value === 'string' ? { message: value, kind: 'error' } : value;
   for (const listener of listeners) listener();

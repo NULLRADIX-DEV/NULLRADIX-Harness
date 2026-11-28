@@ -112,7 +112,7 @@ impl Middleware for AgentHeaders {
     ) -> Result<Response<Body>, ureq::Error> {
         for (name, value) in [(RUN_HEADER, &self.0.run), (SESSION_HEADER, &self.0.session)] {
             if let Some(value) = value {
-                // the header counts by being there, so an odd value still goes out
+                // the header counts by being there; an odd value still goes out
                 let value = HeaderValue::from_str(value)
                     .unwrap_or_else(|_| HeaderValue::from_static("agent"));
                 request.headers_mut().insert(name, value);
@@ -771,7 +771,7 @@ impl Client {
         expect_empty(&mut response, 204)
     }
 
-    /// The themes of every source; the daemon downloads the indexes, which can take a while.
+    /// The themes of every source; downloading the indexes can take a while.
     pub fn browse_catalog(&self) -> Result<CatalogDto, ClientError> {
         let mut response = self
             .agent
@@ -1532,7 +1532,7 @@ impl Client {
         decode(&mut response, 200)
     }
 
-    /// A GET changes nothing, so a refused or reset connection is tried again a few times.
+    /// A GET changes nothing; a refused or reset connection is tried again a few times.
     fn get_retrying(&self, url: &str, bearer: Option<&str>) -> Result<Response<Body>, ClientError> {
         self.get_within(url, bearer, None)
     }
@@ -1728,7 +1728,7 @@ mod tests {
         (runner, Arc::new(runners))
     }
 
-    /// Claude Code is not installed, so a login ends at once with the reason.
+    /// Claude Code is not installed; a login ends at once with the reason.
     fn login_service(
         accounts: &Arc<nullradix_app::accounts::AccountService>,
     ) -> Arc<nullradix_app::login::LoginService> {

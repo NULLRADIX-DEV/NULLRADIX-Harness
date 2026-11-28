@@ -15,7 +15,7 @@ fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, format!("not a plain {what}"))
 }
 
-/// Owner and key become file names, so only letters, digits and `-` pass.
+/// Owner and key become file names; only letters, digits and `-` pass.
 fn plain(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
@@ -63,7 +63,7 @@ pub struct CacheBudget {
     pub files: usize,
 }
 
-/// Least a file counts for, so tiny bodies under many addresses cannot pile up.
+/// Least a file counts for; tiny bodies under many addresses cannot pile up.
 pub const FILE_COST: u64 = 4096;
 
 fn cost(len: u64) -> u64 {
@@ -111,7 +111,7 @@ fn drop_stale_staging(path: &Path, metadata: &fs::Metadata) {
             .and_then(|written| SystemTime::now().duration_since(written).ok())
             .is_some_and(|age| age > STAGING_MAX_AGE);
     if stale {
-        // a writer that is alive after all finds its file gone and fails, which is its own error
+        // a live writer finds its file gone and fails with its own error
         let _ = fs::remove_file(path);
     }
 }

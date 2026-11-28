@@ -11,7 +11,7 @@ export const favoriteKeys = {
   list: () => [...favoriteKeys.all, 'list'] as const,
 };
 
-// Favorites show the live state of their sessions, so session changes reload them too.
+// Favorites show the live state of their sessions; session changes reload them too.
 export const favoritesLive: ChangeRegistry = {
   favorite: [favoriteKeys.all],
   session: [favoriteKeys.all],

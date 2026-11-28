@@ -12,7 +12,7 @@ const RUST_VERSION: &str = "crates/domain/src/theme.rs";
 const TS_PREFIX: &str = "export const SDK_VERSION = '";
 const RUST_PREFIX: &str = "pub const SDK_VERSION: &str = \"";
 
-/// Line (1-based) and text between `prefix` and the closing quote of the line starting with it.
+/// 1-based line and text between `prefix` and the closing quote of the line starting with it.
 fn quoted_after(source: &str, prefix: &str) -> Option<(usize, String)> {
     source.lines().enumerate().find_map(|(index, line)| {
         let rest = line.trim_start().strip_prefix(prefix)?;

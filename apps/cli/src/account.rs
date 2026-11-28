@@ -45,7 +45,7 @@ pub(crate) enum AccountCommand {
         #[arg(long, requires = "login")]
         email: Option<String>,
     },
-    /// Log an account in with `claude auth login`, which opens the browser
+    /// Log an account in with `claude auth login`; it opens the browser
     Login {
         /// Account id, as `nullradix account list` shows it
         account: String,

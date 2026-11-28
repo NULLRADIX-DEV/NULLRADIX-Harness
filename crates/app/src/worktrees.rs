@@ -73,7 +73,7 @@ pub enum EnsuredWorktree {
     Present,
     /// The folder was added again; a leftover folder moved aside is named.
     Restored { moved_aside: Option<String> },
-    /// The branch does not exist in this repository, so nothing was changed.
+    /// The branch does not exist in this repository; nothing was changed.
     BranchMissing,
 }
 
@@ -92,7 +92,7 @@ impl WorktreeEntry {
     }
 }
 
-/// Link changes inside a ticket write, so they commit together with the ticket.
+/// Link changes inside a ticket write; they commit together with the ticket.
 #[async_trait]
 pub trait WorktreeWrite: Send {
     /// Stores the worktree with `owner` as its first ticket.
@@ -134,7 +134,7 @@ pub trait WorktreeWrite: Send {
         ready: bool,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
-    /// Claims a present worktree for removal (desired absent); `None` when another cleanup has it.
+    /// Claims a present worktree for removal, desired absent; `None` when another cleanup has it.
     async fn claim_removal(
         &mut self,
         worktree: Id<Worktree>,
@@ -152,13 +152,13 @@ pub trait WorktreeWrite: Send {
         worktree: Id<Worktree>,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
-    /// The folder is back on its branch for `ensure`, which restores a removed row too.
+    /// The folder is back on its branch for `ensure`, restoring a removed row too.
     async fn mark_ensured(
         &mut self,
         worktree: Id<Worktree>,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
-    /// Releases the claim (desired present); a reason becomes the last error, a removed row stays.
+    /// Releases the claim, desired present again; a reason is the last error, a removed row stays.
     async fn mark_kept(
         &mut self,
         worktree: Id<Worktree>,

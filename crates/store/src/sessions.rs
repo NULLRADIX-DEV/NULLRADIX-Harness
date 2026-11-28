@@ -547,7 +547,7 @@ impl SessionWrite for Write {
     }
 
     async fn rollback_savepoint(&mut self) -> Result<(), AppError> {
-        // the savepoint stays open after ROLLBACK TO, so it is released as well
+        // the savepoint stays open after ROLLBACK TO; it is released as well
         sqlx::query("ROLLBACK TO favorites")
             .execute(&mut *self.0)
             .await

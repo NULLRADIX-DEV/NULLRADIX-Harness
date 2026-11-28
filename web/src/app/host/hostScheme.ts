@@ -13,7 +13,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-// Scheme and mode of the page in one string, so one observer serves both.
+// Scheme and mode of the page in one string; one observer serves both.
 function snapshot(): string {
   const { theme, themeMode } = document.documentElement.dataset;
   return `${theme === 'light' ? 'light' : 'dark'} ${themeMode ?? ''}`;

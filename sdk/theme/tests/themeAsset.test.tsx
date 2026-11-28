@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Host of which only the theme id counts
+// Host with only the theme id counting
 function themeHost(themeId: string): ThemeHost {
   return { colorScheme: { scheme: 'dark', themeId, mode: 'dark' } } as ThemeHost;
 }

@@ -1113,7 +1113,7 @@ mod dispatch_accounts {
         let max = f.add("Max").await;
         let store = f.store.as_ref();
         store.record_poll(&poll(max.id(), 10, AT)).await.unwrap();
-        // the old poll is removed, so its numbers are new again
+        // the old poll is removed; its numbers are new again
         let later = AT + 91 * DAY;
         assert!(store.record_poll(&poll(max.id(), 12, later)).await.unwrap());
         assert!(

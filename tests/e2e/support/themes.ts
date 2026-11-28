@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect } from './fixtures';
 
-// Only the person can allow code, so the package goes in through the app and its confirm dialog.
+// Only the person can allow code; the package goes in through the app and its confirm dialog.
 export async function installAsPerson(page: Page, pack: string, title: string): Promise<void> {
   await page.goto('/settings');
   await page.getByLabel('Install a theme package').setInputFiles(pack);

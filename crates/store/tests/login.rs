@@ -485,7 +485,7 @@ async fn removing_an_account_whose_login_process_exited_does_not_wait() {
     let mut control = f.control(0);
     drop(control.output);
     control.exit.take().unwrap().send(Some(0)).unwrap();
-    // the watcher now reads the email for the new name, which needs the lock of the removal
+    // the watcher now reads the email for the new name; that needs the lock of the removal
     for _ in 0..10 {
         tokio::task::yield_now().await;
     }

@@ -19,7 +19,7 @@ use crate::flights::Flights;
 use crate::themes::{Installed, Origin, ThemeService};
 use crate::{AppError, Change, ChangeSignal, Clock, ErrorKind, FieldProblem};
 
-/// Entity id of the catalog sources in the change feed, which only takes UUIDs.
+/// Entity id of the catalog sources in the change feed; the feed takes only UUIDs.
 pub const SOURCES_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6361_7461_6c67);
 /// Sources asked at the same time.
 const PARALLEL_SOURCES: usize = 10;
@@ -72,7 +72,7 @@ pub struct SourceList {
 #[async_trait]
 pub trait SourcesWrite: Send {
     async fn sources(&mut self) -> Result<Option<StoredSources>, AppError>;
-    /// Replaces the list when the row is at `expected` (`None`: no row yet), else a conflict.
+    /// Replaces the list when the row is at `expected`, `None` for no row yet, else a conflict.
     async fn put(
         &mut self,
         sources: &[CatalogSource],

@@ -40,7 +40,7 @@ const virtualModules = {
   },
 };
 
-// The import map goes first in <head>, so it comes before every module script.
+// The import map goes first in <head>; it comes before every module script.
 function importMapTag(imports: Record<string, string>) {
   return [
     {

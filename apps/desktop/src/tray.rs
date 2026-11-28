@@ -27,7 +27,7 @@ pub(crate) enum TrayState {
 
 impl TrayState {
     fn icon(self) -> tauri::Result<Image<'static>> {
-        // the menu bar of macOS shrinks the icon, so it gets twice the pixels
+        // the menu bar of macOS shrinks the icon; it gets twice the pixels
         #[cfg(target_os = "macos")]
         let bytes: &[u8] = match self {
             Self::Ready => include_bytes!("../icons/tray/ready@2x.png"),

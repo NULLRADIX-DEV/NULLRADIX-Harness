@@ -2,7 +2,7 @@ import type { DispatcherConfig, ProfileDto, RuleDto } from './queries';
 
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
-// Numbers and lists stay text while typing, so half-typed input never breaks the form.
+// Numbers and lists stay text while typing; half-typed input never breaks the form.
 export interface ProfileRow {
   key: number;
   // Stored id; new rows have none and the daemon gives them one.
@@ -187,7 +187,7 @@ function ruleOf(row: RuleRow): RuleDto {
   };
 }
 
-// What the form does not edit (prompts, Claude limits) stays as `base` has it.
+// What the form does not edit, like prompts and Claude limits, stays as `base` has it.
 export function toConfig(form: DispatcherForm, base: DispatcherConfig): DispatcherConfig {
   const window =
     form.from.trim() === '' && form.to.trim() === ''
@@ -429,7 +429,7 @@ export function addRule(form: DispatcherForm): DispatcherForm {
   return { ...form, rules: [...form.rules, row] };
 }
 
-// A setup step runs inside the worktree, so its folder is relative and stays below the root.
+// A setup step runs inside the worktree; its folder is relative and stays below the root.
 export function folderProblem(cwd: string): string | null {
   const path = cwd.trim().replaceAll('\\', '/');
   if (path.startsWith('/') || /^[A-Za-z]:/.test(path)) return 'Use a folder inside the worktree.';

@@ -165,7 +165,7 @@ impl DispatchRuns {
         }
     }
 
-    /// The key of the ticket or question a run is about, which must exist.
+    /// The key of the existing ticket or question a run is about.
     async fn subject(&self, kind: RunKind, text: &str) -> Result<String, AppError> {
         if kind.is_about_question() {
             let key = QuestionKey::parse(text).map_err(|error| questions::invalid(&error))?;
@@ -365,7 +365,7 @@ where
         drained = !full(more.len());
         for line in &mut more {
             let pipe = usize::from(line.stream == OutputStream::Stderr);
-            // past the cap the line is dropped anyway, so its text need not be kept
+            // past the cap the line is dropped anyway; its text need not be kept
             if open[pipe] > MAX_JOINED_BYTES {
                 line.text.clear();
             }

@@ -19,7 +19,7 @@ const MESSAGES = {
   'theme-settings-invalid': 'Some values are not valid for this theme.',
 };
 
-// The server names the refused key as the field, so each message shows at its own setting.
+// The server names the refused key as the field; each message shows at its own setting.
 function fieldMessages(error: unknown): Record<string, string> {
   const found: Record<string, string> = {};
   if (error instanceof ApiProblemError) {

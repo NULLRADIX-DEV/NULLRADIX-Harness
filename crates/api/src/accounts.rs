@@ -24,7 +24,7 @@ pub struct AccountDto {
     /// Short id used in labels such as `account:max` and on the command line.
     pub slug: String,
     pub name: String,
-    /// Claude folder as typed; none for the default account, which uses the server login.
+    /// Claude folder as typed; none for the default account, using the server login.
     pub config_dir: Option<String>,
     pub enabled: bool,
     /// Only used when no other allowed account is free.
@@ -35,7 +35,7 @@ pub struct AccountDto {
     pub limit_week: Option<i64>,
     /// Whether runs of this account start with a stored long-lived token.
     pub has_run_token: bool,
-    /// Unix milliseconds until which the dispatcher keeps runs off the account, if it does.
+    /// End of the dispatcher's pause for the account in Unix milliseconds, if one is set.
     pub paused_until: Option<i64>,
     /// `usage-limit`, `auth-missing` or `manual` while the account is paused.
     pub pause_reason: Option<String>,
@@ -292,7 +292,7 @@ pub(crate) async fn delete_account(
 ) -> Result<StatusCode, ApiError> {
     let id = Id::from_uuid(path.account_id);
     let expected = AppError::client_version(query.version)?;
-    // a running login holds files of the folder, so it ends once every refusal is behind us
+    // a running login holds files of the folder; it ends once every refusal is behind us
     state
         .accounts
         .remove_with(id, expected, query.delete_dir, state.logins.as_ref())

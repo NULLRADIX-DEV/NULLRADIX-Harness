@@ -26,7 +26,7 @@ pub const IMPORT_MAX: usize = 200;
 /// Longest text of a plan write: plan, handbook, diagram and acceptance each.
 pub const PLAN_TEXT_MAX: usize = 200_000;
 
-/// A ticket with the name of the actor who created it.
+/// A ticket with the name of its creator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketRow {
     pub ticket: Ticket,
@@ -563,7 +563,7 @@ impl TicketService {
         self.repository.as_ref()
     }
 
-    /// Creates a ticket at the end of its column, checking in the order legacy checked.
+    /// Creates a ticket, checking in the order legacy checked.
     pub async fn create(
         &self,
         project: Id<Project>,
@@ -579,7 +579,7 @@ impl TicketService {
             .await?
             .filter(|(found, _)| found.project() == project);
         if found.is_some() && !options.allow_duplicate {
-            // legacy compared the raw title, so a blank one never counts as a duplicate
+            // legacy compared the raw title; a blank one never counts as a duplicate
             let wanted = input.title.trim().to_lowercase();
             if !wanted.is_empty()
                 && let Some((existing, _)) = write
@@ -1319,7 +1319,7 @@ fn optional_status(text: Option<&str>) -> Result<Option<TicketStatus>, AppError>
         .map_err(|error| invalid(&error))
 }
 
-/// The ticket with this key, which must still have `expected` when one is given.
+/// The ticket with this key, still at `expected` when one is given.
 pub(crate) async fn load(
     write: &mut dyn TicketWrite,
     key: &TicketKey,

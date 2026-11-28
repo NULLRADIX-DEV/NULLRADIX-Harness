@@ -38,7 +38,7 @@ pub struct EstimatedReserve {
     pub minutes: Option<i64>,
 }
 
-/// The reserve of a run from past samples (oldest first); `fallback` is the fixed buffer.
+/// The reserve of a run from past samples, oldest first; `fallback` is the fixed buffer.
 #[must_use]
 pub fn estimate_reserve(
     samples: &[UsageSample],

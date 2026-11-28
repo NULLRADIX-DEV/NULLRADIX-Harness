@@ -265,7 +265,7 @@ impl Session {
     }
 }
 
-/// Moment before which ended or silent sessions are forgotten.
+/// Cut-off moment: ended or silent sessions before it are forgotten.
 #[must_use]
 pub fn session_prune_before(now: Timestamp) -> Timestamp {
     let keep = i64::try_from(SESSION_RETENTION.as_millis()).unwrap_or(i64::MAX);

@@ -73,7 +73,7 @@ export function TicketTabs({ detail, actions }: { detail: TicketDetail; actions:
             key: 'review' as const,
             label: 'Review',
             filled: false,
-            // the review reads git, so it loads only while it is shown
+            // the review reads git; it loads only while it is shown
             content:
               active === 'review' ? (
                 <TicketReview
@@ -89,7 +89,7 @@ export function TicketTabs({ detail, actions }: { detail: TicketDetail; actions:
       key: 'merges',
       label: 'Merges',
       filled: false,
-      // the list reads git-side jobs, so it loads only while it is shown
+      // the list reads git-side jobs; it loads only while it is shown
       content:
         active === 'merges' ? (
           <TicketMerges

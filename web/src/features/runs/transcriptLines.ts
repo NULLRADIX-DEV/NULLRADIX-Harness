@@ -14,7 +14,7 @@ function isResult(line: TranscriptLine): boolean {
   return line.kind === 'ok' || line.kind === 'fail';
 }
 
-// Results with a reference fold into their call, which then takes the color of the result.
+// Results with a reference fold into their call; it then takes the color of the result.
 export function foldResults(lines: readonly TranscriptLine[]): TranscriptItem[] {
   const results = new Map<string, TranscriptLine>();
   const calls = new Set<string>();

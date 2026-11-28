@@ -13,7 +13,7 @@ use super::summary::{id_text, task_id};
 
 /// Context limit of the models.
 const CONTEXT_LIMIT: i64 = 200_000;
-/// Context limit of the models with a large context (`[1m]`).
+/// Context limit of the models with a large context, marked `[1m]`.
 const LARGE_CONTEXT_LIMIT: i64 = 1_000_000;
 
 fn todo_status(name: &str) -> Option<TodoStatus> {
@@ -33,7 +33,7 @@ pub(crate) struct FactsCollector {
     version: Option<String>,
     title: Option<String>,
     model: Option<String>,
-    /// Tokens per answer (`message.id`); lines of one answer repeat them.
+    /// Tokens per answer, keyed by `message.id`; lines of one answer repeat them.
     usage: HashMap<String, TokenTotals>,
     usage_sum: TokenTotals,
     /// Last state from `cost-state`.

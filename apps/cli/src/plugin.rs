@@ -195,7 +195,7 @@ fn manifest(profile: Profile, version: &str, shipped: &str) -> anyhow::Result<Va
     Ok(manifest)
 }
 
-/// Hooks name their profile, so a hook of a dev plugin never reports to the installed daemon.
+/// Hooks name their profile; a hook of a dev plugin never reports to the installed daemon.
 fn hooks(profile: Profile, home: Option<&Path>, shipped: &str) -> anyhow::Result<Value> {
     let mut hooks: Value = serde_json::from_str(shipped)?;
     let events = hooks["hooks"]
@@ -387,7 +387,7 @@ fn remove_stale(plugin: &Path, keep: &[PathBuf], dry_run: bool) -> anyhow::Resul
     Ok(removed)
 }
 
-/// Lays the plugin out below `root`; unchanged content keeps its version, so a repeat is a no-op.
+/// Lays the plugin out below `root`; unchanged content keeps its version, making a repeat a no-op.
 pub(crate) fn stage(
     root: &Path,
     profile: Profile,

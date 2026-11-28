@@ -22,7 +22,7 @@ const SQUASH_TRAILER: &str = "Harness-Squashed";
 /// Characters of git output a refusal carries.
 const REFUSAL_MAX: usize = 2000;
 
-/// Git states in which nothing is merged; a file in the git dir shows them.
+/// Git states with nothing merged; a file in the git dir shows them.
 const BUSY: [(&str, &str); 5] = [
     ("MERGE_HEAD", "a merge"),
     ("rebase-merge", "a rebase"),
@@ -269,7 +269,7 @@ const HARNESS_FILES: [&str; 3] = [
 /// Pointer of the old spec tooling; it only counts once it is staged.
 const SPEC_POINTER: &str = ".specify/feature.json";
 
-/// One line of `git status`: both status columns and the paths (a rename names both).
+/// One line of `git status`: both status columns and the paths, two for a rename.
 struct StatusEntry {
     columns: String,
     paths: Vec<String>,
@@ -578,7 +578,7 @@ async fn merge_in(cwd: &Path, request: &MergeRequest, tip: &str) -> Result<Merge
             if tried.ok {
                 return Ok(MergeStep::Merged(short_head(cwd).await?));
             }
-            // nothing ran before, so a MERGE_HEAD now comes from this call
+            // nothing ran before; a MERGE_HEAD now comes from this call
             let started = attempt(cwd, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])
                 .await?
                 .is_some();
@@ -644,7 +644,7 @@ async fn squash(cwd: &Path, request: &MergeRequest, tip: &str) -> Result<MergeSt
     after_failure(cwd, &tried, started, MergeStrategy::Squash).await
 }
 
-/// Subject, the commits it sums up (oldest first, capped) and the trailer.
+/// Subject, the commits it sums up, oldest first and capped, and the trailer.
 async fn squash_message(
     cwd: &Path,
     request: &MergeRequest,
@@ -743,7 +743,7 @@ async fn after_failure(
     }))
 }
 
-/// The head of a git message, so a noisy hook cannot fill a comment.
+/// The head of a git message; a noisy hook cannot fill a comment.
 fn bounded(text: &str) -> String {
     match text.char_indices().nth(REFUSAL_MAX) {
         Some((end, _)) => format!("{}...", &text[..end]),
@@ -751,7 +751,7 @@ fn bounded(text: &str) -> String {
     }
 }
 
-/// Undoes our own merge; when that fails the folder needs a person (`merge-abort-failed`).
+/// Undoes our own merge; if that fails the folder needs a person, as `merge-abort-failed`.
 async fn abort(cwd: &Path, strategy: MergeStrategy) -> Result<(), AppError> {
     let command: &[&str] = match strategy {
         MergeStrategy::Squash => &["reset", "-q", "--merge"],
@@ -790,7 +790,7 @@ async fn close(root: &Path, path: &str) -> Option<String> {
     }
 }
 
-/// Checks the folder first, so a merge git would refuse waits instead of failing.
+/// Checks the folder first; a merge git would refuse waits instead of failing.
 async fn step_in(place: &Place, request: &MergeRequest, tip: &str) -> Result<MergeStep, AppError> {
     let cwd = Path::new(&place.path);
     if squashed_into(cwd, &request.branch, tip, "HEAD").await?
@@ -811,7 +811,7 @@ async fn step_in(place: &Place, request: &MergeRequest, tip: &str) -> Result<Mer
     Ok(stepped)
 }
 
-/// Merges the captured tip of the branch, not the ref, which a commit may move meanwhile.
+/// Merges the captured tip of the branch, not the ref; a commit may move the ref meanwhile.
 async fn merge_at(
     request: &MergeRequest,
     tip: String,
@@ -1136,7 +1136,7 @@ mod tests {
         let root = dir.path().join("arches");
         fs::create_dir_all(&root).unwrap();
         git_sync(&root, &["init", "-q", "-b", "main"]);
-        // the merge itself commits with the repository's identity, which CI does not have
+        // the merge itself commits with the repository's identity; CI has none
         git_sync(&root, &["config", "user.name", "t"]);
         git_sync(&root, &["config", "user.email", "t@example.com"]);
         git_sync(&root, &["config", "commit.gpgsign", "false"]);
@@ -1563,7 +1563,7 @@ exit 1
             let body = git_sync(&root, &["log", "-1", "--format=%B"]);
             assert!(!body.contains("late commit"), "{body}");
             assert!(body.contains("(ticket/x)"), "{body}");
-            // the branch moved on, so the delete keeps it
+            // the branch moved on; the delete keeps it
             let kept = LocalMergeGit::new(None)
                 .delete_merged(&delete(&root, &tip))
                 .await

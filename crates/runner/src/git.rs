@@ -172,7 +172,7 @@ fn main_root(common: &Path, shares: &NetworkShares) -> Result<String, Refused> {
     Ok(configured_worktree(common, shares)?.unwrap_or_else(|| root_of(&common.to_string_lossy())))
 }
 
-/// `core.worktree` from the common dir's config, which git sets for submodules.
+/// `core.worktree` from the common dir's config; git sets it for submodules.
 fn configured_worktree(common: &Path, shares: &NetworkShares) -> Result<Option<String>, Refused> {
     let Ok(text) = fs::read_to_string(common.join("config")) else {
         return Ok(None);

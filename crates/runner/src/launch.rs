@@ -1,4 +1,4 @@
-//! Launching on Windows: batch files go through `cmd`, Git Bash is looked up (paths as text).
+//! Launching on Windows: batch files go through `cmd`, Git Bash is looked up, paths as text.
 
 use std::path::Path;
 

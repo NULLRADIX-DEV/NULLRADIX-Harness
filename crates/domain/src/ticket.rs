@@ -156,7 +156,7 @@ pub struct TicketRecord {
 pub struct Ticket(TicketRecord);
 
 impl Ticket {
-    /// A ticket placed on `board` at the end of its column, as legacy created them.
+    /// A new ticket on `board`.
     #[must_use]
     pub fn new(
         id: Id<Self>,

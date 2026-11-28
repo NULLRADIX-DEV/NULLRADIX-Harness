@@ -43,7 +43,7 @@ impl RunFiles {
         self.dir.join("output.jsonl")
     }
 
-    /// Offset of every output line, so readers seek instead of scanning.
+    /// Offset of every output line; readers seek instead of scanning.
     pub(crate) fn index(&self) -> PathBuf {
         self.dir.join("output.idx")
     }
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(read_output(&files, 2, 10).unwrap(), Vec::new());
         let mut index = File::options().append(true).open(files.index()).unwrap();
         index.write_all(&[0; 5]).unwrap();
-        // now the index points at the torn line, which has no newline yet
+        // now the index points at the torn line; it has no newline yet
         assert_eq!(read_output(&files, 2, 10).unwrap(), Vec::new());
         assert_eq!(read_output(&files, 0, 10).unwrap().len(), 2);
     }

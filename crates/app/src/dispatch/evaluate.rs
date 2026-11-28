@@ -39,7 +39,7 @@ pub trait DoneGate: Send + Sync {
         run: &Run,
         config: &DispatcherConfig,
     ) -> Result<DispatchOutcome, AppError>;
-    /// Whether the gate already took this run, so that settling it again gives the same outcome.
+    /// Whether the gate already took this run; settling it again gives the same outcome.
     async fn held(&self, _ticket: &TicketRecord, _run: &Run) -> Result<bool, AppError> {
         Ok(false)
     }

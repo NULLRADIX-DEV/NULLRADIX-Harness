@@ -44,7 +44,7 @@ impl ActorName {
     }
 }
 
-/// Anyone who changes the board; one row per kind and name.
+/// An actor changing the board; one row per kind and name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Actor {
     id: Id<Self>,
@@ -121,7 +121,7 @@ pub struct BoardRecord {
     pub version: Version,
 }
 
-/// A set of tickets inside a project, owned by the person who created it.
+/// A set of tickets inside a project, owned by its creator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     id: Id<Self>,

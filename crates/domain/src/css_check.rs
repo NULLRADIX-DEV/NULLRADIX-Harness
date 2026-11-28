@@ -1,4 +1,4 @@
-//! Checks style text with a real CSS tokenizer, so it reads the text as a browser does.
+//! Checks style text with a real CSS tokenizer; it reads the text as a browser does.
 
 use cssparser::{ParseError, Parser, SourcePosition, Token};
 
@@ -10,7 +10,7 @@ const LOADING_FUNCTIONS: [&str; 5] = ["image-set", "image", "src", "element", "c
 
 type Failure = ParseError<String>;
 
-/// Refuses malformed text and any url but `data:` (and package paths if allowed).
+/// Refuses malformed text and any url but `data:` and, if allowed, package paths.
 pub(crate) fn check_css(css: &str, allow_relative: bool) -> Result<(), String> {
     if css.contains('\\') {
         return Err(String::from("backslash escapes are not allowed"));
@@ -41,7 +41,7 @@ fn refuse(message: impl Into<String>) -> Failure {
     ParseError::custom(message.into())
 }
 
-/// Whether a url value stays inside the package (or is a `data:` url).
+/// Whether a url value stays inside the package or is a `data:` url.
 fn url_allowed(value: &str, allow_relative: bool) -> Result<(), String> {
     // like the URL parser: trim C0 controls and spaces at both ends, drop tab, LF and CR inside
     let trimmed = value.trim_matches(|letter: char| letter <= ' ');

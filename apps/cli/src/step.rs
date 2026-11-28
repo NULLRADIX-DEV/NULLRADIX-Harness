@@ -68,7 +68,7 @@ pub(crate) enum StepCommand {
     },
 }
 
-/// What the change expects to find, so it never hits a ticket someone else changed.
+/// What the change expects to find; it never hits a ticket someone else changed.
 #[derive(clap::Args)]
 pub(crate) struct Guard {
     /// Version of the ticket the change is based on

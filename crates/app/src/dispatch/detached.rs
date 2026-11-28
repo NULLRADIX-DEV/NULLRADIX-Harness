@@ -1,4 +1,4 @@
-//! Detached worktrees of side runs (research, planning): created at a ref, always removed after.
+//! Detached worktrees of side runs, research and planning: created at a ref, removed after.
 
 use async_trait::async_trait;
 

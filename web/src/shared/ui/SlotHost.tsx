@@ -1,6 +1,6 @@
 import { createElement, type HTMLAttributes, type ReactNode, type Ref } from 'react';
 
-// Elements of the core around a slot that styles only the inside (Card, Panel).
+// Elements of the core around a slot that styles only the inside, like Card and Panel.
 export type HostTag = 'div' | 'article' | 'section' | 'form' | 'aside';
 
 // What stays on the core element: role, ref, events, style and aria or data attributes.

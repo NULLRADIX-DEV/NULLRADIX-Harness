@@ -14,7 +14,7 @@ use crate::{AppError, Clock};
 
 /// How long a successful reading stays current.
 pub const SUCCESS_TTL: Duration = Duration::from_secs(60);
-/// A failure counts only briefly, so a token that Claude renews right after is seen soon.
+/// A failure counts only briefly; a token that Claude renews right after is seen soon.
 pub const FAILURE_TTL: Duration = Duration::from_secs(5);
 /// Repeated failures of the endpoint double the wait up to this.
 pub const MAX_FAILURE_TTL: Duration = Duration::from_secs(60);
@@ -253,7 +253,7 @@ impl UsageService {
         } else {
             AccountUsage::unavailable(UsageReason::Disabled, None)
         };
-        // a disabled account is not asked, so only its email says it is logged in
+        // a disabled account is not asked; only its email says it is logged in
         let logged_in =
             email.is_some() || (account.enabled() && usage.reason != Some(UsageReason::NoLogin));
         AccountStatus {

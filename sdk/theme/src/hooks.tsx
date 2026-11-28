@@ -10,7 +10,7 @@ export function ThemeHostProvider({ value, children }: { value: ThemeHost; child
   return <ThemeHostContext.Provider value={value}>{children}</ThemeHostContext.Provider>;
 }
 
-// Host from the context; outside the provider an error naming hook and provider (internal)
+// Internal: host from the context; outside the provider an error naming hook and provider
 export function useHost(name: string): ThemeHost {
   const host = useContext(ThemeHostContext);
   if (!host) {
@@ -21,7 +21,7 @@ export function useHost(name: string): ThemeHost {
   return host;
 }
 
-// Host from the context, or null outside the provider (internal)
+// Internal: host from the context, or null outside the provider
 export function useOptionalHost(): ThemeHost | null {
   return useContext(ThemeHostContext);
 }

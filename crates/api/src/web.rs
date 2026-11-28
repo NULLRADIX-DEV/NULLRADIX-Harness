@@ -69,7 +69,7 @@ pub(crate) async fn serve(dir: &Path, request: Request) -> Response {
         .headers()
         .get(header::CONTENT_TYPE)
         .is_some_and(|value| value.as_bytes().starts_with(b"text/html"));
-    // a 304 replaces the stored headers, so a revalidated page repeats its policy
+    // a 304 replaces the stored headers; a revalidated page repeats its policy
     if shell || (not_modified && !hashed) {
         let html = tokio::fs::read_to_string(dir.join(INDEX_FILE)).await;
         if let Some(policy) = html.ok().as_deref().and_then(page_policy) {

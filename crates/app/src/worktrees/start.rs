@@ -46,7 +46,7 @@ pub enum StartMode {
 }
 
 impl StartMode {
-    /// The mode of the two start options, which exclude each other.
+    /// The mode of the two start options; they exclude each other.
     pub fn of(join_ticket: Option<String>, join: bool) -> Result<Self, AppError> {
         match (join_ticket, join) {
             (Some(_), true) => Err(AppError::invalid(
@@ -246,7 +246,7 @@ impl WorktreeService {
         self.create(ticket, place, warning, rights, actor).await
     }
 
-    /// The checkout of `cwd`, which must be the repository of the ticket's board.
+    /// The checkout of `cwd`, the repository of the ticket's board.
     pub(super) async fn place(
         &self,
         ticket: &Ticket,
@@ -455,7 +455,7 @@ impl WorktreeService {
         let worktree = Worktree::new(self.ids.next(), draft, now).seen_present(now);
         let mut write = self.tickets.repository().begin().await?;
         let before = fresh(write.as_mut(), ticket.key(), rights.force).await?;
-        // git proved branch and folder gone, so a live row with this branch is stale
+        // git proved branch and folder gone; a live row with this branch is stale
         write
             .retire_branch(place.repository, place.runner, worktree.branch(), now)
             .await?;
@@ -528,7 +528,7 @@ impl WorktreeService {
     }
 }
 
-/// The ticket read again inside the write, so a start meanwhile is still refused.
+/// The ticket read again inside the write; a start meanwhile is still refused.
 async fn fresh(
     write: &mut dyn TicketWrite,
     key: &TicketKey,

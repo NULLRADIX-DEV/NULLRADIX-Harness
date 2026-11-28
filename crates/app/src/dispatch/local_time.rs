@@ -1,4 +1,4 @@
-//! The wall clock of the machine, which the dispatcher's time window is read in.
+//! The wall clock of the machine; the dispatcher's time window is read in it.
 
 use async_trait::async_trait;
 use nullradix_domain::Timestamp;
