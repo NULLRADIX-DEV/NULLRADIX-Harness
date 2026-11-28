@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+mod bench;
 mod checks;
 mod codegen;
 mod db;
@@ -33,6 +34,21 @@ enum Command {
         /// Skip lint, typecheck, tests and build of the web app
         #[arg(long)]
         skip_web: bool,
+    },
+    /// Run the hot-path benchmarks or compare their numbers with the baseline
+    #[command(subcommand)]
+    Bench(Bench),
+}
+
+#[derive(Subcommand)]
+enum Bench {
+    /// Build the daemon, run the benchmarks and write their medians
+    Run,
+    /// Fail when a benchmark of the last run is slower than the baseline allows
+    Check {
+        /// Share of the baseline a benchmark may be slower, 0.25 for a quarter
+        #[arg(long, default_value_t = bench::THRESHOLD)]
+        threshold: f64,
     },
 }
 
@@ -71,6 +87,8 @@ fn run(command: &Command) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Gate { skip_web } => Ok(gate::gate(root, *skip_web)),
+        Command::Bench(Bench::Run) => bench::run(root),
+        Command::Bench(Bench::Check { threshold }) => bench::check(root, *threshold),
     }
 }
 

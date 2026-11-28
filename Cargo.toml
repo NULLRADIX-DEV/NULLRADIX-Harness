@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/*", "crates/*", "tests/acceptance", "xtask"]
+members = ["apps/*", "crates/*", "tests/acceptance", "tests/bench", "xtask"]
 # the desktop shell is its own workspace, so the webview stack stays out of the main build
 exclude = ["apps/desktop"]
 
@@ -26,6 +26,7 @@ async-trait = "0.1.92"
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 clap = { version = "4.6.9", features = ["derive", "env"] }
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 directories = "6.0.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
