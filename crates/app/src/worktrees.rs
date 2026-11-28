@@ -101,8 +101,7 @@ pub trait WorktreeWrite: Send {
         worktree: &Worktree,
         owner: Id<Ticket>,
     ) -> Result<Change, AppError>;
-    /// Adds the ticket at the end of the list, or links it again at its old place; `None` when
-    /// the worktree is being merged or removed.
+    /// Adds the ticket to the list; `None` when the worktree is being merged or removed.
     async fn join_worktree(
         &mut self,
         worktree: Id<Worktree>,
