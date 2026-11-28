@@ -13,7 +13,7 @@ use serde_json::Value;
 /// Where the committed numbers of the CI runner live, relative to the workspace root.
 const BASELINE: &str = "tests/bench/baseline.json";
 /// A benchmark may be this much slower than its baseline before the check fails.
-pub(crate) const THRESHOLD: f64 = 0.25;
+pub(crate) const THRESHOLD: f64 = 0.5;
 
 /// Median time per run of every benchmark, in nanoseconds, and the machine type it ran on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

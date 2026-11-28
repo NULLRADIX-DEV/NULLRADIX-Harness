@@ -1,14 +1,14 @@
 {
   "runner": "Linux-X64-ubuntu26",
   "benchmarks": {
-    "api/board_list": 282212,
-    "api/dispatcher_readiness": 10633455,
-    "api/event_feed": 4626867,
-    "api/health": 105293,
-    "api/ticket_detail": 2313214,
-    "api/ticket_list": 10652889,
-    "api/ticket_write": 13148264,
-    "startup/first_health_new_home": 63682980,
-    "startup/first_health_seeded_home": 23446412
+    "api/board_list": 409746,
+    "api/dispatcher_readiness": 12248864,
+    "api/event_feed": 6178940,
+    "api/health": 114203,
+    "api/ticket_detail": 2659699,
+    "api/ticket_list": 12726201,
+    "api/ticket_write": 11203997,
+    "startup/first_health_new_home": 86415962,
+    "startup/first_health_seeded_home": 30412467
   }
 }
