@@ -496,11 +496,6 @@ impl WorktreeService {
         after.worktree = Some(worktree.path().as_str().to_owned());
         after.status = TicketStatus::InProgress;
         after.blocked_reason = None;
-        if record.status != TicketStatus::InProgress {
-            after.sort_order = write
-                .next_sort_order(record.board, TicketStatus::InProgress)
-                .await?;
-        }
         crate::tickets::guard_agent_write(write.as_mut(), from_agent, before, &after).await?;
         let now = self.clock.now();
         let revised = before.revised(after, now);

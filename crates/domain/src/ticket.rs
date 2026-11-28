@@ -124,8 +124,6 @@ pub struct TicketRecord {
     pub priority: Priority,
     pub labels: Vec<String>,
     pub depends_on: Vec<TicketKey>,
-    /// Place at the end of its column when it got there; the display order ignores it.
-    pub sort_order: i64,
     pub assignee: Option<String>,
     pub needs_planning: bool,
     pub blocked_reason: Option<String>,
@@ -165,7 +163,6 @@ impl Ticket {
         key: TicketKey,
         board: &Board,
         draft: TicketDraft,
-        sort_order: i64,
         created_by: Id<Actor>,
         now: Timestamp,
     ) -> Self {
@@ -184,7 +181,6 @@ impl Ticket {
             priority: draft.priority,
             labels: draft.labels,
             depends_on: draft.depends_on,
-            sort_order,
             assignee: None,
             needs_planning: draft.needs_planning,
             blocked_reason: None,
@@ -698,7 +694,6 @@ mod tests {
             key.clone(),
             &board,
             draft,
-            3,
             id(3),
             Timestamp::from_millis(9),
         );
@@ -744,15 +739,7 @@ mod tests {
             produces: Vec::new(),
         };
         let key = TicketKey::parse("ARC-7").unwrap();
-        Ticket::new(
-            id(4),
-            key,
-            &board,
-            draft,
-            0,
-            id(3),
-            Timestamp::from_millis(9),
-        )
+        Ticket::new(id(4), key, &board, draft, id(3), Timestamp::from_millis(9))
     }
 
     #[test]

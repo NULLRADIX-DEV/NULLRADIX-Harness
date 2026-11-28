@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tickets SET board_id = ?, title = ?, description = ?, acceptance = ?, plan = ?,\n                            handbook = ?, diagram = ?, status = ?, priority = ?,\n                            assignee = ?, needs_planning = ?, blocked_reason = ?,\n                            target_branch = ?, spec = ?, spec_task = ?, touches = ?,\n                            consumes = ?, produces = ?, planned_by = ?, planned_at = ?,\n                            planning_claim_by = ?, planning_claim_at = ?, updated_at = ?,\n                            version = ?\n         WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 26
+    },
+    "nullable": []
+  },
+  "hash": "eb4e242240cd8870f2cff9b9b8b8dfb38cf9f45882c2a0e4e383f667d861c278"
+}

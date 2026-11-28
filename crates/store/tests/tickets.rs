@@ -15,8 +15,8 @@ use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{OpenQuestion, QuestionWrite};
 use nullradix_app::tickets::{
     NewTicket, PlanInput, StepGuard, StepPatch, TicketDetail, TicketFilter, TicketPatch,
-    TicketRead, TicketRepository, TicketScope, TicketService, TicketSnapshot, TicketView,
-    TicketWrite, WriteOptions,
+    TicketRead, TicketRepository, TicketScope, TicketService, TicketSnapshot, TicketWrite,
+    WriteOptions,
 };
 use nullradix_app::worktrees::{WorktreeEntry, WorktreeWrite};
 use nullradix_app::{
@@ -186,7 +186,7 @@ async fn new_tickets_get_the_next_number_and_the_legacy_defaults() {
         (record.status, record.priority, record.needs_planning),
         (TicketStatus::Backlog, Priority::Normal, true)
     );
-    assert_eq!((record.sort_order, view.column), (0, Column::Backlog));
+    assert_eq!(view.column, Column::Backlog);
     assert_eq!(view.created_by_name, "anna");
 
     assert_eq!(
@@ -776,7 +776,7 @@ async fn updates_write_fields_and_move_between_boards_of_one_project() {
     };
     let detail = fx.update("ARC-1", moved, 3, AGENT).await.unwrap();
     let record = detail.view.ticket.record();
-    assert_eq!((record.board, record.sort_order), (second.id(), 0));
+    assert_eq!(record.board, second.id());
 }
 
 #[tokio::test]
@@ -1115,12 +1115,6 @@ async fn checks_run_in_the_legacy_order_and_skip_blank_dependencies() {
         ..titled("Planned")
     };
     fx.create(&board, other_column, AGENT).await.unwrap();
-    let mut orders = Vec::new();
-    for key in ["ARC-2", "ARC-3"] {
-        let view = fx.tickets.get(key).await.unwrap().view;
-        orders.push(view.ticket.record().sort_order);
-    }
-    assert_eq!(orders, [1, 0]);
 }
 
 #[tokio::test]
@@ -1167,8 +1161,6 @@ async fn updates_clear_the_block_reason_and_lock_not_needed_like_legacy() {
     let detail = fx.update("ARC-1", left, 3, AGENT).await.unwrap();
     let record = detail.view.ticket.record();
     assert_eq!(record.blocked_reason, None);
-    // ARC-2 holds place 1 in the backlog, so ARC-1 comes after it
-    assert_eq!(record.sort_order, 2);
 
     let unneeded = TicketPatch {
         status: Some(String::from("not-needed")),
@@ -1913,15 +1905,11 @@ async fn claims_and_plans_keep_versions_columns_and_history_like_legacy() {
         .claim("ARC-1", "claude", None, &fx.person, None, false, false)
         .await
         .unwrap();
-    let second = fx
-        .tickets
+    fx.tickets
         .claim("ARC-2", "claude", None, &fx.person, None, false, false)
         .await
         .unwrap();
-    let order = |view: &TicketView| view.ticket.record().sort_order;
-    assert_eq!((order(&first), order(&second)), (0, 1));
-    let same = fx
-        .tickets
+    fx.tickets
         .claim(
             "ARC-3",
             "claude",
@@ -1933,13 +1921,10 @@ async fn claims_and_plans_keep_versions_columns_and_history_like_legacy() {
         )
         .await
         .unwrap();
-    assert_eq!(order(&same), 2);
-    let released = fx
-        .tickets
+    fx.tickets
         .release("ARC-3", Some("in-progress"), &fx.person, None, AGENT)
         .await
         .unwrap();
-    assert_eq!(order(&released), 2);
 
     let base = NewTicket {
         status: Some(String::from("planned")),
@@ -2039,11 +2024,6 @@ async fn tickets_move_between_boards_of_one_project_all_or_none() {
         .map(|view| view.ticket.key().to_string())
         .collect();
     assert_eq!(keys, ["ARC-0002", "ARC-0001"]);
-    let orders: Vec<i64> = moved
-        .iter()
-        .map(|view| view.ticket.record().sort_order)
-        .collect();
-    assert_eq!(orders, [1, 2]);
     let history = fx.tickets.get("ARC-1").await.unwrap().history;
     let last = history.last().unwrap();
     assert_eq!(
@@ -2234,13 +2214,6 @@ impl TicketWrite for Counting {
     }
     async fn take_number(&mut self, project: Id<Project>) -> Result<u32, AppError> {
         self.inner.take_number(project).await
-    }
-    async fn next_sort_order(
-        &mut self,
-        board: Id<Board>,
-        status: TicketStatus,
-    ) -> Result<i64, AppError> {
-        self.inner.next_sort_order(board, status).await
     }
     async fn insert(
         &mut self,

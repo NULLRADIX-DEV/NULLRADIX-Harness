@@ -205,7 +205,6 @@ mod tests {
             priority: Priority::Normal,
             labels: Vec::new(),
             depends_on: Vec::new(),
-            sort_order: 0,
             assignee: assignee.map(str::to_owned),
             needs_planning: false,
             blocked_reason: reason.map(str::to_owned),

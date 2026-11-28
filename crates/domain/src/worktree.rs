@@ -624,15 +624,7 @@ mod tests {
             produces: Vec::new(),
         };
         let key = TicketKey::parse("ARC-1").unwrap();
-        let created = Ticket::new(
-            id(4),
-            key,
-            &board,
-            draft,
-            0,
-            id(3),
-            Timestamp::from_millis(9),
-        );
+        let created = Ticket::new(id(4), key, &board, draft, id(3), Timestamp::from_millis(9));
         let mut record = created.record().clone();
         record.blocked_reason = reason.map(str::to_owned);
         Ticket::restore(record)

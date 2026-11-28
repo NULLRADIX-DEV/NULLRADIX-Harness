@@ -55,7 +55,6 @@ struct Row {
     diagram: String,
     status: String,
     priority: String,
-    sort_order: i64,
     assignee: Option<String>,
     needs_planning: i64,
     blocked_reason: Option<String>,
@@ -108,7 +107,6 @@ impl Row {
             priority: Priority::parse(&self.priority).map_err(|_| corrupt("priority"))?,
             labels: lists.labels.remove(&self.id).unwrap_or_default(),
             depends_on: lists.depends_on.remove(&self.id).unwrap_or_default(),
-            sort_order: self.sort_order,
             assignee: self.assignee,
             needs_planning: self.needs_planning != 0,
             blocked_reason: self.blocked_reason,
@@ -172,7 +170,7 @@ async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Ro
         Row,
         r#"SELECT t.id AS "id: Uuid", p.key AS project_key, t.project_id AS "project_id: Uuid",
                   t.board_id AS "board_id: Uuid", t.number, t.title, t.description, t.acceptance,
-                  t.plan, t.handbook, t.diagram, t.status, t.priority, t.sort_order, t.assignee,
+                  t.plan, t.handbook, t.diagram, t.status, t.priority, t.assignee,
                   t.needs_planning, t.blocked_reason, t.target_branch, t.spec, t.spec_task,
                   t.touches, t.consumes, t.produces,
                   w.branch AS "branch?", w.path AS "worktree?", t.planned_by,
@@ -553,25 +551,6 @@ impl TicketWrite for Write {
         Ok(u32::try_from(number).map_err(|_| corrupt("ticket counter"))?)
     }
 
-    async fn next_sort_order(
-        &mut self,
-        board: Id<Board>,
-        status: TicketStatus,
-    ) -> Result<i64, AppError> {
-        let uuid = board.as_uuid();
-        let status = status.as_str();
-        let last = sqlx::query_scalar!(
-            r#"SELECT max(sort_order) AS "last: i64" FROM tickets
-               WHERE board_id = ? AND status = ?"#,
-            uuid,
-            status,
-        )
-        .fetch_one(&mut *self.0)
-        .await
-        .map_err(database)?;
-        Ok(last.map_or(0, |last| last + 1))
-    }
-
     async fn insert(
         &mut self,
         ticket: &Ticket,
@@ -795,7 +774,7 @@ async fn update_ticket(
     let expected = expected.value();
     let updated = sqlx::query!(
         "UPDATE tickets SET board_id = ?, title = ?, description = ?, acceptance = ?, plan = ?,
-                            handbook = ?, diagram = ?, status = ?, priority = ?, sort_order = ?,
+                            handbook = ?, diagram = ?, status = ?, priority = ?,
                             assignee = ?, needs_planning = ?, blocked_reason = ?,
                             target_branch = ?, spec = ?, spec_task = ?, touches = ?,
                             consumes = ?, produces = ?, planned_by = ?, planned_at = ?,
@@ -811,7 +790,6 @@ async fn update_ticket(
         record.diagram,
         status,
         priority,
-        record.sort_order,
         record.assignee,
         needs_planning,
         record.blocked_reason,
@@ -868,11 +846,11 @@ async fn insert_ticket(
     let version = record.version.value();
     let inserted = sqlx::query!(
         "INSERT INTO tickets (id, project_id, board_id, number, title, description, acceptance,
-                              plan, handbook, diagram, status, priority, sort_order, assignee,
+                              plan, handbook, diagram, status, priority, assignee,
                               needs_planning, blocked_reason, target_branch, spec, spec_task,
                               touches, consumes, produces, created_by, created_at,
                               updated_at, version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         project,
         board,
@@ -885,7 +863,6 @@ async fn insert_ticket(
         record.diagram,
         status,
         priority,
-        record.sort_order,
         record.assignee,
         needs_planning,
         record.blocked_reason,
