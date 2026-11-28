@@ -23,6 +23,8 @@ struct Report {
     benchmarks: BTreeMap<String, u64>,
 }
 
+/// Times a fixed workload that runs none of our code; the other benchmarks are gated against it.
+const CALIBRATION: &str = "calibration/workload";
 /// A benchmark this much faster than its baseline is flagged, never failed.
 const FASTER_BY: f64 = 0.5;
 
@@ -163,18 +165,27 @@ struct Row {
     name: String,
     baseline: u64,
     measured: u64,
+    /// How much slower this machine ran the calibration than the baseline machine.
+    scale: f64,
 }
 
 impl Row {
     #[expect(clippy::cast_precision_loss, reason = "times far below 2^52 ns")]
-    fn change(&self) -> f64 {
+    fn raw(&self) -> f64 {
         self.measured as f64 / self.baseline as f64 - 1.0
+    }
+
+    /// Change of the time relative to the calibration; this is what the gate looks at.
+    fn change(&self) -> f64 {
+        (self.raw() + 1.0) / self.scale - 1.0
     }
 }
 
 #[derive(Debug, PartialEq)]
 struct Comparison {
     threshold: f64,
+    scale: f64,
+    calibration: (u64, u64),
     rows: Vec<Row>,
     /// In the baseline but not measured: a benchmark that was removed or broke.
     missing: Vec<String>,
@@ -195,36 +206,56 @@ impl Comparison {
     }
 }
 
-fn compare(baseline: &Report, measured: &Report, threshold: f64) -> Comparison {
+fn calibration(report: &Report, whose: &str) -> Result<u64> {
+    report
+        .benchmarks
+        .get(CALIBRATION)
+        .copied()
+        .with_context(|| format!("the {whose} has no {CALIBRATION} to scale the others by"))
+}
+
+/// Compares every benchmark with its baseline after scaling by the speed of the calibration.
+fn compare(baseline: &Report, measured: &Report, threshold: f64) -> Result<Comparison> {
+    let base_calibration = calibration(baseline, "baseline")?;
+    let measured_calibration = calibration(measured, "measurement")?;
+    #[expect(clippy::cast_precision_loss, reason = "times far below 2^52 ns")]
+    let scale = measured_calibration as f64 / base_calibration as f64;
+    let gated = |name: &&String| name.as_str() != CALIBRATION;
     let rows = baseline
         .benchmarks
         .iter()
+        .filter(|(name, _)| gated(name))
         .filter_map(|(name, base)| {
             Some(Row {
                 name: name.clone(),
                 baseline: *base,
                 measured: *measured.benchmarks.get(name)?,
+                scale,
             })
         })
         .collect();
     let missing = baseline
         .benchmarks
         .keys()
+        .filter(gated)
         .filter(|name| !measured.benchmarks.contains_key(*name))
         .cloned()
         .collect();
     let unlisted = measured
         .benchmarks
         .keys()
+        .filter(gated)
         .filter(|name| !baseline.benchmarks.contains_key(*name))
         .cloned()
         .collect();
-    Comparison {
+    Ok(Comparison {
         threshold,
+        scale,
+        calibration: (base_calibration, measured_calibration),
         rows,
         missing,
         unlisted,
-    }
+    })
 }
 
 #[expect(clippy::cast_precision_loss, reason = "display only")]
@@ -241,8 +272,20 @@ fn human(nanos: u64) -> String {
 
 /// One line per benchmark; `|` columns make it a Markdown table as well.
 fn render(comparison: &Comparison) -> String {
-    let mut text =
-        String::from("| benchmark | baseline | measured | change |\n|---|---|---|---|\n");
+    let (base, now) = comparison.calibration;
+    let mut text = format!(
+        "This machine ran the calibration at {:.2}x the baseline time ({} against {});          the last column is the change after that scale.
+
+",
+        comparison.scale,
+        human(now),
+        human(base)
+    );
+    text.push_str(
+        "| benchmark | baseline | measured | raw | scaled |
+|---|---|---|---|---|
+",
+    );
     for row in &comparison.rows {
         let flag = if row.change() > comparison.threshold {
             " SLOWER"
@@ -253,10 +296,11 @@ fn render(comparison: &Comparison) -> String {
         };
         let _ = writeln!(
             text,
-            "| {} | {} | {} | {:+.1}%{flag} |",
+            "| {} | {} | {} | {:+.1}% | {:+.1}%{flag} |",
             row.name,
             human(row.baseline),
             human(row.measured),
+            row.raw() * 100.0,
             row.change() * 100.0
         );
     }
@@ -300,7 +344,7 @@ pub(crate) fn check(root: &Path, threshold: f64) -> Result<ExitCode> {
     let measured =
         read(&measured_path(root)).context("run `cargo xtask bench run` first to measure")?;
     same_runner(&baseline.runner, &measured.runner)?;
-    let comparison = compare(&baseline, &measured, threshold);
+    let comparison = compare(&baseline, &measured, threshold)?;
     let table = render(&comparison);
     print!("{table}");
     if let Some(summary) = env::var_os("GITHUB_STEP_SUMMARY") {
@@ -334,20 +378,26 @@ mod tests {
     use super::*;
 
     fn report(runner: &str, benchmarks: &[(&str, u64)]) -> Report {
+        let mut benchmarks: BTreeMap<String, u64> = benchmarks
+            .iter()
+            .map(|(name, nanos)| ((*name).to_owned(), *nanos))
+            .collect();
+        benchmarks.entry(CALIBRATION.to_owned()).or_insert(1_000);
         Report {
             runner: runner.to_owned(),
-            benchmarks: benchmarks
-                .iter()
-                .map(|(name, nanos)| ((*name).to_owned(), *nanos))
-                .collect(),
+            benchmarks,
         }
+    }
+
+    fn compared(baseline: &Report, measured: &Report) -> Comparison {
+        compare(baseline, measured, 0.25).unwrap()
     }
 
     #[test]
     fn a_benchmark_within_the_threshold_passes_and_one_beyond_it_fails() {
         let baseline = report("ci", &[("a", 1_000), ("b", 1_000), ("c", 1_000)]);
         let measured = report("ci", &[("a", 1_250), ("b", 1_251), ("c", 400)]);
-        let comparison = compare(&baseline, &measured, 0.25);
+        let comparison = compared(&baseline, &measured);
         let slower: Vec<&str> = comparison
             .slower()
             .iter()
@@ -355,23 +405,46 @@ mod tests {
             .collect();
         assert_eq!(slower, ["b"]);
         assert!(comparison.failed());
-        let steady = compare(
+        let steady = compared(
             &baseline,
             &report("ci", &[("a", 1_250), ("b", 900), ("c", 1)]),
-            0.25,
         );
         assert!(!steady.failed());
+    }
+
+    #[test]
+    fn a_uniform_swing_of_the_machine_is_not_a_regression() {
+        let baseline = report("ci", &[("a", 1_000), ("b", 1_000)]);
+        let slow_machine = report("ci", &[("a", 1_500), ("b", 1_900), (CALIBRATION, 1_500)]);
+        let comparison = compared(&baseline, &slow_machine);
+        let slower: Vec<&str> = comparison
+            .slower()
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(slower, ["b"], "1.9 against 1.5 is a quarter more");
+        let fast_machine = report("ci", &[("a", 500), ("b", 600), (CALIBRATION, 500)]);
+        assert!(!compared(&baseline, &fast_machine).failed());
+    }
+
+    #[test]
+    fn a_report_without_the_calibration_cannot_be_compared() {
+        let with = report("ci", &[("a", 10)]);
+        let mut without = with.clone();
+        without.benchmarks.remove(CALIBRATION);
+        assert!(compare(&with, &without, 0.25).is_err());
+        assert!(compare(&without, &with, 0.25).is_err());
     }
 
     #[test]
     fn a_missing_benchmark_fails_and_a_new_one_is_only_listed() {
         let baseline = report("ci", &[("a", 10), ("gone", 10)]);
         let measured = report("ci", &[("a", 10), ("new", 10)]);
-        let comparison = compare(&baseline, &measured, 0.25);
+        let comparison = compared(&baseline, &measured);
         assert_eq!(comparison.missing, ["gone"]);
         assert_eq!(comparison.unlisted, ["new"]);
         assert!(comparison.failed());
-        let only_new = compare(&report("ci", &[("a", 10)]), &measured, 0.25);
+        let only_new = compared(&report("ci", &[("a", 10)]), &measured);
         assert!(!only_new.failed());
     }
 
@@ -379,13 +452,14 @@ mod tests {
     fn the_table_names_what_is_slower_missing_or_not_gated() {
         let baseline = report("ci", &[("slow", 1_000_000), ("gone", 5)]);
         let measured = report("ci", &[("slow", 2_000_000), ("new", 5)]);
-        let table = render(&compare(&baseline, &measured, 0.25));
+        let table = render(&compared(&baseline, &measured));
         assert!(
-            table.contains("| slow | 1.00 ms | 2.00 ms | +100.0% SLOWER |"),
+            table.contains("| slow | 1.00 ms | 2.00 ms | +100.0% | +100.0% SLOWER |"),
             "{table}"
         );
         assert!(table.contains("| gone | in the baseline | not measured | MISSING |"));
         assert!(table.contains("| new | not in the baseline | measured | not gated |"));
+        assert!(table.contains("calibration at 1.00x"), "{table}");
     }
 
     #[test]
@@ -431,7 +505,11 @@ mod tests {
         fs::write(&empty, r#"{"runner":"ci","benchmarks":{}}"#).unwrap();
         assert!(read(&empty).is_err());
         let good = dir.path().join("good.json");
-        fs::write(&good, r#"{"runner":"ci","benchmarks":{"a":5}}"#).unwrap();
+        fs::write(
+            &good,
+            r#"{"runner":"ci","benchmarks":{"a":5,"calibration/workload":1000}}"#,
+        )
+        .unwrap();
         assert_eq!(read(&good).unwrap(), report("ci", &[("a", 5)]));
     }
 
@@ -454,19 +532,19 @@ mod tests {
     fn a_big_speed_up_is_flagged_and_does_not_fail() {
         let baseline = report("ci", &[("fast", 1_000), ("same", 1_000), ("some", 1_000)]);
         let measured = report("ci", &[("fast", 500), ("same", 1_000), ("some", 501)]);
-        let comparison = compare(&baseline, &measured, 0.25);
+        let comparison = compared(&baseline, &measured);
         assert!(!comparison.failed());
         let table = render(&comparison);
         assert!(
-            table.contains("| fast | 1.0 us | 0.5 us | -50.0% FASTER |"),
+            table.contains("| fast | 1.0 us | 0.5 us | -50.0% | -50.0% FASTER |"),
             "{table}"
         );
         assert!(
-            table.contains("| some | 1.0 us | 0.5 us | -49.9% |"),
+            table.contains("| some | 1.0 us | 0.5 us | -49.9% | -49.9% |"),
             "{table}"
         );
         assert!(
-            table.contains("| same | 1.0 us | 1.0 us | +0.0% |"),
+            table.contains("| same | 1.0 us | 1.0 us | +0.0% | +0.0% |"),
             "{table}"
         );
     }

@@ -5,7 +5,7 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nullradix_bench::{Daemon, copy_dir, locate_daemon, seed};
+use nullradix_bench::{Daemon, calibration_workload, copy_dir, locate_daemon, seed};
 use serde_json::{Value, json};
 
 const TICKETS: usize = 300;
@@ -16,6 +16,17 @@ fn version_of(detail: &Value) -> i64 {
 }
 
 fn hot_paths(c: &mut Criterion) {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut group = c.benchmark_group("calibration");
+    group
+        .sample_size(30)
+        .warm_up_time(Duration::from_secs(1))
+        .measurement_time(Duration::from_secs(3));
+    group.bench_function("workload", |b| {
+        b.iter(|| black_box(calibration_workload(scratch.path()).unwrap()));
+    });
+    group.finish();
+
     let binary = locate_daemon().unwrap();
     let home = tempfile::tempdir().unwrap();
     let (daemon, _) = Daemon::start(&binary, home.path()).unwrap();
