@@ -58,7 +58,7 @@ export function NumberSetting(
   );
 }
 
-// A checkbox that looks like a switch; the role stays that of the checkbox.
+// A checkbox styled as a switch; its role is still the checkbox role.
 export function CheckSetting(
   props: Common & { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean },
 ) {

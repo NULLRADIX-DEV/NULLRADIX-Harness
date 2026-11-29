@@ -7,7 +7,7 @@ import { fakeApi, json } from '../../test/fakeApi';
 import { mockMatchMedia } from '../../test/matchMedia';
 import { renderApp } from '../../test/renderApp';
 import { DISPATCHER_PAGES } from '../dispatcher/pages';
-import { GROUPS, SECTIONS, sectionMatches, sectionOfHash } from './sections';
+import { GROUPS, SECTIONS, sectionMatches, sectionOfHash, subPageOfMatch } from './sections';
 
 function sectionNav() {
   return screen.getByRole('navigation', { name: 'Settings sections' });
@@ -218,6 +218,18 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^Dispatcher/);
   });
 
+  it('draws a plain line icon in front of every section and every sub-page', () => {
+    fakeApi(dispatcherRoutes);
+    renderApp('/settings#dispatcher');
+    const links = within(sectionNav()).getAllByRole('link');
+    expect(links.length).toBeGreaterThan(SECTIONS.length);
+    for (const link of links) {
+      const icon = link.querySelector('svg');
+      expect(icon).toHaveClass('nav-icon');
+      expect(icon?.querySelector('path')?.getAttribute('d')).toMatch(/^M/);
+    }
+  });
+
   it('scrolls the shown link into view', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
@@ -226,6 +238,17 @@ describe('SettingsPage', () => {
     expect(scroll.mock.contexts[0]).toBe(
       within(sectionNav()).getByRole('link', { name: 'Projects' }),
     );
+  });
+
+  it('keeps the shown link in view when the window is resized', () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    renderApp('/settings#projects');
+    const before = scroll.mock.calls.length;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(scroll.mock.calls.length).toBe(before + 1);
   });
 
   describe('dispatcher sub-pages', () => {
@@ -313,6 +336,43 @@ describe('SettingsPage', () => {
       await userEvent.type(within(sectionNav()).getByRole('searchbox'), 'catalog{Enter}');
       expect(router.state.location.hash).toBe('#themes');
       expect(screen.getByRole('heading', { level: 2, name: 'Themes' })).toBeInTheDocument();
+    });
+
+    it('opens the sub-page that holds the match with Enter', async () => {
+      fakeApi(dispatcherRoutes);
+      const { router } = renderApp('/settings');
+      await userEvent.type(within(sectionNav()).getByRole('searchbox'), 'reserve{Enter}');
+      expect(router.state.location.hash).toBe('#dispatcher/accounts');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+        'Dispatcher / Account choice',
+      );
+    });
+
+    it('opens the first sub-page when the words are spread over several pages', async () => {
+      fakeApi(dispatcherRoutes);
+      const { router } = renderApp('/settings');
+      await userEvent.type(
+        within(sectionNav()).getByRole('searchbox'),
+        'reserve escalation{Enter}',
+      );
+      expect(router.state.location.hash).toBe('#dispatcher');
+    });
+
+    it.each([
+      ['reserve', 'accounts'],
+      ['escalation', 'profiles'],
+      ['allowed tools', 'claude'],
+      ['timeout', 'merging'],
+      ['label', 'operation'],
+      ['template', 'prompts'],
+    ])('finds the sub-page of the word %s', (word, page) => {
+      const dispatcher = SECTIONS.find((section) => section.id === 'dispatcher');
+      expect(dispatcher && subPageOfMatch(dispatcher, word)).toBe(page);
+    });
+
+    it('names no sub-page for a section without any', () => {
+      const projects = SECTIONS.find((section) => section.id === 'projects');
+      expect(projects && subPageOfMatch(projects, 'key')).toBeUndefined();
     });
 
     it('matches several words in any order and ignores case', () => {

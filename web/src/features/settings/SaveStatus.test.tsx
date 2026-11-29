@@ -4,7 +4,13 @@ import { SaveStatus, type SaveState } from './SaveStatus';
 import { SectionContext, type SectionState } from './sectionContext';
 
 function section(slot: HTMLElement | null): SectionState {
-  return { headingId: undefined, sub: undefined, slot, flagSubs: () => undefined };
+  return {
+    headingId: undefined,
+    sub: undefined,
+    slot,
+    flagSubs: () => undefined,
+    openSub: () => undefined,
+  };
 }
 
 function slotInBody(): HTMLElement {

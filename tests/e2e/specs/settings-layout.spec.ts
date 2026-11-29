@@ -120,21 +120,31 @@ test('edits that are not saved are asked about before another section opens', as
   const form = page.getByRole('form', { name: 'Dispatcher configuration' });
   await form.getByRole('textbox', { name: 'Parallel tickets (WIP)' }).fill('9');
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  const question = page.getByRole('alertdialog', { name: 'Leave without saving?' });
 
-  const asked: string[] = [];
-  let leave = false;
-  page.on('dialog', (dialog) => {
-    asked.push(dialog.message());
-    void (leave ? dialog.accept() : dialog.dismiss());
-  });
   await nav.getByRole('link', { name: 'Projects' }).click();
-  await expect.poll(() => asked.length).toBe(1);
+  await expect(question).toBeVisible();
+  await question.getByRole('button', { name: 'Stay' }).click();
+  await expect(question).toBeHidden();
   await expect(page).toHaveURL(/#dispatcher\/operation$/);
 
-  leave = true;
   await nav.getByRole('link', { name: 'Projects' }).click();
+  await question.getByRole('button', { name: 'Leave' }).click();
   await expect(page).toHaveURL(/#projects$/);
-  expect(asked).toHaveLength(2);
+});
+
+test('a save with a wrong field on another page opens that page at the field', async ({ page }) => {
+  await page.goto('/settings#dispatcher/accounts');
+  const form = page.getByRole('form', { name: 'Dispatcher configuration' });
+  const field = form.getByRole('textbox', { name: 'Account full from (percent)' });
+  await field.fill('10');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await nav.getByRole('link', { name: 'Operation' }).click();
+  await form.getByRole('button', { name: 'Save dispatcher settings' }).click();
+
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText('Dispatcher / Account choice');
+  await expect(field).toBeFocused();
+  await expect(nav.getByRole('link', { name: /Account choice\s*, has errors/ })).toBeVisible();
 });
 
 test('the theme cards apply a theme and the theme still styles the settings', async ({ page }) => {
@@ -162,4 +172,25 @@ test('a narrow window keeps one column with the navigation on top', async ({ pag
     'document.documentElement.scrollWidth - document.documentElement.clientWidth',
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('a narrow window shows the shown sub-page in the strip and keeps the save bar in flow', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/settings#dispatcher/profiles');
+  const link = page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Profiles and rules' });
+  await expect(link).toBeInViewport({ ratio: 1 });
+
+  const form = page.getByRole('form', { name: 'Dispatcher configuration' });
+  await form.getByRole('textbox', { name: 'Profile 1 turns' }).fill('11');
+  const bar = page.locator('.settings-footer');
+  await expect(bar).toBeVisible();
+  expect(
+    await page.evaluate<string>(
+      "getComputedStyle(document.querySelector('.settings-footer')).position",
+    ),
+  ).toBe('static');
 });

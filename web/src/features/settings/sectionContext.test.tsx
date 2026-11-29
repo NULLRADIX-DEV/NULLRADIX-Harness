@@ -11,7 +11,7 @@ function Flags({ ids }: { ids: readonly string[] }) {
   return null;
 }
 
-const base = { sub: undefined, slot: null };
+const base = { sub: undefined, slot: null, openSub: () => undefined };
 
 describe('useSectionLabel', () => {
   it('names the panel after the heading of its section', () => {

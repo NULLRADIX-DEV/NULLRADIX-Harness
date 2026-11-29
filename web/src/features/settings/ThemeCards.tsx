@@ -3,40 +3,13 @@ import { THEME_LABEL } from '../themes/labels';
 import { THEME_LABELS, THEME_MODES, isThemeMode, type ThemeMode } from '../../shared/lib/theme';
 import type { Theme } from '../../shared/query/themes';
 
-interface Palette {
-  bg: string;
-  side: string;
-  card: string;
-  line: string;
-  accent: string;
-  text: string;
+// The look of a mini interface: the colors come from variables.css through these attributes.
+interface Look {
+  theme: 'light' | 'dark';
+  mode?: 'nullradix';
+  // background of an installed theme without an image
+  start?: string;
 }
-
-// Values of variables.css; an installed theme without an image builds on its scheme.
-const LIGHT: Palette = {
-  bg: '#f7f7f8',
-  side: '#fbfbfc',
-  card: '#ffffff',
-  line: '#e8e8ec',
-  accent: '#4f46e5',
-  text: '#111114',
-};
-const DARK: Palette = {
-  bg: '#0c0c0e',
-  side: '#111114',
-  card: '#161619',
-  line: '#26262b',
-  accent: '#8b8cf8',
-  text: '#ededf0',
-};
-const NULLRADIX: Palette = {
-  bg: '#08080a',
-  side: '#0b0b0d',
-  card: '#121215',
-  line: '#222227',
-  accent: '#e4e4e7',
-  text: '#f4f4f5',
-};
 
 type Scheme = 'light' | 'dark' | 'system';
 
@@ -46,11 +19,15 @@ const SCHEME_LABEL: Record<Scheme, string> = {
   system: 'Follows system',
 };
 
-const BUILT_IN: Record<ThemeMode, { meta: string; scheme: Scheme; palette: Palette }> = {
-  nullradix: { meta: 'NULLRADIX, dark and monochrome', scheme: 'dark', palette: NULLRADIX },
-  system: { meta: 'NULLRADIX, follows the system', scheme: 'system', palette: LIGHT },
-  light: { meta: 'NULLRADIX, always light', scheme: 'light', palette: LIGHT },
-  dark: { meta: 'NULLRADIX, always dark', scheme: 'dark', palette: DARK },
+const BUILT_IN: Record<ThemeMode, { meta: string; scheme: Scheme; look: Look }> = {
+  nullradix: {
+    meta: 'NULLRADIX, dark and monochrome',
+    scheme: 'dark',
+    look: { theme: 'dark', mode: 'nullradix' },
+  },
+  system: { meta: 'NULLRADIX, follows the system', scheme: 'system', look: { theme: 'light' } },
+  light: { meta: 'NULLRADIX, always light', scheme: 'light', look: { theme: 'light' } },
+  dark: { meta: 'NULLRADIX, always dark', scheme: 'dark', look: { theme: 'dark' } },
 };
 
 interface Card {
@@ -62,7 +39,7 @@ interface Card {
   claude: boolean;
   code: boolean;
   image: string | null;
-  palette: Palette;
+  look: Look;
 }
 
 function cardsOf(installed: readonly Theme[]): Card[] {
@@ -77,35 +54,34 @@ function cardsOf(installed: readonly Theme[]): Card[] {
   }));
   const own: Card[] = installed
     .filter((theme) => !isThemeMode(theme.id))
-    .map((theme) => {
-      const base = theme.colorScheme === 'dark' ? DARK : LIGHT;
-      const start = theme.startColor ?? null;
-      return {
-        id: theme.id,
-        name: theme.name,
-        meta: `${theme.author} - v${theme.packageVersion}`,
-        builtIn: false,
-        scheme: theme.colorScheme === 'dark' ? 'dark' : 'light',
-        claude: theme.claudeTheme,
-        code: theme.hasCode,
-        image: theme.previewUrl ?? null,
-        palette: start ? { ...base, bg: start, side: start } : base,
-      };
-    });
+    .map((theme) => ({
+      id: theme.id,
+      name: theme.name,
+      meta: `${theme.author} - v${theme.packageVersion}`,
+      builtIn: false,
+      scheme: theme.colorScheme === 'dark' ? 'dark' : 'light',
+      claude: theme.claudeTheme,
+      code: theme.hasCode,
+      image: theme.previewUrl ?? null,
+      look: {
+        theme: theme.colorScheme === 'dark' ? 'dark' : 'light',
+        ...(theme.startColor ? { start: theme.startColor } : {}),
+      },
+    }));
   return [...built, ...own];
 }
 
-function MiniUi({ palette, split }: { palette: Palette; split?: boolean }) {
-  const vars = {
-    '--p-bg': palette.bg,
-    '--p-side': palette.side,
-    '--p-card': palette.card,
-    '--p-line': palette.line,
-    '--p-accent': palette.accent,
-    '--p-text': palette.text,
-  } as CSSProperties;
+function MiniUi({ look, split }: { look: Look; split?: boolean }) {
+  const start = look.start
+    ? ({ '--bg': look.start, '--sidebar-bg': look.start } as CSSProperties)
+    : undefined;
   return (
-    <div className={split ? 'mini-ui split' : 'mini-ui'} style={vars}>
+    <div
+      className={split ? 'mini-ui split' : 'mini-ui'}
+      data-preview-theme={look.theme}
+      data-preview-mode={look.mode}
+      style={start}
+    >
       <div className="mini-side">
         <i style={{ width: '70%', opacity: 0.55 }} />
         <i className="accent" style={{ width: '88%' }} />
@@ -130,8 +106,8 @@ function Preview({ card }: { card: Card }) {
     return <img className="theme-preview" src={card.image} alt={`Preview of ${card.name}`} />;
   return (
     <div className="theme-preview" aria-hidden="true">
-      <MiniUi palette={card.scheme === 'system' ? LIGHT : card.palette} />
-      {card.scheme === 'system' && <MiniUi palette={DARK} split />}
+      <MiniUi look={card.look} />
+      {card.scheme === 'system' && <MiniUi look={{ theme: 'dark' }} split />}
     </div>
   );
 }

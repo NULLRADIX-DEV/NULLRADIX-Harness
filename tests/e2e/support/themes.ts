@@ -10,4 +10,8 @@ export async function installAsPerson(page: Page, pack: string, title: string): 
   await expect(dialog).toContainText('This package contains code');
   await dialog.getByRole('button', { name: /^(Install|Update)$/ }).click();
   await expect(dialog).toBeHidden();
+  // the dialog closes when the request starts: the package is in once the list shows its version
+  const version = /(\d+\.\d+\.\d+)\?$/.exec(title)?.[1];
+  if (version === undefined) throw new Error(`no version in the title ${title}`);
+  await expect(page.getByRole('list', { name: 'Installed themes' })).toContainText(`v${version}`);
 }

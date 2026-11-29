@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-function LineIcon({ children }: { children: ReactNode }) {
+export function LineIcon({ children }: { children: ReactNode }) {
   return (
     <svg
       className="nav-icon"

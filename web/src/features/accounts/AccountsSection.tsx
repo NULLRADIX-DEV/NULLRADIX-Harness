@@ -153,6 +153,7 @@ function LimitInput({
   const [text, setText] = useState(shown);
   const [invalid, setInvalid] = useState(false);
   const [seen, setSeen] = useState(shown);
+  useUnsavedChanges(text.trim() !== shown);
 
   // follow the stored value when it changes elsewhere
   if (seen !== shown) {
@@ -275,6 +276,7 @@ function RunToken({ account }: { account: Account }) {
 
 function RenameForm({ account, onDone }: { account: Account; onDone: () => void }) {
   const [name, setName] = useState(account.name);
+  useUnsavedChanges(name !== account.name);
   const update = useUpdateAccount();
   const trimmed = name.trim();
 
@@ -450,6 +452,7 @@ function LoginBox({
   loggedIn: boolean;
 }) {
   const [code, setCode] = useState('');
+  useUnsavedChanges(code !== '');
   const start = useStartLogin();
   const send = useSendLoginCode();
   const cancel = useCancelLogin();

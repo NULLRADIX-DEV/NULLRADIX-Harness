@@ -40,15 +40,15 @@ test('a change of the Claude command needs a confirmation and works once it is g
   const command = form.getByRole('textbox', { name: 'Claude command' });
   await command.fill('/opt/claude');
   await form.getByRole('button', { name: 'Save dispatcher settings' }).click();
-  await expect(form.getByText('The fields that run commands are marked below.')).toBeVisible();
+  await expect(form.getByText('The fields that run commands are marked.')).toBeVisible();
   await expect(form.getByText('needs a confirmation first')).toBeVisible();
 
   const code = text(await daemon.api('POST', '/api/v1/auth/step-up-codes'), 'code');
-  await form.getByRole('textbox', { name: 'Confirmation code' }).fill(code);
-  await form.getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect(form.getByText(/Confirmed until/)).toBeVisible();
+  await page.getByRole('textbox', { name: 'Confirmation code' }).fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.getByText(/Confirmed until/)).toBeVisible();
   await form.getByRole('button', { name: 'Save dispatcher settings' }).click();
-  await expect(form.getByText('Saved.')).toBeVisible();
+  await expect(page.locator('.settings-status-slot')).toHaveText('Saved');
 });
 
 test('the link of nullradix confirm confirms the signed-in session from a second tab', async ({
@@ -76,14 +76,13 @@ test('an account folder outside the accounts folder needs a confirmation', async
 
 test('turning the confirmation off asks for a fresh code', async ({ page }) => {
   await page.goto('/settings#dispatcher/claude');
-  const form = page.getByRole('form', { name: 'Dispatcher configuration' });
-  await form
+  await page
     .getByRole('checkbox', { name: 'Ask for a confirmation before changing commands' })
     .click();
-  await expect(form.getByText(/A confirmed session is not enough/)).toBeVisible();
-  await form.getByRole('textbox', { name: 'Confirmation code' }).fill('0'.repeat(64));
-  await form.getByRole('button', { name: 'Turn off' }).click();
-  await expect(form.getByText(/unknown, expired or no turn-off code/)).toBeVisible();
+  await expect(page.getByText(/A confirmed session is not enough/)).toBeVisible();
+  await page.getByRole('textbox', { name: 'Confirmation code' }).fill('0'.repeat(64));
+  await page.getByRole('button', { name: 'Turn off' }).click();
+  await expect(page.getByText(/unknown, expired or no turn-off code/)).toBeVisible();
 });
 
 test('a made-up key in the address signs no tab out', async ({ page }) => {

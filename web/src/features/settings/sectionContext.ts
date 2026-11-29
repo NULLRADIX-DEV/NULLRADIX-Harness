@@ -8,6 +8,8 @@ export interface SectionState {
   // slot in the page header for the save state
   slot: HTMLElement | null;
   flagSubs: (ids: readonly string[]) => void;
+  // shows another sub-page of the shown section
+  openSub: (sub: string) => void;
 }
 
 export const SectionContext = createContext<SectionState>({
@@ -15,6 +17,7 @@ export const SectionContext = createContext<SectionState>({
   sub: undefined,
   slot: null,
   flagSubs: () => undefined,
+  openSub: () => undefined,
 });
 
 export function useSection(): SectionState {

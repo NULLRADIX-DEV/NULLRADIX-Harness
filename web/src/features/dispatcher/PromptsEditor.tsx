@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { useUnsavedChanges } from '../settings/unsaved';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { SaveStatus, type SaveState } from '../settings/SaveStatus';
+import { SettingRow } from '../settings/SettingRow';
+import { useAskBeforeLeaving, useUnsavedChanges } from '../settings/unsaved';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { TextSetting } from './controls';
-import { GROUP, PROMPT } from './labels';
+import { GROUP, LABEL } from './labels';
 import {
   promptsQuery,
   usePreviewPrompt,
@@ -15,6 +17,9 @@ import {
   type PromptKind,
 } from './queries';
 import { Button } from '../../shared/ui/Button';
+
+export const DROP_DRAFT_MESSAGE =
+  'The template you changed is dropped when another kind of run opens.';
 
 export const PROMPT_CONFLICT_MESSAGE =
   'The dispatcher configuration changed in the meantime. Reload to see the new version.';
@@ -36,9 +41,9 @@ function Preview({ prompt, draft }: { prompt: PromptDto; draft: string }) {
   const problems = templateProblems(preview.error);
   return (
     <div className="prompt-preview">
-      <h5>{PROMPT.preview}</h5>
+      <h5>{LABEL.prompts.preview}</h5>
       <TextSetting
-        label={research ? PROMPT.questionKey : PROMPT.ticketKey}
+        label={research ? LABEL.prompts.questionKey : LABEL.prompts.ticketKey}
         hint="Leave empty to use sample values. The text above is previewed, saved or not."
         placeholder={research ? 'ARC-Q0001' : 'ARC-0001'}
         short
@@ -94,7 +99,12 @@ interface Base {
   version: number;
 }
 
-function PromptEditor({ prompt, version }: Base) {
+function PromptEditor({
+  prompt,
+  version,
+  shown,
+  dirtyRef,
+}: Base & { shown: boolean; dirtyRef: { current: boolean } }) {
   const [base, setBase] = useState<Base>({ prompt, version });
   const [draft, setDraft] = useState(effective(prompt));
   const [saved, setSaved] = useState(false);
@@ -104,6 +114,9 @@ function PromptEditor({ prompt, version }: Base) {
   const reset = useResetPrompt();
   const dirty = draft !== effective(base.prompt);
   useUnsavedChanges(dirty);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirtyRef, dirty]);
 
   // a version from elsewhere replaces the text only while nothing is being edited
   if ((prompt !== base.prompt || version !== base.version) && !dirty) {
@@ -175,7 +188,12 @@ function PromptEditor({ prompt, version }: Base) {
     );
   }
 
-  const label = `${base.prompt.label} ${PROMPT.template}`;
+  let status: SaveState = 'idle';
+  if (save.isPending || reset.isPending) status = 'saving';
+  else if (failure) status = 'error';
+  else if (dirty) status = 'dirty';
+  else if (saved) status = 'saved';
+  const label = `${base.prompt.label} ${LABEL.prompts.template}`;
   return (
     <div className="prompt-editor">
       {behind && (
@@ -186,25 +204,33 @@ function PromptEditor({ prompt, version }: Base) {
           </Button>
         </p>
       )}
-      <div className="setting wide">
-        <label htmlFor={`prompt-${prompt.kind}`}>{label}</label>
-        <textarea
-          id={`prompt-${prompt.kind}`}
-          ref={area}
-          className="mono prompt-area"
-          rows={16}
-          spellCheck={false}
-          value={draft}
-          onChange={(event) => {
-            edit(event.target.value);
-          }}
-        />
-        <p className="field-hint muted" role="status">
-          {base.prompt.template === null ? 'Using the default template.' : 'Using an own template.'}
-          {dirty && ' Unsaved changes.'}
-          {saved && !dirty && ' Saved.'}
-        </p>
-      </div>
+      <SettingRow
+        label={label}
+        wide
+        hint={
+          <>
+            {base.prompt.template === null
+              ? 'Using the default template.'
+              : 'Using an own template.'}
+            {dirty && ' Unsaved changes.'}
+            {saved && !dirty && ' Saved.'}
+          </>
+        }
+      >
+        {(control) => (
+          <textarea
+            {...control}
+            ref={area}
+            className="mono prompt-area"
+            rows={16}
+            spellCheck={false}
+            value={draft}
+            onChange={(event) => {
+              edit(event.target.value);
+            }}
+          />
+        )}
+      </SettingRow>
       {problems.length > 0 && (
         <ul className="dispatcher-row-errors" aria-label="Template problems">
           {problems.map((message) => (
@@ -236,8 +262,8 @@ function PromptEditor({ prompt, version }: Base) {
       </div>
       <div className="prompt-help">
         <div>
-          <h5>{PROMPT.placeholders}</h5>
-          <ul className="prompt-list" aria-label={PROMPT.placeholders}>
+          <h5>{LABEL.prompts.placeholders}</h5>
+          <ul className="prompt-list" aria-label={LABEL.prompts.placeholders}>
             {base.prompt.placeholders.map((placeholder) => (
               <li key={placeholder.name}>
                 <Button
@@ -256,9 +282,9 @@ function PromptEditor({ prompt, version }: Base) {
           </ul>
         </div>
         <div>
-          <h5>{PROMPT.requiredParts}</h5>
+          <h5>{LABEL.prompts.requiredParts}</h5>
           <p className="field-hint muted">A template without these is refused.</p>
-          <ul className="prompt-list" aria-label={PROMPT.requiredParts}>
+          <ul className="prompt-list" aria-label={LABEL.prompts.requiredParts}>
             {base.prompt.required.map((part) => (
               <li key={part} className="mono">
                 {part}
@@ -268,6 +294,7 @@ function PromptEditor({ prompt, version }: Base) {
         </div>
       </div>
       <Preview prompt={base.prompt} draft={draft} />
+      {shown && <SaveStatus state={status} />}
     </div>
   );
 }
@@ -275,6 +302,8 @@ function PromptEditor({ prompt, version }: Base) {
 export function PromptsEditor({ hidden }: { hidden: boolean }) {
   const prompts = useQuery(promptsQuery());
   const [kind, setKind] = useState<PromptKind>('work');
+  const ask = useAskBeforeLeaving();
+  const dirtyRef = useRef(false);
   if (prompts.status === 'pending') {
     return (
       <p className="muted" hidden={hidden}>
@@ -298,7 +327,7 @@ export function PromptsEditor({ hidden }: { hidden: boolean }) {
         The instruction Claude gets for each kind of run. Placeholders such as {'{{ticketId}}'} are
         filled in per run. Own templates replace the default.
       </p>
-      <div className="prompt-kinds" role="group" aria-label={PROMPT.kindOfRun}>
+      <div className="prompt-kinds" role="group" aria-label={LABEL.prompts.kindOfRun}>
         {items.map((item) => (
           <button
             key={item.kind}
@@ -306,7 +335,12 @@ export function PromptsEditor({ hidden }: { hidden: boolean }) {
             className="btn"
             aria-pressed={item.kind === current?.kind}
             onClick={() => {
-              setKind(item.kind);
+              if (item.kind === current?.kind) return;
+              if (dirtyRef.current)
+                ask(DROP_DRAFT_MESSAGE, () => {
+                  setKind(item.kind);
+                });
+              else setKind(item.kind);
             }}
           >
             {item.label}
@@ -315,7 +349,13 @@ export function PromptsEditor({ hidden }: { hidden: boolean }) {
         ))}
       </div>
       {current !== undefined && (
-        <PromptEditor key={current.kind} prompt={current} version={prompts.data.version} />
+        <PromptEditor
+          key={current.kind}
+          prompt={current}
+          version={prompts.data.version}
+          shown={!hidden}
+          dirtyRef={dirtyRef}
+        />
       )}
     </section>
   );

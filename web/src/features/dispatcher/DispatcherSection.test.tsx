@@ -80,6 +80,13 @@ function invalid(body: Record<string, unknown>): Response {
   });
 }
 
+// The one live region of the save state, in the header of the settings page.
+function statusLine(): HTMLElement {
+  const slot = document.querySelector<HTMLElement>('.settings-status-slot');
+  if (!slot) throw new Error('the status slot is missing');
+  return within(slot).getByRole('status');
+}
+
 async function open(page = 'operation') {
   renderApp(`/settings#dispatcher/${page}`);
   return screen.findByRole('form', { name: 'Dispatcher configuration' });
@@ -132,13 +139,14 @@ describe('DispatcherSection', () => {
     headings('Research', 'Planning');
 
     await go('Claude call');
-    headings('Claude', 'Confirmation');
+    headings('Claude');
+    expect(screen.getByRole('heading', { level: 4, name: 'Confirmation' })).toBeInTheDocument();
   });
 
   it('shows every group on exactly one sub-page', async () => {
     dispatcherServer();
-    const form = await open();
-    const all = within(form)
+    await open();
+    const all = screen
       .getAllByRole('heading', { level: 4, hidden: true })
       .map((heading) => heading.textContent);
     const planned = DISPATCHER_PAGES.flatMap((page) => page.groups).filter(
@@ -204,6 +212,148 @@ describe('DispatcherSection', () => {
     );
   });
 
+  describe('a save that is refused', () => {
+    const accountLimit = 'Account full from (percent)';
+
+    async function toPage(label: string) {
+      await userEvent.click(
+        within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+          name: label,
+        }),
+      );
+    }
+
+    it('moves to the first page with a wrong field and focuses it', async () => {
+      const server = dispatcherServer();
+      const form = await open('accounts');
+      const field = textbox(form, accountLimit);
+      await userEvent.clear(field);
+      await userEvent.type(field, '10');
+      await toPage('Operation');
+      expect(within(form).queryByLabelText(accountLimit)).not.toBeVisible();
+
+      await save(form);
+
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+        'Dispatcher / Account choice',
+      );
+      expect(field).toBeVisible();
+      expect(field).toHaveFocus();
+      expect(field).toHaveAttribute('aria-invalid', 'true');
+      expect(within(form).getByText('Enter a whole number from 50 to 100.')).toBeInTheDocument();
+      expect(server.saves).toHaveLength(0);
+    });
+
+    it('moves to the page of a field the daemon refuses and focuses it', async () => {
+      const server = dispatcherServer();
+      const form = await open();
+      await userEvent.type(textbox(form, 'Parallel tickets (WIP)'), '1');
+      server.refuseNext(() =>
+        invalid({
+          type: 'about:blank',
+          title: 'Unprocessable Entity',
+          status: 422,
+          code: 'dispatcher-config-invalid',
+          detail: 'the dispatcher configuration has invalid fields',
+          errors: [
+            { field: 'accountLimitPercent', message: 'must be a whole number from 50 to 100' },
+          ],
+        }),
+      );
+
+      await save(form);
+
+      await waitFor(() => {
+        expect(textbox(form, accountLimit)).toHaveFocus();
+      });
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+        'Dispatcher / Account choice',
+      );
+      expect(within(form).getByText('must be a whole number from 50 to 100')).toBeInTheDocument();
+    });
+
+    it('stays on the shown page when it holds a wrong field and focuses that one', async () => {
+      dispatcherServer();
+      const form = await open();
+      const wip = textbox(form, 'Parallel tickets (WIP)');
+      await userEvent.clear(wip);
+      await userEvent.type(wip, 'many');
+      await save(form);
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Dispatcher / Operation');
+      expect(wip).toHaveFocus();
+    });
+
+    it('focuses the list of problems of a row in a table', async () => {
+      dispatcherServer();
+      const form = await open('profiles');
+      await userEvent.clear(textbox(form, 'Profile 1 name'));
+      await toPage('Operation');
+      await save(form);
+      const list = within(form)
+        .getByText(/A profile needs a name/)
+        .closest('ul');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Profiles and rules');
+      expect(list).toHaveFocus();
+    });
+
+    it('says in the message that the fields and their pages are marked', async () => {
+      const server = dispatcherServer();
+      const form = await open();
+      await userEvent.type(textbox(form, 'Parallel tickets (WIP)'), '1');
+      server.refuseNext(() =>
+        invalid({
+          type: 'about:blank',
+          title: 'Unprocessable Entity',
+          status: 422,
+          code: 'dispatcher-config-invalid',
+          detail: 'invalid',
+          errors: [
+            { field: 'accountLimitPercent', message: 'must be a whole number from 50 to 100' },
+          ],
+        }),
+      );
+      await save(form);
+      expect(await within(form).findByText(INVALID_MESSAGE)).toBeInTheDocument();
+      expect(INVALID_MESSAGE).not.toContain('below');
+    });
+  });
+
+  it('shows the save state of the form and not of the prompts on the pages of the form', async () => {
+    dispatcherServer();
+    const form = await open();
+    expect(
+      within(form).getByRole('button', { name: 'Save dispatcher settings' }),
+    ).toBeInTheDocument();
+    expect(statusLine()).toHaveTextContent('Nothing to save');
+  });
+
+  it('keeps the form footer, error and state off the prompts page', async () => {
+    const server = dispatcherServer();
+    const form = await open('prompts');
+    expect(within(form).queryByRole('button', { name: 'Save dispatcher settings' })).toBeNull();
+    expect(form.querySelector('.settings-footer')).toBeNull();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Prompts');
+    expect(server.saves).toHaveLength(0);
+  });
+
+  it('has one live region for the save state', async () => {
+    dispatcherServer();
+    await open();
+    const content = document.querySelector('.settings-content');
+    if (!content) throw new Error('the settings content is missing');
+    expect(within(content as HTMLElement).getAllByRole('status')).toHaveLength(1);
+  });
+
+  it('keeps the confirmation switch, which saves at once, outside of the form', async () => {
+    dispatcherServer();
+    const form = await open('claude');
+    const toggle = await screen.findByRole('checkbox', {
+      name: 'Ask for a confirmation before changing commands',
+    });
+    expect(form).not.toContainElement(toggle);
+    expect(screen.getByText('This switch is saved when you change it.')).toBeInTheDocument();
+  });
+
   it('saves an edit on the version it was based on and shows the result', async () => {
     const server = dispatcherServer();
     const form = await open();
@@ -214,11 +364,11 @@ describe('DispatcherSection', () => {
     await userEvent.type(textbox(form, 'Window from (HH:MM)'), '18:00');
     await userEvent.type(textbox(form, 'Window to (HH:MM)'), '07:00');
     await userEvent.selectOptions(within(form).getByLabelText('Merge strategy'), 'squash');
-    expect(within(form).getByRole('status')).toHaveTextContent('Unsaved changes.');
+    expect(statusLine()).toHaveTextContent('Not saved yet');
     await save(form);
 
     await waitFor(() => {
-      expect(within(form).getByRole('status')).toHaveTextContent('Saved.');
+      expect(statusLine()).toHaveTextContent('Saved');
     });
     expect(server.saves).toHaveLength(1);
     const sent = server.saves[0];
@@ -328,28 +478,26 @@ describe('DispatcherSection', () => {
     expect(tools.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
     const steps = within(form).getByRole('list', { name: 'Worktree setup steps', hidden: true });
     expect(steps.parentElement).toHaveTextContent('confirm with `nullradix confirm`');
-    expect(
-      within(form).getByText(/The fields that run commands are marked below\./),
-    ).toBeInTheDocument();
+    expect(within(form).getByText(/The fields that run commands are marked\./)).toBeInTheDocument();
     expect(command).toHaveValue('/opt/claude');
   });
 
   it('shows that the session is not confirmed and asks for a code to turn the check off', async () => {
     const server = dispatcherServer();
-    const form = await open('claude');
-    const toggle = await within(form).findByRole('checkbox', {
+    await open('claude');
+    const toggle = await screen.findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
     expect(toggle).toBeChecked();
-    expect(within(form).getByText(/Not confirmed\./)).toBeInTheDocument();
+    expect(screen.getByText(/Not confirmed\./)).toBeInTheDocument();
     await userEvent.click(toggle);
     expect(
-      within(form).getByText(/nullradix confirm --turn-off .* A confirmed session is not enough/),
+      screen.getByText(/nullradix confirm --turn-off .* A confirmed session is not enough/),
     ).toBeInTheDocument();
     // nothing is sent before a code is typed, and the switch stays on until the daemon agrees
     expect(server.api.requests('PUT /api/v1/settings/step-up')).toHaveLength(0);
     expect(toggle).toBeChecked();
-    expect(within(form).getByRole('button', { name: 'Turn off' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeDisabled();
   });
 
   it('turns the check off with a fresh code even in a confirmed session', async () => {
@@ -363,16 +511,13 @@ describe('DispatcherSection', () => {
       required = false;
       return json(200, { required });
     });
-    const form = await open('claude');
-    const toggle = await within(form).findByRole('checkbox', {
+    await open('claude');
+    const toggle = await screen.findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
     await userEvent.click(toggle);
-    await userEvent.type(
-      within(form).getByRole('textbox', { name: 'Confirmation code' }),
-      ' abc123 ',
-    );
-    await userEvent.click(within(form).getByRole('button', { name: 'Turn off' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Confirmation code' }), ' abc123 ');
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }));
     await waitFor(() => {
       expect(toggle).not.toBeChecked();
     });
@@ -385,29 +530,29 @@ describe('DispatcherSection', () => {
     server.api.set('PUT /api/v1/settings/step-up', () =>
       problem(401, 'step-up-code-invalid', 'expired'),
     );
-    const form = await open('claude');
-    const toggle = await within(form).findByRole('checkbox', {
+    await open('claude');
+    const toggle = await screen.findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
     await userEvent.click(toggle);
-    await userEvent.type(within(form).getByRole('textbox', { name: 'Confirmation code' }), 'bad');
-    await userEvent.click(within(form).getByRole('button', { name: 'Turn off' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent(
+    await userEvent.type(screen.getByRole('textbox', { name: 'Confirmation code' }), 'bad');
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'The code is unknown, expired or no turn-off code. Run nullradix confirm --turn-off again.',
     );
     expect(toggle).toBeChecked();
     // cancelling goes back to the plain confirm form
-    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
-    expect(within(form).getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
-    expect(within(form).queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('turns the check on again without a code', async () => {
     const server = dispatcherServer();
     server.api.set('GET /api/v1/settings/step-up', () => json(200, { required: false }));
     server.api.set('PUT /api/v1/settings/step-up', () => json(200, { required: true }));
-    const form = await open('claude');
-    const toggle = await within(form).findByRole('checkbox', {
+    await open('claude');
+    const toggle = await screen.findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
     await waitFor(() => {
@@ -431,13 +576,13 @@ describe('DispatcherSection', () => {
       elevated = Date.now() + 600_000;
       return json(200, { elevatedUntil: elevated });
     });
-    const form = await open('claude');
+    await open('claude');
     await userEvent.type(
-      await within(form).findByRole('textbox', { name: 'Confirmation code' }),
+      await screen.findByRole('textbox', { name: 'Confirmation code' }),
       'abc123',
     );
-    await userEvent.click(within(form).getByRole('button', { name: 'Confirm' }));
-    expect(await within(form).findByText(/Confirmed until/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(/Confirmed until/)).toBeInTheDocument();
     const [request] = server.api.requests('POST /api/v1/auth/step-up');
     expect(await request?.json()).toEqual({ code: 'abc123' });
   });
@@ -447,8 +592,8 @@ describe('DispatcherSection', () => {
     server.api.set('POST /api/v1/auth/step-up', () =>
       json(200, { elevatedUntil: Date.now() + 600_000 }),
     );
-    const form = await open('claude');
-    const box = await within(form).findByRole('textbox', { name: 'Confirmation code' });
+    await open('claude');
+    const box = await screen.findByRole('textbox', { name: 'Confirmation code' });
     await userEvent.type(box, 'abc123{Enter}');
     await waitFor(() => {
       expect(server.api.requests('POST /api/v1/auth/step-up')).toHaveLength(1);

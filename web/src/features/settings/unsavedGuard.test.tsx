@@ -1,10 +1,12 @@
 import { act, createEvent, fireEvent, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { configView } from '../../test/dispatcherFixture';
 import { fakeApi, json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import type { Account, AccountStatus } from '../accounts/queries';
 import type { Customization } from '../customizations/queries';
+import type { Project } from '../projects/queries';
 import type { Snippet } from '../snippets/queries';
 
 const ACCOUNT_ID = '0190a0b0-0000-7000-8000-000000000002';
@@ -36,7 +38,16 @@ const snippet: Snippet = {
   version: 1,
 };
 
-const account = {
+const project: Project = {
+  id: '0190a0b0-0000-7000-8000-000000000001',
+  key: 'ARC',
+  name: 'Arches',
+  createdAt: 1,
+  updatedAt: 1,
+  version: 1,
+};
+
+const account: Account = {
   id: ACCOUNT_ID,
   slug: 'max',
   name: 'Max',
@@ -49,6 +60,23 @@ const account = {
   createdAt: 1,
   updatedAt: 1,
   version: 1,
+};
+
+const status: AccountStatus = {
+  accountId: ACCOUNT_ID,
+  slug: 'max',
+  loggedIn: false,
+  email: null,
+  folder: '/data/accounts/max',
+  usage: {
+    available: false,
+    reason: 'no-login',
+    plan: null,
+    fiveHour: null,
+    sevenDay: null,
+    fetchedAt: null,
+  },
+  login: { state: 'running', startedAt: 1, url: null, output: '' },
 };
 
 const routes = {
@@ -64,16 +92,36 @@ const routes = {
           placeholders: [],
           required: [],
         },
+        {
+          kind: 'plan',
+          label: 'Planning',
+          default: 'Plan {{ticketId}}',
+          template: null,
+          placeholders: [],
+          required: [],
+        },
       ],
       version: 1,
     }),
   'GET /api/v1/accounts': () => json(200, { items: [account], accountsDir: '/data/accounts' }),
+  'GET /api/v1/accounts/usage': () => json(200, { items: [status] }),
+  'GET /api/v1/projects': () => json(200, { items: [project] }),
   'GET /api/v1/customizations': () => json(200, { items: [customization] }),
   'GET /api/v1/snippets': () => json(200, { items: [snippet] }),
 };
 
 function nav() {
   return screen.getByRole('navigation', { name: 'Settings sections' });
+}
+
+function question() {
+  return screen.queryByRole('alertdialog', { name: 'Leave without saving?' });
+}
+
+async function answer(button: 'Stay' | 'Leave') {
+  const dialog = question();
+  if (!dialog) throw new Error('the question about unsaved edits is not shown');
+  await userEvent.click(within(dialog).getByRole('button', { name: button }));
 }
 
 async function typeInDispatcher() {
@@ -84,51 +132,56 @@ async function typeInDispatcher() {
   );
 }
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
 describe('unsaved edits when the section changes', () => {
-  it('asks, stays on no and leaves on yes', async () => {
+  it('asks, stays on Stay and leaves on Leave', async () => {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { router } = renderApp('/settings#dispatcher');
     await typeInDispatcher();
 
     await userEvent.click(within(nav()).getByRole('link', { name: 'Projects' }));
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(question()).toHaveAccessibleDescription(/lost when you leave/);
+    await answer('Stay');
+    expect(question()).toBeNull();
     expect(router.state.location.hash).toBe('#dispatcher');
     expect(screen.getByRole('form', { name: 'Dispatcher configuration' })).toBeInTheDocument();
 
-    confirm.mockReturnValue(true);
     await userEvent.click(within(nav()).getByRole('link', { name: 'Projects' }));
-    expect(confirm).toHaveBeenCalledTimes(2);
+    await answer('Leave');
+    expect(question()).toBeNull();
     expect(router.state.location.hash).toBe('#projects');
   });
 
-  it('does not ask for a change of sub-page or when nothing was edited', async () => {
+  it('puts the focus on Stay and stays on Escape', async () => {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { router } = renderApp('/settings#dispatcher');
+    await typeInDispatcher();
+    await userEvent.click(within(nav()).getByRole('link', { name: 'Projects' }));
+    expect(screen.getByRole('button', { name: 'Stay' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(question()).toBeNull();
+    expect(router.state.location.hash).toBe('#dispatcher');
+  });
+
+  it('does not ask for a change of sub-page', async () => {
+    fakeApi(routes);
     renderApp('/settings#dispatcher');
     await typeInDispatcher();
     await userEvent.click(within(nav()).getByRole('link', { name: 'Merge and worktrees' }));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(question()).toBeNull();
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Merge and worktrees');
   });
 
   it('does not ask without edits', async () => {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderApp('/settings#dispatcher');
     await screen.findByRole('form', { name: 'Dispatcher configuration' });
     await userEvent.click(within(nav()).getByRole('link', { name: 'Projects' }));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(question()).toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Projects' })).toBeInTheDocument();
   });
 
   it('keeps asking while one of two forms still holds edits', async () => {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderApp('/settings#dispatcher/prompts');
     const section = await screen.findByRole('region', { name: 'Prompts' });
     await userEvent.type(within(section).getByRole('textbox', { name: 'Work template' }), ' x');
@@ -137,12 +190,11 @@ describe('unsaved edits when the section changes', () => {
     await userEvent.keyboard('{Backspace}');
 
     await userEvent.click(within(nav()).getByRole('link', { name: 'Projects' }));
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(question()).not.toBeNull();
   });
 
-  it('asks again for the back button and stays on no', async () => {
+  it('asks again for the back button and leaves on Leave', async () => {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { router } = renderApp('/settings#projects');
     await act(async () => {
       await router.navigate('/settings#dispatcher');
@@ -152,48 +204,43 @@ describe('unsaved edits when the section changes', () => {
     await act(async () => {
       await router.navigate(-1);
     });
-    expect(confirm).toHaveBeenCalledOnce();
+    await answer('Stay');
     expect(router.state.location.hash).toBe('#dispatcher');
 
-    confirm.mockReturnValue(true);
     await act(async () => {
       await router.navigate(-1);
     });
+    await answer('Leave');
     expect(router.state.location.hash).toBe('#projects');
   });
 
   it('asks for a typed address of another section', async () => {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { router } = renderApp('/settings#dispatcher');
     await typeInDispatcher();
     await act(async () => {
       await router.navigate('/settings#accounts');
     });
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(question()).not.toBeNull();
+    await answer('Stay');
     expect(router.state.location.hash).toBe('#dispatcher');
   });
 
   it('asks before the main navigation leaves the settings', async () => {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { router } = renderApp('/settings#dispatcher');
     await typeInDispatcher();
-
-    await userEvent.click(
+    const inbox = () =>
       within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', {
         name: 'Inbox',
-      }),
-    );
-    expect(confirm).toHaveBeenCalledOnce();
+      });
+
+    await userEvent.click(inbox());
+    await answer('Stay');
     expect(router.state.location.pathname).toBe('/settings');
 
-    confirm.mockReturnValue(true);
-    await userEvent.click(
-      within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', {
-        name: 'Inbox',
-      }),
-    );
+    await userEvent.click(inbox());
+    await answer('Leave');
     expect(router.state.location.pathname).toBe('/inbox');
   });
 });
@@ -226,32 +273,35 @@ describe('unsaved edits when the page unloads', () => {
 describe('every form that holds unsent text reports it', () => {
   async function guarded(path: string, edit: () => Promise<void>) {
     fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { router } = renderApp(path);
     await edit();
     await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(question()).not.toBeNull();
+    await answer('Stay');
     expect(router.state.location.hash).toBe(path.replace('/settings', ''));
   }
 
-  async function unguarded(path: string, look: () => Promise<unknown>) {
-    fakeApi(routes);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    renderApp(path);
-    await look();
-    await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
-    expect(confirm).not.toHaveBeenCalled();
-  }
-
   it('the new project', async () => {
-    const form = () => screen.getByRole('form', { name: 'New project' });
     await guarded('/settings#projects', async () => {
-      await userEvent.type(within(form()).getByRole('textbox', { name: 'Key' }), 'AB');
+      const form = await screen.findByRole('form', { name: 'New project' });
+      await userEvent.type(within(form).getByRole('textbox', { name: 'Key' }), 'AB');
     });
   });
 
   it('a new project form that is empty does not', async () => {
-    await unguarded('/settings#projects', () => screen.findByRole('form', { name: 'New project' }));
+    fakeApi(routes);
+    renderApp('/settings#projects');
+    await screen.findByRole('form', { name: 'New project' });
+    await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
+    expect(question()).toBeNull();
+  });
+
+  it('the rename of a project', async () => {
+    await guarded('/settings#projects', async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Rename ARC' }));
+      const form = screen.getByRole('form', { name: 'Rename ARC' });
+      await userEvent.type(within(form).getByRole('textbox'), ' more');
+    });
   });
 
   it('the new account', async () => {
@@ -265,6 +315,32 @@ describe('every form that holds unsent text reports it', () => {
     await guarded('/settings#accounts', async () => {
       const row = await screen.findByRole('listitem', { name: 'Max' });
       await userEvent.type(within(row).getByLabelText('Run token'), 'sk-ant');
+    });
+  });
+
+  it('the rename of an account', async () => {
+    await guarded('/settings#accounts', async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Rename Max' }));
+      const form = screen.getByRole('form', { name: 'Rename Max' });
+      await userEvent.type(within(form).getByRole('textbox'), ' more');
+    });
+  });
+
+  it('a limit that is typed and not yet sent', async () => {
+    await guarded('/settings#accounts', async () => {
+      const row = await screen.findByRole('listitem', { name: 'Max' });
+      await userEvent.type(
+        within(row).getByRole('textbox', { name: '5 hours limit in percent' }),
+        '5',
+      );
+    });
+  });
+
+  it('the code of a login', async () => {
+    await guarded('/settings#accounts', async () => {
+      const row = await screen.findByRole('listitem', { name: 'Max' });
+      const box = await within(row).findByRole('textbox', { name: 'Code from the browser' });
+      await userEvent.type(box, 'abc');
     });
   });
 
@@ -303,5 +379,53 @@ describe('every form that holds unsent text reports it', () => {
       const section = await screen.findByRole('region', { name: 'Prompts' });
       await userEvent.type(within(section).getByRole('textbox', { name: 'Work template' }), ' x');
     });
+  });
+});
+
+describe('the kind of run in the prompts', () => {
+  async function editWork() {
+    fakeApi(routes);
+    renderApp('/settings#dispatcher/prompts');
+    const section = await screen.findByRole('region', { name: 'Prompts' });
+    await userEvent.type(within(section).getByRole('textbox', { name: 'Work template' }), ' more');
+    return section;
+  }
+
+  it('asks before another kind drops the template that was changed', async () => {
+    const section = await editWork();
+    await userEvent.click(within(section).getByRole('button', { name: 'Planning' }));
+    expect(question()).toHaveAccessibleDescription(/another kind of run/);
+    await answer('Stay');
+    expect(within(section).getByRole('textbox', { name: 'Work template' })).toHaveValue(
+      'Work {{ticketId}} more',
+    );
+    expect(within(section).getByRole('button', { name: 'Work' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('opens the other kind on Leave', async () => {
+    const section = await editWork();
+    await userEvent.click(within(section).getByRole('button', { name: 'Planning' }));
+    await answer('Leave');
+    expect(within(section).getByRole('textbox', { name: 'Planning template' })).toHaveValue(
+      'Plan {{ticketId}}',
+    );
+  });
+
+  it('switches without asking while nothing was changed', async () => {
+    fakeApi(routes);
+    renderApp('/settings#dispatcher/prompts');
+    const section = await screen.findByRole('region', { name: 'Prompts' });
+    await userEvent.click(within(section).getByRole('button', { name: 'Planning' }));
+    expect(question()).toBeNull();
+    expect(within(section).getByRole('textbox', { name: 'Planning template' })).toBeInTheDocument();
+  });
+
+  it('does not ask for the kind that is already open', async () => {
+    const section = await editWork();
+    await userEvent.click(within(section).getByRole('button', { name: 'Work' }));
+    expect(question()).toBeNull();
   });
 });

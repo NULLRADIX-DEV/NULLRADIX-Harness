@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -81,7 +83,7 @@ describe('ThemeCards', () => {
     render(<ThemeCards mode="nullradix" installed={[plain]} onChoose={vi.fn()} />);
     const label = card('Plain');
     expect(within(label).queryByRole('img')).toBeNull();
-    expect(label.querySelector<HTMLElement>('.mini-ui')?.style.getPropertyValue('--p-bg')).toBe(
+    expect(label.querySelector<HTMLElement>('.mini-ui')?.style.getPropertyValue('--bg')).toBe(
       '#123456',
     );
     expect(within(label).queryByText('Claude')).toBeNull();
@@ -104,5 +106,26 @@ describe('ThemeCards', () => {
   it('names the group Theme', () => {
     render(<ThemeCards mode="nullradix" installed={[]} onChoose={vi.fn()} />);
     expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeInTheDocument();
+  });
+
+  it('takes every color from variables.css through the look it names', () => {
+    const night = themeEntry('night-blue', { name: 'Night Blue', previewUrl: null });
+    const { container } = render(
+      <ThemeCards mode="nullradix" installed={[night]} onChoose={vi.fn()} />,
+    );
+    const css = readFileSync(
+      resolve(import.meta.dirname, '../../app/styles/variables.css'),
+      'utf8',
+    );
+    const looks = new Set<string>();
+    for (const preview of container.querySelectorAll('.mini-ui')) {
+      for (const name of ['data-preview-theme', 'data-preview-mode']) {
+        const value = preview.getAttribute(name);
+        if (value) looks.add(`[${name}='${value}']`);
+      }
+    }
+    expect(looks.size).toBeGreaterThan(2);
+    for (const selector of looks) expect(css).toContain(selector);
+    expect(card('Light').querySelector('.mini-ui')).not.toHaveAttribute('style');
   });
 });

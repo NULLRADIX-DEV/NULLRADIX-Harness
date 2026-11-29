@@ -4,7 +4,6 @@ import { ACCOUNT_LABEL } from '../accounts/labels';
 import { CustomizationsSection } from '../customizations/CustomizationsSection';
 import { CUSTOMIZATION_LABEL } from '../customizations/labels';
 import { DispatcherSection } from '../dispatcher/DispatcherSection';
-import { DISPATCHER_TEXTS } from '../dispatcher/labels';
 import { DISPATCHER_PAGES } from '../dispatcher/pages';
 import { PROJECT_LABEL } from '../projects/labels';
 import { ProjectsSection } from '../projects/ProjectsSection';
@@ -28,6 +27,9 @@ export interface SettingsSubPage {
   id: string;
   label: string;
   hint: string;
+  // path of a 24px line icon in the navigation
+  icon: string;
+  keywords: readonly string[];
 }
 
 export interface SettingsSectionDef {
@@ -138,8 +140,14 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     title: 'Dispatcher',
     hint: 'Takes ready tickets of your boards and lets Claude work on them in their own worktrees.',
     icon: 'M4 12l16-8-6 16-3-7z',
-    keywords: DISPATCHER_TEXTS,
-    subs: DISPATCHER_PAGES.map(({ id, label, hint }) => ({ id, label, hint })),
+    keywords: DISPATCHER_PAGES.flatMap((page) => page.texts),
+    subs: DISPATCHER_PAGES.map(({ id, label, hint, icon, texts }) => ({
+      id,
+      label,
+      hint,
+      icon,
+      keywords: texts,
+    })),
     Component: DispatcherSection,
   },
   {
@@ -175,15 +183,33 @@ export function sectionOfHash(hash: string): ShownSection | null {
   return { section, sub: known ? sub : first };
 }
 
+// Every word of the query is part of one of the texts, in any order and case.
+function matches(texts: readonly string[], query: string): boolean {
+  const haystack = texts.join(' ').toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
+}
+
+export function subPageMatches(sub: SettingsSubPage, query: string): boolean {
+  return matches([sub.label, sub.hint, ...sub.keywords], query);
+}
+
 export function sectionMatches(section: SettingsSectionDef, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const haystack = [
-    section.title,
-    section.hint,
-    ...section.keywords,
-    ...(section.subs ?? []).map((sub) => `${sub.label} ${sub.hint}`),
-  ]
-    .join(' ')
-    .toLowerCase();
-  return words.every((word) => haystack.includes(word));
+  return matches(
+    [
+      section.title,
+      section.hint,
+      ...section.keywords,
+      ...(section.subs ?? []).map((sub) => `${sub.label} ${sub.hint}`),
+    ],
+    query,
+  );
+}
+
+// The sub-page holding the match, or none when the words are spread over several pages.
+export function subPageOfMatch(section: SettingsSectionDef, query: string): string | undefined {
+  return section.subs?.find((sub) => subPageMatches(sub, query))?.id;
 }

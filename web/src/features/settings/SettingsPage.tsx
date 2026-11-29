@@ -8,32 +8,29 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { Link, useBlocker, useLocation, useNavigate } from 'react-router';
-import { NavIcon } from '../../shared/ui/ThemeIcon';
+import { LineIcon } from '../../shared/ui/icons';
 import { SectionContext, type SectionState } from './sectionContext';
-import { GROUPS, SECTIONS, sectionMatches, sectionOfHash, type ShownSection } from './sections';
-import { UnsavedContext } from './unsaved';
+import {
+  GROUPS,
+  SECTIONS,
+  sectionMatches,
+  sectionOfHash,
+  subPageOfMatch,
+  type ShownSection,
+} from './sections';
+import { LeaveDialog } from './LeaveDialog';
+import { UnsavedContext, type UnsavedApi } from './unsaved';
 import './settings.css';
 
-const LEAVE_MESSAGE = 'This page has unsaved changes. Leave without saving?';
+const LEAVE_MESSAGE = 'This page has unsaved changes. They are lost when you leave.';
 
 const FIRST: ShownSection = { section: SECTIONS[0], sub: undefined };
 
 function SectionIcon({ path }: { path: string }) {
   return (
-    <NavIcon name="settings">
-      <svg
-        className="settings-nav-icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d={path} />
-      </svg>
-    </NavIcon>
+    <LineIcon>
+      <path d={path} />
+    </LineIcon>
   );
 }
 
@@ -43,6 +40,7 @@ export function SettingsPage() {
   const [query, setQuery] = useState('');
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [flagged, setFlagged] = useState<readonly string[]>([]);
+  const [asking, setAsking] = useState<{ message: string; leave: () => void } | null>(null);
   const unsaved = useRef(new Set<string>());
   const shownId = useRef('');
   const navRef = useRef<HTMLElement>(null);
@@ -51,6 +49,7 @@ export function SettingsPage() {
   const headingId = useId();
   const labelsId = useId();
   const focused = useRef<string | null>(null);
+  const focusStays = useRef(false);
 
   // another hash, such as a confirmation link, leaves the section as it is
   const named = sectionOfHash(location.hash);
@@ -80,11 +79,31 @@ export function SettingsPage() {
     const target = sectionOfHash(nextLocation.hash);
     return target !== null && target.section.id !== shownId.current;
   });
-  useEffect(() => {
-    if (blocker.state !== 'blocked') return;
-    if (window.confirm(LEAVE_MESSAGE)) blocker.proceed();
-    else blocker.reset();
-  }, [blocker]);
+  const ask = useCallback((message: string, leave: () => void) => {
+    setAsking({ message, leave });
+  }, []);
+  const unsavedApi = useMemo<UnsavedApi>(() => ({ report, ask }), [report, ask]);
+  const leaving =
+    blocker.state === 'blocked'
+      ? {
+          message: LEAVE_MESSAGE,
+          stay: () => {
+            blocker.reset();
+          },
+          leave: () => {
+            blocker.proceed();
+          },
+        }
+      : asking && {
+          message: asking.message,
+          stay: () => {
+            setAsking(null);
+          },
+          leave: () => {
+            setAsking(null);
+            asking.leave();
+          },
+        };
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -96,23 +115,51 @@ export function SettingsPage() {
     };
   }, []);
 
+  const showShownLink = useCallback(() => {
+    navRef.current
+      ?.querySelector('a[aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, []);
+
   // a click or key focuses the heading; a plain load leaves the focus alone
   useEffect(() => {
     const previous = focused.current;
     focused.current = key;
-    const current = navRef.current?.querySelector('a[aria-current="page"]');
-    current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    showShownLink();
+    if (focusStays.current) {
+      focusStays.current = false;
+      return;
+    }
     if (previous === null || previous === key) return;
     const heading = headingRef.current;
     if (!heading) return;
     heading.focus();
     const scroller = heading.closest('.shell-main');
     if (scroller) scroller.scrollTop = 0;
-  }, [key]);
+  }, [key, showShownLink]);
 
+  // the strip of a narrow window keeps the shown page in view when the window is resized
+  useEffect(() => {
+    window.addEventListener('resize', showShownLink);
+    return () => {
+      window.removeEventListener('resize', showShownLink);
+    };
+  }, [showShownLink]);
+
+  const openSub = useCallback(
+    (id: string) => {
+      // the section asking for the sub-page puts the focus itself
+      focusStays.current = true;
+      void navigate(
+        { pathname: location.pathname, search: location.search, hash: `${active.id}/${id}` },
+        { replace: true },
+      );
+    },
+    [navigate, location.pathname, location.search, active.id],
+  );
   const state = useMemo<SectionState>(
-    () => ({ headingId, sub, slot, flagSubs }),
-    [headingId, sub, slot, flagSubs],
+    () => ({ headingId, sub, slot, flagSubs, openSub }),
+    [headingId, sub, slot, flagSubs, openSub],
   );
 
   const visible = SECTIONS.filter((section) => sectionMatches(section, query));
@@ -152,7 +199,10 @@ export function SettingsPage() {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const first = visible[0];
-      if (first && first.id !== active.id) void navigate(target(first.id), { replace: true });
+      if (!first) return;
+      const page = subPageOfMatch(first, query);
+      const hash = page ? `${first.id}/${page}` : first.id;
+      if (first.id !== active.id) void navigate(target(hash), { replace: true });
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       links()[0]?.focus();
@@ -160,7 +210,7 @@ export function SettingsPage() {
   }
 
   return (
-    <UnsavedContext value={report}>
+    <UnsavedContext value={unsavedApi}>
       <SectionContext value={state}>
         <div className="page settings-page">
           <h1 className="page-title settings-nav-title">Settings</h1>
@@ -222,6 +272,7 @@ export function SettingsPage() {
                                           if (page.id === sub) headingRef.current?.focus();
                                         }}
                                       >
+                                        <SectionIcon path={page.icon} />
                                         <span>{page.label}</span>
                                         {flagged.includes(page.id) && (
                                           <>
@@ -262,6 +313,9 @@ export function SettingsPage() {
             </div>
           </div>
         </div>
+        {leaving && (
+          <LeaveDialog message={leaving.message} onStay={leaving.stay} onLeave={leaving.leave} />
+        )}
       </SectionContext>
     </UnsavedContext>
   );

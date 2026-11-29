@@ -34,9 +34,9 @@ describe('the sub-pages of the dispatcher', () => {
   });
 
   it('shows the page an address names and the first one for any other', () => {
-    expect(shownPage('profiles')).toBe('profiles');
-    expect(shownPage('nothing')).toBe(DISPATCHER_PAGES[0].id);
-    expect(shownPage(undefined)).toBe(DISPATCHER_PAGES[0].id);
+    expect(shownPage('profiles').id).toBe('profiles');
+    expect(shownPage('nothing')).toBe(DISPATCHER_PAGES[0]);
+    expect(shownPage(undefined)).toBe(DISPATCHER_PAGES[0]);
   });
 
   it('shows a field it does not know on the first page', () => {

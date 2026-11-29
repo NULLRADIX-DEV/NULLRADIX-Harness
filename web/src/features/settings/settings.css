@@ -1,4 +1,5 @@
 /* Settings: section navigation on the left, one section on the right */
+/* Legacy class names stay on purpose: themes style them, see themes.md of the doc repo */
 .settings-layout {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
@@ -101,6 +102,10 @@
 
 .settings-nav-empty:empty {
   display: none;
+}
+
+.settings-card {
+  min-width: 0;
 }
 
 .settings-content {
@@ -336,10 +341,12 @@
   box-shadow: 0 8px 24px var(--shadow-faint);
 }
 
-.settings-footer-state {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
+.settings-footer.idle {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
 
 /* Theme cards: choose by clicking; the radio inside is the control */
@@ -405,7 +412,7 @@
   position: absolute;
   inset: 0;
   display: flex;
-  background: var(--p-bg);
+  background: var(--bg);
 }
 
 .mini-ui.split {
@@ -424,18 +431,18 @@
   gap: 7px;
   width: 28%;
   padding: 12px 9px;
-  border-right: 1px solid var(--p-line);
-  background: var(--p-side);
+  border-right: 1px solid var(--line);
+  background: var(--sidebar-bg);
   box-sizing: border-box;
 }
 
 .mini-side i {
   height: 6px;
-  background: var(--p-text);
+  background: var(--text);
 }
 
 .mini-side i.accent {
-  background: var(--p-accent);
+  background: var(--accent);
   opacity: 1;
 }
 
@@ -451,7 +458,7 @@
   width: 45%;
   height: 8px;
   border-radius: 4px;
-  background: var(--p-text);
+  background: var(--text);
   opacity: 0.85;
 }
 
@@ -461,14 +468,14 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border: 1px solid var(--p-line);
+  border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--p-card);
+  background: var(--surface);
 }
 
 .mini-card i {
   height: 5px;
-  background: var(--p-text);
+  background: var(--text);
   opacity: 0.4;
 }
 
@@ -477,7 +484,7 @@
   height: 14px;
   margin-top: auto;
   border-radius: 4px;
-  background: var(--p-accent);
+  background: var(--accent);
 }
 
 .theme-card-title {
@@ -555,6 +562,10 @@
 }
 
 @media (max-width: 900px) {
+  .settings-footer {
+    position: static;
+  }
+
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
@@ -584,7 +595,9 @@
   }
 
   .settings-nav-links li {
+    display: flex;
     flex: none;
+    align-items: center;
   }
 
   .settings-nav a {

@@ -96,6 +96,7 @@ function CreateProjectForm() {
 
 function RenameForm({ project, onDone }: { project: Project; onDone: () => void }) {
   const [name, setName] = useState(project.name);
+  useUnsavedChanges(name !== project.name);
   const rename = useRenameProject();
   const trimmed = name.trim();
   const unchanged = trimmed === '' || trimmed === project.name;
