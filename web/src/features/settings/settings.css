@@ -1,4 +1,5 @@
 /* Settings: section navigation on the left, one section on the right */
+
 /* Legacy class names stay on purpose: themes style them, see themes.md of the doc repo */
 .settings-layout {
   display: grid;
