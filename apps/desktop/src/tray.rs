@@ -159,7 +159,7 @@ pub(crate) struct PauseEntry {
 
 /// A span of minutes in words: whole hours as hours.
 fn minutes_words(minutes: u32) -> String {
-    let (count, unit) = if minutes % 60 == 0 {
+    let (count, unit) = if minutes.is_multiple_of(60) {
         (minutes / 60, "hour")
     } else {
         (minutes, "minute")
