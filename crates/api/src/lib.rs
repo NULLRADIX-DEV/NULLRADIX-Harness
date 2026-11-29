@@ -107,8 +107,8 @@ pub use auth::{
 };
 pub use autostart::{AutostartDto, SetAutostart};
 pub use backups::{
-    BackupDto, BackupReasonDto, BackupSettingsDto, BackupsDto, LastRestoreDto, RestoreBackup,
-    RestoreOutcomeDto, RestoreStarted, SetBackupSettings,
+    BackupDto, BackupFailureDto, BackupReasonDto, BackupSettingsDto, BackupsDto, LastRestoreDto,
+    RestoreBackup, RestoreOutcomeDto, RestoreStarted, SetBackupSettings,
 };
 pub use boards::{BoardDeleted, BoardDto, BoardList, CreateBoard, RenameBoard, SetBoardRepository};
 pub use claude_theme::{ClaudeThemeDto, ClaudeThemeStateDto, ClaudeThemeTargetDto, SetClaudeTheme};
@@ -155,6 +155,7 @@ pub use host::AllowedHosts;
 pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
 };
+pub use limits::BACKUP_TIMEOUT;
 pub use limits::Limits;
 pub use login::{
     AccountLoginDto, CreateAccountLogin, LoginCode, LoginDto, LoginStateDto, StartLogin,
@@ -347,6 +348,7 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
         .routes(routes!(autostart::autostart, autostart::set_autostart))
         .routes(routes!(backups::list_backups, backups::create_backup))
         .routes(routes!(backups::backup_file))
+        .routes(routes!(backups::delete_backup))
         .routes(routes!(backups::set_backup_settings))
         .routes(routes!(backups::restore_backup))
         .routes(routes!(
@@ -948,16 +950,15 @@ pub(crate) mod tests {
         (accounts, dir)
     }
 
-    /// Backups copied from a file database, since an in-memory one cannot be copied to disk.
-    async fn test_backups(
+    /// Backups of the test database into folders of `dir`.
+    fn test_backups(
         store: &Arc<Store>,
         runs: Arc<RunService>,
         signal: &ChangeSignal,
+        dir: tempfile::TempDir,
     ) -> (Arc<BackupService>, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
-        let copied = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
         let backups = Arc::new(BackupService::new(nullradix_app::backups::BackupParts {
-            files: Arc::new(copied),
+            files: store.clone(),
             settings: store.clone(),
             runs,
             clock: Arc::new(SystemClock),
@@ -969,12 +970,29 @@ pub(crate) mod tests {
         (backups, dir)
     }
 
+    pub(crate) async fn test_api_with(web_dir: Option<PathBuf>, limits: Limits) -> TestApi {
+        let store = Store::in_memory().await.unwrap();
+        test_api_on(store, tempfile::tempdir().unwrap(), web_dir, limits).await
+    }
+
+    /// The test daemon on a database file; only such a database can be copied into a backup.
+    pub(crate) async fn test_api_on_disk() -> TestApi {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
+        test_api_on(store, dir, None, Limits::default()).await
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "wires every service of the test daemon"
     )]
-    pub(crate) async fn test_api_with(web_dir: Option<PathBuf>, limits: Limits) -> TestApi {
-        let store = Arc::new(Store::in_memory().await.unwrap());
+    async fn test_api_on(
+        store: Store,
+        dir: tempfile::TempDir,
+        web_dir: Option<PathBuf>,
+        limits: Limits,
+    ) -> TestApi {
+        let store = Arc::new(store);
         let auth = Arc::new(AuthService::new(
             store.clone(),
             Arc::new(SystemClock),
@@ -1138,7 +1156,7 @@ pub(crate) mod tests {
             },
         );
         let pauses = assembled.pauses.clone();
-        let (backups, backups_dir) = test_backups(&store, runs.clone(), &signal).await;
+        let (backups, backups_dir) = test_backups(&store, runs.clone(), &signal, dir);
         let router = router(ApiState {
             auth: auth.clone(),
             projects: projects.clone(),

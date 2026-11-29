@@ -3,7 +3,10 @@ use axum::http::Request;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::tests::{TestApi, as_person, bearer, in_run, in_session, open_session, send, test_api};
+use crate::tests::{
+    TestApi, as_person, bearer, in_run, in_session, open_session, send,
+    test_api_on_disk as test_api,
+};
 
 fn with_json(request: axum::http::request::Builder, body: &Value) -> Request<Body> {
     request
@@ -70,6 +73,13 @@ async fn a_backup_now_is_listed_and_downloads_as_a_database() {
     assert_eq!(empty["settings"]["intervalHours"], 24);
     assert_eq!(empty["settings"]["version"], Value::Null);
     assert_eq!(empty["restoring"], false);
+    let project = json!({ "name": "Kept in the copy", "key": "KEPT" });
+    assert_eq!(
+        call(&api, Request::post("/api/v1/projects"), Some(project))
+            .await
+            .0,
+        201
+    );
     let request = bearer(Request::post("/api/v1/backups"), &api.token)
         .body(Body::empty())
         .unwrap();
@@ -99,6 +109,8 @@ async fn a_backup_now_is_listed_and_downloads_as_a_database() {
         .await
         .unwrap();
     assert!(bytes.starts_with(b"SQLite format 3\0"));
+    let needle = b"Kept in the copy";
+    assert!(bytes.windows(needle.len()).any(|window| window == needle));
     let (status, json) = call(
         &api,
         Request::get("/api/v1/backups/nullradix.db/file"),
@@ -156,18 +168,18 @@ async fn settings_are_checked_versioned_and_a_new_folder_needs_a_confirmation() 
     .await;
     assert_eq!(problem(status, &json), (422, "backup-settings-invalid"));
     assert_eq!(json["errors"][0]["field"], "intervalHours");
-    let body = json!({ "enabled": false, "intervalHours": 6, "keep": 3 });
+    let body = json!({ "enabled": true, "intervalHours": 6, "keep": 7 });
     let (status, saved) = call(&api, put(), Some(body.clone())).await;
     assert_eq!(status, 200);
     assert_eq!(saved["settings"]["version"], 1);
-    assert_eq!(saved["nextDue"], Value::Null);
+    assert!(saved["nextDue"].is_number());
     let (status, json) = call(&api, put(), Some(body)).await;
     assert_eq!(problem(status, &json), (409, "version-conflict"));
 
     let folder = api.backups_dir.path().join("elsewhere");
     let text = folder.to_string_lossy().into_owned();
     let moved =
-        json!({ "enabled": true, "intervalHours": 6, "keep": 3, "folder": text, "version": 1 });
+        json!({ "enabled": true, "intervalHours": 6, "keep": 7, "folder": text, "version": 1 });
     let (status, json) = call(&api, put(), Some(moved.clone())).await;
     assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
     assert_eq!(json["errors"][0]["field"], "folder");
@@ -180,9 +192,9 @@ async fn settings_are_checked_versioned_and_a_new_folder_needs_a_confirmation() 
     assert_eq!(json["folder"], text.as_str());
     // keeping the folder needs no confirmation
     let kept =
-        json!({ "enabled": true, "intervalHours": 8, "keep": 3, "folder": text, "version": 2 });
+        json!({ "enabled": true, "intervalHours": 8, "keep": 7, "folder": text, "version": 2 });
     assert_eq!(call(&api, put(), Some(kept)).await.0, 200);
-    let share = json!({ "enabled": true, "intervalHours": 8, "keep": 3, "folder": "//nas/backups", "version": 3 });
+    let share = json!({ "enabled": true, "intervalHours": 8, "keep": 7, "folder": "//nas/backups", "version": 3 });
     let (status, json) = as_cookie(&api, &cookie, put(), &share).await;
     assert_eq!(problem(status, &json), (422, "network-path-refused"));
     assert_eq!(json["errors"][0]["field"], "folder");
@@ -244,4 +256,77 @@ async fn a_terminal_restores_a_local_file_by_its_path() {
     assert_eq!(status, 202, "{json}");
     assert_eq!(json["source"], "old.db");
     assert!(api.shutdown.is_cancelled());
+}
+
+#[tokio::test]
+async fn fewer_backups_or_no_schedule_need_a_confirmed_person_but_more_do_not() {
+    let api = test_api().await;
+    let put = || Request::put("/api/v1/settings/backups");
+    let more = json!({ "enabled": true, "intervalHours": 24, "keep": 9 });
+    let (status, saved) = call(&api, put(), Some(more)).await;
+    assert_eq!(status, 200, "{saved}");
+    for (body, field) in [
+        (
+            json!({ "enabled": true, "intervalHours": 24, "keep": 3, "version": 1 }),
+            "keep",
+        ),
+        (
+            json!({ "enabled": false, "intervalHours": 24, "keep": 9, "version": 1 }),
+            "enabled",
+        ),
+    ] {
+        let (status, json) = call(&api, put(), Some(body.clone())).await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        assert_eq!(json["errors"][0]["field"], field);
+        let plain = open_session(&api).await;
+        let (status, json) = as_cookie(&api, &plain, put(), &body).await;
+        assert_eq!(problem(status, &json), (403, "step-up-required"));
+    }
+    let cookie = confirmed(&api).await;
+    let fewer = json!({ "enabled": false, "intervalHours": 24, "keep": 3, "version": 1 });
+    let (status, json) = as_cookie(&api, &cookie, put(), &fewer).await;
+    assert_eq!(status, 200, "{json}");
+}
+
+#[tokio::test]
+async fn deleting_a_backup_needs_a_confirmed_person() {
+    let api = test_api().await;
+    let name = made(&api).await;
+    let path = format!("/api/v1/backups/{name}");
+    let (status, json) = call(&api, Request::delete(&path), None).await;
+    assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+    let plain = open_session(&api).await;
+    let request = as_person(Request::delete(&path), &plain)
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, json) = send(&api.router, request).await;
+    assert_eq!(problem(status.as_u16(), &json), (403, "step-up-required"));
+    let cookie = confirmed(&api).await;
+    let request = as_person(Request::delete(&path), &cookie)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&api.router, request).await.0, 204);
+    let (_, listed) = call(&api, Request::get("/api/v1/backups"), None).await;
+    assert_eq!(listed["items"], json!([]));
+    let request = as_person(Request::delete(&path), &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, json) = send(&api.router, request).await;
+    assert_eq!(problem(status.as_u16(), &json), (404, "backup-not-found"));
+}
+
+#[tokio::test]
+async fn stopping_the_daemon_drops_a_waiting_restore() {
+    let api = test_api().await;
+    let name = made(&api).await;
+    let body = json!({ "file": name, "confirm": name });
+    let restore = Request::post("/api/v1/backups/restore");
+    assert_eq!(call(&api, restore, Some(body)).await.0, 202);
+    assert_eq!(
+        call(&api, Request::post("/api/v1/daemon/stop"), None)
+            .await
+            .0,
+        202
+    );
+    assert_eq!(api.backups.take_restore(), None);
 }

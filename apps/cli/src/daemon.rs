@@ -134,7 +134,7 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
             };
             serve(config, &discovery, &mut held, restored).await
         });
-        // ends every task of this round, so the next one starts on a clean slate
+        // ends every task of this round: the next one starts on a clean slate
         runtime.shutdown_timeout(SHUTDOWN_GRACE);
         match served {
             Ok(Served::Restore(swap)) => restored = Some(swap),
@@ -177,7 +177,7 @@ async fn listen(
             config.address
         );
     }
-    // after a restore the same socket serves on, so clients keep the address
+    // the same socket serves on after a restore: clients keep the address
     let listener = if let Some(socket) = held {
         TcpListener::from_std(socket.try_clone()?)?
     } else {
@@ -215,9 +215,9 @@ async fn serve(
     restored: Option<LastRestore>,
 ) -> anyhow::Result<Served> {
     let database = database_backups::database_path(config);
-    if restored.is_none() {
-        database_backups::before_open(config).await?;
-    }
+    // never past here while a swap is marked: no empty database may replace the one aside
+    let settled = database_backups::before_open(config).await?;
+    let restored = restored.or(settled);
     private_database(&database).context("cannot secure the database file")?;
     let store = Store::open(&database)
         .await
@@ -363,9 +363,10 @@ async fn serve(
         secure_cookies: false,
         web_dir: config.web_dir.clone(),
     };
-    let trigger = shutdown.clone();
+    let (trigger, stopping) = (shutdown.clone(), backups.clone());
     tokio::spawn(async move {
         shutdown_signal().await;
+        stopping.stop_restores();
         trigger.cancel();
     });
     let http = nullradix_api::serve(
@@ -1151,7 +1152,7 @@ async fn ensure_local_token(config: &Config, auth: &AuthService) -> anyhow::Resu
 }
 
 /// Holds an exclusive lock so only one daemon serves a profile.
-fn lock_profile(data: &Path) -> anyhow::Result<File> {
+pub(crate) fn lock_profile(data: &Path) -> anyhow::Result<File> {
     let path = data.join("daemon.lock");
     let file = File::options()
         .create(true)

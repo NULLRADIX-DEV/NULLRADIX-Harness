@@ -29,6 +29,8 @@ mod runs;
 mod sessions;
 mod snippets;
 pub mod swap;
+#[cfg(feature = "test-support")]
+pub mod testing;
 mod theme_catalog;
 mod themes;
 mod tickets;

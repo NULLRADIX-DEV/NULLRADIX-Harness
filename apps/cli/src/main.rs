@@ -271,10 +271,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let client = connect::connect(profile, cli.home.as_deref())?;
             run::run(command, &client)
         }
-        Command::Backup(command) => {
-            let client = connect::connect(profile, cli.home.as_deref())?;
-            backup::run(command, &client)
-        }
+        Command::Backup(command) => backup::run(command, profile, cli.home.as_deref()),
         Command::RunSupervisor { dir } => {
             nullradix_runner::supervise(&dir)
                 .with_context(|| format!("cannot record the result in {}", dir.display()))?;

@@ -117,11 +117,15 @@ pub struct BackupsDto {
     pub settings: BackupSettingsDto,
     /// The folder backups go to now.
     pub folder: String,
+    /// Why the folder is not used, such as a share host no longer allowed; the list is empty then.
+    pub folder_problem: Option<String>,
     /// Newest first.
     pub items: Vec<BackupDto>,
     /// When the next scheduled backup is due, `null` when the schedule is off.
     pub next_due: Option<i64>,
     pub last_restore: Option<LastRestoreDto>,
+    /// The last scheduled backup that failed, until one works again.
+    pub last_failure: Option<BackupFailureDto>,
     /// A restore waits for the daemon to stop and swap the database.
     pub restoring: bool,
 }
@@ -137,12 +141,24 @@ impl From<BackupOverview> for BackupsDto {
                 version: overview.version.map(Version::value),
             },
             folder: overview.folder.to_string_lossy().into_owned(),
+            folder_problem: overview.folder_problem,
             items: overview.backups.into_iter().map(BackupDto::from).collect(),
             next_due: overview.next_due.map(Timestamp::as_millis),
             last_restore: overview.last_restore.map(LastRestoreDto::from),
+            last_failure: overview.last_failure.map(|failure| BackupFailureDto {
+                at: failure.at.as_millis(),
+                detail: failure.detail,
+            }),
             restoring: overview.restoring,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFailureDto {
+    pub at: i64,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -257,6 +273,37 @@ pub(crate) async fn backup_file(
 }
 
 #[utoipa::path(
+    delete,
+    path = "/backups/{name}",
+    tag = "backups",
+    params(("name" = String, Path, description = "Backup name")),
+    responses(
+        (status = 204, description = "The backup file is gone"),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person` for agents, `command-change-needs-person` for tokens, `step-up-required` without a confirmation", body = Problem),
+        (status = 404, description = "`backup-not-found`", body = Problem),
+        (status = 422, description = "`network-path-refused` for a folder on a host no longer allowed", body = Problem),
+    )
+)]
+pub(crate) async fn delete_backup(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    refuse_agent(context, needs_person("deleting a backup"))?;
+    if let Some(refusal) = state
+        .auth
+        .command_refusal(command_writer(&principal, context))
+        .await?
+    {
+        return Err(refusal.error(&["name"]).into());
+    }
+    state.backups.delete(&name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
     put,
     path = "/settings/backups",
     tag = "backups",
@@ -264,7 +311,7 @@ pub(crate) async fn backup_file(
     responses(
         (status = 200, body = BackupsDto),
         (status = 401, body = Problem),
-        (status = 403, description = "`decision-needs-person` for agents; a new folder needs the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation", body = Problem),
+        (status = 403, description = "`decision-needs-person` for agents; a new folder, fewer backups to keep or switching the schedule off need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field", body = Problem),
         (status = 409, description = "`version-conflict`", body = Problem),
         (status = 422, description = "`backup-settings-invalid` or `network-path-refused`, naming the field", body = Problem),
     )
@@ -283,13 +330,13 @@ pub(crate) async fn set_backup_settings(
         input.folder.as_deref(),
     )?;
     let expected = input.version.map(AppError::client_version).transpose()?;
-    if state.backups.folder_changes(settings.folder()).await?
+    if let Some(change) = state.backups.guarded_change(&settings).await?
         && let Some(refusal) = state
             .auth
             .command_refusal(command_writer(&principal, context))
             .await?
     {
-        return Err(refusal.error(&["folder"]).into());
+        return Err(refusal.error(&[change.field()]).into());
     }
     Ok(Json(
         state.backups.set_settings(settings, expected).await?.into(),

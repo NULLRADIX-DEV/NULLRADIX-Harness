@@ -13,6 +13,8 @@ use crate::{API_PREFIX, problem};
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Above the 140 s a theme download gets with its queue.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
+/// Time to copy and check a large database for a backup or a restore.
+pub const BACKUP_TIMEOUT: Duration = Duration::from_mins(30);
 /// Far above a person's tabs, CLI and hooks, and below a Unix soft limit of 256 files.
 const MAX_CONNECTIONS: usize = 128;
 /// One stream per open tab; the rest of the connections stay free for requests.
@@ -68,7 +70,16 @@ fn is_event_stream(request: &Request) -> bool {
         && request.uri().path().strip_prefix(API_PREFIX) == Some("/events")
 }
 
-/// Ends slow requests; the event stream is exempt.
+/// A backup or a restore copies the whole database before it answers.
+fn is_backup_work(request: &Request) -> bool {
+    request.method() == Method::POST
+        && matches!(
+            request.uri().path().strip_prefix(API_PREFIX),
+            Some("/backups" | "/backups/restore")
+        )
+}
+
+/// Ends slow requests; the event stream is exempt and backup work gets its own limit.
 pub(crate) async fn limit_request_time(
     State(limit): State<Duration>,
     request: Request,
@@ -77,6 +88,11 @@ pub(crate) async fn limit_request_time(
     if is_event_stream(&request) {
         return next.run(request).await;
     }
+    let limit = if is_backup_work(&request) {
+        BACKUP_TIMEOUT.max(limit)
+    } else {
+        limit
+    };
     match tokio::time::timeout(limit, next.run(request)).await {
         Ok(response) => response,
         // 408 makes Chromium resend the request on a reused connection
@@ -109,6 +125,14 @@ mod tests {
             .route("/api/v1/events", get(move || after(limit * 3)))
             .route("/api/v1/other", get(move || after(limit * 3)))
             .route("/api/v1/quick", get(|| after(Duration::ZERO)))
+            .route(
+                "/api/v1/backups",
+                get(move || after(limit * 3)).post(move || after(limit * 3)),
+            )
+            .route(
+                "/api/v1/backups/restore",
+                axum::routing::post(move || after(limit * 3)),
+            )
             .layer(from_fn_with_state(limit, limit_request_time))
     }
 
@@ -140,6 +164,31 @@ mod tests {
             StatusCode::OK
         );
         assert_eq!(status(router(limit), "/api/v1/quick").await, StatusCode::OK);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn backup_work_gets_longer_but_still_ends() {
+        let limit = Duration::from_millis(100);
+        for path in ["/api/v1/backups", "/api/v1/backups/restore"] {
+            let request = Request::post(path).body(Body::empty()).unwrap();
+            let response = router(limit).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+        }
+        assert_eq!(
+            status(router(limit), "/api/v1/backups").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let slow = Router::new()
+            .route(
+                "/api/v1/backups",
+                axum::routing::post(|| after(BACKUP_TIMEOUT * 2)),
+            )
+            .layer(from_fn_with_state(limit, limit_request_time));
+        let request = Request::post("/api/v1/backups")
+            .body(Body::empty())
+            .unwrap();
+        let response = slow.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]

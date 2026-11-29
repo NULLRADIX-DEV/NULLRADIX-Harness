@@ -1,23 +1,24 @@
-//! Database backups around the daemon: before migrations, on a schedule and the swap of a restore.
+//! Database backups around the daemon: before migrations, the swap of a restore and its recovery.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use async_trait::async_trait;
 use nullradix_app::backups::{
-    ActiveRuns, BackupParts, BackupService, BackupSettingsRepository, LastRestore, RestoreOutcome,
-    RestoreRequest, StoredBackupSettings,
+    ActiveRuns, BackupParts, BackupService, BackupSettingsRepository, LastRestore, RestoreAsker,
+    RestoreOutcome, RestoreRequest, StoredBackupSettings,
 };
 use nullradix_app::dispatch::state::DispatcherStateService;
 use nullradix_app::{AppError, Change, ChangeSignal, Clock, SystemClock};
 use nullradix_domain::backup::{BackupReason, BackupSettings};
 use nullradix_domain::{NetworkShares, Timestamp, Version};
 use nullradix_store::Store;
-use nullradix_store::backups::{
-    Interrupted, finish_swap, settle_interrupted_swap, swap_back, swap_in,
+use nullradix_store::swap::{
+    Interrupted, finish_swap, keep_aside, settle_interrupted_swap, swap_back, swap_in, swap_marked,
 };
+use serde_json::{Value, json};
 use tokio::task;
 
 use crate::config::Config;
@@ -26,6 +27,10 @@ use crate::config::Config;
 pub(crate) const BACKUPS_DIR: &str = "backups";
 /// Folder holding the checked copy of a restore until the swap.
 pub(crate) const RESTORE_DIR: &str = "restore";
+/// Where an offline restore keeps a database it could not back up.
+const REPLACED: &str = "nullradix.db.replaced";
+/// What the outcome of a restore says when it worked.
+const RESTORED: &str = "the dispatcher stays off until you turn it on";
 
 pub(crate) fn database_path(config: &Config) -> PathBuf {
     config.paths.data.join("nullradix.db")
@@ -46,13 +51,13 @@ pub(crate) fn service(
 
 fn service_with(
     config: &Config,
-    store: &Store,
+    files: &Store,
     settings: Arc<dyn BackupSettingsRepository>,
     runs: Arc<dyn ActiveRuns>,
     signal: &ChangeSignal,
 ) -> Arc<BackupService> {
     Arc::new(BackupService::new(BackupParts {
-        files: Arc::new(store.clone()),
+        files: Arc::new(files.clone()),
         settings,
         runs,
         clock: Arc::new(SystemClock),
@@ -63,7 +68,7 @@ fn service_with(
     }))
 }
 
-/// No runs exist while the daemon has not started yet.
+/// No run writes to the database while no daemon serves it.
 struct NoRuns;
 
 #[async_trait]
@@ -111,32 +116,85 @@ impl BackupSettingsRepository for DefaultFolder {
     }
 }
 
-/// Settles a swap a crash cut short, then backs up a database the open is about to migrate.
-pub(crate) async fn before_open(config: &Config) -> anyhow::Result<()> {
+/// What the marker of a swap remembers for the outcome after a crash.
+fn note(source: &str, safety: Option<&str>) -> String {
+    json!({ "source": source, "safety": safety }).to_string()
+}
+
+fn outcome_of(note: &str, outcome: RestoreOutcome, detail: String) -> LastRestore {
+    let value: Value = serde_json::from_str(note).unwrap_or(Value::Null);
+    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    LastRestore {
+        at: SystemClock.now(),
+        source: text("source").unwrap_or_else(|| String::from("an unknown file")),
+        outcome,
+        detail,
+        safety: text("safety"),
+    }
+}
+
+/// Blocking file work off the runtime, failing with `what` when it fails or cannot run.
+async fn on_files<T: Send + 'static>(
+    what: &'static str,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    task::spawn_blocking(work)
+        .await
+        .context(what)?
+        .context(what)
+}
+
+/// Settles what a swap left, backs up a database about to be migrated, and returns a
+/// restore outcome a crash kept from being recorded.
+pub(crate) async fn before_open(config: &Config) -> anyhow::Result<Option<LastRestore>> {
     let database = database_path(config);
     let path = database.clone();
-    let interrupted = task::spawn_blocking(move || settle_interrupted_swap(&path))
-        .await?
-        .context("cannot settle an interrupted restore")?;
-    match interrupted {
-        Interrupted::Nothing => {}
-        Interrupted::PutBack => {
+    let interrupted = on_files("cannot settle an interrupted restore", move || {
+        settle_interrupted_swap(&path)
+    })
+    .await?;
+    let outcome = match interrupted {
+        Interrupted::Nothing => None,
+        Interrupted::Leftover => {
+            tracing::warn!("removed the database a finished restore had replaced");
+            None
+        }
+        Interrupted::PutBack { note } => {
             tracing::warn!("a restore was cut short, the previous database is back");
+            Some(outcome_of(
+                &note,
+                RestoreOutcome::Failed,
+                String::from("the daemon stopped during the swap; the previous database is back"),
+            ))
         }
-        Interrupted::Swapped => {
+        Interrupted::Swapped { note } => {
             tracing::warn!("a restore was cut short after the swap, opening the restored database");
-            open_swapped(&database).await?;
+            Some(match open_swapped(&database).await {
+                Ok(()) => outcome_of(&note, RestoreOutcome::Restored, String::from(RESTORED)),
+                Err(error) => outcome_of(&note, RestoreOutcome::Failed, format!("{error:#}")),
+            })
         }
+    };
+    let path = database.clone();
+    if on_files("cannot look for a restore marker", move || {
+        swap_marked(&path)
+    })
+    .await?
+    {
+        bail!(
+            "a restore left the database aside next to {}; start again to put it back, or run `nullradix backup restore` with a backup",
+            database.display()
+        );
     }
-    let Some(old) = Store::open_unmigrated(&database)
+    if let Some(old) = Store::open_unmigrated(&database)
         .await
         .context("cannot open the database to check its schema")?
-    else {
-        return Ok(());
-    };
-    let backed_up = back_up_if_behind(config, &old).await;
-    old.close().await;
-    backed_up
+    {
+        let backed_up = back_up_if_behind(config, &old).await;
+        old.close().await;
+        backed_up?;
+    }
+    Ok(outcome)
 }
 
 async fn back_up_if_behind(config: &Config, old: &Store) -> anyhow::Result<()> {
@@ -156,12 +214,11 @@ async fn back_up_if_behind(config: &Config, old: &Store) -> anyhow::Result<()> {
         }
         Err(error) => error,
     };
-    let folder = chosen.folder().await?;
-    let fallback = config.paths.data.join(BACKUPS_DIR);
-    if folder == fallback {
+    let stored = old.backup_settings().await?;
+    if stored.is_none_or(|stored| stored.settings.folder().is_none()) {
         return Err(error).context("cannot back up the database before migrating it");
     }
-    tracing::warn!(%error, folder = %folder.display(), "cannot back up into the chosen folder, using the default one");
+    tracing::warn!(%error, "cannot back up into the chosen folder, using the default one");
     let default = service_with(
         config,
         old,
@@ -208,7 +265,9 @@ pub(crate) async fn prepare(
                     safety: safety.name.to_string(),
                     request: request.clone(),
                 },
-                Err(error) => refuse(format!("cannot flush the database log: {error}")),
+                Err(error) => refuse(format!(
+                    "cannot move the database log into the file: {error}"
+                )),
             },
             Err(error) => refuse(format!(
                 "cannot back up the current database first: {}",
@@ -222,7 +281,7 @@ pub(crate) async fn prepare(
     };
     if let Prepared::Refused(_) = &prepared {
         let staged = request.staged.clone();
-        // the next restore stages over it, so a leftover copy only costs disk space
+        // the next restore copies over it; a leftover only costs disk space
         if let Err(error) = on_files("cannot remove the staged restore", move || {
             std::fs::remove_file(staged)
         })
@@ -234,33 +293,23 @@ pub(crate) async fn prepare(
     prepared
 }
 
-/// Blocking file work off the runtime, failing with `what` when it fails or cannot run.
-async fn on_files(
-    what: &'static str,
-    work: impl FnOnce() -> io::Result<()> + Send + 'static,
-) -> anyhow::Result<()> {
-    task::spawn_blocking(work)
-        .await
-        .context(what)?
-        .context(what)
-}
-
 /// Puts the staged database in place of the closed one and opens it, migrating an older schema.
 pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: String) -> LastRestore {
     let database = database_path(config);
+    let marked = note(&request.source, Some(&safety));
     let (path, staged) = (database.clone(), request.staged.clone());
-    let swapped = on_files("cannot swap the files", move || swap_in(&path, &staged)).await;
+    let swapped = on_files("cannot swap the files", move || {
+        swap_in(&path, &staged, &marked)
+    })
+    .await;
     let result = match swapped {
         Ok(()) => open_swapped(&database).await,
-        Err(error) => Err(error),
+        Err(error) => Err(error.context("the previous database is back")),
     };
     let (outcome, detail) = match result {
         Ok(()) => {
             tracing::info!(source = %request.source, "database restored");
-            (
-                RestoreOutcome::Restored,
-                String::from("restored; the dispatcher stays off until you turn it on"),
-            )
+            (RestoreOutcome::Restored, String::from(RESTORED))
         }
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "restore failed");
@@ -293,7 +342,7 @@ async fn open_swapped(database: &Path) -> anyhow::Result<()> {
         );
     }
     let path = database.to_path_buf();
-    // a replaced file left behind is dropped at the next start, which opens it as swapped
+    // without the marker the next start drops a replaced file left behind
     if let Err(error) = on_files("cannot remove the replaced database", move || {
         finish_swap(&path)
     })
@@ -304,7 +353,7 @@ async fn open_swapped(database: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Opens the swapped database once, which migrates it, and switches the dispatcher off in it.
+/// Opens the swapped database once to migrate it, and switches the dispatcher off in it.
 async fn open_restored(database: &Path) -> anyhow::Result<()> {
     let store = Store::open(database).await?;
     let state = DispatcherStateService::new(
@@ -318,35 +367,369 @@ async fn open_restored(database: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Restores while no daemon runs; the caller holds the profile lock.
+///
+/// The current database is backed up first when it opens; otherwise it and its log are
+/// kept as `nullradix.db.replaced` in the data folder.
+pub(crate) async fn restore_offline(
+    config: &Config,
+    file: &str,
+    confirm: &str,
+) -> anyhow::Result<LastRestore> {
+    if let Some(outcome) = before_open_without_migrating(config).await? {
+        tracing::warn!(detail = %outcome.detail, "an earlier restore was settled first");
+    }
+    let database = database_path(config);
+    let current = Store::open_unmigrated(&database).await.ok().flatten();
+    let files = Store::in_memory().await?;
+    let signal = ChangeSignal::new();
+    let settings: Arc<dyn BackupSettingsRepository> = match &current {
+        Some(current) => Arc::new(current.clone()),
+        None => Arc::new(files.clone()),
+    };
+    let staging = service_with(config, &files, settings, Arc::new(NoRuns), &signal);
+    let source = BackupService::source(file, RestoreAsker::Terminal)?;
+    let request = staging.request_restore(source, confirm).await?;
+    let safety = match &current {
+        Some(current) => {
+            let made = service(config, current, Arc::new(NoRuns), &signal)
+                .create(BackupReason::PreRestore)
+                .await;
+            current.checkpoint().await.ok();
+            current.close().await;
+            made.map(|made| made.name.to_string()).ok()
+        }
+        None => None,
+    };
+    let marked = note(&request.source, safety.as_deref());
+    let (path, staged) = (database.clone(), request.staged.clone());
+    on_files("cannot swap the files", move || {
+        swap_in(&path, &staged, &marked)
+    })
+    .await
+    .context("the previous database is back")?;
+    if let Err(error) = open_restored(&database).await {
+        let path = database.clone();
+        on_files("cannot put the previous database back", move || {
+            swap_back(&path)
+        })
+        .await?;
+        return Err(error.context("the restored database did not open; the previous one is back"));
+    }
+    let (path, kept) = (database.clone(), config.paths.data.join(REPLACED));
+    let detail = if safety.is_some() {
+        on_files("cannot remove the replaced database", move || {
+            finish_swap(&path)
+        })
+        .await?;
+        String::from(RESTORED)
+    } else {
+        let shown = kept.display().to_string();
+        on_files("cannot keep the replaced database", move || {
+            keep_aside(&path, &kept)
+        })
+        .await?;
+        format!(
+            "{RESTORED}; the replaced database did not open for a backup and is kept as {shown}"
+        )
+    };
+    let outcome = LastRestore {
+        at: SystemClock.now(),
+        source: request.source,
+        outcome: RestoreOutcome::Restored,
+        detail,
+        safety,
+    };
+    let restored = Store::open(&database).await?;
+    let recorded = restored.put_last_restore(&outcome, outcome.at).await;
+    restored.close().await;
+    recorded?;
+    Ok(outcome)
+}
+
+/// The swap settling of [`before_open`] without a backup or a migration of the database.
+async fn before_open_without_migrating(config: &Config) -> anyhow::Result<Option<LastRestore>> {
+    let database = database_path(config);
+    let path = database.clone();
+    let interrupted = on_files("cannot settle an interrupted restore", move || {
+        settle_interrupted_swap(&path)
+    })
+    .await?;
+    Ok(match interrupted {
+        Interrupted::Nothing | Interrupted::Leftover => None,
+        Interrupted::PutBack { note } => Some(outcome_of(
+            &note,
+            RestoreOutcome::Failed,
+            String::from("the daemon stopped during the swap; the previous database is back"),
+        )),
+        Interrupted::Swapped { note } => Some(match open_swapped(&database).await {
+            Ok(()) => outcome_of(&note, RestoreOutcome::Restored, String::from(RESTORED)),
+            Err(error) => outcome_of(&note, RestoreOutcome::Failed, format!("{error:#}")),
+        }),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use nullradix_app::dispatch::state::DispatcherStateRepository;
+    use nullradix_domain::backup::BackupName;
 
     use super::*;
+    use crate::config::{Overrides, Profile};
 
-    async fn closed_database(dir: &Path) -> PathBuf {
-        let path = dir.join("nullradix.db");
-        let store = Store::open(&path).await.unwrap();
+    struct Home {
+        _dir: tempfile::TempDir,
+        config: Config,
+    }
+
+    fn home() -> Home {
+        let dir = tempfile::tempdir().unwrap();
+        let config =
+            Config::load(Profile::Release, Some(dir.path()), Overrides::default()).unwrap();
+        std::fs::create_dir_all(&config.paths.data).unwrap();
+        Home { _dir: dir, config }
+    }
+
+    async fn project_keys(database: &Path) -> Vec<String> {
+        let store = Store::open_unmigrated(database).await.unwrap().unwrap();
+        let keys = sqlx_keys(&store).await;
+        store.close().await;
+        keys
+    }
+
+    async fn sqlx_keys(store: &Store) -> Vec<String> {
+        let projects = nullradix_app::projects::ProjectRepository::list(store)
+            .await
+            .unwrap();
+        projects
+            .iter()
+            .map(|project| project.key().as_str().to_owned())
+            .collect()
+    }
+
+    async fn with_project(database: &Path, key: &str) {
+        let store = Store::open(database).await.unwrap();
+        let project = nullradix_domain::Project::new(
+            nullradix_domain::Id::from_uuid(uuid::Uuid::now_v7()),
+            nullradix_domain::ProjectKey::parse(key).unwrap(),
+            nullradix_domain::ProjectName::parse(&format!("Project {key}")).unwrap(),
+            Timestamp::from_millis(1),
+        );
+        nullradix_app::projects::ProjectRepository::insert(&store, &project)
+            .await
+            .unwrap();
         store.checkpoint().await.unwrap();
         store.close().await;
-        path
+    }
+
+    fn backups_in(folder: &Path) -> Vec<BackupName> {
+        std::fs::read_dir(folder)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| {
+                        BackupName::parse(&entry.ok()?.file_name().to_string_lossy())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    async fn older_database(database: &Path) {
+        nullradix_store::testing::database_behind(database)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_database_behind_is_backed_up_before_it_is_migrated() {
+        let home = home();
+        let database = database_path(&home.config);
+        older_database(&database).await;
+        assert_eq!(before_open(&home.config).await.unwrap(), None);
+        let made = backups_in(&home.config.paths.data.join(BACKUPS_DIR));
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].reason(), BackupReason::PreMigration);
+        // a current database needs none
+        Store::open(&database).await.unwrap().close().await;
+        before_open(&home.config).await.unwrap();
+        assert_eq!(
+            backups_in(&home.config.paths.data.join(BACKUPS_DIR)).len(),
+            1
+        );
+    }
+
+    async fn choose_folder(database: &Path, folder: &Path) {
+        let store = Store::open_unmigrated(database).await.unwrap().unwrap();
+        let settings = BackupSettings::new(true, 24, 7, Some(&folder.to_string_lossy())).unwrap();
+        store
+            .put_backup_settings(&settings, None, Timestamp::from_millis(1))
+            .await
+            .unwrap();
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_chosen_folder_that_fails_falls_back_to_the_default_one() {
+        let home = home();
+        let database = database_path(&home.config);
+        older_database(&database).await;
+        let blocker = home.config.paths.data.join("a-file");
+        std::fs::write(&blocker, b"x").unwrap();
+        choose_folder(&database, &blocker.join("backups")).await;
+        before_open(&home.config).await.unwrap();
+        assert_eq!(
+            backups_in(&home.config.paths.data.join(BACKUPS_DIR)).len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_failure_stops_the_start_before_any_migration() {
+        let home = home();
+        let database = database_path(&home.config);
+        older_database(&database).await;
+        let blocker = home.config.paths.data.join("a-file");
+        std::fs::write(&blocker, b"x").unwrap();
+        choose_folder(&database, &blocker.join("backups")).await;
+        std::fs::write(home.config.paths.data.join(BACKUPS_DIR), b"in the way").unwrap();
+        let error = before_open(&home.config).await.unwrap_err();
+        assert!(format!("{error:#}").contains("before migrating it"));
+        let old = Store::open_unmigrated(&database).await.unwrap().unwrap();
+        assert!(old.migrations_pending().await.unwrap());
+        old.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_default_folder_failing_stops_the_start_without_a_second_try() {
+        let home = home();
+        let database = database_path(&home.config);
+        older_database(&database).await;
+        std::fs::write(home.config.paths.data.join(BACKUPS_DIR), b"in the way").unwrap();
+        assert!(before_open(&home.config).await.is_err());
+    }
+
+    struct Runs(usize);
+
+    #[async_trait]
+    impl ActiveRuns for Runs {
+        async fn active_runs(&self) -> Result<usize, AppError> {
+            Ok(self.0)
+        }
+    }
+
+    async fn staged_request(home: &Home, store: &Store) -> RestoreRequest {
+        let backups = service(&home.config, store, Arc::new(NoRuns), &ChangeSignal::new());
+        let made = backups.create(BackupReason::Manual).await.unwrap();
+        let name = made.name.to_string();
+        let source = BackupService::source(&name, RestoreAsker::Person).unwrap();
+        backups.request_restore(source, &name).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_run_started_while_the_restore_waited_refuses_it() {
+        let home = home();
+        let store = Store::open(&database_path(&home.config)).await.unwrap();
+        let request = staged_request(&home, &store).await;
+        let staged = request.staged.clone();
+        let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
+        let Prepared::Refused(refusal) = prepare(&backups, &Runs(1), &store, request).await else {
+            panic!("a run is active");
+        };
+        assert_eq!(refusal.outcome, RestoreOutcome::Refused);
+        assert!(refusal.detail.contains("1 run(s) started"));
+        assert!(!staged.exists());
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_failing_safety_copy_refuses_the_restore() {
+        let home = home();
+        let store = Store::open(&database_path(&home.config)).await.unwrap();
+        let request = staged_request(&home, &store).await;
+        let blocker = home.config.paths.data.join("a-file");
+        std::fs::write(&blocker, b"x").unwrap();
+        let settings =
+            BackupSettings::new(true, 24, 7, Some(&blocker.join("b").to_string_lossy())).unwrap();
+        store
+            .put_backup_settings(&settings, None, Timestamp::from_millis(1))
+            .await
+            .unwrap();
+        let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
+        let Prepared::Refused(refusal) = prepare(&backups, &NoRuns, &store, request).await else {
+            panic!("the safety copy cannot be written");
+        };
+        assert!(
+            refusal
+                .detail
+                .contains("cannot back up the current database first")
+        );
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_failing_swap_keeps_the_old_database_and_creates_no_new_one() {
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "KEEP").await;
+        let request = RestoreRequest {
+            staged: home.config.paths.data.join(RESTORE_DIR).join("gone.db"),
+            source: String::from("gone.db"),
+            schema: 1,
+        };
+        let outcome = swap(&home.config, request, String::from("safety.db")).await;
+        assert_eq!(outcome.outcome, RestoreOutcome::Failed);
+        assert!(outcome.detail.contains("the previous database is back"));
+        assert_eq!(before_open(&home.config).await.unwrap(), None);
+        assert_eq!(project_keys(&database).await, ["KEEP"]);
+    }
+
+    #[tokio::test]
+    async fn a_leftover_old_file_neither_swaps_nor_skips_the_backup_before_migrating() {
+        let home = home();
+        let database = database_path(&home.config);
+        older_database(&database).await;
+        let leftover = home.config.paths.data.join("nullradix.db.before-restore");
+        std::fs::write(&leftover, b"stale").unwrap();
+        assert_eq!(before_open(&home.config).await.unwrap(), None);
+        assert!(!leftover.exists());
+        assert_eq!(
+            backups_in(&home.config.paths.data.join(BACKUPS_DIR)).len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_crash_after_a_swap_to_a_bad_file_brings_the_old_database_back_and_says_so() {
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "KEEP").await;
+        let staged = home.config.paths.data.join("bad.db");
+        std::fs::write(&staged, b"no database").unwrap();
+        swap_in(&database, &staged, &note("bad.db", None)).unwrap();
+        let outcome = before_open(&home.config).await.unwrap().unwrap();
+        assert_eq!(outcome.outcome, RestoreOutcome::Failed);
+        assert_eq!(outcome.source, "bad.db");
+        assert_eq!(project_keys(&database).await, ["KEEP"]);
     }
 
     #[tokio::test]
     async fn a_swapped_database_opens_with_the_dispatcher_off_and_drops_the_old_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let database = closed_database(dir.path()).await;
-        let staged = dir.path().join("restore.db");
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "KEEP").await;
+        let staged = home.config.paths.data.join("restore.db");
         std::fs::copy(&database, &staged).unwrap();
-        swap_in(&database, &staged).unwrap();
-        assert_eq!(
-            settle_interrupted_swap(&database).unwrap(),
-            Interrupted::Swapped
-        );
-        open_swapped(&database).await.unwrap();
-        assert_eq!(
-            settle_interrupted_swap(&database).unwrap(),
-            Interrupted::Nothing
+        swap_in(&database, &staged, &note("restore.db", Some("safety.db"))).unwrap();
+        let outcome = before_open(&home.config).await.unwrap().unwrap();
+        assert_eq!(outcome.outcome, RestoreOutcome::Restored);
+        assert_eq!(outcome.safety.as_deref(), Some("safety.db"));
+        assert!(
+            !home
+                .config
+                .paths
+                .data
+                .join("nullradix.db.before-restore")
+                .exists()
         );
         let store = Store::open(&database).await.unwrap();
         let state = store.load().await.unwrap();
@@ -355,21 +738,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_swapped_file_that_does_not_open_gives_way_to_the_old_database() {
-        let dir = tempfile::tempdir().unwrap();
-        let database = closed_database(dir.path()).await;
-        let staged = dir.path().join("restore.db");
-        std::fs::write(&staged, b"no database").unwrap();
-        swap_in(&database, &staged).unwrap();
-        let error = open_swapped(&database).await.unwrap_err();
-        assert!(format!("{error:#}").contains("the previous database is back"));
-        assert_eq!(
-            settle_interrupted_swap(&database).unwrap(),
-            Interrupted::Nothing
-        );
+    async fn an_offline_restore_brings_a_backup_back_and_records_it() {
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "OLD").await;
         let store = Store::open(&database).await.unwrap();
-        let state = store.load().await.unwrap();
-        assert_eq!(state.record().enabled_override, None);
+        let made = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new())
+            .create(BackupReason::Manual)
+            .await
+            .unwrap();
         store.close().await;
+        with_project(&database, "NEW").await;
+        let name = made.name.to_string();
+        let outcome = restore_offline(&home.config, &name, &name).await.unwrap();
+        assert_eq!(outcome.outcome, RestoreOutcome::Restored);
+        assert!(outcome.safety.is_some());
+        assert_eq!(project_keys(&database).await, ["OLD"]);
+        let store = Store::open(&database).await.unwrap();
+        assert_eq!(store.last_restore().await.unwrap(), Some(outcome));
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_offline_restore_keeps_a_database_that_does_not_open() {
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "OLD").await;
+        let good = home.config.paths.data.join("good.db");
+        std::fs::copy(&database, &good).unwrap();
+        std::fs::write(&database, b"broken beyond repair").unwrap();
+        let file = good.to_string_lossy().into_owned();
+        let outcome = restore_offline(&home.config, &file, "good.db")
+            .await
+            .unwrap();
+        assert_eq!(outcome.safety, None);
+        let kept = home.config.paths.data.join(REPLACED);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"broken beyond repair");
+        assert!(outcome.detail.contains("kept as"));
+        assert_eq!(project_keys(&database).await, ["OLD"]);
     }
 }

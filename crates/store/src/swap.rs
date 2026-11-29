@@ -115,6 +115,16 @@ pub fn finish_swap(database: &Path) -> io::Result<()> {
     remove_with_sidecars(&aside_of(database))
 }
 
+/// Ends the swap like [`finish_swap`] but keeps the old database and its log as `kept`.
+pub fn keep_aside(database: &Path, kept: &Path) -> io::Result<()> {
+    remove_with_sidecars(kept)?;
+    let aside = aside_of(database);
+    if present(&aside)? {
+        move_with_log(&aside, kept)?;
+    }
+    remove_if_present(&marker_of(database))
+}
+
 /// What a swap left behind when the daemon starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Interrupted {
@@ -274,6 +284,27 @@ mod tests {
         );
         assert_eq!(read(&database), "new");
         assert!(swap_marked(&database).unwrap());
+    }
+
+    #[test]
+    fn keeping_the_old_file_moves_it_with_its_log_and_ends_the_swap() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        let staged = dir.path().join("restore.db");
+        let kept = dir.path().join("nullradix.db.replaced");
+        write(&database, "old");
+        write(&wal_of(&database), "old log");
+        write(&staged, "new");
+        swap_in(&database, &staged, "note").unwrap();
+        keep_aside(&database, &kept).unwrap();
+        assert_eq!(read(&kept), "old");
+        assert_eq!(read(&wal_of(&kept)), "old log");
+        assert_eq!(read(&database), "new");
+        assert!(!swap_marked(&database).unwrap());
+        assert_eq!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::Nothing
+        );
     }
 
     #[test]

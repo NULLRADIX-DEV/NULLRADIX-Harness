@@ -1,5 +1,5 @@
 use std::io::{self, BufRead, Write};
-
+use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -7,8 +7,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, bail};
 use clap::Subcommand;
 use nullradix_api::{BackupReasonDto, BackupsDto, RestoreBackup, RestoreOutcomeDto};
-use nullradix_client::{Client, ClientError};
+use nullradix_app::backups::{LastRestore, RestoreOutcome};
+use nullradix_client::ClientError;
 use nullradix_domain::backup::BackupName;
+
+use crate::config::{Config, Overrides, Profile};
+use crate::connect::{connect, daemon_running};
+use crate::database_backups;
 
 const POLL: Duration = Duration::from_millis(500);
 /// How long the CLI waits for the daemon to come back with the restored database.
@@ -24,9 +29,10 @@ pub(crate) enum BackupCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Replace the database with a backup; the daemon restarts with it
+    /// Replace the database with a backup; works also while the daemon cannot start
     Restore {
-        /// A backup name from the list, or the path of a database file
+        /// A backup name from the list, or the path of a database file (`./name` for a file
+        /// in this folder that is named like a backup)
         file: String,
         /// Skip typing the name to confirm
         #[arg(long)]
@@ -34,15 +40,19 @@ pub(crate) enum BackupCommand {
     },
 }
 
-pub(crate) fn run(command: BackupCommand, client: &Client) -> anyhow::Result<ExitCode> {
+pub(crate) fn run(
+    command: BackupCommand,
+    profile: Profile,
+    home: Option<&Path>,
+) -> anyhow::Result<ExitCode> {
     match command {
         BackupCommand::Create => {
-            let backup = client.create_backup()?;
+            let backup = connect(profile, home)?.create_backup()?;
             println!("{} ({})", backup.name, size_text(backup.size));
             Ok(ExitCode::SUCCESS)
         }
         BackupCommand::List { json } => {
-            let backups = client.list_backups()?;
+            let backups = connect(profile, home)?.list_backups()?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&backups)?);
             } else {
@@ -50,7 +60,22 @@ pub(crate) fn run(command: BackupCommand, client: &Client) -> anyhow::Result<Exi
             }
             Ok(ExitCode::SUCCESS)
         }
-        BackupCommand::Restore { file, yes } => restore(client, &file, yes),
+        BackupCommand::Restore { file, yes } => {
+            let (file, name) = source(&file)?;
+            let confirm = if yes {
+                name.clone()
+            } else {
+                typed_confirmation(&name)?
+            };
+            if confirm != name {
+                bail!("the typed name does not match {name}; nothing was restored");
+            }
+            if daemon_running(profile, home)? {
+                restore(profile, home, file, confirm)
+            } else {
+                restore_offline(profile, home, &file, &confirm)
+            }
+        }
     }
 }
 
@@ -93,7 +118,9 @@ fn schedule_text(backups: &BackupsDto) -> String {
 
 fn table(backups: &BackupsDto) -> String {
     let mut lines = vec![format!("{} ({})", backups.folder, schedule_text(backups))];
-    if backups.items.is_empty() {
+    if let Some(problem) = &backups.folder_problem {
+        lines.push(format!("folder not used: {problem}"));
+    } else if backups.items.is_empty() {
         lines.push(String::from("no backups yet"));
     }
     lines.extend(backups.items.iter().map(|backup| {
@@ -104,22 +131,23 @@ fn table(backups: &BackupsDto) -> String {
             size_text(backup.size)
         )
     }));
+    if let Some(failure) = &backups.last_failure {
+        lines.push(format!("last scheduled backup failed: {}", failure.detail));
+    }
     if let Some(last) = &backups.last_restore {
         lines.push(format!(
-            "last restore: {} {}, {}",
-            outcome_text(last.outcome),
-            last.source,
-            last.detail
+            "last restore: {}",
+            outcome_line(last.outcome, &last.source, &last.detail)
         ));
     }
     lines.join("\n") + "\n"
 }
 
-const fn outcome_text(outcome: RestoreOutcomeDto) -> &'static str {
+fn outcome_line(outcome: RestoreOutcomeDto, source: &str, detail: &str) -> String {
     match outcome {
-        RestoreOutcomeDto::Restored => "restored",
-        RestoreOutcomeDto::Refused => "refused",
-        RestoreOutcomeDto::Failed => "failed",
+        RestoreOutcomeDto::Restored => format!("restored {source}; {detail}"),
+        RestoreOutcomeDto::Refused => format!("{source} was not restored: {detail}"),
+        RestoreOutcomeDto::Failed => format!("restoring {source} failed: {detail}"),
     }
 }
 
@@ -137,7 +165,9 @@ fn source(file: &str) -> anyhow::Result<(String, String)> {
 }
 
 fn typed_confirmation(name: &str) -> anyhow::Result<String> {
-    println!("This replaces the whole database with {name}; what changed since then is lost.");
+    println!(
+        "This replaces the whole database with {name}: boards, tickets, settings, tokens and browser sessions go back to that moment, and what changed since then is gone."
+    );
     println!("Runs must have ended. A backup of the current database is taken first.");
     print!("Type {name} to restore: ");
     io::stdout().flush()?;
@@ -157,16 +187,22 @@ fn now_millis() -> i64 {
         })
 }
 
-fn restore(client: &Client, file: &str, yes: bool) -> anyhow::Result<ExitCode> {
-    let (file, name) = source(file)?;
-    let confirm = if yes {
-        name.clone()
+fn exit_of(outcome: RestoreOutcomeDto) -> ExitCode {
+    if outcome == RestoreOutcomeDto::Restored {
+        ExitCode::SUCCESS
     } else {
-        typed_confirmation(&name)?
-    };
-    if confirm != name {
-        bail!("the typed name does not match {name}; nothing was restored");
+        ExitCode::FAILURE
     }
+}
+
+/// Asks the running daemon to restore, then follows it through its restart.
+fn restore(
+    profile: Profile,
+    home: Option<&Path>,
+    file: String,
+    confirm: String,
+) -> anyhow::Result<ExitCode> {
+    let mut client = connect(profile, home)?;
     let asked = now_millis();
     let started = client.restore_backup(&RestoreBackup { file, confirm })?;
     println!("{} is checked; the daemon restarts with it", started.source);
@@ -177,6 +213,11 @@ fn restore(client: &Client, file: &str, yes: bool) -> anyhow::Result<ExitCode> {
             Ok(backups) => Some(backups),
             // the daemon takes no connections for a moment while it swaps
             Err(ClientError::Unreachable { .. }) => None,
+            // the restored database may hold another token; the daemon wrote its token file anew
+            Err(ClientError::Refused { status: 401, .. }) => {
+                client = connect(profile, home)?;
+                None
+            }
             Err(error) => {
                 return Err(error).context(
                     "the restore went on, but its outcome cannot be read; see `nullradix backup list`",
@@ -188,15 +229,11 @@ fn restore(client: &Client, file: &str, yes: bool) -> anyhow::Result<ExitCode> {
             && let Some(last) = backups.last_restore
             && last.at >= asked
         {
-            println!("{}: {}", outcome_text(last.outcome), last.detail);
+            println!("{}", outcome_line(last.outcome, &last.source, &last.detail));
             if let Some(safety) = last.safety {
-                println!("the replaced database is kept as {safety}");
+                println!("the replaced database is kept as the backup {safety}");
             }
-            return Ok(if last.outcome == RestoreOutcomeDto::Restored {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            });
+            return Ok(exit_of(last.outcome));
         }
         if Instant::now() > deadline {
             bail!("the daemon did not report the restore in time; see `nullradix backup list`");
@@ -204,9 +241,41 @@ fn restore(client: &Client, file: &str, yes: bool) -> anyhow::Result<ExitCode> {
     }
 }
 
+const fn outcome_dto(outcome: RestoreOutcome) -> RestoreOutcomeDto {
+    match outcome {
+        RestoreOutcome::Restored => RestoreOutcomeDto::Restored,
+        RestoreOutcome::Refused => RestoreOutcomeDto::Refused,
+        RestoreOutcome::Failed => RestoreOutcomeDto::Failed,
+    }
+}
+
+/// Restores while no daemon runs, holding the profile lock so none starts meanwhile.
+fn restore_offline(
+    profile: Profile,
+    home: Option<&Path>,
+    file: &str,
+    confirm: &str,
+) -> anyhow::Result<ExitCode> {
+    let config = Config::load(profile, home, Overrides::default())?;
+    let _lock = crate::daemon::lock_profile(&config.paths.data)?;
+    println!("the daemon is not running; restoring directly into the data folder");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the async runtime")?;
+    let outcome: LastRestore =
+        runtime.block_on(database_backups::restore_offline(&config, file, confirm))?;
+    let dto = outcome_dto(outcome.outcome);
+    println!("{}", outcome_line(dto, &outcome.source, &outcome.detail));
+    if let Some(safety) = outcome.safety {
+        println!("the replaced database is kept as the backup {safety}");
+    }
+    Ok(exit_of(dto))
+}
+
 #[cfg(test)]
 mod tests {
-    use nullradix_api::{BackupDto, BackupSettingsDto, LastRestoreDto};
+    use nullradix_api::{BackupDto, BackupFailureDto, BackupSettingsDto, LastRestoreDto};
 
     use std::path::Path;
 
@@ -240,9 +309,11 @@ mod tests {
                 version: None,
             },
             folder: String::from("/data/backups"),
+            folder_problem: None,
             items: Vec::new(),
             next_due: None,
             last_restore: None,
+            last_failure: None,
             restoring: false,
         };
         assert_eq!(
@@ -267,7 +338,36 @@ mod tests {
             table(&backups),
             "/data/backups (schedule off, keeping 7)\n\
              nullradix-20251129-101500-123-manual.db  manual         4.0 KB\n\
-             last restore: refused old.db, 1 run(s) started\n"
+             last restore: old.db was not restored: 1 run(s) started\n"
+        );
+        backups.items.clear();
+        backups.folder_problem = Some(String::from("//nas/backups is on another machine"));
+        backups.last_failure = Some(BackupFailureDto {
+            at: 2,
+            detail: String::from("the disk is full"),
+        });
+        backups.last_restore = None;
+        assert_eq!(
+            table(&backups),
+            "/data/backups (schedule off, keeping 7)\n\
+             folder not used: //nas/backups is on another machine\n\
+             last scheduled backup failed: the disk is full\n"
+        );
+    }
+
+    #[test]
+    fn outcomes_read_as_sentences() {
+        assert_eq!(
+            outcome_line(
+                RestoreOutcomeDto::Restored,
+                "a.db",
+                "the dispatcher stays off"
+            ),
+            "restored a.db; the dispatcher stays off"
+        );
+        assert_eq!(
+            outcome_line(RestoreOutcomeDto::Failed, "a.db", "it did not open"),
+            "restoring a.db failed: it did not open"
         );
     }
 }

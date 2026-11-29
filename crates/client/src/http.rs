@@ -4,15 +4,15 @@ use std::time::Duration;
 use nullradix_api::{
     API_PREFIX, API_VERSION, AcceptTicket, AccountDto, AccountList, AccountLoginDto,
     AccountStatusList, AddCatalogSource, AddComment, AddQuestionComment, AddStep, AnswerQuestion,
-    BackupDto, BackupsDto, BoardDeleted, BoardDto, BoardList, CatalogDto, CatalogSourceDto,
-    CatalogSourceListDto, ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession, ClaimTicket,
-    CommentDto, CommentList, ConfirmationDto, CreateAccount, CreateAccountLogin, CreateBoard,
-    CreateCustomization, CreateNote, CreateProject, CreateQuestion, CreateTicket, CustomizationDto,
-    CustomizationList, DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DropNote,
-    EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto, FinishTicket,
-    FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto, HookReplyDto,
-    InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep, MoveTicket,
-    NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
+    BACKUP_TIMEOUT, BackupDto, BackupsDto, BoardDeleted, BoardDto, BoardList, CatalogDto,
+    CatalogSourceDto, CatalogSourceListDto, ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession,
+    ClaimTicket, CommentDto, CommentList, ConfirmationDto, CreateAccount, CreateAccountLogin,
+    CreateBoard, CreateCustomization, CreateNote, CreateProject, CreateQuestion, CreateTicket,
+    CustomizationDto, CustomizationList, DecideQuestion, DispatcherConfigView, DispatcherStatusDto,
+    DropNote, EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto,
+    FinishTicket, FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto,
+    HookReplyDto, InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep,
+    MoveTicket, NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
     PreviewPrompt, Problem, ProjectDto, ProjectList, PromoteNote, PromotedNote, PromptDetail,
     PromptKindDto, PromptListDto, PromptPreviewDto, QuestionCommentDto, QuestionDetailDto,
     QuestionList, RUN_HEADER, RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject,
@@ -1535,6 +1535,9 @@ impl Client {
         let mut response = self
             .agent
             .post(&self.url("/backups"))
+            .config()
+            .timeout_global(Some(BACKUP_TIMEOUT))
+            .build()
             .header("Authorization", &self.authorization()?)
             .send_empty()
             .map_err(|source| self.unreachable(source))?;
@@ -1543,7 +1546,16 @@ impl Client {
 
     /// Stages the restore; the daemon then restarts with the restored database.
     pub fn restore_backup(&self, input: &RestoreBackup) -> Result<RestoreStarted, ClientError> {
-        self.post_json("/backups/restore", input, 202)
+        let mut response = self
+            .agent
+            .post(&self.url("/backups/restore"))
+            .config()
+            .timeout_global(Some(BACKUP_TIMEOUT))
+            .build()
+            .header("Authorization", &self.authorization()?)
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 202)
     }
 
     fn post_json<I: serde::Serialize, T: DeserializeOwned>(
