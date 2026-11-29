@@ -2010,7 +2010,7 @@
         "tags": [
           "dispatcher"
         ],
-        "summary": "The status with the planned steps, the workers, the merge queue, the account pauses and\nthe research automation, as the overview dialog shows them.",
+        "summary": "The status with what the overview dialog shows beside it.",
         "operationId": "get_dispatcher_overview",
         "parameters": [
           {

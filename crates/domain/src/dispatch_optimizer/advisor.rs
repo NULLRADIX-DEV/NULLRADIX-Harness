@@ -512,8 +512,7 @@ fn sort(list: &mut [Suggestion]) {
     });
 }
 
-/// Runs the checks over the numbers; `today` is the start of the UTC day the advice is for,
-/// so a profile counts as unused by the day and the advice holds all day.
+/// Runs the checks; `today` starts the UTC day, so the advice holds all that day.
 #[must_use]
 pub fn advise(facts: &OptimizerFacts, config: &DispatcherConfig, today: Timestamp) -> Advice {
     let used = used(config);

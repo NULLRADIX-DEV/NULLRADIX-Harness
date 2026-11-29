@@ -280,8 +280,7 @@ impl DispatcherService {
         Ok(self.read_status(board).await?.0)
     }
 
-    /// The status with the steps of the planned tickets, the runs with their account, title
-    /// and what they unlock, the merge queue, the account pauses and the research automation.
+    /// The status with the planned steps, workers, merge queue, pauses and research.
     pub async fn overview(&self, board: Option<Id<Board>>) -> Result<DispatcherOverview, AppError> {
         let board_dispatches = self.check_board(board).await?;
         let (status, config) = self.read_status(board).await?;
@@ -446,8 +445,7 @@ impl DispatcherService {
         Ok((steps, runs, account_pauses))
     }
 
-    /// Titles of the tickets and questions the runs work on, in one read, by the key as the
-    /// run holds it; a key that is no ticket or question key, or whose subject is gone, has none.
+    /// Titles of the runs' subjects in one read; a bad key or a gone subject has none.
     async fn titles_of(&self, runs: &[Run]) -> Result<HashMap<String, String>, AppError> {
         let mut tickets = Vec::new();
         let mut questions = Vec::new();

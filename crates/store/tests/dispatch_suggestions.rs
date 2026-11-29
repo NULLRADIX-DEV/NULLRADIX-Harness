@@ -578,8 +578,7 @@ async fn a_configuration_change_alone_reads_the_runs_again() {
     assert_eq!(f.watched.reads.load(Ordering::SeqCst), 2);
 }
 
-// The apply saves against the configuration it read before the runs: a save that lands while
-// it reads them makes it fail with a version conflict instead of overwriting that save.
+// A save while the apply reads the runs wins: the apply conflicts instead of overwriting it.
 #[tokio::test]
 async fn a_configuration_saved_while_applying_wins_and_the_apply_is_refused() {
     let f = fixture().await;

@@ -10,8 +10,7 @@ use crate::AppError;
 /// Reads the titles of tickets and questions by their keys, without their history or comments.
 #[async_trait]
 pub trait SubjectTitles: Send + Sync {
-    /// The titles found, by the key as it is written (`ARC-0001`, `ARC-Q0001`); keys of
-    /// tickets or questions that are gone are missing.
+    /// Titles by written key (`ARC-0001`, `ARC-Q0001`); gone subjects are missing.
     async fn titles(
         &self,
         tickets: &[TicketKey],

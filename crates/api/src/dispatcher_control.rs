@@ -401,8 +401,7 @@ pub(crate) async fn get_dispatcher(
     Ok(Json(state.dispatcher.status(board).await?.into()))
 }
 
-/// The status with the planned steps, the workers, the merge queue, the account pauses and
-/// the research automation, as the overview dialog shows them.
+/// The status with what the overview dialog shows beside it.
 #[utoipa::path(
     get,
     path = "/dispatcher/overview",
