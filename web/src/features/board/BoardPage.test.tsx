@@ -6,9 +6,10 @@ import { FakeEventSource } from '../../test/eventSource';
 import { statusDto } from '../../test/dispatcherFixture';
 import { json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
-import { boardKeys } from '../boards/queries';
+import { boardKeys, type Board } from '../boards/queries';
 import { ticketKeys } from '../tickets/queries';
 import { BOARD_STORAGE_KEY } from './boardChoice';
+import { NO_BOARD_NOTICE } from './BoardPage';
 import { chooseBoardId } from './useBoardChoice';
 
 const OTHER_BOARD = '0190a0b0-0000-7000-8000-0000000000b2';
@@ -196,6 +197,40 @@ describe('BoardPage', () => {
     expect(screen.getByRole('combobox', { name: 'Board' })).toHaveValue(OTHER_BOARD);
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(OTHER_BOARD);
     await userEvent.click(screen.getByRole('button', { name: 'Close notes' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens the new ticket dialog the tray asks for, also on a board already shown', async () => {
+    boardServer({ entries: [entry(ticket())] });
+    const { router } = renderApp('/board', { history: 'browser' });
+    expect(await screen.findByText('Show the board')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await act(() => router.navigate('/board?new=1'));
+    expect(await screen.findByRole('dialog', { name: /New ticket/ })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+    expect(window.location.pathname).toBe('/board');
+  });
+
+  it('opens the new ticket dialog from the address of a fresh page', async () => {
+    boardServer({ entries: [entry(ticket())] });
+    renderApp('/board?new=1');
+    expect(await screen.findByRole('dialog', { name: /New ticket/ })).toBeInTheDocument();
+  });
+
+  it('says a ticket needs a board and opens no dialog later by itself', async () => {
+    const boards: Board[] = [];
+    const { api } = boardServer({ boards, entries: [] });
+    const { queryClient } = renderApp('/board?new=1', { history: 'browser' });
+    expect(await screen.findByText(NO_BOARD_NOTICE)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+    // a board appears afterwards
+    api.set('GET /api/v1/boards', () => json(200, { items: [board()] }));
+    await act(() => queryClient.invalidateQueries({ queryKey: boardKeys.all }));
+    expect(await screen.findByRole('combobox', { name: 'Board' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
