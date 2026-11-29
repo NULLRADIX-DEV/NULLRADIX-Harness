@@ -49,7 +49,7 @@ impl AccountFolders for Folders {
     }
 }
 
-/// The ends of a fake `claude auth login` that a test holds.
+/// The ends of a fake `claude auth login` held by a test.
 struct Control {
     output: mpsc::Sender<String>,
     exit: Option<oneshot::Sender<Option<i32>>>,
@@ -94,7 +94,7 @@ impl LoginRunner for Runner {
     }
 }
 
-/// The email of the login, and a gate that holds the reading of it until a test opens it.
+/// The email of the login, and a gate holding the reading of it until a test opens it.
 struct Email(Mutex<Option<String>>, Mutex<Option<Arc<Notify>>>);
 
 #[async_trait]
@@ -485,7 +485,7 @@ async fn removing_an_account_whose_login_process_exited_does_not_wait() {
     let mut control = f.control(0);
     drop(control.output);
     control.exit.take().unwrap().send(Some(0)).unwrap();
-    // the watcher now reads the email for the new name; that needs the lock of the removal
+    // the watcher now reads the email for the new name; this needs the lock of the removal
     for _ in 0..10 {
         tokio::task::yield_now().await;
     }

@@ -10,7 +10,7 @@ use nullradix_os::{create_data_dir, write_atomic};
 use serde::{Deserialize, Serialize};
 
 const EXTENSION: &str = "json";
-/// Events a newer hook wrote that this daemon cannot read yet; retried after an update.
+/// Events a newer hook wrote, not readable by this daemon yet; retried after an update.
 const POSTPONED: &str = "later";
 const REJECTED: &str = "bad";
 
@@ -77,14 +77,14 @@ impl Spool {
         fs::rename(path, path.with_extension(POSTPONED))
     }
 
-    /// Puts postponed files back in line, for a daemon that may read them now.
+    /// Puts postponed files back in line, for a daemon possibly reading them now.
     pub fn retry_postponed(&self) -> io::Result<usize> {
         each(self.files(POSTPONED)?, |path| {
             fs::rename(path, path.with_extension(EXTENSION)).map(|()| true)
         })
     }
 
-    /// Removes half-written files of hooks that were stopped while spooling.
+    /// Removes half-written files of hooks stopped while spooling.
     pub fn remove_stale_staging(&self, age: Duration) -> io::Result<usize> {
         each(self.files("tmp")?, |path| remove_older(path, age))
     }

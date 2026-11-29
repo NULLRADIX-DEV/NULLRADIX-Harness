@@ -41,7 +41,7 @@ impl ReviewRepository for Store {
                 return Ok(None);
             }
         }
-        // a later run of the same worktree replaces the review that still waits
+        // a later run of the same worktree replaces the review still waiting
         sqlx::query!(
             "DELETE FROM reviews WHERE worktree_id = ? AND state = 'pending'",
             worktree

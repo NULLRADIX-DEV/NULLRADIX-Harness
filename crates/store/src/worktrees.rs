@@ -150,7 +150,7 @@ async fn insert(
     .await?)
 }
 
-/// A link that breaks the one live link per ticket means the ticket is started already.
+/// A link breaking the one live link per ticket means the ticket is started already.
 fn linked(error: sqlx::Error, ticket: Id<Ticket>) -> AppError {
     if unique_violation(&error, "worktree_tickets.ticket_id") {
         already_started(ticket)
@@ -173,7 +173,7 @@ async fn join(
     if found.is_none() {
         return Err(not_found(worktree));
     }
-    // a worktree that is going away or is being merged takes no new ticket
+    // a worktree going away or being merged takes no new ticket
     let open = sqlx::query_scalar!(
         r#"SELECT w.id AS "id: Uuid" FROM worktrees w
            WHERE w.id = ? AND w.desired_state = 'present'

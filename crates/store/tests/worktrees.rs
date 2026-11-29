@@ -163,7 +163,7 @@ impl Fixture {
         Ok(change)
     }
 
-    /// Test-only: join without the ticket change that comes with it in slice 4.
+    /// Test-only: join without the ticket change coming with it in slice 4.
     async fn join_without_ticket_change(
         &self,
         worktree: Id<Worktree>,
@@ -177,7 +177,7 @@ impl Fixture {
         Ok(change)
     }
 
-    /// Test-only: end a link without the ticket change that clearing writes.
+    /// Test-only: end a link without the ticket change clearing writes.
     async fn release_without_ticket_change(
         &self,
         ticket: Id<Ticket>,

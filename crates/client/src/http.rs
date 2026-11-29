@@ -101,7 +101,7 @@ impl AgentContext {
     }
 }
 
-/// Adds the headers that tell the daemon a request comes from an agent.
+/// Adds the headers telling the daemon a request comes from an agent.
 struct AgentHeaders(AgentContext);
 
 impl Middleware for AgentHeaders {
@@ -167,7 +167,7 @@ impl Client {
         }
     }
 
-    /// The same client that names the run and session of an agent on every request.
+    /// The same client, naming the run and session of an agent on every request.
     #[must_use]
     pub fn with_context(mut self, context: AgentContext) -> Self {
         self.agent = build_agent(self.connect_timeout, self.timeout, &context);
@@ -200,13 +200,13 @@ impl Client {
     }
 
     pub fn health(&self) -> Result<Health, ClientError> {
-        // a daemon that accepts but never answers is reported soon, not after the long limit
+        // a daemon accepting but never answering is reported soon, not after the long limit
         let limit = self.timeout.min(HEALTH_TIMEOUT);
         let mut response = self.get_within(&self.url("/health"), None, Some(limit))?;
         decode(&mut response, 200)
     }
 
-    /// Health check that also refuses a daemon with another API major version.
+    /// Health check also refusing a daemon with another API major version.
     pub fn handshake(&self) -> Result<Health, ClientError> {
         let health = self.health()?;
         if health.api_version != API_VERSION {
@@ -229,7 +229,7 @@ impl Client {
         expect_empty(&mut response, 202)
     }
 
-    /// One-time code that opens a browser session.
+    /// One-time code opening a browser session.
     pub fn create_handoff(&self) -> Result<Handoff, ClientError> {
         let mut response = self
             .agent
@@ -512,7 +512,7 @@ impl Client {
         self.get_json(&format!("/projects/{project}/boards"))
     }
 
-    /// Boards of the repository that `path` on `runner` belongs to.
+    /// Boards of the repository `path` on `runner` belongs to.
     pub fn list_boards_at(&self, runner: Uuid, path: &str) -> Result<BoardList, ClientError> {
         let mut response = self
             .agent
@@ -1373,7 +1373,7 @@ impl Client {
         decode(&mut response, 200)
     }
 
-    /// The next ticket that needs planning, of one board or project or of all.
+    /// The next ticket needing planning, of one board or project or of all.
     pub fn next_planning(
         &self,
         project: Option<Uuid>,
@@ -1511,7 +1511,7 @@ impl Client {
         decode(&mut response, expected)
     }
 
-    /// A POST to a route that takes no body; sending one makes the daemon reset the connection.
+    /// A POST to a route taking no body; sending one makes the daemon reset the connection.
     fn post_empty<T: DeserializeOwned>(
         &self,
         route: &str,
@@ -1581,7 +1581,7 @@ impl Client {
     }
 }
 
-/// A path segment that keeps a typed value from reaching another route.
+/// A path segment keeping a typed value from reaching another route.
 fn customization_route(point: ExtensionPointDto, name: &str) -> String {
     let point = match point {
         ExtensionPointDto::Skill => "skill",
@@ -2453,7 +2453,7 @@ mod tests {
             "{head}"
         );
 
-        // a value that cannot be a header still marks the request
+        // a value unable to be a header still marks the request
         let odd = agent.with_timeout(PATIENT).with_context(AgentContext {
             run: Some(String::from("bad\nvalue")),
             session: None,

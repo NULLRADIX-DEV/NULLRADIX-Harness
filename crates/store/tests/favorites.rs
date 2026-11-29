@@ -44,7 +44,7 @@ async fn fixture() -> Fixture {
     fixture_with(|store| store).await
 }
 
-/// The hooks write through `repository`, e.g. a store that fails on demand.
+/// The hooks write through `repository`, e.g. a store failing on demand.
 async fn fixture_with(
     repository: impl FnOnce(Arc<Store>) -> Arc<dyn SessionRepository>,
 ) -> Fixture {

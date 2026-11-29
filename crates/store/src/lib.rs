@@ -105,7 +105,7 @@ impl Store {
         self.writer.close().await;
     }
 
-    /// Write transaction that takes the lock up front instead of failing on upgrade.
+    /// Write transaction taking the lock up front instead of failing on upgrade.
     pub(crate) async fn begin(&self) -> Result<Transaction<'static, Sqlite>, StoreError> {
         Ok(self.writer.begin_with("BEGIN IMMEDIATE").await?)
     }

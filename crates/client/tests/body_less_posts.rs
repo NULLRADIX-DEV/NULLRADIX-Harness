@@ -11,7 +11,7 @@ use nullradix_app::auth::Secret;
 use nullradix_client::{Client, ClientError};
 use uuid::Uuid;
 
-/// Answers 409 for a request without a body and 400 for one that carries any.
+/// Answers 409 for a request without a body and 400 for one carrying any.
 async fn answer(headers: HeaderMap) -> (StatusCode, Json<serde_json::Value>) {
     let sized = headers
         .get(header::CONTENT_LENGTH)

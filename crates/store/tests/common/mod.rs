@@ -21,7 +21,7 @@ use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{Id, Run};
 use nullradix_store::Store;
 
-/// Runner double that runs nothing; folders below `/work/<name>` are checkouts of `<name>`.
+/// Runner double running nothing; folders below `/work/<name>` are checkouts of `<name>`.
 pub(crate) struct FolderRunner;
 
 #[async_trait]

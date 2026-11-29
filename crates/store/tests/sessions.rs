@@ -435,7 +435,7 @@ async fn keys(f: &Fixture, id: &str) -> Vec<String> {
 struct Raw(sqlx::SqlitePool);
 
 impl Raw {
-    /// One extra connection to the same file that waits for the store's writer instead of failing.
+    /// One extra connection to the same file, waiting for the store's writer instead of failing.
     async fn open(path: &std::path::Path) -> Self {
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(path)

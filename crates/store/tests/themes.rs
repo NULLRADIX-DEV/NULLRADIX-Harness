@@ -441,7 +441,7 @@ async fn the_code_switch_is_a_row_that_exists_only_while_it_is_on() {
         (Entity::Setting, ChangeOp::Update, feed)
     );
     assert!(write.code_enabled(&id).await.unwrap());
-    // already on is no change, and a theme that is not installed gets no row
+    // already on is no change, and a missing theme gets no row
     assert!(write.set_code(&id, true, at).await.unwrap().is_none());
     assert!(write.set_code(&other, true, at).await.unwrap().is_none());
     write.commit().await.unwrap();

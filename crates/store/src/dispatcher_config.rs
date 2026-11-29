@@ -450,7 +450,7 @@ async fn write_profiles(
 ) -> Result<HashMap<String, Uuid>, AppError> {
     let (existing, _) = profiles(connection).await?;
     let matched = match_profiles(&existing, &config.profiles);
-    // names are unique: park renamed rows under a leading-space name that validation never accepts
+    // names are unique: park renamed rows under a leading-space name validation never accepts
     for (at, row) in existing.iter().enumerate() {
         let target = matched.iter().position(|slot| *slot == Some(at));
         if target.is_some_and(|draft| config.profiles[draft].name == row.name) {
