@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use nullradix_domain::{ClaudeSettings, Profile, RunKind};
+use nullradix_domain::{ClaudeSettings, Profile, RunKind, memory_denied_tools, memory_tools};
 
 use crate::hooks::{SESSION_VAR, TICKET_VAR};
 use crate::runs::RunEnv;
@@ -140,6 +140,8 @@ pub struct InvocationInput<'a> {
     pub profile: &'a Profile,
     /// Allowed in addition to the kind's own tools.
     pub extra_tools: &'a [String],
+    /// The plugin serving the memory tools; runs get those of their kind.
+    pub memory_plugin: Option<&'a str>,
     /// Ticket key for the ticket variable; research runs have none.
     pub ticket_key: Option<&'a str>,
     pub run_id: &'a str,
@@ -179,8 +181,8 @@ fn strings(tools: &[&str]) -> Vec<String> {
     tools.iter().map(|tool| (*tool).to_owned()).collect()
 }
 
-fn denied_tools(kind: RunKind) -> Vec<String> {
-    match kind {
+fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
+    let mut denied = match input.kind {
         RunKind::Work | RunKind::Merge => strings(&WORK_DENIED_TOOLS),
         RunKind::Research => strings(&RESEARCH_DENIED_TOOLS),
         RunKind::Plan => {
@@ -188,7 +190,11 @@ fn denied_tools(kind: RunKind) -> Vec<String> {
             denied.extend(strings(&PLANNING_ONLY_DENIED_TOOLS));
             denied
         }
+    };
+    if let Some(plugin) = input.memory_plugin {
+        denied.extend(memory_denied_tools(plugin, input.kind));
     }
+    denied
 }
 
 fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
@@ -202,7 +208,10 @@ fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
             tools
         }
     };
-    for tool in input.extra_tools {
+    let memory = input.memory_plugin.map_or_else(Vec::new, |plugin| {
+        memory_tools(plugin, input.kind, &input.claude.allowed_tools)
+    });
+    for tool in input.extra_tools.iter().chain(&memory) {
         if !tools.contains(tool) {
             tools.push(tool.clone());
         }
@@ -246,7 +255,7 @@ fn args(input: &InvocationInput<'_>) -> Vec<String> {
         );
     }
     args.push(String::from("--disallowedTools"));
-    args.extend(denied_tools(input.kind));
+    args.extend(denied_tools(input));
     let tools = allowed_tools(input);
     if !tools.is_empty() {
         args.push(String::from("--allowedTools"));
@@ -331,6 +340,7 @@ mod tests {
             claude,
             profile,
             extra_tools: &[],
+            memory_plugin: None,
             ticket_key,
             run_id: "run-1",
             config_dir,
@@ -352,6 +362,7 @@ mod tests {
             claude: &config.claude,
             profile,
             extra_tools: extra,
+            memory_plugin: None,
             ticket_key: Some("ARC-0001"),
             run_id: "run-1",
             config_dir: None,

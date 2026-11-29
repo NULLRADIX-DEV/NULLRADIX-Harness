@@ -1034,6 +1034,7 @@ pub(crate) mod tests {
             store.clone(),
             store.clone(),
             runner,
+            "nullradix",
         ));
         let (sessions, favorites, hooks) = session_services(&store, &runners, &signal);
         let logins = test_logins(&accounts);

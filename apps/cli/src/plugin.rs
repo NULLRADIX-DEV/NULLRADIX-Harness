@@ -652,6 +652,14 @@ mod tests {
             }
             expected.push(json!("mcp"));
             assert_eq!(server["args"], Value::Array(expected));
+            // the run or session reaches the bridge, which names it in its agent headers
+            assert_eq!(
+                server["env"],
+                json!({
+                    "NULLRADIX_RUN": "${NULLRADIX_RUN:-}",
+                    "NULLRADIX_SESSION": "${NULLRADIX_SESSION:-}",
+                })
+            );
         }
     }
 

@@ -1038,17 +1038,15 @@ async fn start_runs(
         tracing::info!(recovered, "watching runs from before the restart");
     }
     let files: Arc<dyn RunFilesPort> = runner;
-    let dispatch = Arc::new(
-        DispatchRuns::new(
-            runs.clone(),
-            dispatcher_config.clone(),
-            accounts.clone(),
-            Arc::new(store.clone()),
-            Arc::new(store.clone()),
-            files,
-        )
-        .with_memory_plugin(profile.plugin_name()),
-    );
+    let dispatch = Arc::new(DispatchRuns::new(
+        runs.clone(),
+        dispatcher_config.clone(),
+        accounts.clone(),
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        files,
+        profile.plugin_name(),
+    ));
     Ok((runs, dispatch))
 }
 

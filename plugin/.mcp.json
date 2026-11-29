@@ -2,7 +2,11 @@
   "mcpServers": {
     "memory": {
       "command": "${CLAUDE_PLUGIN_ROOT}/bin/nullradix",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": {
+        "NULLRADIX_RUN": "${NULLRADIX_RUN:-}",
+        "NULLRADIX_SESSION": "${NULLRADIX_SESSION:-}"
+      }
     }
   }
 }

@@ -1919,6 +1919,7 @@ mod tests {
             store.clone(),
             store.clone(),
             runner,
+            "nullradix",
         ));
         let (sessions, favorites, hooks) = hook_services(&store, &runners, &signal);
         let boards = Arc::new(nullradix_app::boards::BoardService::new(

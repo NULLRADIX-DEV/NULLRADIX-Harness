@@ -313,8 +313,8 @@ async fn fixture() -> Fixture {
         store.clone(),
         store.clone(),
         runner.clone(),
-    )
-    .with_memory_plugin("nullradix");
+        "nullradix",
+    );
     Fixture {
         store,
         runner,
@@ -426,6 +426,7 @@ async fn a_started_run_records_its_settings_and_hands_the_prompt_over() {
     assert_eq!(spec.args, dispatch.args);
     assert_eq!(spec.args[0], "-p");
     assert_eq!(memory_grants(&spec.args), [SEARCH, GET, PROPOSE]);
+    assert_eq!(spec.args.iter().filter(|arg| *arg == PROPOSE).count(), 1);
 }
 
 const SEARCH: &str = "mcp__plugin_nullradix_memory__memory_search";
@@ -454,6 +455,18 @@ async fn plan_runs_only_read_memory() {
         .unwrap();
     let spec = fx.runner.specs.lock().unwrap().pop().unwrap();
     assert_eq!(memory_grants(&spec.args), [SEARCH, GET]);
+    // denied as well: a person's own settings allowing the whole server cannot reach it
+    let denied = position_of(&spec.args, "--disallowedTools");
+    let allowed = position_of(&spec.args, "--allowedTools");
+    assert!(
+        spec.args[denied..allowed].contains(&String::from(PROPOSE)),
+        "{:?}",
+        spec.args
+    );
+}
+
+fn position_of(args: &[String], flag: &str) -> usize {
+    args.iter().position(|arg| arg == flag).unwrap()
 }
 
 #[tokio::test]

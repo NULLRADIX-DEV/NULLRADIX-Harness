@@ -317,9 +317,8 @@ pub fn memory_proposer(run: Option<&str>, session: Option<&str>) -> Option<Strin
 const READ_TOOLS: [&str; 2] = ["memory_search", "memory_get"];
 const PROPOSE_TOOL: &str = "memory_propose";
 
-/// Memory tools of `plugin` for a run of `kind`; a changed `allowed` list gets none added.
-#[must_use]
-pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<String> {
+/// The full name Claude Code gives `tool` of the memory server of the plugin named `plugin`.
+fn memory_tool(plugin: &str, tool: &str) -> String {
     let server: String = plugin
         .chars()
         .map(|letter| {
@@ -330,10 +329,17 @@ pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<Stri
             }
         })
         .collect();
+    format!("mcp__plugin_{server}_memory__{tool}")
+}
+
+/// Memory tools of `plugin` for a run of `kind`; a changed `allowed` list gets none added.
+#[must_use]
+pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<String> {
     let names: Vec<&str> = match kind {
         RunKind::Plan | RunKind::Research => READ_TOOLS.to_vec(),
         RunKind::Work | RunKind::Merge => {
-            if allowed.iter().map(String::as_str).ne(DEFAULT_ALLOWED_TOOLS) {
+            let own: BTreeSet<&str> = allowed.iter().map(String::as_str).collect();
+            if own != BTreeSet::from(DEFAULT_ALLOWED_TOOLS) {
                 return Vec::new();
             }
             READ_TOOLS.into_iter().chain([PROPOSE_TOOL]).collect()
@@ -341,8 +347,17 @@ pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<Stri
     };
     names
         .into_iter()
-        .map(|tool| format!("mcp__plugin_{server}_memory__{tool}"))
+        .map(|tool| memory_tool(plugin, tool))
         .collect()
+}
+
+/// Memory tools a run of `kind` may never use, whatever the person's settings allow.
+#[must_use]
+pub fn memory_denied_tools(plugin: &str, kind: RunKind) -> Vec<String> {
+    match kind {
+        RunKind::Plan | RunKind::Research => vec![memory_tool(plugin, PROPOSE_TOOL)],
+        RunKind::Work | RunKind::Merge => Vec::new(),
+    }
 }
 
 /// When an entry is in force; either end may be open.
@@ -1019,6 +1034,18 @@ mod tests {
             let mut own = shipped.clone();
             own.push(String::from("Bash(cargo test:*)"));
             assert_eq!(memory_tools("nullradix", kind, &own), Vec::<String>::new());
+            // the same tools in another order or twice are still the shipped list
+            let mut shuffled = shipped.clone();
+            shuffled.reverse();
+            shuffled.push(shipped[0].clone());
+            assert_eq!(memory_tools("nullradix", kind, &shuffled).len(), 3);
+            assert_eq!(memory_denied_tools("nullradix", kind), Vec::<String>::new());
+        }
+        for kind in [RunKind::Plan, RunKind::Research] {
+            assert_eq!(
+                memory_denied_tools("nullradix", kind),
+                ["mcp__plugin_nullradix_memory__memory_propose"]
+            );
         }
         assert_eq!(
             memory_tools("a b@c", RunKind::Plan, &[])[0],

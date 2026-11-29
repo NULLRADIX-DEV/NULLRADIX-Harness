@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     DeniedTool, DispatchRun, Id, LabelOverrides, Profile, QuestionKey, Run, RunKind, RunProfile,
-    RunTrigger, TicketKey, memory_tools,
+    RunTrigger, TicketKey,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -111,7 +111,7 @@ pub struct DispatchRuns {
     questions: Arc<dyn QuestionRepository>,
     files: Arc<dyn RunFilesPort>,
     /// The plugin serving the memory tools; runs get those of their kind by name.
-    memory_plugin: Option<String>,
+    memory_plugin: String,
 }
 
 impl std::fmt::Debug for DispatchRuns {
@@ -156,6 +156,7 @@ impl DispatchRuns {
         tickets: Arc<dyn TicketRepository>,
         questions: Arc<dyn QuestionRepository>,
         files: Arc<dyn RunFilesPort>,
+        memory_plugin: &str,
     ) -> Self {
         Self {
             runs,
@@ -164,15 +165,8 @@ impl DispatchRuns {
             tickets,
             questions,
             files,
-            memory_plugin: None,
+            memory_plugin: memory_plugin.to_owned(),
         }
-    }
-
-    /// Allows the memory tools of the plugin named `plugin` as fits each run kind.
-    #[must_use]
-    pub fn with_memory_plugin(mut self, plugin: &str) -> Self {
-        self.memory_plugin = Some(plugin.to_owned());
-        self
     }
 
     /// The key of the existing ticket or question a run is about.
@@ -217,19 +211,12 @@ impl DispatchRuns {
         };
         let id = self.runs.next_id();
         let run_id = id.to_string();
-        let mut extra_tools = request.extra_tools.clone();
-        if let Some(plugin) = &self.memory_plugin {
-            extra_tools.extend(memory_tools(
-                plugin,
-                request.kind,
-                &view.config.claude.allowed_tools,
-            ));
-        }
         let invocation = build(&InvocationInput {
             kind: request.kind,
             claude: &view.config.claude,
             profile,
-            extra_tools: &extra_tools,
+            extra_tools: &request.extra_tools,
+            memory_plugin: Some(&self.memory_plugin),
             ticket_key: (!request.kind.is_about_question()).then_some(subject.as_str()),
             run_id: &run_id,
             config_dir: account
