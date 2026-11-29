@@ -31,8 +31,7 @@ pub(crate) enum BackupCommand {
     },
     /// Replace the database with a backup; works also while the daemon cannot start
     Restore {
-        /// A backup name from the list, or the path of a database file (`./name` for a file
-        /// in this folder that is named like a backup)
+        /// A backup name of the list or a database file; `./name` for a file named like a backup
         file: String,
         /// Skip typing the name to confirm
         #[arg(long)]

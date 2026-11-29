@@ -81,10 +81,7 @@ fn put_back(database: &Path) -> io::Result<()> {
     move_with_log(&aside, database)
 }
 
-/// Puts `staged` in place of the closed `database`; the old file and its log stay aside.
-///
-/// `note` is kept in the marker until [`finish_swap`] or [`swap_back`] and comes back from
-/// [`settle_interrupted_swap`] after a crash. Any failure puts the old database back.
+/// Puts `staged` in place of `database`, the old file aside; `note` stays in the marker.
 pub fn swap_in(database: &Path, staged: &Path, note: &str) -> io::Result<()> {
     let aside = aside_of(database);
     remove_with_sidecars(&aside)?;

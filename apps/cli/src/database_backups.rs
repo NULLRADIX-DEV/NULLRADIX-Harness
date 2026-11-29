@@ -145,8 +145,7 @@ async fn on_files<T: Send + 'static>(
         .context(what)
 }
 
-/// Settles what a swap left, backs up a database about to be migrated, and returns a
-/// restore outcome a crash kept from being recorded.
+/// Settles a swap left behind and backs up a database about to migrate.
 pub(crate) async fn before_open(config: &Config) -> anyhow::Result<Option<LastRestore>> {
     let database = database_path(config);
     let path = database.clone();
@@ -368,10 +367,7 @@ async fn open_restored(database: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Restores while no daemon runs; the caller holds the profile lock.
-///
-/// The current database is backed up first when it opens; otherwise it and its log are
-/// kept as `nullradix.db.replaced` in the data folder.
+/// Restores while no daemon runs, under the caller's profile lock; see decisions for the details.
 pub(crate) async fn restore_offline(
     config: &Config,
     file: &str,

@@ -232,7 +232,7 @@ impl BackupSettings {
     }
 }
 
-/// The backups to delete: only the newest `keep` remain, and one dated after `now` counts as oldest.
+/// The backups to delete: the newest `keep` remain; one dated after `now` counts as oldest.
 #[must_use]
 pub fn expired(names: &[BackupName], keep: u32, now: Timestamp) -> Vec<BackupName> {
     let mut sorted = names.to_vec();
