@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use nullradix_app::backups::{
-    BACKUPS_FEED_ID, BackupFiles, BackupSettingsRepository, FoundBackup, LastRestore,
+    BACKUPS_FEED_ID, BackupEntry, BackupFiles, BackupSettingsRepository, LastRestore,
     StoredBackupSettings, Unusable, Verdict, parse_settings, settings_json,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
@@ -22,8 +22,11 @@ use crate::{BUSY_TIMEOUT, MIGRATOR, Store, StoreError, change_feed};
 const SETTINGS_KEY: &str = "backups";
 /// Key of the outcome of the last restore.
 const RESTORE_KEY: &str = "backup-last-restore";
-/// Suffix of the replaced database while a restore swaps files.
-const ASIDE: &str = "before-restore";
+/// Finds the migrations table of a database file.
+const TRACKED: &str =
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'";
+/// Ends the name of a copy still being written.
+const PARTIAL: &str = ".partial";
 
 fn io_error(error: io::Error) -> AppError {
     AppError::internal(error)
@@ -53,7 +56,7 @@ pub async fn check_file(path: &Path) -> Result<Verdict, StoreError> {
     verdict
 }
 
-// the file under check is not the schema the query cache knows, so these stay runtime queries
+// runtime queries: the file under check is not the schema the query cache knows
 async fn inspect(connection: &mut SqliteConnection) -> Result<Verdict, StoreError> {
     let findings: Vec<String> = match sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_all(&mut *connection)
@@ -71,11 +74,9 @@ async fn inspect(connection: &mut SqliteConnection) -> Result<Verdict, StoreErro
         let detail = findings.into_iter().take(3).collect::<Vec<_>>().join("; ");
         return Ok(Verdict::Unusable(Unusable::Damaged(detail)));
     }
-    let tracked: Option<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
-    )
-    .fetch_optional(&mut *connection)
-    .await?;
+    let tracked: Option<String> = sqlx::query_scalar(TRACKED)
+        .fetch_optional(&mut *connection)
+        .await?;
     if tracked.is_none() {
         return Ok(Verdict::Unusable(Unusable::Foreign));
     }
@@ -124,8 +125,38 @@ fn judge(applied: &[sqlx::sqlite::SqliteRow]) -> Verdict {
 
 fn partial_of(target: &Path) -> PathBuf {
     let mut name = target.file_name().unwrap_or_default().to_owned();
-    name.push(".partial");
+    name.push(PARTIAL);
     target.with_file_name(name)
+}
+
+fn wal_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push("-wal");
+    PathBuf::from(name)
+}
+
+/// Removes copies a backup cut short left in `folder`; only the writing lock holder calls it.
+fn remove_partials(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let left = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(PARTIAL))
+            .and_then(BackupName::parse);
+        if left.is_some() && entry.file_type()?.is_file() {
+            remove_if_present(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the bytes into an existing file; its owner and mode stay as they are.
+fn copy_into(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = fs::File::open(from)?;
+    let mut target = fs::OpenOptions::new().write(true).truncate(true).open(to)?;
+    io::copy(&mut source, &mut target)?;
+    target.sync_all()
 }
 
 fn remove_if_present(path: &Path) -> io::Result<()> {
@@ -135,19 +166,7 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(unix)]
-fn owner_only(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps, reason = "same shape as the unix variant")]
-const fn owner_only(_path: &Path) -> io::Result<()> {
-    Ok(())
-}
-
-/// Gives a fresh copy a rollback journal, so checks and moves leave no sidecars.
+/// Gives a fresh copy a rollback journal; checks and moves then leave no sidecars.
 async fn settle_copy(path: &Path) -> Result<(), StoreError> {
     let options = SqliteConnectOptions::new()
         .filename(path)
@@ -156,7 +175,7 @@ async fn settle_copy(path: &Path) -> Result<(), StoreError> {
     let settled = sqlx::query("PRAGMA journal_mode = DELETE")
         .execute(&mut connection)
         .await;
-    // a dropped connection closes later; Windows refuses to remove a file still open
+    // a dropped connection closes later, and Windows refuses to remove an open file
     connection.close().await?;
     settled?;
     Ok(())
@@ -179,9 +198,9 @@ async fn keep_if_usable(partial: PathBuf, target: PathBuf) -> Result<Verdict, Ap
     let usable = matches!(verdict, Verdict::Usable { .. });
     blocking(move || {
         if usable {
-            owner_only(&partial)?;
             fs::rename(&partial, &target)
         } else {
+            remove_if_present(&wal_of(&partial))?;
             remove_if_present(&partial)
         }
     })
@@ -192,8 +211,14 @@ async fn keep_if_usable(partial: PathBuf, target: PathBuf) -> Result<Verdict, Ap
 impl Store {
     /// Opens an existing database without migrating it; `None` when there is no file.
     pub async fn open_unmigrated(path: &Path) -> Result<Option<Self>, StoreError> {
-        if !path.exists() {
-            return Ok(None);
+        let probe = path.to_path_buf();
+        let found = tokio::task::spawn_blocking(move || fs::symlink_metadata(probe))
+            .await
+            .map_err(|error| StoreError::Io(io::Error::other(error)))?;
+        match found {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(StoreError::Io(error)),
         }
         let options = SqliteConnectOptions::new()
             .filename(path)
@@ -211,11 +236,9 @@ impl Store {
 
     /// Whether opening would apply migrations to a database that already holds some.
     pub async fn migrations_pending(&self) -> Result<bool, StoreError> {
-        let tracked: Option<String> = sqlx::query_scalar(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
-        )
-        .fetch_optional(&self.reader)
-        .await?;
+        let tracked: Option<String> = sqlx::query_scalar(TRACKED)
+            .fetch_optional(&self.reader)
+            .await?;
         if tracked.is_none() {
             return Ok(false);
         }
@@ -229,11 +252,14 @@ impl Store {
                 .any(|migration| !applied.contains(&migration.version)))
     }
 
-    /// Moves the write-ahead log into the database file, so the file alone holds every write.
+    /// Moves the whole write-ahead log into the database file; a reader in the way fails it.
     pub async fn checkpoint(&self) -> Result<(), StoreError> {
-        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-            .execute(&self.writer)
+        let (busy, _, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(&self.writer)
             .await?;
+        if busy != 0 {
+            return Err(StoreError::CheckpointBusy);
+        }
         Ok(())
     }
 }
@@ -243,10 +269,12 @@ impl BackupFiles for Store {
     async fn snapshot(&self, folder: &Path, name: &str) -> Result<Verdict, AppError> {
         let target = folder.join(name);
         let partial = partial_of(&target);
-        let (dir, leftover) = (folder.to_path_buf(), partial.clone());
+        let (dir, empty) = (folder.to_path_buf(), partial.clone());
         blocking(move || {
-            fs::create_dir_all(&dir)?;
-            remove_if_present(&leftover)
+            nullradix_os::create_data_dir(&dir)?;
+            remove_partials(&dir)?;
+            // VACUUM INTO fills an empty file and keeps its owner-only mode
+            nullradix_os::ensure_private_file(&empty)
         })
         .await?;
         let into = partial.to_string_lossy().into_owned();
@@ -268,16 +296,24 @@ impl BackupFiles for Store {
         let (from, to) = (source.to_path_buf(), partial.clone());
         blocking(move || {
             if let Some(dir) = to.parent() {
-                fs::create_dir_all(dir)?;
+                nullradix_os::create_data_dir(dir)?;
             }
+            remove_if_present(&wal_of(&to))?;
             remove_if_present(&to)?;
-            fs::copy(&from, &to).map(drop)
+            nullradix_os::ensure_private_file(&to)?;
+            copy_into(&from, &to)?;
+            // a log beside the file holds writes not in it yet; the settle step merges them
+            if fs::symlink_metadata(wal_of(&from)).is_ok_and(|log| log.len() > 0) {
+                nullradix_os::ensure_private_file(&wal_of(&to))?;
+                copy_into(&wal_of(&from), &wal_of(&to))?;
+            }
+            Ok(())
         })
         .await?;
         keep_if_usable(partial, staged.to_path_buf()).await
     }
 
-    async fn list(&self, folder: &Path) -> Result<Vec<FoundBackup>, AppError> {
+    async fn list(&self, folder: &Path) -> Result<Vec<BackupEntry>, AppError> {
         let folder = folder.to_path_buf();
         blocking(move || {
             let entries = match fs::read_dir(&folder) {
@@ -291,9 +327,9 @@ impl BackupFiles for Store {
                 let Some(name) = entry.file_name().to_str().and_then(BackupName::parse) else {
                     continue;
                 };
-                let metadata = entry.metadata()?;
+                let metadata = fs::symlink_metadata(entry.path())?;
                 if metadata.is_file() {
-                    found.push(FoundBackup {
+                    found.push(BackupEntry {
                         name,
                         size: metadata.len(),
                     });
@@ -311,7 +347,12 @@ impl BackupFiles for Store {
 
     async fn exists(&self, file: &Path) -> Result<bool, AppError> {
         let file = file.to_path_buf();
-        blocking(move || Ok(file.is_file())).await
+        blocking(move || match fs::symlink_metadata(&file) {
+            Ok(metadata) => Ok(metadata.is_file()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        })
+        .await
     }
 }
 
@@ -432,75 +473,6 @@ impl BackupSettingsRepository for Store {
     }
 }
 
-fn aside_of(database: &Path) -> PathBuf {
-    let mut name = database.file_name().unwrap_or_default().to_owned();
-    name.push(".");
-    name.push(ASIDE);
-    database.with_file_name(name)
-}
-
-fn sidecars(database: &Path) -> [PathBuf; 2] {
-    ["-wal", "-shm"].map(|suffix| {
-        let mut name = database.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    })
-}
-
-/// Puts `staged` in place of the closed `database`; the old file stays aside for now.
-pub fn swap_in(database: &Path, staged: &Path) -> io::Result<()> {
-    let aside = aside_of(database);
-    remove_if_present(&aside)?;
-    // a log of the old file would be replayed into the new one
-    for sidecar in sidecars(database) {
-        remove_if_present(&sidecar)?;
-    }
-    if database.exists() {
-        fs::rename(database, &aside)?;
-    }
-    fs::rename(staged, database)
-}
-
-/// Brings the old database back after the swapped one failed to open.
-pub fn swap_back(database: &Path) -> io::Result<()> {
-    let aside = aside_of(database);
-    if !aside.exists() {
-        return Ok(());
-    }
-    for sidecar in sidecars(database) {
-        remove_if_present(&sidecar)?;
-    }
-    remove_if_present(database)?;
-    fs::rename(aside, database)
-}
-
-/// Drops the old database once the swapped one opened.
-pub fn finish_swap(database: &Path) -> io::Result<()> {
-    remove_if_present(&aside_of(database))
-}
-
-/// What a swap a crash interrupted left behind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Interrupted {
-    Nothing,
-    /// The old database was aside and the new one never arrived: the old one is back.
-    PutBack,
-    /// The new database is in place; opening it decides, then [`finish_swap`] drops the old one.
-    Swapped,
-}
-
-/// Settles a swap a crash cut short; called before the database opens.
-pub fn settle_interrupted_swap(database: &Path) -> io::Result<Interrupted> {
-    if !aside_of(database).exists() {
-        return Ok(Interrupted::Nothing);
-    }
-    if database.exists() {
-        return Ok(Interrupted::Swapped);
-    }
-    swap_back(database)?;
-    Ok(Interrupted::PutBack)
-}
-
 #[cfg(test)]
 mod tests {
     use nullradix_app::backups::RestoreOutcome;
@@ -508,6 +480,7 @@ mod tests {
     use sqlx::SqlitePool;
 
     use super::*;
+    use crate::swap::{Interrupted, finish_swap, settle_interrupted_swap, swap_back, swap_in};
 
     const BEFORE_LAST: i64 = 20_261_128_000_000;
 
@@ -834,12 +807,12 @@ mod tests {
         store.checkpoint().await.unwrap();
         store.close().await;
 
-        swap_in(&path, &staged).unwrap();
+        swap_in(&path, &staged, "note").unwrap();
         assert!(!staged.exists());
-        assert_eq!(
+        assert!(matches!(
             settle_interrupted_swap(&path).unwrap(),
-            Interrupted::Swapped
-        );
+            Interrupted::Swapped { .. }
+        ));
         let restored = Store::open(&path).await.unwrap();
         assert_eq!(project_keys(&restored.reader).await, ["OLD"]);
         assert!(!restored.migrations_pending().await.unwrap());
@@ -856,15 +829,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_swap_puts_the_old_database_back() {
+    async fn a_failed_swap_puts_the_old_database_back_with_its_unmerged_writes() {
         let dir = tempfile::tempdir().unwrap();
-        let (store, path) = file_store(dir.path()).await;
+        let path = dir.path().join("nullradix.db");
+        let store = Store::open(&path).await.unwrap();
         write_project(&store, "KEEP").await;
-        store.checkpoint().await.unwrap();
-        store.close().await;
+        // the log still holds the write; it must move with the file and come back with it
+        let wal = wal_of(&path);
         let staged = dir.path().join("staged.db");
         fs::write(&staged, b"not a database at all").unwrap();
-        swap_in(&path, &staged).unwrap();
+        let copy = dir.path().join("copy");
+        fs::create_dir_all(&copy).unwrap();
+        fs::copy(&path, copy.join("nullradix.db")).unwrap();
+        fs::copy(&wal, wal_of(&copy.join("nullradix.db"))).unwrap();
+        store.close().await;
+        let path = copy.join("nullradix.db");
+        swap_in(&path, &staged, "note").unwrap();
         assert!(Store::open(&path).await.is_err());
         swap_back(&path).unwrap();
         let back = Store::open(&path).await.unwrap();
@@ -877,19 +857,106 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_crash_between_the_two_moves_puts_the_old_database_back() {
+    async fn a_copy_cut_short_is_removed_by_the_next_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = file_store(dir.path()).await;
+        let folder = dir.path().join("backups");
+        fs::create_dir_all(&folder).unwrap();
+        let left = folder.join(format!("{}{PARTIAL}", name(BackupReason::Scheduled)));
+        let foreign = folder.join("notes.partial");
+        fs::write(&left, b"half").unwrap();
+        fs::write(&foreign, b"mine").unwrap();
+        let verdict = store
+            .snapshot(&folder, &name(BackupReason::Manual))
+            .await
+            .unwrap();
+        assert!(matches!(verdict, Verdict::Usable { .. }));
+        assert!(!left.exists());
+        assert!(foreign.exists());
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_file_with_a_hot_log_is_staged_with_its_last_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("live").join("nullradix.db");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        let store = Store::open(&source).await.unwrap();
+        write_project(&store, "HOT").await;
+        let other = dir.path().join("copy.db");
+        fs::copy(&source, &other).unwrap();
+        fs::copy(wal_of(&source), wal_of(&other)).unwrap();
+        store.close().await;
+        assert!(fs::metadata(wal_of(&other)).unwrap().len() > 0);
+        let staged = dir.path().join("restore").join("restore.db");
+        let verdict = Store::in_memory()
+            .await
+            .unwrap()
+            .stage(&other, &staged)
+            .await
+            .unwrap();
+        assert!(matches!(verdict, Verdict::Usable { .. }));
+        assert!(!wal_of(&staged).exists());
+        let opened = Store::open(&staged).await.unwrap();
+        assert_eq!(project_keys(&opened.reader).await, ["HOT"]);
+        opened.close().await;
+    }
+
+    // links need a right Windows grants only to some accounts; Linux CI runs this
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlink_is_no_backup_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_memory().await.unwrap();
+        let target = dir.path().join("target.db");
+        fs::write(&target, b"x").unwrap();
+        let link = dir.path().join(name(BackupReason::Manual));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(!store.exists(&link).await.unwrap());
+        assert_eq!(store.list(dir.path()).await.unwrap(), Vec::new());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copies_and_their_folder_are_private_to_the_owner() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let (store, path) = file_store(dir.path()).await;
-        write_project(&store, "KEEP").await;
+        let folder = dir.path().join("chosen").join("backups");
+        let file = name(BackupReason::Manual);
+        store.snapshot(&folder, &file).await.unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&folder.join(&file)), 0o600);
+        assert_eq!(mode(&folder), 0o700);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let staged = dir.path().join("restore").join("restore.db");
+        store.checkpoint().await.unwrap();
+        store.stage(&path, &staged).await.unwrap();
+        assert_eq!(mode(&staged), 0o600);
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_checkpoint_with_a_reader_in_the_way_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, path) = file_store(dir.path()).await;
+        write_project(&store, "AAA").await;
+        let reader = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        let mut held = reader.begin().await.unwrap();
+        let _: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
+            .fetch_one(&mut *held)
+            .await
+            .unwrap();
+        write_project(&store, "BBB").await;
+        assert!(matches!(
+            store.checkpoint().await,
+            Err(StoreError::CheckpointBusy)
+        ));
+        held.rollback().await.unwrap();
+        reader.close().await;
         store.checkpoint().await.unwrap();
         store.close().await;
-        fs::rename(&path, aside_of(&path)).unwrap();
-        assert_eq!(
-            settle_interrupted_swap(&path).unwrap(),
-            Interrupted::PutBack
-        );
-        let back = Store::open(&path).await.unwrap();
-        assert_eq!(project_keys(&back.reader).await, ["KEEP"]);
-        back.close().await;
     }
 }

@@ -8,6 +8,10 @@ pub enum StoreError {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error("stored value is invalid: {0}")]
     Corrupt(String),
+    #[error("file error")]
+    Io(#[from] std::io::Error),
+    #[error("a reader held the write-ahead log, it could not be moved into the database")]
+    CheckpointBusy,
 }
 
 impl From<StoreError> for AppError {

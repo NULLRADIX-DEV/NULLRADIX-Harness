@@ -1690,6 +1690,7 @@ dependencies = [
  "async-trait",
  "nullradix-app",
  "nullradix-domain",
+ "nullradix-os",
  "serde_json",
  "sqlx",
  "tempfile",

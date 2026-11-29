@@ -28,6 +28,7 @@ mod reviews;
 mod runs;
 mod sessions;
 mod snippets;
+pub mod swap;
 mod theme_catalog;
 mod themes;
 mod tickets;

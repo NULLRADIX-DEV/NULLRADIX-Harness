@@ -45,25 +45,18 @@ pub enum Verdict {
     Unusable(Unusable),
 }
 
-/// A backup file in the folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FoundBackup {
-    pub name: BackupName,
-    pub size: u64,
-}
-
 /// Copies of the database and the files holding them; paths are absolute.
 #[async_trait]
 pub trait BackupFiles: Send + Sync {
     /// Writes a consistent copy of the live database as `folder/name`, kept if its check passes.
     async fn snapshot(&self, folder: &Path, name: &str) -> Result<Verdict, AppError>;
-    /// Copies `source` to `staged` and checks the copy, which is removed when unusable.
+    /// Copies `source` to `staged` and checks the copy; an unusable copy is removed.
     async fn stage(&self, source: &Path, staged: &Path) -> Result<Verdict, AppError>;
     /// The backups in `folder` by their names; other files are ignored, a missing folder is empty.
-    async fn list(&self, folder: &Path) -> Result<Vec<FoundBackup>, AppError>;
+    async fn list(&self, folder: &Path) -> Result<Vec<BackupEntry>, AppError>;
     /// Deletes a file; a missing one is fine.
     async fn remove(&self, file: &Path) -> Result<(), AppError>;
-    /// Whether `file` exists as a regular file.
+    /// Whether `file` is a regular file; a link is none.
     async fn exists(&self, file: &Path) -> Result<bool, AppError>;
 }
 
@@ -207,7 +200,7 @@ impl LastRestore {
     }
 }
 
-/// A backup as the API lists it.
+/// A backup file in the folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupEntry {
     pub name: BackupName,
@@ -221,10 +214,13 @@ pub struct BackupOverview {
     /// `None` while the defaults apply and nothing is stored.
     pub version: Option<Version>,
     pub folder: PathBuf,
+    /// Why the folder is not used, such as a share host no longer allowed.
+    pub folder_problem: Option<String>,
     /// Newest first.
     pub backups: Vec<BackupEntry>,
     pub next_due: Option<Timestamp>,
     pub last_restore: Option<LastRestore>,
+    pub last_failure: Option<BackupFailure>,
     /// A restore waits for the daemon to stop and swap the database.
     pub restoring: bool,
 }
@@ -343,11 +339,19 @@ pub struct BackupParts {
     pub shares: NetworkShares,
 }
 
+/// The last scheduled backup that failed, kept until one succeeds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupFailure {
+    pub at: Timestamp,
+    pub detail: String,
+}
+
 pub struct BackupService {
     parts: BackupParts,
-    /// Held while a backup is written and pruned, so two never share a name or prune each other.
+    /// Held while a backup is written and pruned: two never share a name or prune each other.
     writing: tokio::sync::Mutex<()>,
     restore: Mutex<Restore>,
+    failure: Mutex<Option<BackupFailure>>,
 }
 
 /// Where a restore stands until the daemon stops.
@@ -357,6 +361,50 @@ enum Restore {
     /// A request checks and copies its file; no second one may touch the staged copy.
     Staging,
     Ready(RestoreRequest),
+    /// The daemon stops for good; no restore may start or wait any more.
+    Stopping,
+}
+
+/// Frees the staging again when a request ends before it decided, also when it is dropped.
+struct StagingGuard<'a>(&'a Mutex<Restore>);
+
+impl StagingGuard<'_> {
+    fn settle(self, next: Restore) {
+        let mut restore = self.0.lock();
+        if *restore == Restore::Staging {
+            *restore = next;
+        }
+        drop(restore);
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for StagingGuard<'_> {
+    fn drop(&mut self) {
+        let mut restore = self.0.lock();
+        if *restore == Restore::Staging {
+            *restore = Restore::Idle;
+        }
+    }
+}
+
+/// What a settings change touches that only the person with a confirmation may touch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardedChange {
+    Folder,
+    Keep,
+    Schedule,
+}
+
+impl GuardedChange {
+    #[must_use]
+    pub const fn field(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Keep => "keep",
+            Self::Schedule => "enabled",
+        }
+    }
 }
 
 impl BackupService {
@@ -366,6 +414,7 @@ impl BackupService {
             parts,
             writing: tokio::sync::Mutex::new(()),
             restore: Mutex::new(Restore::Idle),
+            failure: Mutex::new(None),
         }
     }
 
@@ -382,12 +431,23 @@ impl BackupService {
             .map_or_else(|| self.parts.default_folder.clone(), PathBuf::from)
     }
 
-    /// The folder backups go to now.
-    pub async fn folder(&self) -> Result<PathBuf, AppError> {
-        Ok(self.folder_of(&self.stored().await?.0))
+    /// The folder, refused before any file call when it reaches a host no longer allowed.
+    fn checked(&self, folder: &Path) -> Result<(), AppError> {
+        let text = folder.to_string_lossy();
+        if self.parts.shares.refuses(&text) {
+            return Err(refusal_on(network_path_refused(&text), "folder"));
+        }
+        Ok(())
     }
 
-    async fn found(&self, folder: &Path) -> Result<Vec<FoundBackup>, AppError> {
+    /// The folder backups go to now, checked against the allowed shares.
+    pub async fn folder(&self) -> Result<PathBuf, AppError> {
+        let folder = self.folder_of(&self.stored().await?.0);
+        self.checked(&folder)?;
+        Ok(folder)
+    }
+
+    async fn found(&self, folder: &Path) -> Result<Vec<BackupEntry>, AppError> {
         let mut found = self.parts.files.list(folder).await?;
         found.sort_by_key(|backup| std::cmp::Reverse(backup.name.at()));
         Ok(found)
@@ -396,31 +456,40 @@ impl BackupService {
     pub async fn overview(&self) -> Result<BackupOverview, AppError> {
         let (settings, version) = self.stored().await?;
         let folder = self.folder_of(&settings);
-        let backups: Vec<BackupEntry> = self
-            .found(&folder)
-            .await?
-            .into_iter()
-            .map(|found| BackupEntry {
-                name: found.name,
-                size: found.size,
-            })
-            .collect();
-        let newest = backups.first().map(|backup| backup.name.at());
+        let (backups, folder_problem) = match self.checked(&folder) {
+            Ok(()) => (self.found(&folder).await?, None),
+            Err(refused) => (Vec::new(), Some(refused.message().to_owned())),
+        };
+        let now = self.parts.clock.now();
+        let newest = backups.iter().map(|backup| backup.name.at()).max();
         Ok(BackupOverview {
-            next_due: settings.next_due(newest, self.parts.clock.now()),
+            next_due: settings.next_due(newest, now),
             settings,
             version,
             folder,
+            folder_problem,
             backups,
             last_restore: self.parts.settings.last_restore().await?,
-            restoring: *self.restore.lock() != Restore::Idle,
+            last_failure: self.failure.lock().clone(),
+            restoring: matches!(*self.restore.lock(), Restore::Staging | Restore::Ready(_)),
         })
     }
 
-    /// Whether `folder` differs from the stored one, for the confirmation of path changes.
-    pub async fn folder_changes(&self, folder: Option<&str>) -> Result<bool, AppError> {
-        let folder = folder.map(str::trim).filter(|folder| !folder.is_empty());
-        Ok(self.stored().await?.0.folder() != folder)
+    /// The first change in `next` that needs the person with a confirmation, if any.
+    pub async fn guarded_change(
+        &self,
+        next: &BackupSettings,
+    ) -> Result<Option<GuardedChange>, AppError> {
+        let current = self.stored().await?.0;
+        Ok(if current.folder() != next.folder() {
+            Some(GuardedChange::Folder)
+        } else if next.keep() < current.keep() {
+            Some(GuardedChange::Keep)
+        } else if current.enabled() && !next.enabled() {
+            Some(GuardedChange::Schedule)
+        } else {
+            None
+        })
     }
 
     /// Stores new settings; a network folder needs its host in the allowed shares.
@@ -429,10 +498,8 @@ impl BackupService {
         settings: BackupSettings,
         expected: Option<Version>,
     ) -> Result<BackupOverview, AppError> {
-        if let Some(folder) = settings.folder()
-            && self.parts.shares.refuses(folder)
-        {
-            return Err(refusal_on(network_path_refused(folder), "folder"));
+        if let Some(folder) = settings.folder() {
+            self.checked(Path::new(folder))?;
         }
         let (_, change) = self
             .parts
@@ -448,12 +515,7 @@ impl BackupService {
         let _writing = self.writing.lock().await;
         let settings = self.stored().await?.0;
         let folder = self.folder_of(&settings);
-        if self.parts.shares.refuses(&folder.to_string_lossy()) {
-            return Err(refusal_on(
-                network_path_refused(&folder.to_string_lossy()),
-                "folder",
-            ));
-        }
+        self.checked(&folder)?;
         let name = self.free_name(&folder, reason).await?;
         let text = name.to_string();
         match self.parts.files.snapshot(&folder, &text).await? {
@@ -471,7 +533,7 @@ impl BackupService {
             .find(|backup| backup.name == name)
             .map_or(0, |backup| backup.size);
         let names: Vec<BackupName> = found.into_iter().map(|backup| backup.name).collect();
-        for old in expired(&names, settings.keep()) {
+        for old in expired(&names, settings.keep(), self.parts.clock.now()) {
             if let Err(error) = self.parts.files.remove(&folder.join(old.to_string())).await {
                 tracing::warn!(%error, backup = %old, "cannot remove an old backup");
             }
@@ -497,9 +559,21 @@ impl BackupService {
         }
     }
 
-    /// Writes a scheduled backup when one is due; `None` when not.
+    /// Writes a scheduled backup when one is due; a failure is kept for the panel.
     pub async fn run_schedule(&self) -> Result<Option<BackupEntry>, AppError> {
+        let made = self.scheduled().await;
+        *self.failure.lock() = made.as_ref().err().map(|error| BackupFailure {
+            at: self.parts.clock.now(),
+            detail: error.message().to_owned(),
+        });
+        made
+    }
+
+    async fn scheduled(&self) -> Result<Option<BackupEntry>, AppError> {
         let overview = self.overview().await?;
+        if let Some(problem) = overview.folder_problem {
+            return Err(AppError::invalid("network-path-refused", problem));
+        }
         match overview.next_due {
             Some(due) if due <= self.parts.clock.now() => {
                 self.create(BackupReason::Scheduled).await.map(Some)
@@ -508,7 +582,7 @@ impl BackupService {
         }
     }
 
-    /// The path of a backup to download.
+    /// The path of a backup in the folder.
     pub async fn file(&self, name: &str) -> Result<PathBuf, AppError> {
         let parsed = BackupName::parse(name).ok_or_else(|| backup_not_found(name))?;
         let path = self.folder().await?.join(parsed.to_string());
@@ -517,6 +591,15 @@ impl BackupService {
         } else {
             Err(backup_not_found(name))
         }
+    }
+
+    /// Deletes a backup of the folder.
+    pub async fn delete(&self, name: &str) -> Result<(), AppError> {
+        let _writing = self.writing.lock().await;
+        let path = self.file(name).await?;
+        self.parts.files.remove(&path).await?;
+        tracing::info!(backup = %name, "backup deleted");
+        Ok(())
     }
 
     /// Reads what to restore: a backup name, or an absolute local path from a terminal.
@@ -580,19 +663,23 @@ impl BackupService {
                 "confirm",
             ));
         }
-        {
+        let guard = {
             let mut restore = self.restore.lock();
-            if *restore != Restore::Idle {
-                return Err(restore_pending());
+            match *restore {
+                Restore::Idle => *restore = Restore::Staging,
+                Restore::Stopping => return Err(daemon_stopping()),
+                Restore::Staging | Restore::Ready(_) => return Err(restore_pending()),
             }
-            *restore = Restore::Staging;
-        }
-        let staged = self.stage_restore(&path, shown).await;
-        let mut restore = self.restore.lock();
-        *restore = match &staged {
-            Ok(request) => Restore::Ready(request.clone()),
-            Err(_) => Restore::Idle,
+            StagingGuard(&self.restore)
         };
+        let staged = self.stage_restore(&path, shown).await;
+        match &staged {
+            Ok(request) => guard.settle(Restore::Ready(request.clone())),
+            Err(_) => guard.settle(Restore::Idle),
+        }
+        if *self.restore.lock() == Restore::Stopping {
+            return Err(daemon_stopping());
+        }
         staged
     }
 
@@ -628,6 +715,15 @@ impl BackupService {
         }
     }
 
+    /// The daemon stops for good: a restore waiting or still staging is dropped.
+    pub fn stop_restores(&self) {
+        let mut restore = self.restore.lock();
+        if matches!(*restore, Restore::Ready(_) | Restore::Staging) {
+            tracing::warn!("the daemon stops, the waiting restore is dropped");
+        }
+        *restore = Restore::Stopping;
+    }
+
     pub async fn record_restore(&self, restore: &LastRestore) -> Result<(), AppError> {
         let change = self
             .parts
@@ -637,6 +733,15 @@ impl BackupService {
         self.parts.signal.notify(&change);
         Ok(())
     }
+}
+
+/// The daemon stops and takes no restore any more.
+#[must_use]
+pub fn daemon_stopping() -> AppError {
+    AppError::unavailable(
+        "daemon-stopping",
+        "the daemon is stopping; start it again and restore then",
+    )
 }
 
 /// Writes scheduled backups until `stop` fires; a failure waits for the next tick.
@@ -680,6 +785,8 @@ mod tests {
     struct MemoryFiles {
         files: Mutex<BTreeMap<PathBuf, u64>>,
         verdicts: Mutex<Vec<Verdict>>,
+        /// Every path a call touched, for checks that nothing was touched.
+        calls: Mutex<Vec<PathBuf>>,
         /// When set, the next staging tells `staging` it started and waits for `release`.
         hold: AtomicBool,
         staging: tokio::sync::Notify,
@@ -708,6 +815,7 @@ mod tests {
     #[async_trait]
     impl BackupFiles for MemoryFiles {
         async fn snapshot(&self, folder: &Path, name: &str) -> Result<Verdict, AppError> {
+            self.calls.lock().push(folder.join(name));
             let verdict = self.verdict();
             if matches!(verdict, Verdict::Usable { .. }) {
                 self.files.lock().insert(folder.join(name), 100);
@@ -729,7 +837,8 @@ mod tests {
             Ok(verdict)
         }
 
-        async fn list(&self, folder: &Path) -> Result<Vec<FoundBackup>, AppError> {
+        async fn list(&self, folder: &Path) -> Result<Vec<BackupEntry>, AppError> {
+            self.calls.lock().push(folder.to_path_buf());
             Ok(self
                 .files
                 .lock()
@@ -737,17 +846,19 @@ mod tests {
                 .filter(|(path, _)| path.parent() == Some(folder))
                 .filter_map(|(path, size)| {
                     let name = BackupName::parse(&path.file_name()?.to_string_lossy())?;
-                    Some(FoundBackup { name, size: *size })
+                    Some(BackupEntry { name, size: *size })
                 })
                 .collect())
         }
 
         async fn remove(&self, file: &Path) -> Result<(), AppError> {
+            self.calls.lock().push(file.to_path_buf());
             self.files.lock().remove(file);
             Ok(())
         }
 
         async fn exists(&self, file: &Path) -> Result<bool, AppError> {
+            self.calls.lock().push(file.to_path_buf());
             Ok(self.files.lock().contains_key(file))
         }
     }
@@ -990,9 +1101,11 @@ mod tests {
         fixture.service.create(BackupReason::Manual).await.unwrap();
         let other = fixture.folder.with_file_name("elsewhere");
         let text = other.to_string_lossy().into_owned();
-        assert!(fixture.service.folder_changes(Some(&text)).await.unwrap());
-        assert!(!fixture.service.folder_changes(Some("  ")).await.unwrap());
         let moved = BackupSettings::new(true, 24, 7, Some(&text)).unwrap();
+        assert_eq!(
+            fixture.service.guarded_change(&moved).await.unwrap(),
+            Some(GuardedChange::Folder)
+        );
         let overview = fixture.service.set_settings(moved, None).await.unwrap();
         assert_eq!(overview.backups, Vec::new());
         fixture.service.create(BackupReason::Manual).await.unwrap();
@@ -1257,6 +1370,150 @@ mod tests {
         ] {
             assert_eq!(parse_settings(text), None, "{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn lowering_keep_and_stopping_the_schedule_are_guarded_but_raising_is_not() {
+        let fixture = fixture();
+        let change = |enabled, keep| {
+            let settings = BackupSettings::new(enabled, 24, keep, None).unwrap();
+            let service = &fixture.service;
+            async move { service.guarded_change(&settings).await.unwrap() }
+        };
+        assert_eq!(change(true, 6).await, Some(GuardedChange::Keep));
+        assert_eq!(change(false, 7).await, Some(GuardedChange::Schedule));
+        assert_eq!(change(true, 8).await, None);
+        assert_eq!(change(true, 7).await, None);
+        let off = BackupSettings::new(false, 24, 7, None).unwrap();
+        fixture.service.set_settings(off, None).await.unwrap();
+        assert_eq!(change(true, 7).await, None);
+    }
+
+    /// A store whose stored folder reaches a host the configuration no longer allows.
+    async fn refused_folder() -> Fixture {
+        let fixture = fixture_with(NetworkShares::new(["nas"]));
+        let nas = BackupSettings::new(true, 1, 7, Some("//nas/backups")).unwrap();
+        fixture.service.set_settings(nas, None).await.unwrap();
+        let refused = fixture_with(NetworkShares::default());
+        *refused.settings.settings.lock() = fixture.settings.settings.lock().clone();
+        refused
+    }
+
+    #[tokio::test]
+    async fn a_stored_share_no_longer_allowed_is_touched_nowhere() {
+        let fixture = refused_folder().await;
+        let name = BackupName::new(Timestamp::from_millis(START), BackupReason::Manual);
+        fixture
+            .files
+            .files
+            .lock()
+            .insert(PathBuf::from("//nas/backups").join(name.to_string()), 1);
+        let overview = fixture.service.overview().await.unwrap();
+        assert_eq!(overview.backups, Vec::new());
+        assert!(overview.folder_problem.unwrap().contains("nas"));
+        let created = fixture.service.create(BackupReason::Manual).await;
+        assert_eq!(created.unwrap_err().code(), "network-path-refused");
+        let file = fixture.service.file(&name.to_string()).await;
+        assert_eq!(file.unwrap_err().code(), "network-path-refused");
+        let restore = fixture
+            .service
+            .request_restore(RestoreSource::Name(name.clone()), &name.to_string())
+            .await;
+        assert_eq!(restore.unwrap_err().code(), "network-path-refused");
+        let deleted = fixture.service.delete(&name.to_string()).await;
+        assert_eq!(deleted.unwrap_err().code(), "network-path-refused");
+        assert_eq!(*fixture.files.calls.lock(), Vec::<PathBuf>::new());
+        let scheduled = fixture.service.run_schedule().await;
+        assert_eq!(scheduled.unwrap_err().code(), "network-path-refused");
+        let failure = fixture.service.overview().await.unwrap().last_failure;
+        assert!(failure.unwrap().detail.contains("nas"));
+        assert_eq!(*fixture.files.calls.lock(), Vec::<PathBuf>::new());
+    }
+
+    #[tokio::test]
+    async fn a_scheduled_backup_that_works_again_clears_the_failure() {
+        let fixture = fixture();
+        fixture
+            .files
+            .verdicts
+            .lock()
+            .push(Verdict::Unusable(Unusable::Damaged(String::from("page 3"))));
+        assert!(fixture.service.run_schedule().await.is_err());
+        let failure = fixture.service.overview().await.unwrap().last_failure;
+        assert_eq!(failure.unwrap().at, Timestamp::from_millis(START));
+        assert!(fixture.service.run_schedule().await.unwrap().is_some());
+        assert_eq!(fixture.service.overview().await.unwrap().last_failure, None);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_frees_the_staging() {
+        use futures_util::FutureExt;
+        let fixture = fixture();
+        let name = made(&fixture).await;
+        let text = name.to_string();
+        fixture.files.hold.store(true, Ordering::SeqCst);
+        let request = fixture
+            .service
+            .request_restore(RestoreSource::Name(name.clone()), &text);
+        // one poll reaches the staging, then the caller gives up
+        assert!(request.now_or_never().is_none());
+        assert!(!fixture.service.overview().await.unwrap().restoring);
+        let again = fixture
+            .service
+            .request_restore(RestoreSource::Name(name), &text)
+            .await;
+        assert!(again.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_stop_drops_a_waiting_restore_and_takes_no_new_one() {
+        let fixture = fixture();
+        let name = made(&fixture).await;
+        let text = name.to_string();
+        fixture
+            .service
+            .request_restore(RestoreSource::Name(name.clone()), &text)
+            .await
+            .unwrap();
+        fixture.service.stop_restores();
+        assert_eq!(fixture.service.take_restore(), None);
+        let refused = fixture
+            .service
+            .request_restore(RestoreSource::Name(name), &text)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "daemon-stopping");
+    }
+
+    #[tokio::test]
+    async fn a_stop_while_staging_wins_over_the_restore() {
+        let fixture = fixture();
+        let name = made(&fixture).await;
+        let text = name.to_string();
+        fixture.files.hold.store(true, Ordering::SeqCst);
+        let request = fixture
+            .service
+            .request_restore(RestoreSource::Name(name), &text);
+        let stop = async {
+            fixture.files.staging.notified().await;
+            fixture.service.stop_restores();
+            fixture.files.release.notify_one();
+        };
+        let (staged, ()) = tokio::join!(request, stop);
+        assert_eq!(staged.unwrap_err().code(), "daemon-stopping");
+        assert_eq!(fixture.service.take_restore(), None);
+    }
+
+    #[tokio::test]
+    async fn deleting_takes_only_listed_names() {
+        let fixture = fixture();
+        let made = made(&fixture).await;
+        fixture.service.delete(&made.to_string()).await.unwrap();
+        assert_eq!(fixture.files.names(&fixture.folder), Vec::<String>::new());
+        let again = fixture.service.delete(&made.to_string()).await;
+        assert_eq!(again.unwrap_err().code(), "backup-not-found");
+        let foreign = fixture.service.delete("../nullradix.db").await;
+        assert_eq!(foreign.unwrap_err().code(), "backup-not-found");
     }
 
     #[tokio::test(start_paused = true)]

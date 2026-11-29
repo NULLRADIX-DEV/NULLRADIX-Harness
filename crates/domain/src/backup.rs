@@ -57,7 +57,7 @@ impl BackupName {
         Self { at, reason }
     }
 
-    /// Accepts only names this module writes, so no name walks out of the folder.
+    /// Accepts only names this module writes; no name walks out of the folder.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
@@ -232,11 +232,12 @@ impl BackupSettings {
     }
 }
 
-/// The backups to delete so only the newest `keep` remain.
+/// The backups to delete: only the newest `keep` remain, and one dated after `now` counts as oldest.
 #[must_use]
-pub fn expired(names: &[BackupName], keep: u32) -> Vec<BackupName> {
+pub fn expired(names: &[BackupName], keep: u32, now: Timestamp) -> Vec<BackupName> {
     let mut sorted = names.to_vec();
-    sorted.sort_by_key(|name| std::cmp::Reverse((name.at, name.reason.as_str())));
+    // a clock set back must not keep a backup of the future first in line forever
+    sorted.sort_by_key(|name| std::cmp::Reverse((name.at <= now, name.at, name.reason.as_str())));
     let keep = usize::try_from(keep).unwrap_or(usize::MAX);
     sorted.into_iter().skip(keep).collect()
 }
@@ -365,14 +366,24 @@ mod tests {
             name(4, BackupReason::PreRestore),
             name(2, BackupReason::PreMigration),
         ];
+        let now = Timestamp::from_millis(10);
         assert_eq!(
-            expired(&names, 2),
+            expired(&names, 2, now),
             vec![
                 name(2, BackupReason::PreMigration),
                 name(1, BackupReason::Scheduled)
             ]
         );
-        assert_eq!(expired(&names, 4), Vec::new());
-        assert_eq!(expired(&names, 1).len(), 3);
+        assert_eq!(expired(&names, 4, now), Vec::new());
+        assert_eq!(expired(&names, 1, now).len(), 3);
+    }
+
+    #[test]
+    fn a_backup_from_the_future_goes_first() {
+        let name = |at: i64| BackupName::new(Timestamp::from_millis(at), BackupReason::Manual);
+        let names = vec![name(500), name(3), name(2)];
+        let now = Timestamp::from_millis(10);
+        assert_eq!(expired(&names, 2, now), vec![name(500)]);
+        assert_eq!(expired(&names, 1, now), vec![name(2), name(500)]);
     }
 }
