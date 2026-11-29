@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { THEME_LABEL } from './labels';
 import { useState, type SubmitEvent } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
@@ -255,8 +256,8 @@ export function CatalogSection() {
   }
 
   return (
-    <section className="panel page-section" aria-labelledby="catalog-heading">
-      <h2 id="catalog-heading">Theme catalog</h2>
+    <section className="panel page-section settings-card" aria-labelledby="catalog-heading">
+      <h3 id="catalog-heading">{THEME_LABEL.catalog}</h3>
       {sources.isError && <FormError message="Could not load the catalog sources." />}
       {sources.data && items.length === 0 && (
         <p className="muted">
@@ -286,7 +287,7 @@ export function CatalogSection() {
       />
       <form className="catalog-add" onSubmit={submit}>
         <label className="field">
-          <span>Add a source</span>
+          <span>{THEME_LABEL.addSource}</span>
           <input
             type="url"
             value={url}
@@ -297,7 +298,7 @@ export function CatalogSection() {
           />
         </label>
         <label className="field">
-          <span>Public key (optional)</span>
+          <span>{THEME_LABEL.publicKey}</span>
           <input
             type="text"
             value={publicKey}
@@ -318,7 +319,7 @@ export function CatalogSection() {
       />
       {items.length > 0 && (
         <>
-          <h3>Available themes</h3>
+          <h4>{THEME_LABEL.available}</h4>
           <button
             type="button"
             className="btn"
@@ -334,7 +335,7 @@ export function CatalogSection() {
             <>
               <Problems sources={statuses} />
               {offeredThemes.length === 0 && <p className="muted">No themes offered.</p>}
-              <ul className="theme-list" aria-label="Available themes">
+              <ul className="theme-list" aria-label={THEME_LABEL.available}>
                 {offeredThemes.map((theme) => (
                   <ThemeRow
                     key={`${theme.sourceId}/${theme.id}`}

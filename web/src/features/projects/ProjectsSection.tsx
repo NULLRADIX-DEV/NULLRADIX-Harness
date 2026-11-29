@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { PROJECT_LABEL } from './labels';
+import { useSectionLabel } from '../settings/sectionContext';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
@@ -26,6 +29,7 @@ const MESSAGES = {
 function CreateProjectForm() {
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
+  useUnsavedChanges(key !== '' || name !== '');
   const create = useCreateProject();
   const hintId = useId();
 
@@ -46,14 +50,14 @@ function CreateProjectForm() {
     <form className="project-create" aria-label="New project" onSubmit={submit}>
       <div className="form-row">
         <ProjectKeyField
-          label="Key"
+          label={PROJECT_LABEL.key}
           className="project-key-field"
           value={key}
           onChange={setKey}
           hintId={hintId}
         />
         <ProjectNameField
-          label="Name"
+          label={PROJECT_LABEL.name}
           className="project-name-field"
           value={name}
           onChange={setName}
@@ -76,6 +80,7 @@ function CreateProjectForm() {
 
 function RenameForm({ project, onDone }: { project: Project; onDone: () => void }) {
   const [name, setName] = useState(project.name);
+  useUnsavedChanges(name !== project.name);
   const rename = useRenameProject();
   const trimmed = name.trim();
   const unchanged = trimmed === '' || trimmed === project.name;
@@ -89,7 +94,7 @@ function RenameForm({ project, onDone }: { project: Project; onDone: () => void 
     <form className="project-edit" aria-label={`Rename ${project.key}`} onSubmit={submit}>
       <div className="form-row">
         <label className="field project-name-field">
-          <span className="visually-hidden">Name</span>
+          <span className="visually-hidden">{PROJECT_LABEL.name}</span>
           <input
             value={name}
             maxLength={NAME_MAX_LENGTH}
@@ -229,10 +234,9 @@ function ProjectList() {
 }
 
 export function ProjectsSection() {
-  const headingId = useId();
+  const label = useSectionLabel('Projects');
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>Projects</h2>
+    <Panel as="section" className="panel page-section settings-card" {...label}>
       <CreateProjectForm />
       <ProjectList />
     </Panel>

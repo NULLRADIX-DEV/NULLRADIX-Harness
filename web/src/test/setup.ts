@@ -7,6 +7,8 @@ import { mockMatchMedia } from './matchMedia';
 
 beforeEach(() => {
   mockMatchMedia(false);
+  // jsdom does not scroll
+  if (typeof Element !== 'undefined') Element.prototype.scrollIntoView = () => undefined;
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
 });

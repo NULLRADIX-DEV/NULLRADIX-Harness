@@ -67,7 +67,7 @@ async function installAndEnable(daemon: Daemon, page: Page): Promise<void> {
   await daemon.cli(['theme', 'pack', dir, '--out', pack]);
   await installAsPerson(page, pack, 'Install Night Shell 1.0.0?');
   await daemon.api('PUT', '/api/v1/settings/theme', { theme: 'night-shell' });
-  await page.goto('/settings');
+  await page.goto('/settings#themes');
   await page.getByRole('switch', { name: 'Run the code of Night Shell' }).click();
   await expect(page.getByRole('switch', { name: 'Run the code of Night Shell' })).toBeChecked();
 }
@@ -175,7 +175,7 @@ export default { id: 'night-shell', slots: { Shell } };
   await daemon.cli(['theme', 'pack', dir, '--out', pack]);
   await installAsPerson(page, pack, 'Install Night Shell 1.0.0?');
   await daemon.api('PUT', '/api/v1/settings/theme', { theme: 'night-shell' });
-  await page.goto('/settings');
+  await page.goto('/settings#themes');
   await page.getByRole('switch', { name: 'Run the code of Night Shell' }).click();
   await expect(page.getByRole('switch', { name: 'Run the code of Night Shell' })).toBeChecked();
 

@@ -2,6 +2,8 @@ import type { ThemeSlots } from '@nullradix/theme-sdk';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RouterProvider, createMemoryRouter } from 'react-router';
+import { LeaveDialog } from '../../features/settings/LeaveDialog';
 import { SettingsPage } from '../../features/settings/SettingsPage';
 import { CatalogSection } from '../../features/themes/CatalogSection';
 import { ClaudeThemeSection } from '../../features/themes/ClaudeThemeSection';
@@ -59,9 +61,41 @@ describe('the way out of theme code never runs through slots', () => {
     expect(screen.queryByText('empty panel')).not.toBeInTheDocument();
   });
 
-  it('keeps the theme choice under a theme Panel that renders nothing', () => {
-    renderThemed(<SettingsPage />, { id: 'ocean', slots: HOSTILE });
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
+  it('keeps the way to the theme choice open on the whole settings page of a hostile theme', async () => {
+    const router = createMemoryRouter([{ path: '/settings', element: <SettingsPage /> }], {
+      initialEntries: ['/settings#general'],
+    });
+    renderThemed(<RouterProvider router={router} />, {
+      id: 'ocean',
+      slots: { ...HOSTILE, NavIcon: () => <span>one icon for all</span> },
+    });
+    expect(screen.queryByText('dead button')).not.toBeInTheDocument();
+    expect(screen.queryByText('one icon for all')).not.toBeInTheDocument();
+
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    await userEvent.click(within(nav).getByRole('link', { name: 'Appearance' }));
+    const cards = screen.getByRole('radiogroup', { name: 'Theme' });
+    expect(within(nav).getByRole('link', { name: 'Appearance' })).toHaveAttribute('aria-current');
+    await userEvent.click(within(cards).getByRole('radio', { name: 'Light' }));
+    expect(within(cards).getByRole('radio', { name: 'Light' })).toBeChecked();
+    expect(document.documentElement.dataset['themeMode']).toBe('light');
+  });
+
+  it('keeps the question about unsaved edits out of the slot Dialog', async () => {
+    const onStay = vi.fn();
+    const onLeave = vi.fn();
+    renderThemed(<LeaveDialog message="Edits are lost." onStay={onStay} onLeave={onLeave} />, {
+      id: 'ocean',
+      slots: { Dialog: () => <p>nothing to see here</p>, Button: () => <span>dead button</span> },
+    });
+    expect(screen.queryByText('nothing to see here')).not.toBeInTheDocument();
+    expect(screen.getByRole('alertdialog', { name: 'Leave without saving?' })).not.toHaveAttribute(
+      'data-slot',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(onStay).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the confirmation of a risky install out of the slot Dialog', async () => {

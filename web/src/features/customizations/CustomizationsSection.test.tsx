@@ -87,7 +87,7 @@ function list() {
 describe('CustomizationsSection', () => {
   it('says so when nothing is customized', async () => {
     server();
-    renderApp('/settings');
+    renderApp('/settings#customizations');
     expect(await screen.findByText('Nothing is customized yet.')).toBeInTheDocument();
   });
 
@@ -103,7 +103,7 @@ describe('CustomizationsSection', () => {
         warnings: [{ code: 'base-outdated', message: 'the shipped file changed' }],
       }),
     ]);
-    renderApp('/settings');
+    renderApp('/settings#customizations');
     const rows = within(list());
     expect(await rows.findByText('review')).toBeInTheDocument();
     expect(rows.getByText(/Skill - new - Active/)).toBeInTheDocument();
@@ -128,7 +128,7 @@ describe('CustomizationsSection', () => {
         ],
       }),
     ]);
-    renderApp('/settings');
+    renderApp('/settings#customizations');
     const rows = within(list());
     expect(await rows.findByText('the head key allowed-tools is not allowed')).toBeInTheDocument();
     expect(rows.getByText('the head key hooks is not allowed')).toBeInTheDocument();
@@ -138,7 +138,7 @@ describe('CustomizationsSection', () => {
 
   it('adds a customization and shows why a bad one is refused', async () => {
     const api = server();
-    renderApp('/settings');
+    renderApp('/settings#customizations');
     await screen.findByText('Nothing is customized yet.');
     const form = within(screen.getByRole('form', { name: 'New customization' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'review');
@@ -160,7 +160,7 @@ describe('CustomizationsSection', () => {
 
   it('edits the text and reports a stale version', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#customizations');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit review' }));
     const editor = screen.getByRole('form', { name: 'Edit review' });
     const text = within(editor).getByRole('textbox', { name: 'Text of review' });
@@ -185,7 +185,7 @@ describe('CustomizationsSection', () => {
 
   it('switches a customization off and on', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#customizations');
     await userEvent.click(await screen.findByRole('button', { name: 'Disable review' }));
     expect(await screen.findByRole('button', { name: 'Enable review' })).toBeInTheDocument();
     expect(screen.getByText(/Disabled/)).toBeInTheDocument();
@@ -195,7 +195,7 @@ describe('CustomizationsSection', () => {
 
   it('drops a customization after asking', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#customizations');
     await userEvent.click(await screen.findByRole('button', { name: 'Reset review' }));
     await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
     expect(api.requests('DELETE /api/v1/customizations/skill/review')).toHaveLength(0);

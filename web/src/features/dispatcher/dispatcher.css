@@ -1,9 +1,4 @@
 /* Dispatcher settings: grouped fields and editable tables of profiles, ladder and rules */
-.dispatcher-note {
-  margin: 0;
-  font-size: 13px;
-}
-
 .dispatcher-form {
   display: flex;
   flex-direction: column;
@@ -14,7 +9,16 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px 0;
+}
+
+.dispatcher-group[hidden] {
+  display: none;
+}
+
+/* A line between the groups shown; the first one has no line above it */
+.dispatcher-group:not([hidden]) ~ .dispatcher-group:not([hidden]),
+.dispatcher-form:has(.dispatcher-group:not([hidden])) ~ .dispatcher-group:not([hidden]) {
+  padding-top: 16px;
   border-top: 1px solid var(--line-soft);
 }
 
@@ -22,42 +26,11 @@
   margin: 0;
 }
 
-.setting {
+.dispatcher-footer {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  font-size: 13px;
-}
-
-.setting > label {
-  color: var(--text-soft);
-}
-
-.setting input.short {
-  width: 96px;
-}
-
-.setting input:not(.short):not([type='checkbox']),
-.setting select {
-  width: 100%;
-  max-width: 420px;
-}
-
-.setting.wide textarea {
-  max-width: 640px;
-}
-
-.setting-check > label {
-  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  color: var(--text);
-}
-
-.setting .field-hint,
-.setting .form-error {
-  margin: 0;
+  gap: 12px;
+  padding-top: 8px;
 }
 
 .dispatcher-table {
@@ -167,13 +140,6 @@
   gap: 8px;
 }
 
-.dispatcher-footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-top: 8px;
-}
-
 @media (max-width: 720px) {
   .dispatcher-row.head {
     display: none;
@@ -201,7 +167,7 @@
   gap: 12px;
 }
 
-.prompt-editor h4 {
+.prompt-editor h5 {
   margin: 0 0 6px;
   font-size: 13px;
 }
@@ -213,7 +179,7 @@
   line-height: 1.5;
 }
 
-.setting.wide .prompt-area {
+.setting-row.wide .setting-control > .prompt-area {
   max-width: 820px;
 }
 

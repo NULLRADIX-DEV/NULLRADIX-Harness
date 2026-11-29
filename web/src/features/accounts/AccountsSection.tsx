@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState, type SubmitEvent } from 'react';
+import { ACCOUNT_LABEL } from './labels';
+import { useSectionLabel } from '../settings/sectionContext';
+import { useUnsavedChanges } from '../settings/unsaved';
+import { useState, type SubmitEvent } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
@@ -40,6 +43,7 @@ function AddAccountForm() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [dir, setDir] = useState('');
+  useUnsavedChanges(name !== '' || email !== '' || dir !== '');
   const create = useCreateAccount();
   const createWithLogin = useCreateAccountLogin();
   const busy = create.isPending || createWithLogin.isPending;
@@ -72,7 +76,7 @@ function AddAccountForm() {
     <form className="account-add" aria-label="New account" onSubmit={submit}>
       <div className="form-row">
         <label className="field account-name-field">
-          <span>Name</span>
+          <span>{ACCOUNT_LABEL.name}</span>
           <input
             value={name}
             maxLength={NAME_MAX_LENGTH}
@@ -83,7 +87,7 @@ function AddAccountForm() {
           />
         </label>
         <label className="field account-name-field">
-          <span>Email</span>
+          <span>{ACCOUNT_LABEL.email}</span>
           <input
             type="email"
             value={email}
@@ -107,9 +111,9 @@ function AddAccountForm() {
         the email once it is logged in.
       </p>
       <details className="account-more">
-        <summary>Use an existing Claude folder</summary>
+        <summary>{ACCOUNT_LABEL.existingFolder}</summary>
         <label className="field">
-          <span>Folder</span>
+          <span>{ACCOUNT_LABEL.folder}</span>
           <input
             className="mono"
             value={dir}
@@ -149,6 +153,7 @@ function LimitInput({
   const [text, setText] = useState(shown);
   const [invalid, setInvalid] = useState(false);
   const [seen, setSeen] = useState(shown);
+  useUnsavedChanges(text.trim() !== shown);
 
   // follow the stored value when it changes elsewhere
   if (seen !== shown) {
@@ -203,6 +208,7 @@ function LimitInput({
 
 function RunToken({ account }: { account: Account }) {
   const [token, setToken] = useState('');
+  useUnsavedChanges(token !== '');
   const set = useSetRunToken();
   const clear = useClearRunToken();
   const busy = set.isPending || clear.isPending;
@@ -223,7 +229,7 @@ function RunToken({ account }: { account: Account }) {
   if (account.hasRunToken) {
     return (
       <div className="account-token">
-        <span>Run token</span>
+        <span>{ACCOUNT_LABEL.runToken}</span>
         <span className="account-badge">set</span>
         <Button
           type="button"
@@ -244,7 +250,7 @@ function RunToken({ account }: { account: Account }) {
   return (
     <form className="account-token" aria-label={`Run token of ${account.name}`} onSubmit={submit}>
       <label className="field account-token-field">
-        <span>Run token</span>
+        <span>{ACCOUNT_LABEL.runToken}</span>
         <input
           type="password"
           autoComplete="off"
@@ -270,6 +276,7 @@ function RunToken({ account }: { account: Account }) {
 
 function RenameForm({ account, onDone }: { account: Account; onDone: () => void }) {
   const [name, setName] = useState(account.name);
+  useUnsavedChanges(name !== account.name);
   const update = useUpdateAccount();
   const trimmed = name.trim();
 
@@ -282,7 +289,7 @@ function RenameForm({ account, onDone }: { account: Account; onDone: () => void 
     <form className="project-edit" aria-label={`Rename ${account.name}`} onSubmit={submit}>
       <div className="form-row">
         <label className="field account-name-field">
-          <span className="visually-hidden">Name</span>
+          <span className="visually-hidden">{ACCOUNT_LABEL.name}</span>
           <input
             value={name}
             maxLength={NAME_MAX_LENGTH}
@@ -445,6 +452,7 @@ function LoginBox({
   loggedIn: boolean;
 }) {
   const [code, setCode] = useState('');
+  useUnsavedChanges(code !== '');
   const start = useStartLogin();
   const send = useSendLoginCode();
   const cancel = useCancelLogin();
@@ -661,7 +669,7 @@ function AccountRow({
               });
             }}
           />
-          <span>Enabled</span>
+          <span>{ACCOUNT_LABEL.enabled}</span>
         </label>
         <label className="account-check">
           <input
@@ -676,7 +684,7 @@ function AccountRow({
               });
             }}
           />
-          <span>Only as fallback</span>
+          <span>{ACCOUNT_LABEL.fallback}</span>
         </label>
         <LimitInput
           label="5 hours"
@@ -721,10 +729,9 @@ function AccountList() {
 }
 
 export function AccountsSection() {
-  const headingId = useId();
+  const label = useSectionLabel('Accounts');
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>Claude accounts</h2>
+    <Panel as="section" className="panel page-section settings-card" {...label}>
       <p className="muted account-note">
         Runs can be spread over several Claude logins. Using several subscriptions to get around the
         limits of one may break Anthropic&apos;s terms, so use accounts meant for it, such as team

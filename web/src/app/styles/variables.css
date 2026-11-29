@@ -1,4 +1,5 @@
-:root {
+:root,
+[data-preview-theme='light'] {
   color-scheme: light;
   --font-sans: 'Geist Sans', system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
@@ -128,7 +129,8 @@
   --gutter: 40px;
 }
 
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+[data-preview-theme='dark'] {
   color-scheme: dark;
   --bg: #0c0c0e;
   --surface: #161619;
@@ -249,7 +251,8 @@
 }
 
 /* Built-in monochrome NULLRADIX theme on top of the dark scheme */
-:root[data-theme-mode='nullradix'] {
+:root[data-theme-mode='nullradix'],
+[data-preview-mode='nullradix'] {
   --bg: #08080a;
   --surface: #121215;
   --surface-alt: #0d0d10;

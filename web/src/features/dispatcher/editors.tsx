@@ -40,11 +40,20 @@ function messages(errors: FieldErrors, prefix: string): string[] {
     );
 }
 
+// Where the focus goes when a save is refused: a control marked invalid or a list of row problems.
+export const PROBLEM_SELECTOR = '[aria-invalid="true"], [data-problem]';
+
+export function firstProblem(root: HTMLElement | null): HTMLElement | undefined {
+  return Array.from(root?.querySelectorAll<HTMLElement>(PROBLEM_SELECTOR) ?? []).find(
+    (element) => !element.closest('[hidden]'),
+  );
+}
+
 function RowErrors({ errors, prefix }: { errors: FieldErrors; prefix: string }) {
   const found = messages(errors, prefix);
   if (found.length === 0) return null;
   return (
-    <ul className="dispatcher-row-errors">
+    <ul className="dispatcher-row-errors" data-problem tabIndex={-1}>
       {found.map((message) => (
         <li key={message} className="form-error" role="alert">
           {message}
@@ -495,7 +504,7 @@ export function SetupStepsEditor({ form, errors, edit }: Omit<EditorProps, 'acco
         })}
       </ol>
       {errors['worktreeSetup'] !== undefined && (
-        <p className="form-error" role="alert">
+        <p className="form-error" role="alert" data-problem tabIndex={-1}>
           {errors['worktreeSetup']}
         </p>
       )}

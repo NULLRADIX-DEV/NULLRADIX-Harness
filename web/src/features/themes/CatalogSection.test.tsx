@@ -93,7 +93,7 @@ function catalogServer(options: Options = {}) {
 describe('CatalogSection', () => {
   it('says so when there is no source and offers no theme list', async () => {
     const api = catalogServer();
-    renderApp('/settings');
+    renderApp('/settings#themes');
     expect(await screen.findByText(/No source yet/)).toBeInTheDocument();
     expect(screen.queryByText('Available themes')).not.toBeInTheDocument();
     expect(api.requests('GET /api/v1/theme-catalog/themes')).toHaveLength(0);
@@ -101,7 +101,7 @@ describe('CatalogSection', () => {
 
   it('adds a source with the typed address and clears the field', async () => {
     const api = catalogServer();
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const input = await screen.findByLabelText('Add a source');
     await userEvent.type(input, URL_A);
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
@@ -116,7 +116,7 @@ describe('CatalogSection', () => {
     catalogServer({
       addProblem: problem(422, 'catalog-source-invalid', 'the address must start with https://'),
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.type(await screen.findByLabelText('Add a source'), 'http://x.example.com/i');
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     expect(await screen.findByText('the address must start with https://')).toBeInTheDocument();
@@ -136,7 +136,7 @@ describe('CatalogSection', () => {
         { status: 422, headers: { 'content-type': 'application/problem+json' } },
       ),
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.type(await screen.findByLabelText('Add a source'), URL_A);
     await userEvent.type(screen.getByLabelText('Public key (optional)'), ' RWQabc ');
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
@@ -150,7 +150,7 @@ describe('CatalogSection', () => {
       sources: [source('aaaaaaaaaaaa', URL_A)],
       themes: [offered({ verified: true }), offered({ id: 'sea', name: 'Sea' })],
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const list = await screen.findByRole('list', { name: 'Available themes' });
     const rows = await within(list).findAllByRole('listitem');
     const marked = rows.map((row) => within(row).queryByText('Verified') !== null);
@@ -159,7 +159,7 @@ describe('CatalogSection', () => {
 
   it('knows a repeated address', async () => {
     catalogServer({ addProblem: problem(409, 'catalog-source-exists', 'exists') });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.type(await screen.findByLabelText('Add a source'), URL_A);
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     expect(await screen.findByText('This address is already a source.')).toBeInTheDocument();
@@ -174,7 +174,7 @@ describe('CatalogSection', () => {
         offered({ id: 'sea', name: 'Sea', state: 'update', installedVersion: '1.0.0' }),
       ],
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const list = await screen.findByRole('list', { name: 'Available themes' });
     expect(within(list).getAllByText('v1.2.0 - Not installed')).toHaveLength(2);
     expect(within(list).getByText('v1.2.0 - Update from v1.0.0')).toBeInTheDocument();
@@ -203,7 +203,7 @@ describe('CatalogSection', () => {
       sources: [source('aaaaaaaaaaaa', URL_A)],
       themes: [offered({ state: 'other-source', installedVersion: '1.0.0' })],
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     expect(await screen.findByText('v1.2.0 - Installed v1.0.0 from another source')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Replace Night Blue' }));
     const confirm = within(screen.getByRole('group', { name: 'Replace Night Blue' }));
@@ -227,7 +227,7 @@ describe('CatalogSection', () => {
       themes: [offered()],
       installProblem: problem(422, 'catalog-checksum-mismatch', 'mismatch'),
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: 'Install Night Blue' }));
     expect(
       await screen.findByText('The download does not match the catalog and was not installed.'),
@@ -246,7 +246,7 @@ describe('CatalogSection', () => {
         }),
       ],
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     expect(
       await screen.findByText(`${URL_A}: the source did not answer in time.`),
     ).toBeInTheDocument();
@@ -266,7 +266,7 @@ describe('CatalogSection', () => {
         }),
       ],
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const list = within(await screen.findByRole('list', { name: 'Available themes' }));
     expect(list.getByText('Night Blue')).toBeInTheDocument();
     expect(list.queryByText('Ghost')).not.toBeInTheDocument();
@@ -275,7 +275,7 @@ describe('CatalogSection', () => {
 
   it('removes a source with the version of the list it showed', async () => {
     const api = catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes: [] });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: `Remove source ${URL_A}` }));
     await screen.findByText(/No source yet/);
     const [request] = api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa');
@@ -284,7 +284,7 @@ describe('CatalogSection', () => {
 
   it('fetches the catalog again only on request', async () => {
     const api = catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes: [offered()] });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await screen.findByRole('list', { name: 'Available themes' });
     expect(api.requests('GET /api/v1/theme-catalog/themes')).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -301,7 +301,7 @@ describe('CatalogSection', () => {
         return json(201, {});
       return confirmation({ hasCode: true, sha256: 'abc123', domains: ['cdn.example.com'] });
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: 'Install Night Blue' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Install Night Blue 1.0.0?' });
     expect(within(dialog).getByText(/This package contains code/)).toBeInTheDocument();
@@ -329,7 +329,7 @@ describe('CatalogSection', () => {
         added: { code: true, claudeTheme: false, domains: [] },
       }),
     );
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: 'Update Night Blue' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Update Night Blue 1.0.0?' });
     expect(within(dialog).getByText(/new in this update/)).toBeInTheDocument();
@@ -345,7 +345,7 @@ describe('CatalogSection previews', () => {
 
   async function listed(themes: CatalogTheme[]) {
     catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     return within(await screen.findByRole('list', { name: 'Available themes' }));
   }
 
@@ -376,7 +376,7 @@ describe('CatalogSection previews', () => {
       sources: [source('aaaaaaaaaaaa', URL_A)],
       themes: [offered({ previewUrl: PROXY })],
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const list = within(await screen.findByRole('list', { name: 'Available themes' }));
     fireEvent.error(list.getByRole('img', { name: 'Preview of Night Blue' }));
     expect(list.queryByRole('img')).not.toBeInTheDocument();
@@ -414,7 +414,7 @@ describe('CatalogSection previews', () => {
       sources: [source('aaaaaaaaaaaa', URL_A)],
       themes: [offered({ previewUrl: PROXY })],
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await screen.findByRole('img', { name: 'Preview of Night Blue' });
     for (const image of document.querySelectorAll('img')) {
       expect(new URL(image.src).origin).toBe(window.location.origin);

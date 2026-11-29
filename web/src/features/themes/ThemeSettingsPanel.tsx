@@ -12,6 +12,7 @@ import { FormError } from '../../shared/ui/FormError';
 import { useTheme } from '../../shared/ui/ThemeProvider';
 import { Panel } from '../../shared/ui/Panel';
 import { Button } from '../../shared/ui/Button';
+import { SettingRow } from '../settings/SettingRow';
 
 const MESSAGES = {
   'version-conflict': 'These settings changed in the meantime. They are up to date now.',
@@ -48,18 +49,23 @@ function ThemeSettingsForm({ theme }: { theme: Theme }) {
   };
 
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby="theme-settings-heading">
-      <h2 id="theme-settings-heading">Settings of {theme.name}</h2>
+    <Panel
+      as="section"
+      className="panel page-section settings-card"
+      aria-labelledby="theme-settings-heading"
+    >
+      <h3 id="theme-settings-heading">Settings of {theme.name}</h3>
       {stored.isError && <FormError message="Could not load the settings." />}
       <div className="theme-settings">
         {theme.settings.map((setting) => {
           const value = values[setting.key];
           const message = fields[setting.key] ?? null;
           return (
-            <div key={setting.key} className="theme-setting">
-              {setting.type === 'boolean' ? (
-                <label className="theme-check">
+            <SettingRow key={setting.key} label={setting.label} hint={setting.hint} error={message}>
+              {(control) =>
+                setting.type === 'boolean' ? (
                   <input
+                    {...control}
                     type="checkbox"
                     disabled={busy}
                     checked={value === true}
@@ -67,12 +73,9 @@ function ThemeSettingsForm({ theme }: { theme: Theme }) {
                       change(setting.key, event.target.checked);
                     }}
                   />
-                  <span>{setting.label}</span>
-                </label>
-              ) : (
-                <label className="field">
-                  <span>{setting.label}</span>
+                ) : (
                   <select
+                    {...control}
                     disabled={busy}
                     value={typeof value === 'string' ? value : setting.default}
                     onChange={(event) => {
@@ -85,11 +88,9 @@ function ThemeSettingsForm({ theme }: { theme: Theme }) {
                       </option>
                     ))}
                   </select>
-                </label>
-              )}
-              {setting.hint && <p className="field-hint muted">{setting.hint}</p>}
-              <FormError message={message} />
-            </div>
+                )
+              }
+            </SettingRow>
           );
         })}
       </div>

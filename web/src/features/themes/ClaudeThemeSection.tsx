@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
+import { THEME_LABEL } from './labels';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { claudeThemeQuery, useSetClaudeTheme, type ClaudeTheme } from '../../shared/query/themes';
 import { FormError } from '../../shared/ui/FormError';
+import { SettingRow } from '../settings/SettingRow';
 
 const MESSAGES = {};
 
@@ -20,28 +22,34 @@ export function ClaudeThemeSection() {
   const data = status.data;
   const warn = data?.state === 'foreign' || data?.state === 'error';
   return (
-    <section className="panel page-section" aria-labelledby="claude-theme-heading">
-      <h2 id="claude-theme-heading">Claude theme</h2>
+    <section className="panel page-section settings-card" aria-labelledby="claude-theme-heading">
+      <h3 id="claude-theme-heading">{THEME_LABEL.claude}</h3>
       <p className="muted">
         A theme can bring hooks and styles for Claude. They run as code inside Claude, in the
         default Claude folder and in every account folder, and only while this switch is on.
       </p>
       {status.isError && <FormError message="Could not load the Claude theme state." />}
-      <label className="theme-check">
-        <input
-          type="checkbox"
-          role="switch"
-          disabled={!data || set.isPending}
-          checked={data?.enabled ?? false}
-          onChange={(event) => {
-            set.mutate(event.target.checked);
-          }}
-        />
-        <span>Let Claude use the chosen theme</span>
-      </label>
-      {data && (
-        <p className={warn ? 'claude-theme-warn' : 'field-hint muted'}>{claudeThemeHint(data)}</p>
-      )}
+      <SettingRow
+        label={THEME_LABEL.claudeSwitch}
+        hint={
+          data ? (
+            <span className={warn ? 'claude-theme-warn' : undefined}>{claudeThemeHint(data)}</span>
+          ) : undefined
+        }
+      >
+        {(control) => (
+          <input
+            {...control}
+            type="checkbox"
+            role="switch"
+            disabled={!data || set.isPending}
+            checked={data?.enabled ?? false}
+            onChange={(event) => {
+              set.mutate(event.target.checked);
+            }}
+          />
+        )}
+      </SettingRow>
       {data && data.enabled && data.targets.length > 0 && (
         <ul className="claude-theme-targets" aria-label="Claude folders">
           {data.targets.map((target) => (
