@@ -1,21 +1,65 @@
 //! Size and place of the window across starts, and the app menu of macOS.
 
 use tauri::plugin::TauriPlugin;
-use tauri::{AppHandle, RunEvent, WebviewWindow, Wry};
-use tauri_plugin_window_state::{StateFlags, WindowExt};
+use tauri::{AppHandle, PhysicalPosition, PhysicalSize, RunEvent, WebviewWindow, Wry};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
+
+/// How much of the title bar must stay on a monitor to grab the window.
+const GRIP: i32 = 80;
 
 /// Everything but visibility: a window hidden in the tray comes back at the next start.
 pub(crate) fn kept() -> StateFlags {
     StateFlags::all() - StateFlags::VISIBLE
 }
 
-/// A hidden start must not maximize: it would show the window at login.
+/// A hidden start must not maximize or go full screen: either would show the window at login.
 pub(crate) fn restored(hidden: bool) -> StateFlags {
     if hidden {
-        kept() - StateFlags::MAXIMIZED
+        kept() - StateFlags::MAXIMIZED - StateFlags::FULLSCREEN
     } else {
         kept()
     }
+}
+
+/// A rectangle of the screen in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Area {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+}
+
+impl Area {
+    fn of(position: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> Self {
+        Self {
+            x: position.x,
+            y: position.y,
+            width: i32::try_from(size.width).unwrap_or(i32::MAX),
+            height: i32::try_from(size.height).unwrap_or(i32::MAX),
+        }
+    }
+
+    /// Whether a grip of the title bar lies on this area.
+    fn holds_title_of(self, window: Self) -> bool {
+        let left = window.x.max(self.x);
+        let right = (window.x + window.width).min(self.x + self.width);
+        right - left >= GRIP.min(window.width)
+            && window.y >= self.y
+            && window.y < self.y + self.height
+    }
+}
+
+/// Where a window whose title bar lies on no monitor moves: the top left of the first monitor.
+pub(crate) fn onto_a_monitor(window: Area, monitors: &[Area]) -> Option<(i32, i32)> {
+    if monitors
+        .iter()
+        .any(|monitor| monitor.holds_title_of(window))
+    {
+        return None;
+    }
+    let first = monitors.first()?;
+    Some((first.x, first.y))
 }
 
 pub(crate) fn state_plugin() -> TauriPlugin<Wry> {
@@ -25,10 +69,33 @@ pub(crate) fn state_plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
-/// Puts the window where it was before it is first shown.
+/// Puts the window where it was before it is first shown, on a monitor that is still there.
 pub(crate) fn restore(window: &WebviewWindow, hidden: bool) {
-    if let Err(error) = window.restore_state(restored(hidden)) {
-        eprintln!("cannot restore the window: {error}");
+    let placed = window
+        .restore_state(restored(hidden))
+        .and_then(|()| keep_on_screen(window));
+    if let Err(error) = placed {
+        crate::report_failure(&error);
+    }
+}
+
+fn keep_on_screen(window: &WebviewWindow) -> tauri::Result<()> {
+    let area = Area::of(window.outer_position()?, window.outer_size()?);
+    let monitors: Vec<Area> = window
+        .available_monitors()?
+        .iter()
+        .map(|monitor| Area::of(*monitor.position(), *monitor.size()))
+        .collect();
+    if let Some((x, y)) = onto_a_monitor(area, &monitors) {
+        window.set_position(PhysicalPosition { x, y })?;
+    }
+    Ok(())
+}
+
+/// Writes size and place now: a hidden window may never see a clean exit.
+pub(crate) fn save(app: &AppHandle) {
+    if let Err(error) = app.save_window_state(kept()) {
+        crate::report_failure(&error);
     }
 }
 
@@ -119,8 +186,8 @@ pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<Wry>>
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn menu_clicked(app: &AppHandle, event: tauri::menu::MenuEvent) {
-    if event.id().as_ref() == QUIT {
+pub(crate) fn menu_clicked(app: &AppHandle, id: &tauri::menu::MenuId) {
+    if id.as_ref() == QUIT {
         app.exit(0);
     }
 }
@@ -147,7 +214,51 @@ mod tests {
         assert_eq!(restored(false).bits(), kept().bits());
         let hidden = restored(true);
         assert!(!hidden.contains(StateFlags::MAXIMIZED));
+        assert!(!hidden.contains(StateFlags::FULLSCREEN));
         assert!(!hidden.contains(StateFlags::VISIBLE));
         assert!(hidden.contains(StateFlags::SIZE) && hidden.contains(StateFlags::POSITION));
+    }
+
+    const SCREEN: Area = Area {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    const RIGHT: Area = Area {
+        x: 1920,
+        y: 0,
+        width: 1280,
+        height: 1024,
+    };
+
+    fn window(x: i32, y: i32) -> Area {
+        Area {
+            x,
+            y,
+            width: 1280,
+            height: 840,
+        }
+    }
+
+    #[test]
+    fn a_window_with_its_title_on_a_monitor_stays() {
+        assert_eq!(onto_a_monitor(window(100, 100), &[SCREEN]), None);
+        // mostly off the right edge, a grip of the title still on screen
+        assert_eq!(onto_a_monitor(window(1920 - GRIP, 100), &[SCREEN]), None);
+        // on the second monitor
+        assert_eq!(onto_a_monitor(window(2000, 50), &[SCREEN, RIGHT]), None);
+    }
+
+    #[test]
+    fn a_window_left_on_a_monitor_now_gone_moves_onto_the_first() {
+        assert_eq!(onto_a_monitor(window(2000, 50), &[SCREEN]), Some((0, 0)));
+        assert_eq!(
+            onto_a_monitor(window(1920 - GRIP + 1, 100), &[SCREEN]),
+            Some((0, 0))
+        );
+        // the title bar above the top edge cannot be grabbed
+        assert_eq!(onto_a_monitor(window(100, -30), &[SCREEN]), Some((0, 0)));
+        assert_eq!(onto_a_monitor(window(100, 100), &[]), None);
     }
 }

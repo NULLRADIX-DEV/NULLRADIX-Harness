@@ -29,7 +29,7 @@ use crate::launch::{LaunchError, Setup};
 
 pub(crate) const MAIN: &str = "main";
 /// Passed by the login entry the daemon writes; a login does not open the window.
-const HIDDEN: &str = "--hidden";
+pub(crate) const HIDDEN: &str = "--hidden";
 /// Release builds only; a development shell never takes over the installed one.
 const INSTALLED: bool = !cfg!(debug_assertions);
 
@@ -97,7 +97,7 @@ pub fn run() -> Result<(), tauri::Error> {
     {
         builder = builder
             .menu(window::app_menu)
-            .on_menu_event(window::menu_clicked);
+            .on_menu_event(|app, event| window::menu_clicked(app, event.id()));
     }
     let window_shell = Arc::clone(&shell);
     let (live, woken) = tray::Live::new();
@@ -140,6 +140,10 @@ pub fn run() -> Result<(), tauri::Error> {
                     }
                 })
                 .build()?;
+            // forwarded links can arrive as soon as the window exists
+            if INSTALLED {
+                links::listen(app.handle());
+            }
             window::restore(&window, hidden);
             if !hidden {
                 window.show()?;
@@ -153,18 +157,23 @@ pub fn run() -> Result<(), tauri::Error> {
                 Err(error) => eprintln!("no tray icon, closing the window quits: {error}"),
             }
             reconnect(app.handle());
-            if INSTALLED {
-                links::listen(app.handle());
-            }
             Ok(())
         })
-        .on_window_event(move |window, event| {
+        .on_window_event(move |shown, event| {
             // with a tray, closing hides; the daemon and its runs go on either way
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && shell.has_tray.load(Ordering::SeqCst)
-            {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. }
+                    if shell.has_tray.load(Ordering::SeqCst) =>
+                {
+                    api.prevent_close();
+                    window::save(shown.app_handle());
+                    if let Err(error) = shown.hide() {
+                        report_failure(&error);
+                    }
+                }
+                // a move or resize ends with the window losing the focus or being hidden
+                WindowEvent::Focused(false) => window::save(shown.app_handle()),
+                _ => {}
             }
         })
         .build(tauri::generate_context!())?

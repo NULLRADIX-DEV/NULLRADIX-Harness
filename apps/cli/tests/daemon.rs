@@ -207,23 +207,24 @@ fn stop_ends_the_daemon_and_says_so_when_none_runs() {
     assert!(idle.status.success());
     assert_eq!(stdout(&idle).trim(), "daemon is not running");
 
-    let mut daemon = Daemon::start(home.path());
+    let ended = Daemon::start(home.path()).reaped();
     let stopped = run(home.path(), &["stop"]);
     assert!(stopped.status.success(), "{}", stderr(&stopped));
     assert_eq!(stdout(&stopped).trim(), "daemon stopped");
-    // the command returns only after the daemon is gone
-    assert!(daemon.wait_for_exit(Duration::from_secs(1)).is_some());
+    // the command returns only after the daemon is gone, its discovery file with it
+    assert!(!home.path().join("data").join("daemon.json").exists());
+    assert!(ended.recv().unwrap().unwrap().success());
     assert!(stdout(&status(home.path())).contains("not running"));
 }
 
 #[test]
 fn stop_restart_starts_a_new_daemon_on_the_same_port() {
     let home = tempfile::tempdir().unwrap();
-    let mut daemon = Daemon::start(home.path());
+    let ended = Daemon::start(home.path()).reaped();
     let before = discovered(home.path());
     let restarted = run(home.path(), &["stop", "--restart"]);
     assert!(restarted.status.success(), "{}", stderr(&restarted));
-    assert!(daemon.wait_for_exit(Duration::from_secs(1)).is_some());
+    assert!(ended.recv().unwrap().unwrap().success());
     let after = discovered(home.path());
     assert_ne!(after["pid"], before["pid"]);
     assert_eq!(after["address"], before["address"]);

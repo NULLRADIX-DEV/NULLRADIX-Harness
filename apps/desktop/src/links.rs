@@ -13,9 +13,29 @@ fn arrived(app: &AppHandle, page: Option<String>) {
     }
 }
 
-/// A second start hands over its arguments; its links arrive as link events.
+/// What a second start of the app asks the running one for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SecondStart {
+    /// Its link arrives as a link event of its own.
+    Link,
+    /// A login entry starting again; the window stays as it is.
+    Hidden,
+    Show,
+}
+
+pub(crate) fn second_start_wants(args: &[String]) -> SecondStart {
+    if nav::link_in_args(args).is_some() {
+        SecondStart::Link
+    } else if args.iter().any(|arg| arg == crate::HIDDEN) {
+        SecondStart::Hidden
+    } else {
+        SecondStart::Show
+    }
+}
+
+/// A second start hands over its arguments.
 pub(crate) fn second_start(app: &AppHandle, args: &[String]) {
-    if nav::link_in_args(args).is_none() {
+    if second_start_wants(args) == SecondStart::Show {
         crate::show(app);
     }
 }
@@ -48,6 +68,33 @@ pub(crate) fn listen(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_second_start_shows_the_window_unless_it_is_a_login_or_brings_a_link() {
+        assert_eq!(
+            second_start_wants(&args(&["nullradix-desktop"])),
+            SecondStart::Show
+        );
+        assert_eq!(
+            second_start_wants(&args(&[
+                "nullradix-desktop",
+                "--hidden",
+                "--profile",
+                "release"
+            ])),
+            SecondStart::Hidden
+        );
+        assert_eq!(
+            second_start_wants(&args(&["nullradix-desktop", "nullradix://ticket/ARC-1"])),
+            SecondStart::Link
+        );
+    }
+
     #[test]
     fn the_installers_register_the_scheme() {
         let config: serde_json::Value =
