@@ -1,0 +1,264 @@
+/* Settings: section navigation on the left, one section on the right */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-filter {
+  width: 100%;
+}
+
+.settings-nav-links {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-nav-label {
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-nav a {
+  display: block;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  color: var(--text-soft);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.settings-nav a:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.settings-nav a[aria-current='page'] {
+  background: var(--nav-active-bg);
+  color: var(--text);
+}
+
+.settings-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: var(--page-width-narrow);
+}
+
+.settings-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.settings-head h2 {
+  font-size: 22px;
+}
+
+.settings-head h2:focus {
+  outline: none;
+}
+
+.settings-head p {
+  margin: 0;
+}
+
+.settings-eyebrow {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-content .panel > h3 {
+  font-size: 16px;
+}
+
+.settings-content .dispatcher-group > h3 {
+  font-size: 14px;
+}
+
+.dispatcher-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* One setting: label and help on the left, the control on the right */
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 32px;
+  padding: 12px 0;
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.setting-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setting-text > label {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.setting-hint {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.setting-text .form-error {
+  margin: 4px 0 0;
+}
+
+.setting-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.setting-control > select {
+  min-width: 200px;
+  max-width: 100%;
+}
+
+/* A checkbox as a switch; role and keyboard stay those of the checkbox */
+.setting-control > input[type='checkbox'] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  min-height: 0;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line-dashed);
+  cursor: pointer;
+  transition: background-color 0.16s ease-out;
+}
+
+.setting-control > input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 0.18s ease-out;
+}
+
+.setting-control > input[type='checkbox']:checked {
+  background: var(--primary);
+}
+
+.setting-control > input[type='checkbox']:checked::before {
+  transform: translateX(14px);
+}
+
+.setting-control > input[type='checkbox']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .settings-nav {
+    position: static;
+    gap: 10px;
+  }
+
+  .settings-nav-links {
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+  }
+
+  .settings-nav-group {
+    flex: none;
+  }
+
+  .settings-nav-label {
+    display: none;
+  }
+
+  .settings-nav ul {
+    flex-direction: row;
+  }
+
+  .settings-nav a {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .setting-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setting-control {
+    justify-content: flex-start;
+  }
+
+  .setting-control > select {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setting-control > input[type='checkbox'],
+  .setting-control > input[type='checkbox']::before {
+    transition: none;
+  }
+}

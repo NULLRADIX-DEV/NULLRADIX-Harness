@@ -2,7 +2,7 @@ import { expect, test } from '../support/fixtures';
 
 test('the chosen theme applies at once and survives a reload', async ({ page }) => {
   const root = page.locator('html');
-  await page.goto('/settings');
+  await page.goto('/settings#appearance');
   await expect(root).toHaveAttribute('data-theme', 'dark');
 
   await page.getByRole('combobox', { name: 'Theme' }).selectOption({ label: 'Light' });

@@ -112,7 +112,7 @@ describe('safe mode', () => {
     window.localStorage.setItem(THEME_STORAGE_KEY, 'night-blue');
     window.localStorage.setItem(INSTALLED_STORAGE_KEY, stored);
     themesServer([theme()], 'night-blue');
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     await screen.findByRole('option', { name: 'Night Blue' });
     const root = document.documentElement;
     expect(root.dataset['themeMode']).toBe('night-blue');
@@ -125,7 +125,7 @@ describe('safe mode', () => {
   it('does not touch built-in themes', async () => {
     window.history.replaceState(null, '', '/settings?safe-theme');
     themesServer([theme()], 'dark');
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await waitFor(() => {
       expect(document.documentElement.dataset['themeMode']).toBe('dark');
     });
@@ -136,23 +136,28 @@ describe('safe mode', () => {
 describe('ThemesSection', () => {
   it('says so when no package is installed', async () => {
     themesServer();
-    renderApp('/settings');
+    renderApp('/settings#themes');
     expect(await screen.findByText(/No theme package is installed/)).toBeInTheDocument();
   });
 
-  it('lists installed themes and offers them in the theme selector', async () => {
+  it('lists installed themes', async () => {
     themesServer([theme()]);
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const list = screen.getByRole('list', { name: 'Installed themes' });
     expect(await within(list).findByText('Night Blue')).toBeInTheDocument();
     expect(within(list).getByText(/Ada - v1.2.0 - dark/)).toBeInTheDocument();
-    const select = screen.getByRole('combobox', { name: 'Theme' });
-    expect(within(select).getByRole('option', { name: 'Night Blue' })).toBeInTheDocument();
+  });
+
+  it('offers installed themes in the theme selector', async () => {
+    themesServer([theme()]);
+    renderApp('/settings#appearance');
+    const select = await screen.findByRole('combobox', { name: 'Theme' });
+    expect(await within(select).findByRole('option', { name: 'Night Blue' })).toBeInTheDocument();
   });
 
   it('installs a package from a file and refuses a bad one with the reason', async () => {
     const api = themesServer();
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
     const input = screen.getByLabelText('Install a theme package');
     await userEvent.upload(input, new File(['zip'], 'night-blue.nullradix'));
@@ -168,7 +173,7 @@ describe('ThemesSection', () => {
 
   it('removes a theme after asking and reports a stale version', async () => {
     const api = themesServer([theme()]);
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: 'Remove Night Blue' }));
     await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
     expect(api.requests('DELETE /api/v1/themes/night-blue')).toHaveLength(0);
@@ -186,7 +191,7 @@ describe('ThemesSection', () => {
 
   it('shows an installed theme when it is chosen and goes back to a built-in one', async () => {
     const api = themesServer([theme()]);
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const select = await screen.findByRole('combobox', { name: 'Theme' });
     await screen.findByRole('option', { name: 'Night Blue' });
     await userEvent.selectOptions(select, 'night-blue');
@@ -213,7 +218,7 @@ describe('ThemesSection', () => {
 
   it('adopts the theme the daemon has chosen', async () => {
     themesServer([theme({ colorScheme: 'light' })], 'night-blue');
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     await waitFor(() => {
       expect(document.documentElement.dataset['themeMode']).toBe('night-blue');
     });
@@ -225,7 +230,7 @@ describe('ThemesSection', () => {
   it('falls back to the default when the stored theme is gone', async () => {
     window.localStorage.setItem(THEME_STORAGE_KEY, 'night-blue');
     themesServer([], 'nullradix');
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await waitFor(() => {
       expect(document.documentElement.dataset['themeMode']).toBe('nullradix');
     });
@@ -245,7 +250,7 @@ describe('ThemesSection', () => {
       }),
     );
     fakeApi({ 'GET /api/v1/themes': () => new Promise<Response>(() => undefined) });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     expect(themeLink()?.getAttribute('href')).toBe('/api/v1/themes/night-blue/files/theme.css?v=3');
     expect(document.documentElement.dataset['themeMode']).toBe('night-blue');
   });
@@ -253,7 +258,7 @@ describe('ThemesSection', () => {
   it('returns to the daemon choice when choosing fails', async () => {
     const api = themesServer([theme()]);
     api.set('PUT /api/v1/settings/theme', () => problem(404, 'theme-not-found', 'not installed'));
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const select = await screen.findByRole('combobox', { name: 'Theme' });
     await screen.findByRole('option', { name: 'Night Blue' });
     await userEvent.selectOptions(select, 'night-blue');
@@ -268,7 +273,7 @@ describe('ThemesSection', () => {
       theme({ hasCode: true, codeUrl: '/api/v1/themes/night-blue/files/main.js?v=1' }),
       theme({ id: 'plain-blue', name: 'Plain Blue' }),
     ]);
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const code = await screen.findByRole('switch', { name: 'Run the code of Night Blue' });
     expect(code).not.toBeChecked();
     expect(screen.queryByRole('switch', { name: /Plain Blue/ })).not.toBeInTheDocument();
@@ -277,7 +282,7 @@ describe('ThemesSection', () => {
 
   it('turns the code of a theme on for the version it shows and back off', async () => {
     const api = themesServer([theme({ hasCode: true, version: 4 })]);
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const code = await screen.findByRole('switch', { name: 'Run the code of Night Blue' });
     await userEvent.click(code);
     await waitFor(() => {
@@ -302,7 +307,7 @@ describe('ThemesSection', () => {
   it('reports a theme that changed in the meantime and keeps the switch as it was', async () => {
     const api = themesServer([theme({ hasCode: true })]);
     api.set('PUT /api/v1/themes/night-blue/code', () => problem(409, 'version-conflict', 'stale'));
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const code = await screen.findByRole('switch', { name: 'Run the code of Night Blue' });
     await userEvent.click(code);
     expect(
@@ -313,7 +318,7 @@ describe('ThemesSection', () => {
 
   it('refreshes the list when the switch changes somewhere else', async () => {
     const api = themesServer([theme({ hasCode: true })]);
-    renderApp('/settings');
+    renderApp('/settings#themes');
     const code = await screen.findByRole('switch', { name: 'Run the code of Night Blue' });
     expect(code).not.toBeChecked();
     api.replace([theme({ hasCode: true, codeEnabled: true })]);
@@ -336,7 +341,7 @@ describe('ThemesSection', () => {
         domains: ['fonts.example.com'],
       });
     });
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
     await userEvent.upload(
       screen.getByLabelText('Install a theme package'),
@@ -376,7 +381,7 @@ describe('ThemesSection', () => {
     api.set('POST /api/v1/themes', () =>
       confirmation({ update: true, hasCode: true, domains: ['a.b.com'], added }),
     );
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
     await userEvent.upload(
       screen.getByLabelText('Install a theme package'),
@@ -395,7 +400,7 @@ describe('ThemesSection', () => {
         added: { code: false, claudeTheme: false, domains: ['a.b.com'] },
       }),
     );
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
     await userEvent.upload(
       screen.getByLabelText('Install a theme package'),
@@ -412,7 +417,7 @@ describe('ThemesSection', () => {
   it('does not install when Enter is pressed right after the dialog opens', async () => {
     const api = themesServer();
     api.set('POST /api/v1/themes', () => confirmation({ hasCode: true }));
-    renderApp('/settings');
+    renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
     await userEvent.upload(
       screen.getByLabelText('Install a theme package'),

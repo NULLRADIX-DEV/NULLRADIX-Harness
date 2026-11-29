@@ -1,9 +1,4 @@
 /* Dispatcher settings: grouped fields and editable tables of profiles, ladder and rules */
-.dispatcher-note {
-  margin: 0;
-  font-size: 13px;
-}
-
 .dispatcher-form {
   display: flex;
   flex-direction: column;

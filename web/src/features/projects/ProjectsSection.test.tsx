@@ -71,24 +71,23 @@ function createForm() {
 }
 
 describe('ProjectsSection', () => {
-  it('lists projects with key and name next to the theme selector', async () => {
+  it('lists projects with key and name', async () => {
     projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     const list = await projectList();
     expect(within(list).getByText('ARC')).toBeInTheDocument();
     expect(within(list).getByText('Arches')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
   });
 
   it('shows an empty state without projects', async () => {
     projectsServer([]);
-    renderApp('/settings');
+    renderApp('/settings#projects');
     expect(await screen.findByText('No projects yet.')).toBeInTheDocument();
   });
 
   it('creates a project with an upper-case key', async () => {
     const { api } = projectsServer([]);
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await screen.findByText('No projects yet.');
     const form = createForm();
     await userEvent.type(form.getByRole('textbox', { name: 'Key' }), 'nx1');
@@ -109,7 +108,7 @@ describe('ProjectsSection', () => {
     api.set('POST /api/v1/projects', () =>
       problem(422, 'project-key-invalid', 'Project keys are 2 to 6 characters'),
     );
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await screen.findByText('No projects yet.');
     const form = createForm();
     await userEvent.type(form.getByRole('textbox', { name: 'Key' }), '1A');
@@ -123,7 +122,7 @@ describe('ProjectsSection', () => {
   it('shows the detail when the key is taken', async () => {
     const { api } = projectsServer();
     api.set('POST /api/v1/projects', () => problem(409, 'project-exists', 'ARC is taken'));
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     const form = createForm();
     await userEvent.type(form.getByRole('textbox', { name: 'Key' }), 'ARC');
@@ -134,7 +133,7 @@ describe('ProjectsSection', () => {
 
   it('renames a project with its version', async () => {
     const { api } = projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
     const form = within(screen.getByRole('form', { name: 'Rename ARC' }));
@@ -151,7 +150,7 @@ describe('ProjectsSection', () => {
 
   it('reports a rename conflict, refetches and succeeds on retry', async () => {
     const server = projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     const listCalls = () => server.api.requests('GET /api/v1/projects').length;
     await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
@@ -178,7 +177,7 @@ describe('ProjectsSection', () => {
 
   it('deletes a project after confirmation', async () => {
     const { api } = projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
     const confirm = within(screen.getByRole('group', { name: 'Delete ARC' }));
@@ -200,7 +199,7 @@ describe('ProjectsSection', () => {
 
   it('reports a delete conflict', async () => {
     const server = projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
     server.bumpElsewhere('Arches elsewhere');
@@ -212,7 +211,7 @@ describe('ProjectsSection', () => {
 
   it('refetches the list when the change stream reports a project change', async () => {
     const server = projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     await waitFor(() => {
       expect(FakeEventSource.instances).not.toHaveLength(0);
@@ -231,7 +230,7 @@ describe('ProjectsSection', () => {
 
   it('only saves a changed, non-empty name', async () => {
     projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
     const form = within(screen.getByRole('form', { name: 'Rename ARC' }));
@@ -250,7 +249,7 @@ describe('ProjectsSection', () => {
 
   it('returns focus to the rename button after escape and after saving', async () => {
     projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     const trigger = screen.getByRole('button', { name: 'Rename ARC' });
     await userEvent.click(trigger);
@@ -266,7 +265,7 @@ describe('ProjectsSection', () => {
 
   it('focuses cancel in the delete confirmation and returns focus on escape or cancel', async () => {
     const { api } = projectsServer();
-    renderApp('/settings');
+    renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
     const confirm = within(screen.getByRole('group', { name: 'Delete ARC' }));

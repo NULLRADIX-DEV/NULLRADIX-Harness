@@ -24,7 +24,7 @@ function server(initial: Autostart = { available: true, enabled: false }) {
 describe('AutostartSection', () => {
   it('shows the switch off until it is turned on', async () => {
     server();
-    renderApp('/settings');
+    renderApp('/settings#general');
     const toggle = await screen.findByRole('switch', { name: LABEL });
     await waitFor(() => {
       expect(toggle).toBeEnabled();
@@ -35,7 +35,7 @@ describe('AutostartSection', () => {
 
   it('turns it on and sends the choice', async () => {
     const api = server();
-    renderApp('/settings');
+    renderApp('/settings#general');
     const toggle = await screen.findByRole('switch', { name: LABEL });
     await waitFor(() => {
       expect(toggle).toBeEnabled();
@@ -49,7 +49,7 @@ describe('AutostartSection', () => {
 
   it('disables the switch on a host without a login', async () => {
     server({ available: false, enabled: false });
-    renderApp('/settings');
+    renderApp('/settings#general');
     const toggle = await screen.findByRole('switch', { name: LABEL });
     expect(
       await screen.findByText(autostartHint({ available: false, enabled: false })),
@@ -63,7 +63,7 @@ describe('AutostartSection', () => {
       [`PUT ${ROUTE}`]: () =>
         problem(500, 'autostart-failed', 'cannot change the login entry: denied'),
     });
-    renderApp('/settings');
+    renderApp('/settings#general');
     const toggle = await screen.findByRole('switch', { name: LABEL });
     await waitFor(() => {
       expect(toggle).toBeEnabled();

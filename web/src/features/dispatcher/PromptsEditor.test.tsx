@@ -131,7 +131,7 @@ function refused(messages: string[]): Response {
 }
 
 async function open() {
-  renderApp('/settings');
+  renderApp('/settings#dispatcher');
   return screen.findByRole('region', { name: 'Prompts' });
 }
 
@@ -156,6 +156,12 @@ describe('PromptsEditor', () => {
     expect(area(section, 'Planning template').value).toBe('Own plan {{ticketId}} {{agent}}');
     expect(within(section).getByRole('status')).toHaveTextContent('Using an own template.');
     expect(within(section).getByRole('button', { name: 'Reset to default' })).toBeEnabled();
+  });
+
+  it('carries the anchor of the jump button of the dispatcher', async () => {
+    promptServer({});
+    const section = await open();
+    expect(section.id).toBe('dispatcher-prompts');
   });
 
   it('saves an edited template on the version it was based on', async () => {
@@ -304,7 +310,7 @@ describe('PromptsEditor', () => {
       'GET /api/v1/accounts': () => json(200, { items: [], accountsDir: '/data/accounts' }),
       'GET /api/v1/dispatcher/prompts': () => problem(500, 'internal', 'boom'),
     });
-    renderApp('/settings');
+    renderApp('/settings#dispatcher');
     expect(await screen.findByText('Could not load the prompts.')).toBeInTheDocument();
   });
 });

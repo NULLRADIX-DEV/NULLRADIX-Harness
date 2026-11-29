@@ -724,7 +724,9 @@ export function AccountsSection() {
   const headingId = useId();
   return (
     <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>Claude accounts</h2>
+      <h3 id={headingId} className="visually-hidden">
+        Claude accounts
+      </h3>
       <p className="muted account-note">
         Runs can be spread over several Claude logins. Using several subscriptions to get around the
         limits of one may break Anthropic&apos;s terms, so use accounts meant for it, such as team

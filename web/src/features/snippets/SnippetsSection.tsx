@@ -221,7 +221,9 @@ export function SnippetsSection() {
   const items = snippets.data ?? [];
   return (
     <Panel as="section" className="panel page-section" aria-labelledby="snippets-heading">
-      <h2 id="snippets-heading">CSS snippets</h2>
+      <h3 id="snippets-heading" className="visually-hidden">
+        CSS snippets
+      </h3>
       <p className="muted">
         Your own styles on top of the theme. Snippets that are on apply in the order of this list;
         links to other sites and imports are refused.

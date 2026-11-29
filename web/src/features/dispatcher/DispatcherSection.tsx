@@ -28,6 +28,7 @@ import {
   useSaveDispatcherConfig,
   type DispatcherConfigView,
 } from './queries';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { STEP_UP_HOW, StepUpPanel } from '../stepUp/StepUpPanel';
 import './dispatcher.css';
 import { Button } from '../../shared/ui/Button';
@@ -51,9 +52,29 @@ function serverErrors(error: unknown): FieldErrors {
   return found;
 }
 
+export const GROUP_TITLES = [
+  'Operation',
+  'Autopilot',
+  'Merging',
+  'Worktree setup',
+  'Profiles',
+  'Escalation ladder',
+  'Rules',
+  'Accounts',
+  'Research',
+  'Planning',
+  'Claude',
+  'Prompts',
+  'Confirmation',
+];
+
+export function groupId(title: string): string {
+  return `dispatcher-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+}
+
 function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section className="dispatcher-group">
+    <section className="dispatcher-group" id={groupId(title)}>
       <h3>{title}</h3>
       {hint !== undefined && <p className="field-hint muted">{hint}</p>}
       {children}
@@ -510,6 +531,7 @@ function ConfigEditor({
   const [saved, setSaved] = useState(false);
   const save = useSaveDispatcherConfig();
   const dirty = JSON.stringify(form) !== JSON.stringify(pristine);
+  useUnsavedChanges(dirty);
 
   // a version from elsewhere replaces the form only while nothing is being edited
   if (view !== base && !dirty) {
@@ -592,6 +614,26 @@ function ConfigEditor({
   );
 }
 
+// buttons, not anchors: the address hash picks the settings section
+function GroupLinks() {
+  return (
+    <nav className="dispatcher-jump" aria-label="Dispatcher groups">
+      {GROUP_TITLES.map((title) => (
+        <Button
+          key={title}
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            document.getElementById(groupId(title))?.scrollIntoView({ block: 'start' });
+          }}
+        >
+          {title}
+        </Button>
+      ))}
+    </nav>
+  );
+}
+
 export function DispatcherSection() {
   const headingId = useId();
   const config = useQuery(dispatcherConfigQuery());
@@ -603,15 +645,14 @@ export function DispatcherSection() {
   }));
   return (
     <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>Dispatcher</h2>
-      <p className="muted dispatcher-note">
-        The dispatcher takes ready tickets of your boards and lets Claude work on them in their own
-        worktrees.
-      </p>
+      <h3 id={headingId} className="visually-hidden">
+        Dispatcher
+      </h3>
       {config.status === 'pending' && <p className="muted">Loading the dispatcher settings...</p>}
       {config.status === 'error' && (
         <p className="form-error">Could not load the dispatcher settings.</p>
       )}
+      {config.status === 'success' && <GroupLinks />}
       {config.status === 'success' && <ConfigEditor view={config.data} accounts={choices} />}
       {config.status === 'success' && <PromptsEditor />}
     </Panel>

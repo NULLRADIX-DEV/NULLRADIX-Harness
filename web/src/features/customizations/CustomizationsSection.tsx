@@ -251,7 +251,9 @@ export function CustomizationsSection() {
   const items = customizations.data ?? [];
   return (
     <Panel as="section" className="panel page-section" aria-labelledby="customizations-heading">
-      <h2 id="customizations-heading">Customizations</h2>
+      <h3 id="customizations-heading" className="visually-hidden">
+        Customizations
+      </h3>
       <p className="muted">
         Your own skills and output styles. They replace a shipped one of the same name or come on
         top; a text with problems leaves the shipped file in charge.

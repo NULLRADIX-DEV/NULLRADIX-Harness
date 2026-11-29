@@ -35,7 +35,7 @@ test('a change of the Claude command needs a confirmation and works once it is g
   page,
   daemon,
 }) => {
-  await page.goto('/settings');
+  await page.goto('/settings#dispatcher');
   const form = page.getByRole('form', { name: 'Dispatcher configuration' });
   const command = form.getByRole('textbox', { name: 'Claude command' });
   await command.fill('/opt/claude');
@@ -55,7 +55,7 @@ test('the link of nullradix confirm confirms the signed-in session from a second
   page,
   daemon,
 }) => {
-  await page.goto('/settings');
+  await page.goto('/settings#security');
   const code = text(await daemon.api('POST', '/api/v1/auth/step-up-codes'), 'code');
   const opened = await page.context().newPage();
   await opened.goto(`/#confirm=${code}`);
@@ -65,7 +65,7 @@ test('the link of nullradix confirm confirms the signed-in session from a second
 });
 
 test('an account folder outside the accounts folder needs a confirmation', async ({ page }) => {
-  await page.goto('/settings');
+  await page.goto('/settings#accounts');
   const form = page.getByRole('form', { name: 'New account' });
   await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Work');
   await form.getByText('Use an existing Claude folder').click();
@@ -75,7 +75,7 @@ test('an account folder outside the accounts folder needs a confirmation', async
 });
 
 test('turning the confirmation off asks for a fresh code', async ({ page }) => {
-  await page.goto('/settings');
+  await page.goto('/settings#dispatcher');
   const form = page.getByRole('form', { name: 'Dispatcher configuration' });
   await form
     .getByRole('checkbox', { name: 'Ask for a confirmation before changing commands' })

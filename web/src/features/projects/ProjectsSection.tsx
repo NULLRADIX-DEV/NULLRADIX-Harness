@@ -248,7 +248,9 @@ export function ProjectsSection() {
   const headingId = useId();
   return (
     <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>Projects</h2>
+      <h3 id={headingId} className="visually-hidden">
+        Projects
+      </h3>
       <CreateProjectForm />
       <ProjectList />
     </Panel>

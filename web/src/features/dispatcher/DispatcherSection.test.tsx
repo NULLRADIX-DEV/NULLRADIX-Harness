@@ -1,11 +1,11 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { configView, defaultConfig } from '../../test/dispatcherFixture';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
-import { CONFLICT_MESSAGE, INVALID_MESSAGE } from './DispatcherSection';
+import { CONFLICT_MESSAGE, GROUP_TITLES, INVALID_MESSAGE, groupId } from './DispatcherSection';
 import type { DispatcherConfig, DispatcherConfigView } from './queries';
 
 interface Saved {
@@ -80,7 +80,7 @@ function invalid(body: Record<string, unknown>): Response {
 }
 
 async function open() {
-  renderApp('/settings');
+  renderApp('/settings#dispatcher');
   return screen.findByRole('form', { name: 'Dispatcher configuration' });
 }
 
@@ -122,6 +122,33 @@ describe('DispatcherSection', () => {
     expect(within(form).getByLabelText('Merge strategy')).toHaveValue('merge');
     expect(within(form).getByLabelText('Account choice')).toHaveValue('most-free');
     expect(within(form).getByRole('button', { name: 'Save dispatcher settings' })).toBeDisabled();
+  });
+
+  it('offers a jump button for every group and each one has its anchor', async () => {
+    dispatcherServer();
+    const form = await open();
+    const jump = screen.getByRole('navigation', { name: 'Dispatcher groups' });
+    expect(within(jump).getAllByRole('button')).toHaveLength(GROUP_TITLES.length);
+    for (const title of GROUP_TITLES) {
+      expect(within(jump).getByRole('button', { name: title })).toBeInTheDocument();
+      const anchor = document.getElementById(groupId(title));
+      // the prompts load on their own and are checked with their editor
+      if (title !== 'Prompts') expect(form).toContainElement(anchor);
+    }
+  });
+
+  it('scrolls to the group a jump button names', async () => {
+    dispatcherServer();
+    await open();
+    const target = document.getElementById(groupId('Profiles'));
+    const scroll = vi.fn();
+    Object.defineProperty(target, 'scrollIntoView', { value: scroll });
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Dispatcher groups' })).getByRole('button', {
+        name: 'Profiles',
+      }),
+    );
+    expect(scroll).toHaveBeenCalledOnce();
   });
 
   it('saves an edit on the version it was based on and shows the result', async () => {
@@ -625,7 +652,7 @@ describe('DispatcherSection', () => {
 
   it('says so when the settings cannot be loaded', async () => {
     fakeApi({ 'GET /api/v1/dispatcher/config': () => problem(500, 'internal', 'boom') });
-    renderApp('/settings');
+    renderApp('/settings#dispatcher');
     expect(await screen.findByText('Could not load the dispatcher settings.')).toBeInTheDocument();
   });
 });

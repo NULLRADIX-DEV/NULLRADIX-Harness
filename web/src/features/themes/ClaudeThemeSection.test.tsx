@@ -38,7 +38,7 @@ function server(initial: ClaudeTheme = status()) {
 describe('ClaudeThemeSection', () => {
   it('shows the switch off until it is turned on', async () => {
     server();
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const toggle = await screen.findByRole('switch', { name: 'Let Claude use the chosen theme' });
     await waitFor(() => {
       expect(toggle).toBeEnabled();
@@ -49,7 +49,7 @@ describe('ClaudeThemeSection', () => {
 
   it('turns it on, sends the choice and shows the folders', async () => {
     const api = server();
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const toggle = await screen.findByRole('switch', { name: 'Let Claude use the chosen theme' });
     await waitFor(() => {
       expect(toggle).toBeEnabled();
@@ -73,7 +73,7 @@ describe('ClaudeThemeSection', () => {
         targets: [{ path: '/c/.claude', state: 'foreign', message: 'not owned by NULLRADIX' }],
       }),
     );
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     expect(await screen.findByText('not owned by NULLRADIX')).toBeInTheDocument();
     expect(
       screen.getByText('Night Blue could not be put into every Claude folder.'),
@@ -83,7 +83,7 @@ describe('ClaudeThemeSection', () => {
   it('shows a refused change', async () => {
     const api = server();
     api.set(`PUT ${ROUTE}`, () => problem(422, 'bad-request', 'nope'));
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const toggle = await screen.findByRole('switch', { name: 'Let Claude use the chosen theme' });
     await waitFor(() => {
       expect(toggle).toBeEnabled();

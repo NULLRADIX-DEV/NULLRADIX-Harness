@@ -256,7 +256,7 @@ export function CatalogSection() {
 
   return (
     <section className="panel page-section" aria-labelledby="catalog-heading">
-      <h2 id="catalog-heading">Theme catalog</h2>
+      <h3 id="catalog-heading">Theme catalog</h3>
       {sources.isError && <FormError message="Could not load the catalog sources." />}
       {sources.data && items.length === 0 && (
         <p className="muted">
@@ -318,7 +318,7 @@ export function CatalogSection() {
       />
       {items.length > 0 && (
         <>
-          <h3>Available themes</h3>
+          <h4>Available themes</h4>
           <button
             type="button"
             className="btn"

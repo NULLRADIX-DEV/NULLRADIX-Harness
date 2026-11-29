@@ -2,7 +2,7 @@ import type { ThemeSlots } from '@nullradix/theme-sdk';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SettingsPage } from '../../features/settings/SettingsPage';
+import { AppearanceSection } from '../../features/settings/AppearanceSection';
 import { CatalogSection } from '../../features/themes/CatalogSection';
 import { ClaudeThemeSection } from '../../features/themes/ClaudeThemeSection';
 import { ThemeConfirmDialog } from '../../features/themes/ThemeConfirmDialog';
@@ -60,7 +60,7 @@ describe('the way out of theme code never runs through slots', () => {
   });
 
   it('keeps the theme choice under a theme Panel that renders nothing', () => {
-    renderThemed(<SettingsPage />, { id: 'ocean', slots: HOSTILE });
+    renderThemed(<AppearanceSection />, { id: 'ocean', slots: HOSTILE });
     expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
   });
 

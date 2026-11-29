@@ -277,7 +277,7 @@ export function PromptsEditor() {
   const items = prompts.data.items;
   const current = items.find((item) => item.kind === kind) ?? items[0];
   return (
-    <section className="dispatcher-group" aria-label="Prompts">
+    <section className="dispatcher-group" id="dispatcher-prompts" aria-label="Prompts">
       <h3>Prompts</h3>
       <p className="field-hint muted">
         The instruction Claude gets for each kind of run. Placeholders such as {'{{ticketId}}'} are

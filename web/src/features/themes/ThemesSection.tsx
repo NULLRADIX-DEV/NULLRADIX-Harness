@@ -111,7 +111,7 @@ export function ThemesSection() {
 
   return (
     <section className="panel page-section" aria-labelledby="themes-heading">
-      <h2 id="themes-heading">Installed themes</h2>
+      <h3 id="themes-heading">Installed themes</h3>
       {themes.isError && <FormError message="Could not load the themes." />}
       {themes.data && items.length === 0 && (
         <p className="muted">

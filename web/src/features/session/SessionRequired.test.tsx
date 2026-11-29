@@ -47,7 +47,7 @@ describe('session gate', () => {
       },
       'GET /api/v1/projects': () => problem(401, 'session-invalid', 'session expired'),
     });
-    renderApp('/settings');
+    renderApp('/settings#projects');
     expect(await screen.findByRole('heading', gateHeading)).toBeInTheDocument();
     expect(api.requests('GET /api/v1/auth/me')).toHaveLength(2);
   });
