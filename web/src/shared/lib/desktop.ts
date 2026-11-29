@@ -48,3 +48,33 @@ export async function pickFolder(start: string | null): Promise<string | null> {
   if (typeof chosen !== 'string') throw new FolderPickError('The folder dialog gave no folder.');
   return chosen;
 }
+
+export type WorktreeTarget = 'code' | 'terminal' | 'folder';
+
+// Whether the desktop app shows the page and can open worktrees.
+export function canOpenWorktree(): boolean {
+  return shellInvoke() !== null;
+}
+
+// The shell answered and said why the worktree did not open.
+export class WorktreeOpenError extends Error {}
+
+// The shell did not take the call: this window may not open worktrees.
+export class WorktreeUnavailableError extends WorktreeOpenError {}
+
+// Opens the worktree of the ticket; the shell asks the daemon where it lies.
+export async function openWorktree(ticket: string, target: WorktreeTarget): Promise<void> {
+  const invoke = shellInvoke();
+  if (invoke === null) {
+    throw new WorktreeUnavailableError('This page is not shown by the desktop app.');
+  }
+  try {
+    await invoke('open_worktree', { ticket, target });
+  } catch (error) {
+    const refusal = refusalText(error);
+    if (refusal === null) {
+      throw new WorktreeUnavailableError('Opening the worktree is not available in this window.');
+    }
+    throw new WorktreeOpenError(refusal);
+  }
+}

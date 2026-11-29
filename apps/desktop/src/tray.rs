@@ -301,7 +301,7 @@ impl Daemon for Client {
 }
 
 /// The running daemon of these settings; none while it does not run.
-fn daemon(setup: &Setup) -> Result<Option<Client>, LaunchError> {
+pub(crate) fn daemon(setup: &Setup) -> Result<Option<Client>, LaunchError> {
     Ok(launch::running_client(setup)?.map(|client| client.with_timeout(TIMEOUT)))
 }
 

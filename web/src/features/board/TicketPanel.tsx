@@ -7,7 +7,7 @@ import { loadProblem, ticketProblem } from './messages';
 import { TicketDependencies } from './TicketDependencies';
 import { TicketPlanning } from './TicketPlanning';
 import { TicketProperties } from './TicketProperties';
-import { TicketTabs } from './TicketTabs';
+import { TicketTabs, type TabKey } from './TicketTabs';
 import { TicketSessions } from './TicketSessions';
 import { TicketWork } from './TicketWork';
 import { useDraft } from './useDraft';
@@ -162,6 +162,7 @@ function TicketView({
   const { ticket } = detail;
   const actions = useTicketActions(ticket);
   const [askAcceptance, setAskAcceptance] = useState(false);
+  const [tab, setTab] = useState<TabKey>('description');
 
   function changeStatus(status: TicketStatus) {
     if (status === ticket.status) return;
@@ -186,12 +187,21 @@ function TicketView({
         <div className="db-panel-main">
           <FormError message={loadError ?? ticketProblem(actions.failure, ticket)} />
           <TicketProperties ticket={ticket} actions={actions} onStatus={changeStatus} />
-          <TicketTabs detail={detail} actions={actions} />
+          <TicketTabs detail={detail} actions={actions} active={tab} onActive={setTab} />
         </div>
         <div className="db-panel-side">
           <TicketPlanning ticket={ticket} />
           <TicketDependencies ticket={ticket} onOpen={onOpen} />
-          <TicketWork ticket={ticket} />
+          <TicketWork
+            ticket={ticket}
+            onShowDiff={
+              ticket.branch
+                ? () => {
+                    setTab('review');
+                  }
+                : undefined
+            }
+          />
           <TicketSessions ticketKey={ticket.key} />
           <DeleteTicket ticket={ticket} actions={actions} onDeleted={onClose} />
         </div>
