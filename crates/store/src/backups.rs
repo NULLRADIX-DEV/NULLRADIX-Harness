@@ -147,7 +147,7 @@ const fn owner_only(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Turns a fresh copy into a plain file with a rollback journal, so checks and moves leave no sidecars.
+/// Gives a fresh copy a rollback journal, so checks and moves leave no sidecars.
 async fn settle_copy(path: &Path) -> Result<(), StoreError> {
     let options = SqliteConnectOptions::new()
         .filename(path)
@@ -445,7 +445,7 @@ fn sidecars(database: &Path) -> [PathBuf; 2] {
     })
 }
 
-/// Puts `staged` in place of the closed `database`, keeping the old file aside until [`finish_swap`].
+/// Puts `staged` in place of the closed `database`; the old file stays aside for now.
 pub fn swap_in(database: &Path, staged: &Path) -> io::Result<()> {
     let aside = aside_of(database);
     remove_if_present(&aside)?;

@@ -6,7 +6,7 @@ use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use nullradix_app::AppError;
-use nullradix_app::auth::{Principal, decision_needs_person};
+use nullradix_app::auth::{Principal, TokenKind, decision_needs_person};
 use nullradix_app::backups::{
     BackupEntry, BackupOverview, BackupService, LastRestore, RestoreAsker, RestoreOutcome,
     settings_from,
@@ -327,7 +327,10 @@ pub(crate) async fn restore_backup(
             }
             RestoreAsker::Person
         }
-        Principal::Token { .. } => RestoreAsker::Terminal,
+        Principal::Token {
+            kind: TokenKind::Cli,
+            ..
+        } => RestoreAsker::Terminal,
     };
     let source = BackupService::source(&input.file, asker)?;
     let request = state

@@ -317,3 +317,59 @@ async fn open_restored(database: &Path) -> anyhow::Result<()> {
     switched?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use nullradix_app::dispatch::state::DispatcherStateRepository;
+
+    use super::*;
+
+    async fn closed_database(dir: &Path) -> PathBuf {
+        let path = dir.join("nullradix.db");
+        let store = Store::open(&path).await.unwrap();
+        store.checkpoint().await.unwrap();
+        store.close().await;
+        path
+    }
+
+    #[tokio::test]
+    async fn a_swapped_database_opens_with_the_dispatcher_off_and_drops_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = closed_database(dir.path()).await;
+        let staged = dir.path().join("restore.db");
+        std::fs::copy(&database, &staged).unwrap();
+        swap_in(&database, &staged).unwrap();
+        assert_eq!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::Swapped
+        );
+        open_swapped(&database).await.unwrap();
+        assert_eq!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::Nothing
+        );
+        let store = Store::open(&database).await.unwrap();
+        let state = store.load().await.unwrap();
+        assert_eq!(state.record().enabled_override, Some(false));
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_swapped_file_that_does_not_open_gives_way_to_the_old_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = closed_database(dir.path()).await;
+        let staged = dir.path().join("restore.db");
+        std::fs::write(&staged, b"no database").unwrap();
+        swap_in(&database, &staged).unwrap();
+        let error = open_swapped(&database).await.unwrap_err();
+        assert!(format!("{error:#}").contains("the previous database is back"));
+        assert_eq!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::Nothing
+        );
+        let store = Store::open(&database).await.unwrap();
+        let state = store.load().await.unwrap();
+        assert_eq!(state.record().enabled_override, None);
+        store.close().await;
+    }
+}

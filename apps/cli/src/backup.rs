@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, bail};
 use clap::Subcommand;
 use nullradix_api::{BackupDto, BackupReasonDto, BackupsDto, RestoreBackup, RestoreOutcomeDto};
-use nullradix_client::Client;
+use nullradix_client::{Client, ClientError};
 use nullradix_domain::backup::BackupName;
 
 const POLL: Duration = Duration::from_millis(500);
@@ -175,8 +175,17 @@ fn restore(client: &Client, file: &str, yes: bool) -> anyhow::Result<ExitCode> {
     let deadline = Instant::now() + RESTORE_WAIT;
     loop {
         thread::sleep(POLL);
-        // the daemon refuses connections for a moment while it swaps
-        if let Ok(backups) = client.list_backups()
+        let backups = match client.list_backups() {
+            Ok(backups) => Some(backups),
+            // the daemon takes no connections for a moment while it swaps
+            Err(ClientError::Unreachable { .. }) => None,
+            Err(error) => {
+                return Err(error).context(
+                    "the restore went on, but its outcome cannot be read; see `nullradix backup list`",
+                );
+            }
+        };
+        if let Some(backups) = backups
             && !backups.restoring
             && let Some(last) = backups.last_restore
             && last.at >= asked

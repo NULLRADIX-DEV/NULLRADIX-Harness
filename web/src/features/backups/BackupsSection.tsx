@@ -175,7 +175,7 @@ function RestoreConfirm({
       <FormError
         message={problemMessage(restore.error, RESTORE_MESSAGES, 'Could not start the restore.')}
       />
-      <div className="backup-actions">
+      <div className="form-row">
         <Button
           variant="danger"
           disabled={!matches || restore.isPending}
@@ -249,7 +249,7 @@ export function BackupsSection() {
           ) : (
             <LastRestoreNote backups={data} />
           )}
-          <div className="backup-actions">
+          <div className="form-row">
             <Button
               variant="primary"
               disabled={create.isPending || waiting}
