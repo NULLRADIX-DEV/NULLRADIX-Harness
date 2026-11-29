@@ -5,6 +5,9 @@ import { boardsQuery } from '../boards/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { NotesDialog } from '../notes/NotesDialog';
 import { BoardColumns } from './BoardColumns';
+import { BoardDialogs, type BoardDialogState } from './BoardDialogs';
+import { BoardManagerDialog } from './BoardManagerDialog';
+import { BoardMenu } from './BoardMenu';
 import { BoardPicker } from './BoardPicker';
 import { pickBoard } from './boardChoice';
 import { chooseBoardId, useBoardChoice } from './useBoardChoice';
@@ -20,14 +23,14 @@ export const BOARD_PARAM = 'board';
 // Opens the notes dialog of the board; read once, then dropped from the address.
 export const NOTES_PARAM = 'notes';
 
-function NoBoard() {
+function NoBoard({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="state empty">
       <h2>No board yet</h2>
-      <p>
-        Create a project under Settings, then a board with{' '}
-        <code className="mono">nullradix board create KEY NAME</code>.
-      </p>
+      <p>A board holds the tickets of a project. Make the first one here.</p>
+      <Button type="button" variant="primary" onClick={onCreate}>
+        New board
+      </Button>
     </div>
   );
 }
@@ -40,6 +43,11 @@ export function BoardPage() {
   const stored = useBoardChoice();
   const choice = linkedBoard ?? stored;
   const [creating, setCreating] = useState(false);
+  const [dialog, setDialog] = useState<BoardDialogState | null>(null);
+  const [managing, setManaging] = useState(false);
+  // the first board replaces the button of its dialog
+  const refocus = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [noting, setNoting] = useState(() => searchParams.get(NOTES_PARAM) === '1');
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
@@ -61,6 +69,7 @@ export function BoardPage() {
   const shownBoard = useRef(boardId);
   const leaveBoard = useEffectEvent(() => {
     setCreating(false);
+    setDialog(null);
     setNoting(false);
     if (openKey !== null) closeTicket();
   });
@@ -69,6 +78,12 @@ export function BoardPage() {
     shownBoard.current = boardId;
     if (before !== undefined && before !== boardId) leaveBoard();
   }, [boardId]);
+
+  useEffect(() => {
+    if (!refocus.current || board === undefined) return;
+    heading.current?.focus();
+    refocus.current = false;
+  }, [board]);
 
   useEffect(() => {
     if (notice === null) return;
@@ -91,10 +106,22 @@ export function BoardPage() {
   return (
     <div className="page db-board">
       <div className="db-board-head">
-        <h1 className="page-title">Board</h1>
+        <h1 ref={heading} tabIndex={-1} className="page-title">
+          Board
+        </h1>
         {board && boards.data && (
           <BoardPicker boards={boards.data} value={board.id} onChange={chooseBoardId} />
         )}
+        <BoardMenu
+          hasBoard={board !== undefined}
+          onChoose={(action) => {
+            setNotice(null);
+            if (action === 'manage') setManaging(true);
+            else if (action === 'new')
+              setDialog({ kind: 'new', projectId: board?.projectId ?? null });
+            else if (board) setDialog({ kind: action, boardId: board.id });
+          }}
+        />
         <div className="db-board-dispatcher">
           <DispatcherIndicator />
         </div>
@@ -126,7 +153,14 @@ export function BoardPage() {
       )}
       {boards.status === 'pending' && <p className="muted">Loading boards...</p>}
       {boards.status === 'error' && <p className="form-error">Could not load the boards.</p>}
-      {boards.data?.length === 0 && <NoBoard />}
+      {boards.data?.length === 0 && (
+        <NoBoard
+          onCreate={() => {
+            setNotice(null);
+            setDialog({ kind: 'new', projectId: null });
+          }}
+        />
+      )}
       {board && <BoardColumns board={board} onOpen={openTicket} />}
       {creating && board && (
         <NewTicketDialog
@@ -149,6 +183,24 @@ export function BoardPage() {
           onOpenTicket={(key) => {
             setNoting(false);
             openTicket(key);
+          }}
+        />
+      )}
+      <BoardDialogs
+        state={dialog}
+        boards={boards.data ?? []}
+        onClose={() => {
+          setDialog(null);
+        }}
+        onDone={(message) => {
+          refocus.current = board === undefined;
+          setNotice(message);
+        }}
+      />
+      {managing && (
+        <BoardManagerDialog
+          onClose={() => {
+            setManaging(false);
           }}
         />
       )}

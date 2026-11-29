@@ -209,6 +209,22 @@ describe('ProjectsSection', () => {
     expect(await confirm.findByText('Arches elsewhere')).toBeInTheDocument();
   });
 
+  it('sends a project that still has boards to Manage boards', async () => {
+    const server = projectsServer();
+    server.api.set(`DELETE /api/v1/projects/${ARC_ID}`, () =>
+      problem(409, 'project-has-boards', 'the project still has boards'),
+    );
+    renderApp('/settings#projects');
+    await projectList();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
+    const confirm = within(screen.getByRole('group', { name: 'Delete ARC' }));
+    await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
+    expect(await confirm.findByRole('alert')).toHaveTextContent(
+      'Delete them first under Manage boards.',
+    );
+    expect(screen.getByRole('button', { name: 'Manage boards' })).toBeInTheDocument();
+  });
+
   it('refetches the list when the change stream reports a project change', async () => {
     const server = projectsServer();
     renderApp('/settings#projects');

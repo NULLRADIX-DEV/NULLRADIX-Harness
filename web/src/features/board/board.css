@@ -17,6 +17,10 @@
   min-width: 220px;
 }
 
+.db-board-menu {
+  position: relative;
+}
+
 .db-board-dispatcher {
   margin-left: auto;
 }
@@ -1128,4 +1132,64 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+}
+
+/* Board manager */
+.db-manager-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.db-manager-line h2 {
+  margin-right: auto;
+}
+
+.db-manager-project {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.db-manager-boards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.db-manager-board {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 12px;
+}
+
+.board-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shell-manage {
+  padding: 8px 12px;
+}
+
+.shell-manage .manage-boards {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.board-switcher .db-board-picker select {
+  min-width: 0;
 }

@@ -14,9 +14,8 @@ import {
 } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
-
-export const KEY_MAX_LENGTH = 6;
-export const NAME_MAX_LENGTH = 200;
+import { NAME_MAX_LENGTH } from './limits';
+import { ProjectKeyField, ProjectKeyHint, ProjectNameField } from './ProjectFields';
 
 export const CONFLICT_MESSAGE = 'This project changed in the meantime. The list is up to date now.';
 export const GONE_MESSAGE = 'This project no longer exists.';
@@ -24,8 +23,7 @@ export const GONE_MESSAGE = 'This project no longer exists.';
 const MESSAGES = {
   'version-conflict': CONFLICT_MESSAGE,
   'project-not-found': GONE_MESSAGE,
-  'project-has-boards':
-    'This project still has boards. Delete them first: nullradix board delete KEY ID.',
+  'project-has-boards': 'This project still has boards. Delete them first under Manage boards.',
 };
 
 function CreateProjectForm() {
@@ -51,31 +49,19 @@ function CreateProjectForm() {
   return (
     <form className="project-create" aria-label="New project" onSubmit={submit}>
       <div className="form-row">
-        <label className="field project-key-field">
-          <span>{PROJECT_LABEL.key}</span>
-          <input
-            className="mono"
-            value={key}
-            maxLength={KEY_MAX_LENGTH}
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby={hintId}
-            onChange={(event) => {
-              setKey(event.target.value.toUpperCase());
-            }}
-          />
-        </label>
-        <label className="field project-name-field">
-          <span>{PROJECT_LABEL.name}</span>
-          <input
-            value={name}
-            maxLength={NAME_MAX_LENGTH}
-            autoComplete="off"
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-          />
-        </label>
+        <ProjectKeyField
+          label={PROJECT_LABEL.key}
+          className="project-key-field"
+          value={key}
+          onChange={setKey}
+          hintId={hintId}
+        />
+        <ProjectNameField
+          label={PROJECT_LABEL.name}
+          className="project-name-field"
+          value={name}
+          onChange={setName}
+        />
         <Button
           type="submit"
           variant="primary"
@@ -84,9 +70,7 @@ function CreateProjectForm() {
           Create project
         </Button>
       </div>
-      <p id={hintId} className="field-hint muted">
-        2 to 6 characters, a letter first, then letters or digits.
-      </p>
+      <ProjectKeyHint id={hintId} />
       <FormError
         message={problemMessage(create.error, MESSAGES, 'Could not create the project.')}
       />
