@@ -41,7 +41,7 @@ describe('renderMarkdown', () => {
 
   it('links ticket keys that start a word, but not inside code or link text', () => {
     const root = dom(
-      'See #ARC-12 and (#OPS1-0007).\n\n`#ARC-3` [about #ARC-4](https://x.example) #arc-5 #A-1 #ARC-6x word#ARC-7 é#ARC-8',
+      'See #ARC-12 and (#OPS1-0007).\n\n`#ARC-3` [about #ARC-4](https://x.example) #arc-5 #A-1 #ARC-6x word#ARC-7 \u00e9#ARC-8',
     );
     const links = Array.from(root.querySelectorAll('a[data-ticket]'));
     expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
