@@ -76,7 +76,7 @@ pub struct HookDetails {
     pub agent_type: Option<String>,
     /// Ticket key the session was started for, from `NULLRADIX_TICKET`.
     pub ticket: Option<String>,
-    /// Run that started the session, from `NULLRADIX_RUN`.
+    /// Run starting the session, from `NULLRADIX_RUN`.
     pub run: Option<String>,
     /// Which Claude client ran the hook, from `CLAUDE_CODE_ENTRYPOINT`.
     pub entrypoint: Option<String>,

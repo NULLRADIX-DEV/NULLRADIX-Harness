@@ -178,7 +178,7 @@ pub struct SessionChangesDto {
     pub origin: ChangeOriginDto,
     /// Base branch for changes from git.
     pub base: Option<String>,
-    /// Such as that changes made through Bash are missing.
+    /// Such as changes made through Bash being missing.
     pub note: Option<String>,
     pub files: Vec<ChangedFileDto>,
 }

@@ -21,7 +21,7 @@ pub(crate) enum LaunchError {
     UnsafeArgument,
 }
 
-/// The one message for a Claude program that cannot be found, the same on every system.
+/// The one message for a Claude program not found, the same on every system.
 pub(crate) fn not_found(program: &str) -> String {
     format!("claude-not-found: {program} does not exist")
 }

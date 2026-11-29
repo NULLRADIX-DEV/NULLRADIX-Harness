@@ -85,7 +85,7 @@ pub struct WorktreeEntry {
 }
 
 impl WorktreeEntry {
-    /// The ticket that started the worktree.
+    /// The ticket starting the worktree.
     #[must_use]
     pub fn owner(&self) -> Option<&WorktreeTicket> {
         self.tickets.first()

@@ -107,7 +107,7 @@ pub(crate) struct SetArgs {
     /// New display name
     #[arg(long)]
     name: Option<String>,
-    /// Use the account only when no other allowed account is free, or not (true or false)
+    /// Use the account only when no other allowed account is free, or not: true or false
     #[arg(long, value_name = "BOOL")]
     fallback: Option<bool>,
     /// Usage ceiling in percent for the five hour window, or `none` for the default
@@ -281,7 +281,7 @@ fn add(
     follow_login(client, &started.account, started.login)
 }
 
-/// Waits for a login, shows its page and forwards the code that a person pastes.
+/// Waits for a login, shows its page and forwards the code a person pastes.
 fn follow_login(client: &Client, account: &AccountDto, first: LoginDto) -> anyhow::Result<()> {
     let typed = std::io::stdin().is_terminal().then(|| {
         let (sender, receiver) = std::sync::mpsc::channel::<String>();

@@ -157,7 +157,7 @@ pub struct RunUsage {
     pub cache_read_tokens: Option<i64>,
     pub cache_write_tokens: Option<i64>,
     pub num_turns: Option<i64>,
-    /// The model that cost the most.
+    /// The costliest model.
     pub model: Option<String>,
     pub models: Vec<ModelUsage>,
 }
@@ -184,7 +184,7 @@ pub struct RunResult {
 /// Where a screenshot of a run lies on its runner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screenshot {
-    /// The tool call that took it.
+    /// The tool call taking it.
     pub tool_use_id: Option<String>,
     pub media_type: String,
     /// File name inside the run's artifact folder.

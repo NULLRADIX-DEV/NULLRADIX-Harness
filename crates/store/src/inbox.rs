@@ -47,7 +47,7 @@ async fn boards(connection: &mut SqliteConnection) -> Result<Vec<InboxBoard>, St
         .collect()
 }
 
-/// Tickets that wait themselves or that an open question is about.
+/// Tickets waiting themselves or ones an open question is about.
 async fn tickets(connection: &mut SqliteConnection) -> Result<Vec<InboxTicket>, StoreError> {
     let rows = sqlx::query!(
         r#"SELECT t.id AS "id: Uuid", p.key AS project_key, t.number, t.board_id AS "board_id: Uuid",

@@ -14,7 +14,7 @@ const NOT_SELECTED: &str =
     "no board selected: pick one with `nullradix board use <board>` or pass --board <board>";
 const ACTIVE_BOARD: &str = "active_board";
 
-/// `--board` of commands that work on one board or on all of them.
+/// `--board` of commands working on one board or on all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoardOption {
     One(Uuid),

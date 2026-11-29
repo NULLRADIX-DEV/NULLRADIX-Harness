@@ -108,7 +108,7 @@ pub struct MergeJobRecord {
 pub struct MergeJob(MergeJobRecord);
 
 impl MergeJob {
-    /// A job that waits to be processed since `at`.
+    /// A job waiting to be processed since `at`.
     #[must_use]
     pub const fn pending(
         id: Id<Self>,
@@ -167,7 +167,7 @@ impl MergeJob {
         self
     }
 
-    /// The job waits for its folder; `text` says where and why, `noticed` that the person was told.
+    /// The job waits for its folder; `text` says where and why, `noticed` the person was told.
     #[must_use]
     pub fn held(mut self, kind: HoldKind, text: &str, noticed: bool) -> Self {
         self.0.phase = MergePhase::Waiting;
@@ -228,7 +228,7 @@ impl MergeJob {
         self
     }
 
-    /// The session merged the target into the branch; a target that moved on starts afresh.
+    /// The session merged the target into the branch; a target moved on starts afresh.
     #[must_use]
     pub fn session_resolved(mut self, target_moved: bool) -> Self {
         self.0.phase = MergePhase::Pending;

@@ -104,7 +104,7 @@ impl Comment {
         })
     }
 
-    /// A comment of the dispatcher that marks an event, delivered to agents at once.
+    /// A comment of the dispatcher marking an event, delivered to agents at once.
     #[must_use]
     pub const fn system(
         id: Id<Self>,

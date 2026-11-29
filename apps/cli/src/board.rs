@@ -37,7 +37,7 @@ pub(crate) enum BoardCommand {
     Delete {
         project: String,
         board: Uuid,
-        /// Also delete tickets that are neither done nor not needed
+        /// Also delete tickets neither done nor not needed
         #[arg(long)]
         delete_open: bool,
     },

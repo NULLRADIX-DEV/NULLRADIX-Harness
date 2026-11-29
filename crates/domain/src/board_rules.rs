@@ -98,7 +98,7 @@ fn plain_path(path: &str) -> String {
     plain.trim_end_matches('/').to_owned()
 }
 
-/// Folders by path part; `end` marks a path that ends here.
+/// Folders by path part; `end` marks a path ending here.
 #[derive(Default)]
 struct Folders<'a> {
     below: HashMap<&'a str, Folders<'a>>,

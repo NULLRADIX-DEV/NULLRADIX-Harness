@@ -2,7 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { reportThemeFailure } from '../lib/themeFailure';
 
 interface Props {
-  // Shown instead of the theme component once that fails.
+  // Shown instead of the theme component once it fails.
   fallback: ReactNode;
   // The theme id and what failed; a new theme tries its component again.
   themeId: string;

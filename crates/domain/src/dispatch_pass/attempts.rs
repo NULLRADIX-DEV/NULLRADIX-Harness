@@ -15,7 +15,7 @@ pub fn is_abort_of(comment: &CommentRecord, dispatcher: Id<Actor>, run: Id<Run>)
     is_abort(comment, dispatcher) && comment.run == Some(run)
 }
 
-/// Failed automatic attempts: the dispatcher's comments that begin with the abort marker.
+/// Failed automatic attempts: the dispatcher's comments beginning with the abort marker.
 #[must_use]
 pub fn failed_attempts<'a>(
     comments: impl IntoIterator<Item = &'a CommentRecord>,

@@ -80,7 +80,7 @@ impl LocalRunner {
         self
     }
 
-    /// Like `with_transcript_roots`, with folders that are kept current by the holder of `roots`.
+    /// Like `with_transcript_roots`, with folders kept current by the holder of `roots`.
     #[must_use]
     pub fn with_live_transcript_roots(mut self, roots: TranscriptRoots) -> Self {
         self.transcripts = Arc::new(Transcripts::shared(roots));

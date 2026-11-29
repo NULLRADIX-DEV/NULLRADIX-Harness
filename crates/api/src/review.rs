@@ -92,7 +92,7 @@ pub struct ReviewDto {
     pub files: Vec<ReviewFileDto>,
     /// More files changed than are listed.
     pub files_truncated: bool,
-    /// The tests the agent ran in the run that finished the ticket.
+    /// The tests the agent ran in the run finishing the ticket.
     pub tests: Vec<TestRunDto>,
     /// When the review was opened, in Unix milliseconds.
     pub tests_at: Option<i64>,
@@ -527,7 +527,7 @@ mod tests {
         assert_eq!(ticket["status"], "done");
     }
 
-    /// Every way to accept `path` that names a run or a session is refused; the person may.
+    /// Every way to accept `path` naming a run or a session is refused; the person may.
     async fn accepting_stays_with_the_person(path: &str) {
         let api = test_api().await;
         let (_dir, version) = held(&api).await;

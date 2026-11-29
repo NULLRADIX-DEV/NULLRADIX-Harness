@@ -30,7 +30,7 @@ interface Seen {
 
 const seen = vi.fn<(host: Seen) => void>();
 
-// A shell that reads everything the host offers and reports it after each render.
+// A shell reading everything the host offers and reporting it after each render.
 function Probe({ content }: ShellProps) {
   const host: Seen = {
     nav: useNav(),

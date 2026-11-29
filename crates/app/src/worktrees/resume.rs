@@ -11,14 +11,14 @@ use crate::AppError;
 use crate::repositories::not_a_git_project;
 use crate::tickets::{TicketPatch, WriteOptions};
 
-/// A worktree that is on its branch again, or was never gone.
+/// A worktree on its branch again, or never gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResumedWorktree {
     pub branch: String,
     pub path: String,
     /// The folder was added again.
     pub restored: bool,
-    /// A leftover folder that was in the way and now lives here.
+    /// A leftover folder in the way before and living here now.
     pub moved_aside: Option<String>,
 }
 
@@ -75,7 +75,7 @@ impl WorktreeService {
         }
     }
 
-    /// Clears the ticket's link to a worktree that is cleaned up or on its way out.
+    /// Clears the ticket's link to a worktree cleaned up or on its way out.
     async fn reset(
         &self,
         key: &str,

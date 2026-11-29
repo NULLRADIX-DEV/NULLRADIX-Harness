@@ -1,4 +1,4 @@
-//! Merge sessions: the Claude run that resolves a merge conflict, its profile and its comments.
+//! Merge sessions: the Claude run resolving a merge conflict, its profile and its comments.
 
 use crate::{DispatcherConfig, ProfileChoice, hold_files};
 
@@ -8,9 +8,9 @@ pub const MERGE_SESSIONS_CAP: i64 = 5;
 pub const PREVIOUS_REPORT_MAX: usize = 2000;
 /// How the comments about a merge conflict begin; the next prompt reads them again.
 pub const MERGE_CONFLICT_PREFIX: &str = "[dispatch] merge-conflict";
-/// End of the comment that announces the next session after a failed one.
+/// End of the comment announcing the next session after a failed one.
 pub const NEXT_SESSION: &str = ", next attempt.";
-/// Words that mark the comment of a session that started.
+/// Words marking the comment of a session started.
 const STARTED: &str = " started (profile ";
 
 /// Most merge sessions a conflict gets under autopilot, 1 to 5 by `autopilot.maxMergeSessions`.
@@ -85,7 +85,7 @@ pub fn merge_session_choice(
     choice
 }
 
-/// The comment that says a merge session started for a conflict.
+/// The comment saying a merge session started for a conflict.
 #[must_use]
 pub fn session_started_note(
     files: &[String],
@@ -103,7 +103,7 @@ pub fn session_started_note(
     )
 }
 
-/// The comment that says a session failed and the next one follows.
+/// The comment saying a session failed and the next one follows.
 #[must_use]
 pub fn session_failed_note(used: u32, max: u32, detail: &str) -> String {
     format!(

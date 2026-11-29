@@ -110,7 +110,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<String> {
     receiver
 }
 
-/// What a reader kept; a descendant that outlived its tree and holds the pipe cannot hold us.
+/// What a reader kept; a descendant outliving its tree and holding the pipe cannot hold us.
 fn collect(reader: &mpsc::Receiver<String>, grace: Duration) -> String {
     reader
         .recv_timeout(grace)

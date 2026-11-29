@@ -112,7 +112,7 @@ impl Ticket {
         after.reason_kept(self.record().status)
     }
 
-    /// The claim checks that need no reads: taken already, and not needed for agents.
+    /// The claim checks needing no reads: taken already, and not needed for agents.
     pub fn claim_precheck(&self, status: TicketStatus, force: bool) -> Result<(), ClaimError> {
         if force {
             return Ok(());
@@ -149,7 +149,7 @@ impl Ticket {
         after.reason_kept(self.record().status)
     }
 
-    /// Finishes a ticket that is blocked on a person.
+    /// Finishes a ticket blocked on a person.
     pub fn accepted(&self) -> Result<TicketRecord, AcceptError> {
         let record = self.record();
         if !record.awaits_a_person() {

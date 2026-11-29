@@ -4,7 +4,7 @@ use strum::{EnumString, IntoStaticStr};
 
 use crate::{Actor, HUMAN_INTERACTION, Id, Run, SystemMarker, Timestamp, Version, Worktree};
 
-/// Block reason of a ticket that waits for a review before the merge.
+/// Block reason of a ticket waiting for a review before the merge.
 pub const REVIEW_REASON: &str = "review before merge";
 
 /// The block reason as written on the ticket; it waits for a person.
@@ -13,7 +13,7 @@ pub fn review_reason() -> String {
     format!("{HUMAN_INTERACTION} {REVIEW_REASON}")
 }
 
-/// Whether the block reason is the one of a ticket that waits for its review.
+/// Whether the block reason is the one of a ticket waiting for its review.
 #[must_use]
 pub fn waits_for_review(reason: Option<&str>) -> bool {
     reason.map(str::trim) == Some(review_reason().as_str())
@@ -21,7 +21,7 @@ pub fn waits_for_review(reason: Option<&str>) -> bool {
 
 /// Most UTF-16 units of the feedback a person returns a ticket with.
 pub const REVIEW_FEEDBACK_MAX: usize = 10_000;
-/// Start of the comment that notes a return to the agent.
+/// Start of the comment noting a return to the agent.
 pub const REVIEW_RETURNED_PREFIX: &str = "[dispatch] review-returned";
 
 /// Most test runs a review keeps.
@@ -90,7 +90,7 @@ pub struct ReviewRecord {
 pub struct Review(ReviewRecord);
 
 impl Review {
-    /// A review that waits for a person since `at`.
+    /// A review waiting for a person since `at`.
     #[must_use]
     pub const fn pending(
         id: Id<Self>,
@@ -153,7 +153,7 @@ pub fn change_summary(files: usize, additions: u64, deletions: u64) -> String {
     format!("{files} {word} changed (+{additions}/-{deletions})")
 }
 
-/// The comment that notes a ticket went back to the agent, written by `by`.
+/// The comment noting a ticket went back to the agent, written by `by`.
 #[must_use]
 pub fn returned_comment(by: &str, feedback: &str) -> String {
     format!("{REVIEW_RETURNED_PREFIX} (by {by}): {feedback}")

@@ -51,7 +51,7 @@ pub(crate) enum PromptCommand {
     },
     /// Drop the own template; the shipped default applies again
     Reset { kind: KindArg },
-    /// Render a template for a ticket (a question for research), or with sample values
+    /// Render a template for a ticket, a question for research, or with sample values
     Preview {
         kind: KindArg,
         /// Ticket key such as ARC-7, a question key for research; sample values without

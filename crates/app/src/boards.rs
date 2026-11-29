@@ -27,7 +27,7 @@ pub struct BoardSummary {
     pub owner_name: String,
     /// Name of the repository the board points to.
     pub repository_name: Option<String>,
-    /// Tickets that are neither done nor not needed.
+    /// Tickets neither done nor not needed.
     pub open_tickets: u32,
 }
 
@@ -60,7 +60,7 @@ pub fn not_found(id: Id<Board>) -> AppError {
     AppError::not_found("board-not-found", format!("board {id} does not exist"))
 }
 
-/// The error for a board that is missing from `project`: the project itself, or the board.
+/// The error for a board missing from `project`: the project itself, or the board.
 pub(crate) async fn missing(
     projects: &dyn ProjectRepository,
     project: Id<Project>,

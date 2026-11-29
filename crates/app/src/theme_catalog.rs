@@ -43,7 +43,7 @@ pub trait CatalogFetcher: Send + Sync {
     async fn fetch(&self, url: &CatalogUrl, max_bytes: u64) -> Result<Vec<u8>, FetchError>;
 }
 
-/// Fetcher for hosts that cannot reach the network: every download is refused.
+/// Fetcher for hosts unable to reach the network: every download is refused.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoNetwork;
 
@@ -88,7 +88,7 @@ pub trait SourcesRepository: Send + Sync {
     async fn sources(&self) -> Result<Option<StoredSources>, AppError>;
 }
 
-/// The sources as the JSON that is stored.
+/// The sources as the stored JSON.
 #[must_use]
 pub fn sources_json(sources: &[CatalogSource]) -> Value {
     Value::Array(
@@ -136,7 +136,7 @@ pub fn parse_sources(text: &str) -> Option<Vec<CatalogSource>> {
         .collect()
 }
 
-/// An index entry that was left out and why.
+/// An index entry left out and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedEntry {
     /// Position in the index.
@@ -217,7 +217,7 @@ pub fn parse_index(bytes: &[u8], reach: Reach) -> Result<ParsedIndex, IndexError
     Ok(parsed)
 }
 
-/// A source that could not be read.
+/// A source not readable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceProblem {
     pub code: &'static str,
@@ -289,7 +289,7 @@ fn source_invalid(error: &CatalogError) -> AppError {
     AppError::invalid("catalog-source-invalid", error.to_string())
 }
 
-/// A refusal that asks for a confirmation names the checksum the confirmation must repeat.
+/// A refusal asking for a confirmation names the checksum the confirmation must repeat.
 fn with_checksum(error: AppError, sha256: &str) -> AppError {
     let Some(mut facts) = error.confirmation().cloned() else {
         return error;
@@ -861,7 +861,7 @@ impl CatalogService {
         source: &CatalogSource,
         started: &Epochs,
     ) -> Result<ParsedIndex, SourceProblem> {
-        // a stored address that the current reach refuses is never fetched
+        // a stored address refused by the current reach is never fetched
         let url = CatalogUrl::parse(source.url().as_str(), self.reach)
             .map_err(|_| fetch_problem(FetchError::Refused, "the source"))?;
         let bytes = self.index_bytes(source, &url).await?;

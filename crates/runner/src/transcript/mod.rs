@@ -156,7 +156,7 @@ impl Transcripts {
         Self::shared(TranscriptRoots::new(roots))
     }
 
-    /// Like `new`, with config folders that change while the runner lives.
+    /// Like `new`, with config folders changing while the runner lives.
     pub(crate) fn shared(roots: TranscriptRoots) -> Self {
         Self {
             guard: TranscriptGuard::shared(roots),
@@ -221,7 +221,7 @@ impl Transcripts {
         let cwd = PathBuf::from(&request.cwd);
         let git = tokio::time::timeout(GIT_TIMEOUT, async {
             let _turn = self.checkouts.enter(&cwd).await;
-            // blocking reads of a request that timed out stop when this ends
+            // blocking reads of a timed out request stop when this ends
             let abort = Abort::new();
             let Some(scope) = git_changes::scope(&cwd).await? else {
                 return Ok::<_, AppError>(None);
@@ -320,7 +320,7 @@ mod tests {
         path.to_string_lossy().into_owned()
     }
 
-    /// A config folder with its transcripts and the reads that may use them.
+    /// A config folder with its transcripts and the reads possibly using them.
     fn setup() -> (tempfile::TempDir, PathBuf, Arc<Transcripts>) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("claude");

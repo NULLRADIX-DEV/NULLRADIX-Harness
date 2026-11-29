@@ -5,7 +5,7 @@ import { Modal } from '../board/Modal';
 
 export const CONFIRMATION_CODE = 'theme-confirmation-required';
 
-// The facts of a refused install that waits for a confirmation, or null for any other state.
+// The facts of a refused install waiting for a confirmation, or null for any other state.
 export function confirmationOf(error: unknown): Confirmation | null {
   if (!(error instanceof ApiProblemError) || error.code !== CONFIRMATION_CODE) return null;
   return error.confirmation;

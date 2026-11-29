@@ -223,7 +223,7 @@ fn limit_for(max_bytes: u64) -> Duration {
     }
 }
 
-/// Where a redirect leads, if that is a place a fetch may go to.
+/// Where a redirect leads, if it is a place a fetch may go to.
 fn redirect_target(location: &str, reach: Reach) -> Result<CatalogUrl, FetchError> {
     CatalogUrl::parse(location, reach).map_err(|_| FetchError::Refused)
 }

@@ -128,11 +128,11 @@ pub trait DetachedWorktreePort: Send + Sync {
     async fn create(&self, request: &DetachedCreate) -> Result<DetachedCreated, AppError>;
     /// Removes the folder with its links and git's entry; a folder gone already counts as removed.
     async fn remove(&self, request: &DetachedRemove) -> Result<DetachedRemoved, AppError>;
-    /// The folders git lists for the checkout that sit at the expected place of `purpose`.
+    /// The folders git lists for the checkout, sitting at the expected place of `purpose`.
     async fn list(&self, root: &str, purpose: DetachedPurpose) -> Result<Vec<String>, AppError>;
 }
 
-/// The refusal for a folder that cannot be made free.
+/// The refusal for a folder failing to become free.
 #[must_use]
 pub fn detached_busy(purpose: DetachedPurpose, path: &str) -> AppError {
     AppError::conflict(

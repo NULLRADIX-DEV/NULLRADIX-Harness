@@ -40,9 +40,9 @@ pub struct FavoriteDto {
     /// Whether the session is still in the session list.
     pub live: bool,
     pub last_event_at: i64,
-    /// Later sessions that resumed this one, oldest first.
+    /// Later sessions resuming this one, oldest first.
     pub resumed_as: Vec<ResumptionDto>,
-    /// Shell command that resumes the session in its folder.
+    /// Shell command resuming the session in its folder.
     pub command: String,
     pub version: i64,
 }

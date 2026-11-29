@@ -38,7 +38,7 @@ impl std::fmt::Display for StartFailure {
 
 impl std::error::Error for StartFailure {}
 
-/// Whether the error comes from a runner that could not start the process.
+/// Whether the error comes from a runner unable to start the process.
 #[must_use]
 pub fn is_start_failure(error: &AppError) -> bool {
     std::error::Error::source(error).is_some_and(<dyn std::error::Error>::is::<StartFailure>)
@@ -192,7 +192,7 @@ pub struct RunArtifact {
     pub created_at: Timestamp,
 }
 
-/// Rows that belong to a finished run and are written with it.
+/// Rows belonging to a finished run, written with it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunDetails {
     pub denied: Vec<DeniedTool>,
@@ -291,7 +291,7 @@ impl RunService {
         })
     }
 
-    /// The id a run will get, for settings that name it before it starts.
+    /// The id a run will get, for settings naming it before it starts.
     #[must_use]
     pub fn next_id(&self) -> Id<Run> {
         self.ids.as_ref().next()
@@ -355,7 +355,7 @@ impl RunService {
         self.repository.find(filter, limit).await
     }
 
-    /// Runs that have not ended, oldest first.
+    /// Runs not ended, oldest first.
     pub async fn active(&self) -> Result<Vec<Run>, AppError> {
         self.repository.active().await
     }
@@ -410,7 +410,7 @@ impl RunService {
         Ok((run, progress))
     }
 
-    /// Watches runs that were active when the daemon stopped; the runner knows how they ended.
+    /// Watches runs active when the daemon stopped; the runner knows how they ended.
     pub async fn recover(self: &Arc<Self>) -> Result<usize, AppError> {
         let active = self.repository.active().await?;
         for run in &active {

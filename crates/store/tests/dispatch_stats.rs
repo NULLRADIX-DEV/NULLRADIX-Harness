@@ -771,7 +771,7 @@ async fn the_range_bounds_use_the_offset_at_each_midnight() {
     f.clock
         .0
         .store(at("2026-03-29T00:00:00Z"), Ordering::SeqCst);
-    // 00:30 local on 03-30; outside a range that ends on 03-29
+    // 00:30 local on 03-30; outside a range ending on 03-29
     f.raw
         .run(run(
             "ARC-0001",

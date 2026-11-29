@@ -128,7 +128,7 @@ impl StandardCatalog for ShippedStandards {
     }
 }
 
-/// A customization that goes on top of the shipped files.
+/// A customization on top of the shipped files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Custom {
     path: String,
@@ -136,7 +136,7 @@ pub(crate) struct Custom {
 }
 
 impl Custom {
-    /// The file of an active customization; one that does not apply gives `None`.
+    /// The file of an active customization; one not applying gives `None`.
     pub(crate) fn of(line: &CustomizationDto) -> Option<Self> {
         if line.state != OverlayStateDto::Active {
             return None;
@@ -153,7 +153,7 @@ impl Custom {
     }
 }
 
-/// Where the plugin is staged: a local marketplace folder that holds the plugin folder.
+/// Where the plugin is staged: a local marketplace folder holding the plugin folder.
 pub(crate) fn marketplace_dir(data: &Path) -> PathBuf {
     data.join("plugin")
 }

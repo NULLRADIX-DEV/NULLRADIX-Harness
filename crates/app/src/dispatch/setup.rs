@@ -19,7 +19,7 @@ pub struct SetupRequest {
     pub git_bash: Option<String>,
 }
 
-/// The step that stopped the setup.
+/// The step stopping the setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupFailure {
     pub cwd: String,

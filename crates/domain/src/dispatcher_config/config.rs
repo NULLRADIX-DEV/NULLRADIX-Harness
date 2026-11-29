@@ -229,9 +229,9 @@ impl DispatcherConfig {
     }
 }
 
-/// Prefix of the agent that plans a ticket.
+/// Prefix of the agent planning a ticket.
 pub const PLAN_AGENT_PREFIX: &str = "planner-";
-/// Prefix of the agent that researches a question.
+/// Prefix of the agent researching a question.
 pub const RESEARCH_AGENT_PREFIX: &str = "research-";
 
 impl DispatcherConfig {

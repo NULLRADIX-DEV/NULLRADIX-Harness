@@ -127,7 +127,7 @@ const fn new_window_allowed(_url: &Url) -> bool {
     false
 }
 
-/// The bundled page that shows progress, or a failure passed as `?error=`.
+/// The bundled page showing progress, or a failure passed as `?error=`.
 fn local_page(error: Option<&str>) -> Option<Url> {
     let base = if cfg!(windows) {
         "http://tauri.localhost/index.html"
@@ -141,7 +141,7 @@ fn local_page(error: Option<&str>) -> Option<Url> {
     Some(page)
 }
 
-/// Signs the window in again in the background, unless that is already under way.
+/// Signs the window in again in the background, unless it is already under way.
 fn reconnect(app: &AppHandle) {
     // a sign-in now would start the daemon again under the installer
     if app.state::<Arc<update::Updates>>().installing() {

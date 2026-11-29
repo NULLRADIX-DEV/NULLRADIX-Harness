@@ -88,7 +88,7 @@ pub trait ReviewRepository: Send + Sync {
     async fn held(&self, run: Id<Run>) -> Result<bool, AppError>;
     /// Whether the ticket of the run was blocked for the review already.
     async fn blocked(&self, run: Id<Run>) -> Result<bool, AppError>;
-    /// Notes that the ticket of the run was blocked for the review at this moment.
+    /// Notes the ticket of the run was blocked for the review at this moment.
     async fn mark_blocked(&self, run: Id<Run>, at: Timestamp) -> Result<(), AppError>;
     /// Decides the pending review of the ticket's own run; `None` when none waits.
     async fn decide(
@@ -98,7 +98,7 @@ pub trait ReviewRepository: Send + Sync {
         by: Id<Actor>,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
-    /// The state of the newest review of a run for the ticket (by its key).
+    /// The state of the newest review of a run for the ticket with this key.
     async fn state_of(&self, ticket: &str) -> Result<Option<ReviewState>, AppError>;
     /// The newest review of the worktree.
     async fn latest(&self, worktree: Id<Worktree>) -> Result<Option<StoredReview>, AppError>;
@@ -144,7 +144,7 @@ pub fn check_branch(branch: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// A path inside the repository that cannot leave it: relative, no empty, `.` or `..` segment.
+/// A path inside the repository, unable to leave it: relative, no empty, `.` or `..` segment.
 pub fn check_review_path(path: &str, branch: &str) -> Result<(), AppError> {
     let plain = !path.is_empty()
         && path.len() <= MAX_REVIEW_PATH
@@ -410,7 +410,7 @@ impl ReviewService {
         }
     }
 
-    /// Opens the review of the run's branch; a run that has one already keeps it.
+    /// Opens the review of the run's branch; a run having one already keeps it.
     pub(crate) async fn hold(
         &self,
         ticket: &TicketRecord,
@@ -458,7 +458,7 @@ impl ReviewService {
         Ok(change.is_some())
     }
 
-    /// The state of the newest review of a run for the ticket (by its key).
+    /// The state of the newest review of a run for the ticket with this key.
     pub(crate) async fn state_of(&self, ticket: &str) -> Result<Option<ReviewState>, AppError> {
         self.reviews.state_of(ticket).await
     }
@@ -473,7 +473,7 @@ impl ReviewService {
         self.reviews.blocked(run).await
     }
 
-    /// Notes that the ticket of the run is blocked; a later pass never blocks it again.
+    /// Notes the ticket of the run is blocked; a later pass never blocks it again.
     pub(crate) async fn mark_blocked(&self, run: Id<Run>) -> Result<(), AppError> {
         self.reviews.mark_blocked(run, self.clock.now()).await
     }

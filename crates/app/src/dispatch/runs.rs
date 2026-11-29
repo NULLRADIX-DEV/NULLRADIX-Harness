@@ -55,7 +55,7 @@ pub trait RunFilesPort: Send + Sync {
     async fn read_screenshot(&self, run: Id<Run>, file: &str) -> Result<Option<Vec<u8>>, AppError>;
 }
 
-/// A run with the rows that belong to it.
+/// A run with its rows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunDetail {
     pub run: Run,
@@ -535,7 +535,7 @@ mod tests {
         assert_eq!((entries.len(), last), (1, 5));
         let (entries, last) = format_page(None, lines(), 4, true, true);
         assert_eq!((entries.len(), last), (2, 6));
-        // a page that holds only the start of a line gives nothing and keeps the cursor
+        // a page holding only the start of a line gives nothing and keeps the cursor
         let (entries, last) = format_page(None, lines()[1..].to_vec(), 5, false, true);
         assert_eq!((entries.len(), last), (0, 5));
     }

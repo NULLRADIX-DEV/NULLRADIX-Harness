@@ -20,7 +20,7 @@ the old column after a ticket change; check the change marker.\" --from ARC-9 --
 
 #[derive(Subcommand)]
 pub(crate) enum NoteCommand {
-    /// Keep a finding that does not belong to the current ticket; a known one is refused
+    /// Keep a finding outside the current ticket; a known one is refused
     #[command(after_help = ADD_AFTER)]
     Add(AddArgs),
     /// The same finding stood out again: count the open note instead of adding one
@@ -56,7 +56,7 @@ pub(crate) enum NoteCommand {
     Drop {
         /// Note number such as 12
         number: String,
-        /// Why nothing comes of it (required)
+        /// Why nothing comes of it; required
         #[arg(long)]
         reason: Option<String>,
         /// Print JSON instead of text

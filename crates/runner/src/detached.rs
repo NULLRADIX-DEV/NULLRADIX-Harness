@@ -78,7 +78,7 @@ async fn remove(request: &DetachedRemove) -> Result<DetachedRemoved, AppError> {
     }
     let root = Path::new(&request.root);
     let removed = git(root, &["worktree", "remove", "--force", &request.path]).await;
-    // a stale entry of a folder that is gone must not stay in git's list
+    // a stale entry of a gone folder must not stay in git's list
     let _ = attempt(root, &["worktree", "prune"]).await?;
     match removed {
         Ok(_) => Ok(DetachedRemoved::Removed),

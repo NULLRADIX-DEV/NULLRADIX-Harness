@@ -65,7 +65,7 @@ pub(crate) enum TicketCommand {
     /// Take a ticket for an agent; it moves to in progress unless told
     Claim {
         key: String,
-        /// Name of the agent that works on it
+        /// Name of the agent working on it
         #[arg(long)]
         agent: String,
         #[arg(long)]
@@ -119,7 +119,7 @@ pub(crate) enum TicketCommand {
         #[arg(long)]
         author: Option<String>,
     },
-    /// Finish a ticket that waits for a person
+    /// Finish a ticket waiting for a person
     Accept {
         key: String,
         #[arg(long)]
@@ -131,7 +131,7 @@ pub(crate) enum TicketCommand {
         #[arg(long)]
         version: Option<i64>,
     },
-    /// Send a ticket that waits for its review back to the agent
+    /// Send a ticket waiting for its review back to the agent
     Return {
         key: String,
         /// What the agent changes next
@@ -255,7 +255,7 @@ pub(crate) struct ListArgs {
     /// Comma-separated columns, such as waiting,planned
     #[arg(long)]
     status: Option<String>,
-    /// Only tickets that still need planning
+    /// Only tickets still needing planning
     #[arg(long)]
     needs_planning: bool,
     /// Only tickets assigned to this name
@@ -292,7 +292,7 @@ pub(crate) struct CreateArgs {
     /// Labels; one flag may hold several split by commas
     #[arg(long = "label")]
     labels: Vec<String>,
-    /// Comma-separated keys of tickets that must be done first
+    /// Comma-separated keys of tickets to finish first
     #[arg(long)]
     depends_on: Option<String>,
     /// How to tell the ticket is done
@@ -769,7 +769,7 @@ fn create(args: CreateArgs, client: &Client, choice: &BoardChoice) -> anyhow::Re
     Ok(())
 }
 
-/// A merge can take git minutes, and a caller that gives up must not see it fail.
+/// A merge can take git minutes, and a caller giving up must not see it fail.
 const MERGE_TIMEOUT: Duration = Duration::from_secs(600);
 
 const COLUMNS: [(ColumnDto, &str); 8] = [

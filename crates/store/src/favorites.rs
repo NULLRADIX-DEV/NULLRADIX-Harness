@@ -119,7 +119,7 @@ async fn load(
         .collect()
 }
 
-/// Each favorite with its session while that exists.
+/// Each favorite with its session while the session exists.
 async fn with_sessions(
     connection: &mut SqliteConnection,
     favorites: Vec<Favorite>,

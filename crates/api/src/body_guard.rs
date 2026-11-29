@@ -7,7 +7,7 @@ use futures_util::{StreamExt, stream};
 
 use crate::problem;
 
-/// Largest body that is read before the request is routed.
+/// Largest body read before the request is routed.
 const BUFFER_LIMIT: usize = 64 * 1024;
 
 /// Reads small bodies first so an ignored body never makes hyper reset the connection.

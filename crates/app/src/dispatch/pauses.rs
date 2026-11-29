@@ -23,7 +23,7 @@ use crate::runs::{RunFilter, RunService};
 use crate::tickets::{TicketService, WriteOptions};
 use crate::{AppError, Clock, ErrorKind};
 
-/// Limit pauses in a row that count no attempt; the next one counts as one.
+/// Limit pauses in a row counting no attempt; the next one counts as one.
 pub const LIMIT_PAUSES_FREE: usize = 2;
 
 /// How many earlier runs of a ticket the streak reads at most.
@@ -35,7 +35,7 @@ struct Posted {
     toast: String,
 }
 
-/// What a pause ends: a ticket that goes back, a research or a plan that waits for a new start.
+/// What a pause ends: a ticket going back, a research or a plan waiting for a new start.
 #[derive(Clone, Copy)]
 enum Paused {
     Ticket,
@@ -265,7 +265,7 @@ impl DispatchPauses {
         ])
     }
 
-    /// The end of the account's pause: one that runs already, else a new one until `until`.
+    /// The end of the account's pause: one already running, else a new one until `until`.
     async fn account_pause(
         &self,
         run: &Run,
@@ -303,7 +303,7 @@ impl DispatchPauses {
         Ok(pause.until)
     }
 
-    /// The toast of a limit pause; it names only a pause that is set and still ahead.
+    /// The toast of a limit pause; it names only a pause set and still ahead.
     async fn limit_toast(&self, parts: ToastParts<'_>) -> String {
         let ToastParts {
             now,
@@ -313,7 +313,7 @@ impl DispatchPauses {
             own_text,
             multi,
         } = parts;
-        // the account's own end is the one that matters only next to other accounts
+        // the account's own end matters only next to other accounts
         let shown = if let (Some(text), true) = (own_text, multi) {
             Some(text.to_owned())
         } else {

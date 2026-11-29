@@ -1,4 +1,4 @@
-//! Events from Claude Code hooks: kept as an inbox that later features read.
+//! Events from Claude Code hooks: kept as an inbox later features read.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -66,7 +66,7 @@ impl HookService {
         }
     }
 
-    /// Also keeps the session of each event, in the write that records it.
+    /// Also keeps the session of each event, in the write recording it.
     #[must_use]
     pub fn with_sessions(mut self, sessions: Arc<SessionService>) -> Self {
         self.sessions = Some(sessions);

@@ -223,7 +223,7 @@ pub(crate) fn install_into(
     report(target, Outcome::Updated, None)
 }
 
-/// Case and separators do not tell two paths apart on the systems that ignore them.
+/// Case and separators do not tell two paths apart on systems ignoring them.
 fn same_text(haystack: &str, needle: &str) -> bool {
     let normal = |text: &str| {
         let text = text.replace('\\', "/");
@@ -346,7 +346,7 @@ fn collect_targets(
     }
 }
 
-/// The active customizations of the daemon; a daemon that answers badly stops the install.
+/// The active customizations of the daemon; a badly answering daemon stops the install.
 fn read_customs(client: &Client) -> anyhow::Result<Vec<Custom>> {
     let list = client
         .list_customizations()
@@ -500,7 +500,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Claude that remembers the marketplace it was given and installs what that serves.
+    /// A Claude remembering the marketplace it was given and installing what it serves.
     #[derive(Default)]
     struct FakeClaude {
         calls: RefCell<Vec<(String, Vec<String>)>>,

@@ -29,7 +29,7 @@ pub enum LineKind {
     Fail,
     Done,
     Abort,
-    /// A line that is no event: stderr or text Claude printed itself.
+    /// A line not being an event: stderr or text Claude printed itself.
     Raw,
 }
 

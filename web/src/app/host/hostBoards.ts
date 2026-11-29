@@ -6,7 +6,7 @@ import { chooseBoardId, useBoardChoice } from '../../features/board/useBoardChoi
 import { boardsQuery } from '../../features/boards/queries';
 import { projectsQuery } from '../../features/projects/queries';
 
-// Projects, boards and the board choice that the board page and the switcher share.
+// Projects, boards and the board choice the board page and the switcher share.
 export function useHostBoards(active: boolean): BoardsState {
   const boards = useQuery({ ...boardsQuery(), enabled: active });
   const projects = useQuery({ ...projectsQuery(), enabled: active });

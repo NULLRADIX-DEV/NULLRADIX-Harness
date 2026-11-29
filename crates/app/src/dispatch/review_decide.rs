@@ -97,7 +97,7 @@ impl ReviewDecisions {
         self
     }
 
-    /// Accepts a ticket that waits for a person and decides its review; a repeat changes nothing.
+    /// Accepts a ticket waiting for a person and decides its review; a repeat changes nothing.
     pub async fn accept(
         &self,
         key: &str,
@@ -150,7 +150,7 @@ impl ReviewDecisions {
         Ok(view)
     }
 
-    /// Sends a ticket that waits for its review back to the agent with the feedback.
+    /// Sends a ticket waiting for its review back to the agent with the feedback.
     pub async fn return_to_agent(
         &self,
         key: &str,
@@ -177,7 +177,7 @@ impl ReviewDecisions {
         let record = detail.view.ticket.record();
         let text = record.key.to_string();
         if !record.awaits_a_person() {
-            // a repeat of a return that went through says the same again
+            // a repeat of a successful return says the same again
             let repeat = record.status == TicketStatus::Planned
                 && self
                     .returned_feedback(&text)

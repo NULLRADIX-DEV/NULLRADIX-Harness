@@ -157,7 +157,7 @@ impl Row {
             return Ok(None);
         }
         let models = models_from(self.model_usage.as_deref())?;
-        // the main model is the one that cost the most, first on a tie
+        // the main model is the costliest one, first on a tie
         let mut main: Option<&ModelUsage> = None;
         for model in &models {
             if main

@@ -23,7 +23,7 @@ struct Report {
     benchmarks: BTreeMap<String, u64>,
 }
 
-/// Times a fixed workload that runs none of our code; the other benchmarks are gated against it.
+/// Times a fixed workload running none of our code; the other benchmarks are gated against it.
 const CALIBRATION: &str = "calibration/workload";
 /// A benchmark this much faster than its baseline is flagged, never failed.
 const FASTER_BY: f64 = 0.5;
@@ -187,7 +187,7 @@ struct Comparison {
     scale: f64,
     calibration: (u64, u64),
     rows: Vec<Row>,
-    /// In the baseline but not measured: a benchmark that was removed or broke.
+    /// In the baseline but not measured: a benchmark removed or broken.
     missing: Vec<String>,
     /// Measured but not in the baseline: not gated until the baseline is renewed.
     unlisted: Vec<String>,

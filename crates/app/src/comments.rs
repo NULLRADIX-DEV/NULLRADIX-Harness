@@ -36,7 +36,7 @@ pub trait CommentRepository: Send + Sync {
     async fn list(&self, ticket: &TicketKey) -> Result<Option<Vec<CommentLine>>, AppError>;
     /// Comments of these tickets no agent session got yet, oldest first.
     async fn undelivered(&self, tickets: &[Id<Ticket>]) -> Result<Vec<CommentLine>, AppError>;
-    /// Marks comments delivered, one change each that was not yet; returns the last change.
+    /// Marks comments delivered, one change for each not yet delivered; returns the last change.
     async fn mark_delivered(
         &self,
         ids: &[Id<Comment>],
@@ -143,7 +143,7 @@ impl CommentService {
         .await
     }
 
-    /// Appends a comment of the dispatcher that marks an event of a run.
+    /// Appends a comment of the dispatcher marking an event of a run.
     pub async fn add_system(
         &self,
         key: &TicketKey,
@@ -182,7 +182,7 @@ impl CommentService {
             .ok_or_else(|| tickets::not_found(&key))
     }
 
-    /// Comments of these tickets that no agent session got yet, oldest first.
+    /// Comments of these tickets no agent session got yet, oldest first.
     pub async fn undelivered(&self, tickets: &[Id<Ticket>]) -> Result<Vec<CommentLine>, AppError> {
         if tickets.is_empty() {
             return Ok(Vec::new());
@@ -190,7 +190,7 @@ impl CommentService {
         self.comments.undelivered(tickets).await
     }
 
-    /// Records that an agent session got these comments.
+    /// Records the comments an agent session got.
     pub async fn mark_delivered(&self, ids: &[Id<Comment>]) -> Result<(), AppError> {
         if ids.is_empty() {
             return Ok(());

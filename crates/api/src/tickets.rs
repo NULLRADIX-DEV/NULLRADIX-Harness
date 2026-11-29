@@ -177,7 +177,7 @@ pub struct TicketDto {
     pub waiting: bool,
     pub depends_open: Vec<String>,
     pub dependents: Vec<String>,
-    /// Dependents that become ready once this ticket is done.
+    /// Dependents becoming ready once this ticket is done.
     pub unlocks: Vec<String>,
     pub steps_done: u32,
     pub steps_total: u32,
@@ -376,7 +376,7 @@ pub(crate) struct BoardTicketsPath {
     board_id: Uuid,
 }
 
-/// Reads a field that may be missing, `null` or a value into a double option.
+/// Reads a field, missing, `null` or a value, into a double option.
 #[expect(
     clippy::option_option,
     reason = "missing keeps a field, null clears it"
@@ -389,7 +389,7 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// A change of fields; left out fields stay, `null` clears those that may be empty.
+/// A change of fields; left out fields stay, `null` clears those allowed empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateTicket {
@@ -701,7 +701,7 @@ pub struct ClaimPlanning {
     pub session: Option<String>,
 }
 
-/// The next ticket that needs planning, claimed for an agent when one is named.
+/// The next ticket needing planning, claimed for an agent when one is named.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NextPlanningClaim {
@@ -730,7 +730,7 @@ pub(crate) struct PlanningScope {
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct AgentQuery {
-    /// Name of the agent that holds the claim.
+    /// Name of the agent holding the claim.
     agent: String,
     /// Agent session of the caller; the agent then writes as a session of that name.
     session: Option<String>,
@@ -921,7 +921,7 @@ pub(crate) fn writer(principal: &Principal, context: AgentContext, force: bool) 
     }
 }
 
-/// Longest session text a caller may send; it only tells that the write comes from a run.
+/// Longest session text a caller may send; it only marks the write as coming from a run.
 const SESSION_MAX: usize = 200;
 
 fn check_session(session: Option<&str>) -> Result<(), AppError> {
@@ -2024,7 +2024,7 @@ mod tests {
         assert_eq!(status, 200);
     }
 
-    /// A ticket that waits for a person, as a run leaves it for a review; returns its path.
+    /// A ticket waiting for a person, as a run leaves it for a review; returns its path.
     async fn waiting_ticket(api: &TestApi) -> String {
         let board = board_path(api).await;
         let create = bearer(Request::post(board.as_str()), &api.token)
@@ -2131,7 +2131,7 @@ mod tests {
         assert_eq!(ticket["ticket"]["status"], "blocked");
         assert_eq!(ticket["ticket"]["version"], 2);
 
-        // a comment-like change that keeps the wait is fine for a run
+        // a comment-like change keeping the wait is fine for a run
         let same = json!({ "priority": "high", "version": 2 });
         let request = in_run(bearer(Request::patch(path.as_str()), &api.token))
             .header("content-type", "application/json")
@@ -2296,7 +2296,7 @@ mod tests {
             (json!(["interactive", "ui"]), 403, 1),
             (json!([]), 403, 1),
             (json!(["keep-me", "docs"]), 200, 1),
-            // the default label is no longer the one that is kept
+            // the default label is no longer the kept one
             (json!(["keep-me"]), 200, 2),
         ] {
             let body = json!({ "labels": labels, "version": version });
@@ -2353,7 +2353,7 @@ mod tests {
             token_call(&api, Some(in_run), "PATCH", uri, add).await.0,
             200
         );
-        // a person at a terminal may drop it, and an agent may drop one that is done
+        // a person at a terminal may drop it, and an agent may drop one already done
         let drop = json!({ "dependsOnRemove": ["ARC-1"], "version": 1 });
         assert_eq!(token_call(&api, None, "PATCH", uri, drop).await.0, 200);
         let add = json!({ "dependsOnAdd": ["ARC-1"], "version": 2 });

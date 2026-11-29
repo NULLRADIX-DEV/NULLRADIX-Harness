@@ -187,7 +187,7 @@ function ProjectRow({ project }: { project: Project }) {
   };
 
   useEffect(() => {
-    // hand focus back to the button that opened the form
+    // hand focus back to the button opening the form
     if (mode === 'view' && previousMode.current === 'rename') renameButton.current?.focus();
     if (mode === 'view' && previousMode.current === 'delete') deleteButton.current?.focus();
     previousMode.current = mode;

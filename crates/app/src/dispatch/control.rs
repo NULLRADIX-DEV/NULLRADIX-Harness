@@ -42,7 +42,7 @@ pub struct DispatcherStatus {
     pub active: usize,
     /// Running planning runs; they do not count for the limit.
     pub planning: usize,
-    /// Runs of the dispatcher that have not ended.
+    /// Runs of the dispatcher not ended.
     pub runs: Vec<Run>,
     pub tickets: Vec<TicketReadiness>,
     pub last_pass_at: Option<Timestamp>,
@@ -121,7 +121,7 @@ impl DispatcherService {
         }
     }
 
-    /// The pass, for slices that put their steps in or take its lock.
+    /// The pass, for slices putting their steps in or taking its lock.
     #[must_use]
     pub const fn pass(&self) -> &Arc<DispatchPass> {
         &self.pass
@@ -177,7 +177,7 @@ impl DispatcherService {
         let paused_until = state.paused_until(now);
         let minute = self.local.minute_of_day(now).await;
         let idle = idle_reason(enabled, paused_until, config.window.as_ref(), now, minute);
-        // read first: a setup that ends meanwhile has its run in the list read afterwards
+        // read first: a setup ending meanwhile has its run in the list read afterwards
         let launching = self.starter.launching();
         let runs: Vec<Run> = self
             .runs
@@ -280,7 +280,7 @@ impl DispatcherService {
         self.status(None).await
     }
 
-    /// Runs one pass now, or joins the one that runs; a pass serves every board.
+    /// Runs one pass now, or joins the running one; a pass serves every board.
     pub async fn run_pass(&self) -> PassReport {
         self.pass.run().await
     }

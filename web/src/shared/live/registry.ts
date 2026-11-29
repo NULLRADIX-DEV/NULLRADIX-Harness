@@ -1,6 +1,6 @@
 import type { QueryKey } from '@tanstack/react-query';
 
-// Entity name from the change feed to the query key prefixes that cache it.
+// Entity name from the change feed to the query key prefixes caching it.
 export type ChangeRegistry = Readonly<Record<string, readonly QueryKey[]>>;
 
 export function defineChangeRegistry(...parts: ChangeRegistry[]): ChangeRegistry {

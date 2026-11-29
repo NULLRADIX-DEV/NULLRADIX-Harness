@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { safeThemeUrl } from '../../shared/lib/safeTheme';
 import './shellEscape.css';
 
-// Navigation state that shows the settings in the built-in shell, whatever the theme shell renders.
+// Navigation state showing the settings in the built-in shell, whatever the theme shell renders.
 export const BUILTIN_SHELL_STATE = { builtinShell: true } as const;
 
 export function wantsBuiltinShell(state: unknown): boolean {

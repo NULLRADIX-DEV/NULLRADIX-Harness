@@ -3,7 +3,7 @@ use std::fmt;
 use crate::worktree::slug_from;
 use crate::{Id, TextError, Timestamp, Version, required_text};
 
-/// Slug of the account that follows the server's own Claude login.
+/// Slug of the account following the server's own Claude login.
 pub const DEFAULT_SLUG: &str = "default";
 pub const ACCOUNT_NAME_MAX: usize = 60;
 pub const ACCOUNT_SLUG_MAX: usize = 40;

@@ -221,7 +221,7 @@ async fn new_tickets_get_the_next_number_and_the_legacy_defaults() {
     assert_eq!(boards[0].open_tickets, 2);
 }
 
-/// Inputs refused on create, each with the code that names why.
+/// Inputs refused on create, each with the code naming why.
 fn refused_inputs() -> Vec<(NewTicket, &'static str)> {
     vec![
         (titled(" "), "title-empty"),
@@ -2324,7 +2324,7 @@ async fn a_claim_reads_dependencies_and_questions_only_when_the_checks_before_th
     assert_eq!((result, seen), (Ok(()), vec!["dependency_index"]));
 }
 
-/// Plants a reason on a ticket that is not blocked, like a legacy row.
+/// Plants a reason on a ticket not blocked, like a legacy row.
 async fn plant_stale_reason(fx: &Fixture, key: &str, reason: &str) {
     let mut write = TicketRepository::begin(fx.store.as_ref()).await.unwrap();
     let before = write

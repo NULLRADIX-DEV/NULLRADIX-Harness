@@ -102,7 +102,7 @@ pub struct HookEventDto {
     /// Ticket key the session was started for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
-    /// Run that started the session.
+    /// Run starting the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
     /// Which Claude client ran the hook.
@@ -230,7 +230,7 @@ pub struct HookEventList {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Path)]
 pub(crate) struct HookPath {
-    /// The hook that fired.
+    /// The firing hook.
     event: HookKindDto,
 }
 

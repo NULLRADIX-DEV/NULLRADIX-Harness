@@ -455,7 +455,7 @@ impl AccountLimits for FakeLimits {
     }
 }
 
-/// Pause storage that adds a pause right after the next read, as another writer would.
+/// Pause storage adding a pause right after the next read, as another writer would.
 struct InjectingPauses {
     inner: Arc<Store>,
     inject: Mutex<Option<AccountPause>>,
@@ -518,7 +518,7 @@ struct ScriptedGit {
     checked: Mutex<Vec<(String, String, Option<String>)>>,
     /// The flag the next target read sets, to fail the write after it.
     arm: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
-    /// A verdict that replaces the resolved flag.
+    /// A verdict replacing the resolved flag.
     verdict: Mutex<Option<SessionVerdict>>,
     /// The target stands on another branch than the session solved for.
     switched: std::sync::atomic::AtomicBool,
@@ -630,7 +630,7 @@ impl MergeGit for ScriptedGit {
     }
 }
 
-/// Setup double that holds every setup until the test lets it go.
+/// Setup double holding every setup until the test lets it go.
 #[derive(Default)]
 struct ScriptedSetup {
     runs: Mutex<Vec<SetupRequest>>,
@@ -664,7 +664,7 @@ impl WorktreeSetupPort for ScriptedSetup {
     }
 }
 
-/// Ticket reads that change one ticket right after the next list, as a person would.
+/// Ticket reads changing one ticket right after the next list, as a person would.
 struct Hooked {
     inner: Arc<Store>,
     bump: Mutex<Option<String>>,
@@ -1564,7 +1564,7 @@ async fn a_pass_that_loses_its_caller_still_runs_to_the_end_and_frees_the_place(
     step.entered.notified().await;
     caller.abort();
     assert!(caller.await.unwrap_err().is_cancelled());
-    // the next caller joins the pass that goes on
+    // the next caller joins the continuing pass
     let joined = tokio::spawn({
         let pass = f.dispatcher.pass.clone();
         async move { pass.run().await }
@@ -1733,7 +1733,7 @@ async fn a_pass_removes_log_lines_older_than_thirty_days() {
     assert!(f.store.recent(10).await.unwrap().is_empty());
 }
 
-/// A pass step that waits for its test, or panics.
+/// A pass step waiting for its test, or panicking.
 struct Gated {
     entered: Notify,
     gate: Notify,
@@ -2813,7 +2813,7 @@ async fn a_failed_runner_start_is_never_settled_as_an_aborted_attempt() {
 }
 
 impl Fixture {
-    /// An older run of a ticket that ended already, as left by an earlier attempt.
+    /// An older run of a ticket ended already, as left by an earlier attempt.
     async fn old_run(
         &self,
         template: &Run,
@@ -3235,7 +3235,7 @@ async fn a_waiting_ticket_does_not_take_the_place_of_a_ready_one() {
         .set(accounts[1].id(), 99, 10, Fixture::resets_in(3));
     let pinned = f.ready("Pinned", &["auto", "account:pro"]).await;
     let free = f.ready("Free", &["auto", "account:max"]).await;
-    // the only place goes to the ticket that has an account
+    // the only place goes to the ticket having an account
     let status = f.dispatcher.service.status(None).await.unwrap();
     let rows: Vec<&str> = status
         .tickets
@@ -4495,7 +4495,7 @@ async fn a_research_is_refused_for_the_reasons_legacy_gave() {
         .unwrap();
     assert_eq!(f.error_code(&key).await, "dispatch-paused");
     f.dispatcher.service.resume().await.unwrap();
-    // a second start of a question that is being researched
+    // a second start of a question being researched
     f.dispatcher.service.start_research(&key).await.unwrap();
     assert_eq!(f.error_code(&key).await, "research-running");
     assert_eq!(f.research_runs(&key).await.len(), 1);
@@ -5306,7 +5306,7 @@ async fn without_a_recommendation_the_autopilot_tries_larger_and_then_blocks_the
     let first = f.research_runs(&key).await.remove(0);
     f.submit_research(&key, AGENT_Q1, false).await;
     f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
-    // the pass that settles the first research starts the second on a higher profile
+    // the pass settling the first research starts the second on a higher profile
     f.advance(1);
     let report = f.dispatcher.pass.run().await;
     assert_eq!(report.research, [key.clone()], "{report:?}");
@@ -5383,7 +5383,7 @@ async fn an_autopilot_research_is_counted_once_however_often_it_is_settled() {
     f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
     f.dispatcher.pass.run().await;
     assert_eq!(f.autopilot_tries(&key).await, 1);
-    // a pass that lost its work after the count settles the same run again
+    // a pass having lost its work after the count settles the same run again
     let run = f.research_runs(&key).await.remove(0);
     let config = f.config.get().await.unwrap().config;
     let pauses = nullradix_app::dispatch::pause::NoPauseHook;
@@ -5889,7 +5889,7 @@ impl Fixture {
 const AGENT_P1: &str = "planner-ARC-0001";
 
 impl Fixture {
-    /// A backlog ticket that needs planning.
+    /// A backlog ticket needing planning.
     async fn unplanned(&self, title: &str, priority: Option<&str>) -> String {
         let input = NewTicket {
             title: title.to_owned(),
@@ -5988,7 +5988,7 @@ async fn a_finished_ticket_without_review_is_merged_and_cleaned_up_in_the_same_p
         requests[0].message,
         format!("Merge {key} \"Ticket 0\" ({branch})")
     );
-    // the branch goes by compare-and-swap at the tip that was merged
+    // the branch goes by compare-and-swap at the tip merged
     let deleted = f.git.deleted.lock().unwrap().clone();
     assert_eq!(deleted.len(), 1);
     assert_eq!(
@@ -6576,7 +6576,7 @@ async fn a_session_whose_ticket_moved_on_is_not_evaluated() {
 }
 
 impl Fixture {
-    /// A merge run of the ticket that the dispatcher did not start just now.
+    /// A merge run of the ticket not started by the dispatcher just now.
     async fn merge_run(
         &self,
         key: &str,
@@ -7058,7 +7058,7 @@ async fn catch_up_queues_a_finished_autopilot_ticket_nobody_queued() {
     let report = f.dispatcher.pass.run().await;
     assert_eq!(report.merged, vec![key.clone()], "{report:?}");
     assert_eq!(f.jobs_of(&key).await.len(), 1);
-    // a branch that is in the target already is left alone
+    // a branch already in the target is left alone
     let second = f.ready("Second", &["auto"]).await;
     f.dispatcher.pass.run().await;
     f.agent_changes(&second, "done", None).await;
@@ -7249,7 +7249,7 @@ async fn a_planning_is_refused_for_the_reasons_legacy_gave() {
     let key = f.unplanned("Plan me", None).await;
     assert_eq!(f.plan_error("ARC-0099").await, "ticket-not-found");
     assert_eq!(f.plan_error("ARC-Q1").await, "ticket-id-invalid");
-    // a ticket that is done
+    // a ticket already done
     let done = f.unplanned("Done already", None).await;
     let version = f.record(&done).await.version;
     let patch = TicketPatch {
@@ -7262,7 +7262,7 @@ async fn a_planning_is_refused_for_the_reasons_legacy_gave() {
         .await
         .unwrap();
     assert_eq!(f.plan_error(&done).await, "plan-not-possible");
-    // a ticket that waits on a question
+    // a ticket waiting on a question
     let asked = f.unplanned("Asks", None).await;
     let input = NewQuestion {
         title: String::from("Which?"),
@@ -7296,7 +7296,7 @@ async fn a_planning_is_refused_for_the_reasons_legacy_gave() {
         .unwrap();
     assert_eq!(f.plan_error(&key).await, "dispatch-paused");
     f.dispatcher.service.resume().await.unwrap();
-    // a second start of a ticket that is being planned
+    // a second start of a ticket being planned
     f.dispatcher.service.start_planning(&key).await.unwrap();
     assert_eq!(f.plan_error(&key).await, "plan-running");
     assert_eq!(f.plan_runs(&key).await.len(), 1);
@@ -7787,7 +7787,7 @@ impl Fixture {
 }
 
 impl Fixture {
-    /// A ticket on a board that has no repository.
+    /// A ticket on a board without a repository.
     async fn bare_board_ticket(&self) -> String {
         let clock = self.clock.clone();
         let ids = Arc::new(UuidV7Generator);

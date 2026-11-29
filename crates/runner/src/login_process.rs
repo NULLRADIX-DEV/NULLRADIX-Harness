@@ -18,7 +18,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::accounts::{expand_home, refuses_typed};
 
 const POLL: Duration = Duration::from_millis(100);
-/// Variables that would make Claude Code log in somewhere else than in the account's folder.
+/// Variables making Claude Code log in somewhere else than in the account's folder.
 const REMOVED: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"];
 
 #[derive(Debug, Clone)]
@@ -32,7 +32,7 @@ pub struct LocalLoginRunner {
     shares: NetworkShares,
 }
 
-/// How to start `command`; on Windows `claude` is a batch file that only `cmd` finds.
+/// How to start `command`; on Windows `claude` is a batch file only `cmd` finds.
 fn launcher(windows: bool, command: &str) -> (String, Vec<String>) {
     let executable = command.to_ascii_lowercase().ends_with(".exe");
     if windows && !executable {

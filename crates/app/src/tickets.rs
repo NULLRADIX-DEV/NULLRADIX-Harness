@@ -64,7 +64,7 @@ pub struct TicketScope {
 
 #[async_trait]
 pub trait TicketRepository: Send + Sync {
-    /// Starts a write that reads and changes tickets in one transaction.
+    /// Starts a write reading and changing tickets in one transaction.
     async fn begin(&self) -> Result<Box<dyn TicketWrite>, AppError>;
     /// Reads one snapshot; fails with a not-found error for a missing project or board.
     async fn list(&self, scope: TicketScope) -> Result<TicketSnapshot, AppError>;
@@ -94,13 +94,13 @@ pub struct TicketRead {
 pub trait TicketWrite: WorktreeWrite + CommentWrite + QuestionWrite + Send {
     /// The board with the key of its project.
     async fn board(&mut self, id: Id<Board>) -> Result<Option<(Board, ProjectKey)>, AppError>;
-    /// Tickets on the board that are neither done nor not needed.
+    /// Tickets on the board neither done nor not needed.
     async fn open_titles(
         &mut self,
         board: Id<Board>,
     ) -> Result<Vec<(TicketKey, TicketTitle)>, AppError>;
     async fn dependency_index(&mut self) -> Result<DependencyIndex, AppError>;
-    /// The label that keeps a person in the loop of autopilot, if one is configured.
+    /// The label keeping a person in the loop of autopilot, if one is configured.
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError>;
     /// Whether the dispatcher bundles the tickets of one spec in a worktree.
     async fn bundles_by_spec(&mut self) -> Result<bool, AppError>;
@@ -115,7 +115,7 @@ pub trait TicketWrite: WorktreeWrite + CommentWrite + QuestionWrite + Send {
     async fn ticket(&mut self, key: &TicketKey) -> Result<Option<Ticket>, AppError>;
     /// Tickets on the board by number.
     async fn board_tickets(&mut self, board: Id<Board>) -> Result<Vec<Ticket>, AppError>;
-    /// Tickets that depend on `ticket`.
+    /// Tickets depending on `ticket`.
     async fn dependents(&mut self, ticket: Id<Ticket>) -> Result<Vec<Ticket>, AppError>;
     /// Stores the ticket, labels and dependencies if still at `expected`; not the link.
     async fn update(
@@ -146,7 +146,7 @@ pub struct TicketView {
     pub column: Column,
     pub depends_open: Vec<TicketKey>,
     pub dependents: Vec<TicketKey>,
-    /// Dependents that become ready once this ticket is done.
+    /// Dependents becoming ready once this ticket is done.
     pub unlocks: Vec<TicketKey>,
     pub steps: StepProgress,
     pub open_questions: Vec<OpenQuestion>,
@@ -224,7 +224,7 @@ pub struct StepGuard {
     pub expect_text: Option<String>,
 }
 
-/// A change of fields; `None` keeps a field, and `Some(None)` clears one that may be empty.
+/// A change of fields; `None` keeps a field, and `Some(None)` clears one allowed empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TicketPatch {
     pub title: Option<String>,
@@ -558,7 +558,7 @@ impl TicketService {
         }
     }
 
-    /// Where writes begin, for use cases that change tickets together with other records.
+    /// Where writes begin, for use cases changing tickets together with other records.
     pub(crate) fn repository(&self) -> &dyn TicketRepository {
         self.repository.as_ref()
     }
@@ -945,7 +945,7 @@ impl TicketService {
             .await
     }
 
-    /// Finishes a ticket that waits for a person, as legacy `accept` did.
+    /// Finishes a ticket waiting for a person, as legacy `accept` did.
     pub async fn accept(
         &self,
         key: &str,
@@ -1077,7 +1077,7 @@ impl TicketService {
         Ok(())
     }
 
-    /// The first ticket in display order that needs planning; with an agent it is claimed.
+    /// The first ticket in display order needing planning; with an agent it is claimed.
     pub async fn next_planning(
         &self,
         scope: TicketScope,
@@ -1243,7 +1243,7 @@ impl TicketService {
         .await
     }
 
-    /// Runs step edits in one write; each edit that changes the list adds a history line.
+    /// Runs step edits in one write; each edit changing the list adds a history line.
     async fn change_steps(
         &self,
         key: &str,
@@ -1516,7 +1516,7 @@ pub(crate) async fn guard_agent_write(
         |refusal: AgentWriteRefusal| crate::auth::decision_needs_person(&refusal.to_string());
     let label = write.autopilot_keep_label().await?;
     check_agent_write(before.record(), after, label.as_deref()).map_err(refuse)?;
-    // a dependency that is still open locks the status; dropping it would lift the lock
+    // a dependency still open locks the status; dropping it would lift the lock
     let removed: Vec<TicketKey> = before
         .record()
         .depends_on

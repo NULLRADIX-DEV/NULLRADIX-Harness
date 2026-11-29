@@ -1,4 +1,4 @@
-//! The pass step that settles finished work runs: done, human, blocked and question outcomes.
+//! The pass step settling finished work runs: done, human, blocked and question outcomes.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -116,7 +116,7 @@ impl EvaluateRuns {
         }
     }
 
-    /// Replaces what happens to runs that ended on the usage limit or without Claude.
+    /// Replaces what happens to runs ended on the usage limit or without Claude.
     pub fn set_pause_hook(&self, pauses: Arc<dyn PauseHook>) {
         *self.pauses.write() = pauses;
     }
@@ -189,7 +189,7 @@ impl EvaluateRuns {
         self.record_settled(run, key, settled, report).await;
     }
 
-    /// Settles a research run: its question gets the research or the comment that it left none.
+    /// Settles a research run: its question gets the research or the comment saying it left none.
     async fn settle_research(
         &self,
         run: &Run,
@@ -204,7 +204,7 @@ impl EvaluateRuns {
         self.record_settled(run, key, settled, report).await;
     }
 
-    /// Settles a plan run: its ticket gets the plan or the comment that it left none.
+    /// Settles a plan run: its ticket gets the plan or the comment saying it left none.
     async fn settle_plan(
         &self,
         run: &Run,
@@ -280,7 +280,7 @@ impl EvaluateRuns {
             .iter()
             .map(|question| question.key.clone())
             .collect();
-        // a pass that stopped after the comment is picked up where it was
+        // a pass stopped after the comment is picked up where it was
         let actor = self.starter.actor().await?;
         let asked = question_posted(&detail, run);
         let counted = abort_posted(&detail, run, actor);
@@ -334,7 +334,7 @@ impl EvaluateRuns {
         self.pauses.read().clone()
     }
 
-    /// A run that never spawned has its own outcome: no attempt, no pause, a wait.
+    /// A never spawned run has its own outcome: no attempt, no pause, a wait.
     async fn start_failed(
         &self,
         run: &Run,
@@ -403,7 +403,7 @@ impl EvaluateRuns {
             .is_some_and(|other| other.id() != run.id() && other.created_at() > finished))
     }
 
-    /// Counts the attempt of a run that achieved nothing, unless a pause takes the run.
+    /// Counts the attempt of a run achieving nothing, unless a pause takes the run.
     async fn abort(
         &self,
         run: &Run,
@@ -513,7 +513,7 @@ impl EvaluateRuns {
         }
     }
 
-    /// Autopilot accepts a ticket that waits for a person; its reason is the acceptance if none.
+    /// Autopilot accepts a ticket waiting for a person; its reason is the acceptance if none.
     async fn auto_accept(
         &self,
         detail: &TicketDetail,
@@ -590,7 +590,7 @@ fn question_posted(detail: &TicketDetail, run: &Run) -> bool {
 #[async_trait]
 impl PassStep for EvaluateRuns {
     async fn run(&self, context: &PassContext, report: &mut PassReport) -> Result<(), AppError> {
-        // read first: a run that starts meanwhile has its place in the list read afterwards
+        // read first: a run starting meanwhile has its place in the list read afterwards
         let launching = self.starter.launching_keys();
         let finished = self.runs.unevaluated(BATCH).await?;
         let active = self.runs.active().await?;

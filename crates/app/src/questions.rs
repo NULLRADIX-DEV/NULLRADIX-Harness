@@ -41,7 +41,7 @@ pub enum DependencyState {
 }
 
 impl DependencyState {
-    /// An open question or a ticket that is neither done nor not needed holds the answer back.
+    /// An open question or a ticket neither done nor not needed holds the answer back.
     #[must_use]
     pub const fn open(self) -> bool {
         match self {
@@ -607,7 +607,7 @@ impl QuestionService {
         self.read(&key).await
     }
 
-    /// A comment of the dispatcher that marks what a run did; its version bump is as a comment's.
+    /// A comment of the dispatcher marking what a run did; its version bump is as a comment's.
     pub async fn comment_system(
         &self,
         key: &str,

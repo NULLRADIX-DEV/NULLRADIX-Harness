@@ -334,7 +334,7 @@ impl<R: Read> Lines<R> {
             match self.reader.fill_buf()?.first() {
                 // the end of the stream
                 None => {}
-                // a line that fills a piece exactly ends here
+                // a line filling a piece exactly ends here
                 Some(b'\n') => self.reader.consume(1),
                 Some(_) => {
                     continues = true;
@@ -393,7 +393,7 @@ impl ClaudeWatch {
         self.stream.feed(pipe, text);
         if pipe == Pipe::Stdout {
             for image in images(text) {
-                // a screenshot that cannot be kept must not fail the run
+                // a screenshot failing to be kept must not fail the run
                 let _ = self.keep(&image.media_type, &image.data, image.tool_use_id);
             }
         }

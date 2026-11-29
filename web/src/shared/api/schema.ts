@@ -1978,7 +1978,7 @@ export interface components {
             accountsDir: string;
             items: components["schemas"]["AccountDto"][];
         };
-        /** @description A new account that is logged in right away. */
+        /** @description A new account logged in right away. */
         AccountLoginDto: {
             account: components["schemas"]["AccountDto"];
             login: components["schemas"]["LoginDto"];
@@ -2105,7 +2105,7 @@ export interface components {
             name: string;
             /**
              * Format: int32
-             * @description Tickets that are neither done nor not needed.
+             * @description Tickets neither done nor not needed.
              */
             openTickets: number;
             /** Format: uuid */
@@ -2379,7 +2379,7 @@ export interface components {
             name: string;
             point: components["schemas"]["ExtensionPointDto"];
         };
-        /** @description A new note: a title that makes sense without context and optional details. */
+        /** @description A new note: a self-explaining title and optional details. */
         CreateNote: {
             /** @description Name to note it under, such as `claude`; the acting person when left out. */
             author?: string | null;
@@ -2476,7 +2476,7 @@ export interface components {
             updatedAt: number;
             /** Format: int64 */
             version: number;
-            /** @description Hints that leave the customization in charge. */
+            /** @description Hints leaving the customization in charge. */
             warnings: components["schemas"]["FindingDto"][];
         };
         CustomizationList: {
@@ -2636,7 +2636,7 @@ export interface components {
         };
         /** @enum {string} */
         DispatcherPhaseDto: "off" | "idle" | "running" | "paused" | "outside-window";
-        /** @description A run of the dispatcher that has not ended. */
+        /** @description A run of the dispatcher not yet ended. */
         DispatcherRunDto: {
             effort?: string | null;
             /** Format: uuid */
@@ -2692,7 +2692,7 @@ export interface components {
             /** @description Why nothing comes of it; required. */
             reason?: string;
         };
-        /** @description The text that is in charge of a name right now. */
+        /** @description The text in charge of a name right now. */
         EffectiveDto: {
             content: string;
             /** @description Why the customization does not apply, when the shipped file took over. */
@@ -2713,7 +2713,7 @@ export interface components {
         ExtensionPointDto: "skill" | "output-style";
         /** @description A marked session; its state is the live one while the session still exists. */
         FavoriteDto: {
-            /** @description Shell command that resumes the session in its folder. */
+            /** @description Shell command resuming the session in its folder. */
             command: string;
             cwd: string;
             /** @description Whether the folder still exists: the command needs it. */
@@ -2730,7 +2730,7 @@ export interface components {
             note: string;
             /** Format: uuid */
             repositoryId?: string | null;
-            /** @description Later sessions that resumed this one, oldest first. */
+            /** @description Later sessions resuming this one, oldest first. */
             resumedAs: components["schemas"]["ResumptionDto"][];
             sessionId: string;
             state: components["schemas"]["SessionStateDto"];
@@ -2789,7 +2789,7 @@ export interface components {
             readyToMerge: boolean;
             ticket: components["schemas"]["TicketDto"];
         };
-        /** @description One-time code that opens a browser session. */
+        /** @description One-time code opening a browser session. */
         Handoff: {
             code: string;
             path: string;
@@ -2835,7 +2835,7 @@ export interface components {
             occurredAt: number;
             prompt?: string | null;
             reason?: string | null;
-            /** @description Run that started the session. */
+            /** @description Run starting the session. */
             run?: string | null;
             sessionId: string;
             source?: string | null;
@@ -2941,7 +2941,7 @@ export interface components {
         };
         /** @description The order of the inbox, first entry on top; entries not named come above it. */
         InboxOrder: {
-            /** @description Repeats, entries that do not exist and entries beyond the first 1000 are dropped. */
+            /** @description Repeats, missing entries and entries beyond the first 1000 are dropped. */
             items: components["schemas"]["InboxRefDto"][];
             /**
              * Format: int64
@@ -3090,7 +3090,7 @@ export interface components {
         NextPlanning: {
             ticket?: components["schemas"]["TicketDto"] | null;
         };
-        /** @description The next ticket that needs planning, claimed for an agent when one is named. */
+        /** @description The next ticket needing planning, claimed for an agent when one is named. */
         NextPlanningClaim: {
             agent: string;
             /** Format: uuid */
@@ -3143,7 +3143,7 @@ export interface components {
         };
         /** @enum {string} */
         NoteStateDto: "open" | "promoted" | "dropped";
-        /** @description An open question that holds a ticket back. */
+        /** @description An open question holding a ticket back. */
         OpenQuestionDto: {
             /** @description Human key such as `ARC-Q0007`. */
             key: string;
@@ -3195,7 +3195,7 @@ export interface components {
             merged: string[];
             /** @description Tickets whose planning started. */
             planned?: string[];
-            /** @description Ready tickets that wait for a free place. */
+            /** @description Ready tickets waiting for a free place. */
             queued: string[];
             released: string[];
             /** @description Questions whose research started. */
@@ -3252,9 +3252,9 @@ export interface components {
             detail: string;
             /** @description The refused fields of the input. */
             errors?: components["schemas"]["FieldProblemDto"][];
-            /** @description Key of the entity that already exists, such as `ARC-0007` for a duplicate ticket. */
+            /** @description Key of the existing entity, such as `ARC-0007` for a duplicate ticket. */
             existing?: string | null;
-            /** @description Notes that already describe the finding, for `note-similar`; most similar first. */
+            /** @description Notes already describing the finding, for `note-similar`; most similar first. */
             similar?: components["schemas"]["SimilarNoteDto"][];
             /** Format: int32 */
             status: number;
@@ -3341,7 +3341,7 @@ export interface components {
         };
         /** @description A prompt kind with its default, its own template and what an editor needs. */
         PromptDto: {
-            /** @description The template that applies without an own one. */
+            /** @description The template applying without an own one. */
             default: string;
             kind: components["schemas"]["PromptKindDto"];
             label: string;
@@ -3371,7 +3371,7 @@ export interface components {
             prompt: string;
             /** @description Sample values were used because no key was given. */
             sample: boolean;
-            /** @description Placeholders that show a stand-in text because their data does not exist yet. */
+            /** @description Placeholders showing a stand-in text because their data does not exist yet. */
             standIns: string[];
         };
         /** @description Own prompt templates per kind of run; none means the built-in template. */
@@ -3580,7 +3580,7 @@ export interface components {
             state?: components["schemas"]["ReviewStateDto"] | null;
             /** @description The target branch, or the branch of the main checkout when the target does not exist. */
             target?: string | null;
-            /** @description The tests the agent ran in the run that finished the ticket. */
+            /** @description The tests the agent ran in the run finishing the ticket. */
             tests: components["schemas"]["TestRunDto"][];
             /**
              * Format: int64
@@ -3625,7 +3625,7 @@ export interface components {
         };
         /** @enum {string} */
         ReviewStateDto: "pending" | "approved" | "returned";
-        /** @description Conditions of a rule; all that are set must hold. */
+        /** @description Conditions of a rule; all set ones must hold. */
         RuleConditionDto: {
             /**
              * Format: int64
@@ -3644,7 +3644,7 @@ export interface components {
         };
         /** @description When `when` holds, `profile` applies; the first matching rule wins. */
         RuleDto: {
-            /** @description Account ids that replace those of the profile; none means as the profile. */
+            /** @description Account ids replacing those of the profile; none means as the profile. */
             accounts: string[];
             /**
              * Format: uuid
@@ -3655,7 +3655,7 @@ export interface components {
             profile: string;
             when: components["schemas"]["RuleConditionDto"];
         };
-        /** @description A run with its prompt, call and the rows that belong to it. */
+        /** @description A run with its prompt, call and rows. */
         RunDetailDto: components["schemas"]["RunDto"] & {
             /** @description Arguments after the program, as the run was started. */
             args: string[];
@@ -3739,7 +3739,7 @@ export interface components {
             costUsd?: number | null;
             /** Format: int64 */
             inputTokens?: number | null;
-            /** @description The model that cost the most. */
+            /** @description The costliest model. */
             model?: string | null;
             models: components["schemas"]["ModelUsageDto"][];
             /** Format: int64 */
@@ -3747,7 +3747,7 @@ export interface components {
             /** Format: int64 */
             outputTokens?: number | null;
         };
-        /** @description A machine that checks out repositories. */
+        /** @description A machine checking out repositories. */
         RunnerDto: {
             /** Format: uuid */
             id: string;
@@ -3780,7 +3780,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             mediaType: string;
-            /** @description The tool call that took it. */
+            /** @description The tool call taking it. */
             toolUseId?: string | null;
         };
         ScreenshotList: {
@@ -3810,7 +3810,7 @@ export interface components {
             /** @description Base branch for changes from git. */
             base?: string | null;
             files: components["schemas"]["ChangedFileDto"][];
-            /** @description Such as that changes made through Bash are missing. */
+            /** @description Such as changes made through Bash being missing. */
             note?: string | null;
             origin: components["schemas"]["ChangeOriginDto"];
         };
@@ -3861,7 +3861,7 @@ export interface components {
              * @description Repository whose checkout holds the cwd; null outside every known checkout.
              */
             repositoryId?: string | null;
-            /** @description Run that started the session, for NULLRADIX sessions. */
+            /** @description Run starting the session, for NULLRADIX sessions. */
             runName?: string | null;
             /** Format: uuid */
             runnerId?: string | null;
@@ -4080,7 +4080,7 @@ export interface components {
             subjects: number;
             /**
              * Format: double
-             * @description Solved among the subjects that finished.
+             * @description Solved among the finished subjects.
              */
             successRate?: number | null;
         };
@@ -4332,7 +4332,7 @@ export interface components {
             title: string;
             /** @description Paths the ticket changes; a worktree is shared only while they do not overlap. */
             touches: string[];
-            /** @description Dependents that become ready once this ticket is done. */
+            /** @description Dependents becoming ready once this ticket is done. */
             unlocks: string[];
             /** Format: int64 */
             updatedAt: number;
@@ -4524,7 +4524,7 @@ export interface components {
              */
             version: number;
         };
-        /** @description A change of fields; left out fields stay, `null` clears those that may be empty. */
+        /** @description A change of fields; left out fields stay, `null` clears those allowed empty. */
         UpdateTicket: {
             acceptance?: string | null;
             assignee?: string | null;
@@ -4601,7 +4601,7 @@ export interface components {
              */
             resetsAt?: number | null;
         };
-        /** @description A dependency that is still open, with its question state or ticket status. */
+        /** @description A dependency still open, with its question state or ticket status. */
         WaitingDto: {
             key: string;
             state: string;
@@ -6678,7 +6678,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The hook that fired. */
+                /** @description The firing hook. */
                 event: components["schemas"]["HookKindDto"];
             };
             cookie?: never;
@@ -7586,7 +7586,7 @@ export interface operations {
             query: {
                 /** @description Version the deletion is based on. */
                 version: number;
-                /** @description Also delete tickets that are neither done nor not needed. */
+                /** @description Also delete tickets neither done nor not needed. */
                 deleteOpenTickets?: boolean;
             };
             header?: never;
@@ -8732,7 +8732,7 @@ export interface operations {
                 kind?: components["schemas"]["RunKindDto"];
                 /** @description Only the run of this Claude Code session, together with `runId`. */
                 sessionId?: string;
-                /** @description With `sessionId`: the run that started the session. */
+                /** @description With `sessionId`: the run starting the session. */
                 runId?: string;
             };
             header?: never;
@@ -10363,7 +10363,7 @@ export interface operations {
     install_catalog_theme: {
         parameters: {
             query?: {
-                /** @description Replace a theme of the same id that was installed from another source or by upload. */
+                /** @description Replace a theme of the same id installed from another source or by upload. */
                 replace?: boolean;
                 /** @description Checksum of the package the person confirmed, from the refusal; only a person can confirm. */
                 confirmedSha256?: string;
@@ -11953,7 +11953,7 @@ export interface operations {
     release_planning: {
         parameters: {
             query: {
-                /** @description Name of the agent that holds the claim. */
+                /** @description Name of the agent holding the claim. */
                 agent: string;
                 /** @description Agent session of the caller; the agent then writes as a session of that name. */
                 session?: string;

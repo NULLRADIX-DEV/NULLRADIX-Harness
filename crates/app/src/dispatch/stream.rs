@@ -43,7 +43,7 @@ pub fn looks_like_context_overflow(text: &str) -> bool {
 /// Largest line joined from pieces; a screenshot of 20 MB is about 27 MB in base64.
 pub const MAX_JOINED_BYTES: usize = 32 * 1024 * 1024;
 
-/// What stands in for an output line that was too long to keep.
+/// What stands in for an output line too long to keep.
 pub const DROPPED_LINE: &str = "[an output line was too long and was dropped]";
 
 /// A line put together from the pieces the runner cut it into.
@@ -133,7 +133,7 @@ pub struct ClaudeOutput {
     pub has_result: bool,
     pub subtype: Option<String>,
     pub is_error: bool,
-    /// Stderr, lines that are no events and the result text of a failed run; the end of it.
+    /// Stderr, non-event lines and the result text of a failed run; the end of it.
     pub error_text: String,
     pub usage: Option<RunUsage>,
     pub denied: Vec<DeniedTool>,
@@ -178,7 +178,7 @@ impl ClaudeStream {
     }
 
     pub fn feed(&mut self, pipe: Pipe, line: &str) {
-        // a result is rare and an image line is huge; look only at lines that can matter
+        // a result is rare and an image line is huge; look only at lines possibly mattering
         let wants_event = pipe == Pipe::Stdout && line.trim_start().starts_with('{');
         match wants_event.then(|| event(line)).flatten() {
             Some(object) => self.event(object),
@@ -283,7 +283,7 @@ fn model_usage(model: &str, value: &Value) -> ModelUsage {
     }
 }
 
-/// Cost, tokens and models of the result; the main model is the one that cost the most.
+/// Cost, tokens and models of the result; the main model is the costliest one.
 fn usage(result: &Map<String, Value>) -> RunUsage {
     let tokens = result.get("usage");
     let token = |name: &str| count(tokens.and_then(|usage| usage.get(name)));
@@ -371,7 +371,7 @@ pub struct Ending {
     pub timeout_minutes: u32,
 }
 
-/// Exit code of a program that could not be started, as the runner reports it.
+/// Exit code of a program not startable, as the runner reports it.
 const NOT_FOUND_CODE: i32 = 127;
 
 fn first_line(text: &str, max: usize) -> String {
@@ -436,7 +436,7 @@ fn base_reason(ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
     }
 }
 
-/// The abort of a run that did not end well; none for a clean end.
+/// The abort of a run not ending well; none for a clean end.
 #[must_use]
 pub fn classify(ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
     let mut abort = base_reason(ending, output)?;

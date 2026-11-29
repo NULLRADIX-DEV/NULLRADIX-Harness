@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
-/// Largest answer that is read; a bigger one fails the request.
+/// Largest answer read; a bigger one fails the request.
 pub(crate) const RESPONSE_MAX: usize = 1 << 20;
-/// Largest part of curl's own complaint that is kept.
+/// Largest part of curl's own complaint kept.
 const ERROR_MAX: u64 = 4_096;
 /// Grace for starting curl and its own timeout to fire first.
 const PROCESS_GRACE: Duration = Duration::from_secs(5);
@@ -20,7 +20,7 @@ pub(crate) fn quoted(text: &str) -> Option<String> {
     Some(text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Config lines that keep a request on its URL: no redirects, and https only for an https URL.
+/// Config lines keeping a request on its URL: no redirects, and https only for an https URL.
 pub(crate) fn pinned(url: &str) -> &'static str {
     if url.starts_with("https://") {
         "max-redirs = 0\nproto = \"=https\"\n"

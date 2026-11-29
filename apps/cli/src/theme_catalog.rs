@@ -33,7 +33,7 @@ pub(crate) enum CatalogCommand {
         /// Source id; needed only when several sources offer the theme
         #[arg(long)]
         source: Option<String>,
-        /// Replace a theme of the same id that was installed from another source or by upload
+        /// Replace a theme of the same id installed from another source or by upload
         #[arg(long)]
         replace: bool,
     },

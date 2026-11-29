@@ -647,7 +647,7 @@ impl PassStep for MergeAll {
     }
 }
 
-/// Queues the merges of tickets that autopilot finished and nobody queued, as legacy catch-up.
+/// Queues the merges of tickets finished by autopilot and queued by nobody, as legacy catch-up.
 pub struct MergeCatchUp {
     queue: Arc<MergeQueue>,
     tickets: Arc<TicketService>,
@@ -746,7 +746,7 @@ impl PassStep for MergeCatchUp {
             {
                 continue;
             }
-            // a branch that is gone or already in the target has nothing to catch up
+            // a gone branch or one already in the target has nothing to catch up
             let branch = worktree.branch.as_str();
             if self.git.branch_tip(&root, branch).await?.is_none()
                 || self

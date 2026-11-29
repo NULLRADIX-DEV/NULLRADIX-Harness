@@ -56,7 +56,7 @@ pub fn spawn_detached(program: &Path, args: &[OsString], cwd: &Path) -> io::Resu
     }
 }
 
-/// The first argument that makes the program act as the run reaper; see `use_own_reaper`.
+/// The first argument making the program act as the run reaper; see `use_own_reaper`.
 pub const REAPER_COMMAND: &str = "run-reaper";
 
 /// Runs commands made by `ProcessTree::command` under this program as the run reaper; Linux only.
@@ -68,7 +68,7 @@ pub fn use_own_reaper() {
     );
 }
 
-/// Serves `run-reaper -- <command>`; a command that dies of a signal ends this process alike.
+/// Serves `run-reaper -- <command>`; a command dying of a signal ends this process alike.
 #[must_use]
 pub fn run_reaper(args: &[OsString]) -> i32 {
     #[cfg(target_os = "linux")]
@@ -129,7 +129,7 @@ impl ProcessTree {
             let mut child = spawned?;
             #[cfg(target_os = "linux")]
             {
-                // the flag tells that the reaper itself reported, and is ending by itself
+                // the flag marks the reaper itself having reported, and ending by itself
                 let started = match guard.watch(child.id()) {
                     Err(error) => Err((error, false)),
                     Ok(()) => report.map_or(Ok(()), |report| {
@@ -321,7 +321,7 @@ mod tests {
         }
     }
 
-    /// A child that starts a long-running grandchild, writes its pid and maybe waits for it.
+    /// A child starting a long-running grandchild, writing its pid and maybe waiting for it.
     fn parent_of_grandchild(pid_file: &std::path::Path, wait: bool) -> Command {
         if cfg!(windows) {
             let mut script = format!(

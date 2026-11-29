@@ -29,7 +29,7 @@ const TICK: Duration = Duration::from_millis(100);
 const STATUS_VAR: &str = "NULLRADIX_REAPER_STATUS";
 /// The name the reaper shows in process lists.
 const REAPER_NAME: &str = "nullradix";
-/// Signals that reach the reaper and that it passes on; others keep their default action.
+/// Signals reaching the reaper and passed on by it; others keep their default action.
 const FORWARDED: [Signal; 7] = [
     Signal::SIGTERM,
     Signal::SIGINT,
@@ -40,7 +40,7 @@ const FORWARDED: [Signal; 7] = [
     Signal::SIGALRM,
 ];
 
-/// Takes a pid and its start time; when the pipe closes it ends that tree if the pid still matches.
+/// Takes a pid and its start time; when the pipe closes it ends the tree if the pid still matches.
 const GUARD: &str = r#"set -f
 trap '' HUP INT
 read -r main start || exit 0
@@ -108,7 +108,7 @@ pub(crate) fn use_reaper(program: PathBuf, args: Vec<OsString>) {
     let _ = SHIM.set(Shim { program, args });
 }
 
-/// A command that runs `program` under the reaper; none while no reaper is registered.
+/// A command running `program` under the reaper; none while no reaper is registered.
 pub(crate) fn reaped(program: &OsStr) -> Option<Command> {
     let shim = SHIM.get()?;
     let mut command = Command::new(&shim.program);
@@ -259,7 +259,7 @@ fn sweep() {
     }
 }
 
-/// How a reaper tells its holder that the command started, or why it did not.
+/// How a reaper tells its holder the command started, or why it did not.
 pub(crate) struct Report {
     read: fs::File,
     write: OwnedFd,
@@ -291,10 +291,10 @@ pub(crate) fn prepare(command: &mut Command) -> io::Result<Option<Report>> {
     }))
 }
 
-/// How long a reaper that reported a failure gets to end by itself before it is killed.
+/// How long a reaper having reported a failure gets to end by itself before it is killed.
 pub(crate) const FAILED_REAPER_GRACE: Duration = Duration::from_secs(5);
 
-/// Waits up to `grace` for a child that ends itself; a kill would cut off what it writes at exit.
+/// Waits up to `grace` for a child ending itself; a kill would cut off what it writes at exit.
 pub(crate) fn end_failed(child: &mut Child, grace: Duration) -> io::Result<ExitStatus> {
     let deadline = Instant::now() + grace;
     while Instant::now() < deadline {
@@ -307,7 +307,7 @@ pub(crate) fn end_failed(child: &mut Child, grace: Duration) -> io::Result<ExitS
     child.wait()
 }
 
-/// A reaper that cannot be started is no missing program.
+/// A reaper failing to start is no missing program.
 pub(crate) fn reaper_failed(error: &io::Error) -> io::Error {
     io::Error::other(format!("cannot start the run reaper: {error}"))
 }
@@ -346,7 +346,7 @@ fn status_descriptor(text: Option<&str>) -> Option<OwnedFd> {
     Some(unsafe { OwnedFd::from_raw_fd(raw) })
 }
 
-/// Lets no core file of the reaper itself come of a signal that ended the command.
+/// Lets no core file of the reaper itself come of a signal ending the command.
 fn forbid_core_dumps() {
     let none = libc::rlimit {
         rlim_cur: 0,
@@ -424,14 +424,14 @@ pub(crate) fn run_reaper(args: &[OsString]) -> i32 {
     }
 }
 
-/// One bit per signal that arrived since the last pass.
+/// One bit per signal arrived since the last pass.
 static PENDING: AtomicU64 = AtomicU64::new(0);
 
 extern "C" fn note(signal: i32) {
     PENDING.fetch_or(1 << (signal & 63), Ordering::SeqCst);
 }
 
-/// Sends the signals that arrived to the command, each once; those of one tick go in table order.
+/// Sends the arrived signals to the command, each once; those of one tick go in table order.
 fn pass_on(main: u32) {
     let arrived = PENDING.swap(0, Ordering::SeqCst);
     let Some(raw) = to_pid(main) else { return };
@@ -442,7 +442,7 @@ fn pass_on(main: u32) {
     }
 }
 
-/// Reaps every child that ended; the status of `main` once it is among them.
+/// Reaps every ended child; the status of `main` once it is among them.
 fn reap_ready(main: u32) -> Option<WaitStatus> {
     loop {
         match waitpid(None, Some(WaitPidFlag::WNOHANG)) {
@@ -461,7 +461,7 @@ fn is_pid(status: &WaitStatus, id: u32) -> bool {
         == Some(id)
 }
 
-/// A shell that outlives the supervisor and ends the tree if the supervisor dies unreleased.
+/// A shell outliving the supervisor and ending the tree if the supervisor dies unreleased.
 #[derive(Debug)]
 pub(crate) struct Guard {
     child: Option<Child>,
@@ -706,7 +706,7 @@ mod tests {
         other.wait().unwrap();
     }
 
-    /// A main process with a child that left its group and one that was orphaned.
+    /// A main process with a child having left its group and one orphaned.
     fn leaving_script(dir: &Path, wait: bool) -> String {
         let (direct, daemon) = (dir.join("direct.pid"), dir.join("daemon.pid"));
         let tail = if wait {
@@ -781,7 +781,7 @@ mod tests {
         }
     }
 
-    /// A process that is dead but not yet collected by its parent counts as gone.
+    /// A process dead but not yet collected by its parent counts as gone.
     fn gone(id: u32) -> bool {
         fs::read_to_string(format!("/proc/{id}/stat"))
             .ok()

@@ -18,10 +18,10 @@ pub struct Problem {
     pub status: u16,
     pub detail: String,
     pub code: String,
-    /// Key of the entity that already exists, such as `ARC-0007` for a duplicate ticket.
+    /// Key of the existing entity, such as `ARC-0007` for a duplicate ticket.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub existing: Option<String>,
-    /// Notes that already describe the finding, for `note-similar`; most similar first.
+    /// Notes already describing the finding, for `note-similar`; most similar first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub similar: Vec<SimilarNoteDto>,
     /// The refused fields of the input.

@@ -88,7 +88,7 @@ pub struct PromptPreview {
     pub key: Option<String>,
     pub sample: bool,
     pub prompt: String,
-    /// Placeholders that show a stand-in text because their data does not exist yet.
+    /// Placeholders showing a stand-in text because their data does not exist yet.
     pub stand_ins: Vec<&'static str>,
 }
 
@@ -255,7 +255,7 @@ impl DispatcherPromptService {
         })
     }
 
-    /// The instruction of a work run on a ticket that works on `branch`.
+    /// The instruction of a work run on a ticket working on `branch`.
     pub async fn work_prompt(&self, key: &str, branch: &str) -> Result<String, AppError> {
         let config = self.config.get().await?.config;
         let detail = self.tickets.get(key).await?;

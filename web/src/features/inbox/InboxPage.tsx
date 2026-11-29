@@ -188,7 +188,7 @@ export function InboxPage() {
   const shown = kinds.length > 0 ? items.filter((item) => kinds.includes(item.kind)) : items;
   const filtering = boardId !== null || kinds.length > 0;
 
-  // A moved row keeps the keyboard focus on its button, as far as that one still works.
+  // A moved row keeps the keyboard focus on its button, as far as it still works.
   useEffect(() => {
     const target = refocus.current;
     if (target === null) return;

@@ -43,7 +43,7 @@ pub(crate) struct LineReader<R> {
 }
 
 impl<R: BufRead> LineReader<R> {
-    /// Reads `source` that starts at offset `base` of its file.
+    /// Reads `source` starting at offset `base` of its file.
     pub(crate) fn new(source: R, base: u64) -> Self {
         Self {
             source,

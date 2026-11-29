@@ -91,7 +91,7 @@ fn quote(value: &str, out: &mut String) {
     out.push('"');
 }
 
-/// What a run is told by its configuration, and the short hash that names that version.
+/// What a run is told by its configuration, and the short hash naming that version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fingerprint {
     pub hash: String,
@@ -163,7 +163,7 @@ fn claude_json(config: &DispatcherConfig) -> Json {
 }
 
 impl DispatcherConfig {
-    /// The values that change what a run does; window, wip and labels leave the hash alone.
+    /// The values changing what a run does; window, wip and labels leave the hash alone.
     #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         let prompts = [

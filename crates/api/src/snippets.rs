@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(kind.as_deref(), Some("text/css; charset=utf-8"));
         assert_eq!(text, "/* snippet: one */\na{}\n/* snippet: two */\nb{}\n");
-        // the page policy that lets a same-origin link load it
+        // the page policy letting a same-origin link load it
         let csp = csp.unwrap();
         assert!(csp.contains("style-src 'self'"), "{csp}");
 

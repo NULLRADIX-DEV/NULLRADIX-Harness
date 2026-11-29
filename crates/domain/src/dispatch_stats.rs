@@ -56,7 +56,7 @@ fn parse_day(text: &str, field: &'static str) -> Result<i64, StatsError> {
         .flatten();
     let (year, month, day) = parts.ok_or(StatsError::BadDay(field))?;
     let days = days_from_civil(year, month, day);
-    // a date that reads back differently, such as February 30th, is no date
+    // a date reading back differently, such as February 30th, is no date
     if civil_date(days) != (year, month, day) {
         return Err(StatsError::BadDay(field));
     }
@@ -145,7 +145,7 @@ impl StatsRange {
         self.last - self.first + 1
     }
 
-    /// Midnight that starts the first day.
+    /// Midnight starting the first day.
     #[must_use]
     pub fn start(self, offset_minutes: i32) -> Timestamp {
         day_start(self.first, offset_minutes)
@@ -185,7 +185,7 @@ pub struct StatsRun {
 pub struct StatsFacts {
     pub kind: RunKind,
     pub range: StatsRange,
-    /// Runs of every kind that started inside the range.
+    /// Runs of every kind started inside the range.
     pub runs: Vec<StatsRun>,
 }
 
@@ -244,7 +244,7 @@ pub struct StatsUsage {
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
     pub cache_write_tokens: i64,
-    /// Mean over the runs that have a duration.
+    /// Mean over the runs having a duration.
     pub average_duration_ms: Option<i64>,
 }
 
@@ -291,7 +291,7 @@ pub struct DispatchStats {
     pub by_profile: Vec<ProfileRow>,
     pub ladder: StatsLadder,
     pub abort_reasons: Vec<AbortReason>,
-    /// Share of the aborts that the configuration can change: turns, time and context.
+    /// Share of the aborts the configuration can change: turns, time and context.
     pub configurable_abort_share: Option<f64>,
     pub outcomes: Vec<OutcomeCount>,
     /// Pauses for a usage limit, runs of every kind.

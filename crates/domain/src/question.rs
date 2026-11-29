@@ -195,7 +195,7 @@ pub fn occasion(text: &str) -> Result<Option<String>, QuestionError> {
         .map_err(QuestionError::Occasion)
 }
 
-/// The agent session that asks; blank is none.
+/// The agent session asking; blank is none.
 pub fn session(text: &str) -> Result<Option<String>, QuestionError> {
     optional_text(text, SESSION_MAX)
         .map(|text| text.map(str::to_owned))

@@ -151,7 +151,7 @@ fn percentile_75(values: &[i64]) -> i64 {
     sorted[rank - 1]
 }
 
-/// A work run that has not ended, with the use of its account when it started.
+/// A work run not ended, with the use of its account when it started.
 #[derive(Debug, Clone)]
 pub struct RunningWork {
     pub account: Id<Account>,

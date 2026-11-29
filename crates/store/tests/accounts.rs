@@ -647,7 +647,7 @@ async fn a_new_slug_never_gets_the_folder_of_another_account() {
     assert_eq!(other.slug().as_str(), "bob-3");
 }
 
-/// The store, with updates that can be made to fail.
+/// The store, with updates made to fail.
 struct Flaky {
     store: Arc<Store>,
     fail_updates: std::sync::atomic::AtomicBool,

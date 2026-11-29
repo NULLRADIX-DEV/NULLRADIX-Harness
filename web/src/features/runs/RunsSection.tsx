@@ -191,7 +191,7 @@ export function RunsSection() {
 
   function close(id: string) {
     setSelectedId(null);
-    // hand focus back to the row that opened the output
+    // hand focus back to the row opening the output
     rows.current.get(id)?.focus();
   }
 

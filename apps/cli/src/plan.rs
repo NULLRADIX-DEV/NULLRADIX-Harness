@@ -29,7 +29,7 @@ pub(crate) enum PlanCommand {
         /// Ticket key such as ARC-7
         key: String,
     },
-    /// Show the next ticket that needs planning, or claim it with --claim
+    /// Show the next ticket needing planning, or claim it with --claim
     Next {
         /// Claim it for this agent for 15 minutes
         #[arg(long)]

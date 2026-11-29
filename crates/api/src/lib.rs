@@ -806,7 +806,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A login that never ends by itself and accepts every code.
+    /// A login never ending by itself and accepting every code.
     struct IdleLogin;
 
     #[async_trait::async_trait]
@@ -1205,12 +1205,12 @@ pub(crate) mod tests {
             .header(header::ORIGIN, "http://127.0.0.1:4711")
     }
 
-    /// A request that says it comes from a dispatcher run, as the CLI sends it.
+    /// A request saying it comes from a dispatcher run, as the CLI sends it.
     pub(crate) fn in_run(request: axum::http::request::Builder) -> axum::http::request::Builder {
         request.header(crate::RUN_HEADER, "run-1")
     }
 
-    /// A request that says it comes from a Claude session, as the CLI sends it.
+    /// A request saying it comes from a Claude session, as the CLI sends it.
     pub(crate) fn in_session(
         request: axum::http::request::Builder,
     ) -> axum::http::request::Builder {

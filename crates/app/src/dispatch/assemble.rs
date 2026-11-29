@@ -104,7 +104,7 @@ impl std::fmt::Debug for Dispatcher {
     }
 }
 
-/// The pass with its steps of this slice and the service that controls it.
+/// The pass with its steps of this slice and the service controlling it.
 #[allow(
     clippy::too_many_lines,
     reason = "the wiring of every step of the pass reads best in one place"

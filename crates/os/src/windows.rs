@@ -79,7 +79,7 @@ pub(crate) fn process_alive(pid: u32) -> bool {
 const QUOTE: u16 = b'"' as u16;
 const BACKSLASH: u16 = b'\\' as u16;
 
-/// `CreateProcessW` without handle inheritance; `std::process` cannot do that.
+/// `CreateProcessW` without handle inheritance; `std::process` cannot do this.
 pub(crate) fn spawn_detached(program: &Path, args: &[OsString], cwd: &Path) -> io::Result<u32> {
     let cwd: Vec<u16> = cwd.as_os_str().encode_wide().chain(iter::once(0)).collect();
     // a hidden console, not none: console programs it starts would each open a window
@@ -172,7 +172,7 @@ fn push_argument(line: &mut Vec<u16>, arg: &OsStr) {
     line.push(QUOTE);
 }
 
-/// Job object that kills its processes when terminated or closed.
+/// Job object killing its processes when terminated or closed.
 #[derive(Debug)]
 pub(crate) struct Job {
     handle: OwnedHandle,
@@ -199,7 +199,7 @@ impl Job {
         if raw.is_null() {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: raw is a fresh job handle that nothing else owns.
+        // SAFETY: raw is a fresh job handle owned by nothing else.
         let job = Self {
             handle: unsafe { OwnedHandle::from_raw_handle(raw) },
         };
@@ -242,14 +242,14 @@ impl Job {
     }
 }
 
-/// Resumes every thread of a process that was created suspended.
+/// Resumes every thread of a process created suspended.
 fn resume(pid: u32) -> io::Result<()> {
     // SAFETY: a thread snapshot takes no pointers.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
     if raw == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: raw is a fresh snapshot handle that nothing else owns.
+    // SAFETY: raw is a fresh snapshot handle owned by nothing else.
     let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
     // SAFETY: an all-zero entry is valid once its size is set.
     let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
@@ -265,7 +265,7 @@ fn resume(pid: u32) -> io::Result<()> {
             if raw.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            // SAFETY: raw is a fresh thread handle that nothing else owns.
+            // SAFETY: raw is a fresh thread handle owned by nothing else.
             let thread = unsafe { OwnedHandle::from_raw_handle(raw) };
             // SAFETY: the thread handle is open with resume rights.
             if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
@@ -365,7 +365,7 @@ pub(crate) fn registry_read_string(subkey: &str, name: &str) -> io::Result<Optio
     }
 }
 
-/// The text with its `%NAME%` references replaced; the text itself when that fails.
+/// The text with its `%NAME%` references replaced; the text itself on failure.
 fn expand_environment(text: &str) -> String {
     let source = wide(text);
     // SAFETY: source is NUL-terminated; a null buffer of size 0 asks for the needed length.
@@ -438,7 +438,7 @@ pub(crate) fn credential_write(target: &str, user: &str, secret: &[u8]) -> io::R
     let mut target = wide(target);
     let mut user = wide(user);
     let mut blob = secret.to_vec();
-    // SAFETY: an all-zero credential is valid; the fields set below are all that is used.
+    // SAFETY: an all-zero credential is valid; the fields set below are all used.
     let mut credential: CREDENTIALW = unsafe { std::mem::zeroed() };
     credential.Type = CRED_TYPE_GENERIC;
     credential.TargetName = target.as_mut_ptr();
@@ -446,7 +446,7 @@ pub(crate) fn credential_write(target: &str, user: &str, secret: &[u8]) -> io::R
     credential.CredentialBlobSize = size;
     credential.CredentialBlob = blob.as_mut_ptr();
     credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
-    // SAFETY: the credential points at buffers that outlive the call; Windows copies them.
+    // SAFETY: the credential points at buffers outliving the call; Windows copies them.
     let written = unsafe { CredWriteW(&raw const credential, 0) };
     if written == 0 {
         return Err(io::Error::last_os_error());

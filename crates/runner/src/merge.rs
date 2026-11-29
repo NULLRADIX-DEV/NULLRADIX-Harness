@@ -98,7 +98,7 @@ async fn tip_of(cwd: &Path, branch: &str) -> Result<Option<String>, AppError> {
     Ok(found.filter(|tip| !tip.is_empty()))
 }
 
-/// The folder that has the branch checked out, as git names it.
+/// The folder having the branch checked out, as git names it.
 async fn checked_out_at(root: &Path, branch: &str) -> Result<Option<String>, AppError> {
     let listed = git(root, &["worktree", "list", "--porcelain"]).await?;
     let wanted = format!("branch {}", refs(branch));
@@ -169,7 +169,7 @@ async fn place_of(
     };
     let at = match checked_out_at(root, target).await? {
         Some(path) if exists(PathBuf::from(&path)).await? => Some(path),
-        // a listed folder that is gone counts as not checked out; prune clears it
+        // a listed gone folder counts as not checked out; prune clears it
         _ => None,
     };
     let own = merge_worktree_path(root, target);
@@ -236,7 +236,7 @@ async fn open_merge_worktree(
     Ok(place(true))
 }
 
-/// Names a git action that is under way in the folder, if any.
+/// Names a git action under way in the folder, if any.
 async fn running(cwd: &Path) -> Result<Option<&'static str>, AppError> {
     for (file, what) in BUSY {
         let Some(found) = attempt(cwd, &["rev-parse", "--git-path", file]).await? else {
@@ -259,7 +259,7 @@ fn main_label() -> String {
     String::from("the main checkout")
 }
 
-/// Files of the harness that never count as local changes.
+/// Files of the harness never counting as local changes.
 const HARNESS_FILES: [&str; 3] = [
     ".claude/settings.local.json",
     ".claude/rules/ai-harness-docs.md",
@@ -333,7 +333,7 @@ fn blocking(entries: &[StatusEntry]) -> Vec<(String, bool)> {
     files
 }
 
-/// Local changes that the branch changes too; none when git cannot tell.
+/// Local changes the branch changes too; none when git cannot tell.
 async fn overlapping(cwd: &Path, tip: &str, entries: &[StatusEntry]) -> Vec<String> {
     let local: std::collections::BTreeSet<&str> = entries
         .iter()
@@ -442,10 +442,10 @@ fn commit_id(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Bytes of `git diff --check` output that are read.
+/// Bytes of `git diff --check` output read.
 const CHECK_OUTPUT_MAX: u64 = 64 * 1024;
 
-/// Files with leftover conflict markers that are named.
+/// Files with leftover conflict markers named.
 const MARKER_FILES_MAX: usize = 20;
 
 /// The files with marker lines new in `after` against both parents: the session wrote them.
@@ -469,7 +469,7 @@ async fn marker_files(
     Ok(files)
 }
 
-/// The file and line pairs of `after` with a marker that `before` lacks; whitespace does not count.
+/// The file and line pairs of `after` with a marker `before` lacks; whitespace does not count.
 async fn marker_lines(
     root: &Path,
     before: &str,
@@ -751,7 +751,7 @@ fn bounded(text: &str) -> String {
     }
 }
 
-/// Undoes our own merge; if that fails the folder needs a person, as `merge-abort-failed`.
+/// Undoes our own merge; if it fails the folder needs a person, as `merge-abort-failed`.
 async fn abort(cwd: &Path, strategy: MergeStrategy) -> Result<(), AppError> {
     let command: &[&str] = match strategy {
         MergeStrategy::Squash => &["reset", "-q", "--merge"],
@@ -803,7 +803,7 @@ async fn step_in(place: &Place, request: &MergeRequest, tip: &str) -> Result<Mer
     }
     let stepped = merge_in(cwd, request, tip).await?;
     if matches!(stepped, MergeStep::Refused(_)) {
-        // git refused over a state that waits too
+        // git refused over a state waiting too
         if let Some((kind, text)) = hold_of(place, tip).await? {
             return Ok(MergeStep::Held(kind, text));
         }
@@ -998,7 +998,7 @@ impl MergeGit for LocalMergeGit {
         {
             return Ok(SessionVerdict::WorkLost);
         }
-        // a folder that is gone or broken counts as not resolved
+        // a gone or broken folder counts as not resolved
         let cwd = Path::new(check.folder);
         let clean = async {
             Ok::<_, AppError>(
@@ -1080,7 +1080,7 @@ impl MergeGit for LocalMergeGit {
         if let Some(path) = held.filter(|path| !path.is_empty()) {
             return kept(format!("it is checked out in {path}"));
         }
-        // the old value makes a commit that lands after the check keep the branch
+        // the old value makes a commit landing after the check keep the branch
         let deleted = run(root, &["update-ref", "-d", &reference, &request.tip]).await?;
         if !deleted.ok {
             let why = if deleted.err.is_empty() {
@@ -1212,7 +1212,7 @@ mod tests {
     async fn a_failed_squash_commit_is_undone_without_its_message() {
         let (_dir, root) = repository();
         let head = git_sync(&root, &["rev-parse", "HEAD"]);
-        // signing that cannot work makes the commit fail after the squash staged everything
+        // signing unable to work makes the commit fail after the squash staged everything
         git_sync(&root, &["config", "commit.gpgsign", "true"]);
         git_sync(&root, &["config", "gpg.program", "nullradix-no-such-gpg"]);
         let outcome = LocalMergeGit::new(None)
@@ -1773,7 +1773,7 @@ exit 1
             (found.into.as_str(), found.commit.as_str()),
             ("main", commit.as_str())
         );
-        // a commit that only mentions the branch is no merge
+        // a commit only mentioning the branch is no merge
         let (_other_dir, other) = repository();
         git_sync(
             &other,

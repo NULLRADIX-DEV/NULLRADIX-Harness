@@ -168,7 +168,7 @@ pub fn drop_reason(text: &str) -> Result<String, NoteError> {
     Ok(reason.to_owned())
 }
 
-/// Checks that normalized labels fit, joined by commas, into [`NOTE_LABELS_MAX`].
+/// Checks normalized labels fit, joined by commas, into [`NOTE_LABELS_MAX`].
 pub fn check_note_labels(labels: &[String]) -> Result<(), NoteError> {
     let length = utf16_len(&labels.join(","));
     if length > NOTE_LABELS_MAX {
@@ -372,7 +372,7 @@ impl Note {
     }
 }
 
-/// Notes that describe the same finding as `text`, most similar first; ties keep their order.
+/// Notes describing the same finding as `text`, most similar first; ties keep their order.
 #[must_use]
 pub fn similar_notes<'a>(text: &str, notes: impl IntoIterator<Item = &'a Note>) -> Vec<&'a Note> {
     let words = terms(text);

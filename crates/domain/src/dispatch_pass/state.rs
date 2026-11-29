@@ -51,7 +51,7 @@ impl DispatcherPhase {
     }
 }
 
-/// Phase from the idle reason and the runs that count for the limit.
+/// Phase from the idle reason and the runs counting for the limit.
 #[must_use]
 pub fn phase(idle: Option<&IdleReason>, running: usize) -> DispatcherPhase {
     match idle {

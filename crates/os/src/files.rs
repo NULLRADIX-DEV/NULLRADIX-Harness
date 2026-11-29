@@ -108,7 +108,7 @@ fn tighten_dir(
     } else {
         dir.to_path_buf()
     };
-    // no link is followed on the way in; the mode goes to the folder that was checked
+    // no link is followed on the way in; the mode goes to the folder checked
     let flags = nix::fcntl::OFlag::O_DIRECTORY | nix::fcntl::OFlag::O_NOFOLLOW;
     let folder = OpenOptions::new()
         .read(true)

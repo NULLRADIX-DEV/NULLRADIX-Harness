@@ -27,7 +27,7 @@ const jsonError = (status: number, code: string, message: string) =>
     headers: { 'Content-Type': 'application/json' },
   });
 
-// A request that stays open until its signal aborts it
+// A request staying open until its signal aborts it
 function pending(signalSink: AbortSignal[]) {
   return vi.fn((_url: string | URL | Request, init?: RequestInit) => {
     const signal = init?.signal;

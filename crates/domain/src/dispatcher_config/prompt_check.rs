@@ -224,7 +224,7 @@ pub fn missing_parts(kind: PromptKind, template: &str) -> Vec<&'static RequiredP
         .collect()
 }
 
-/// Placeholders the template uses that the kind does not know.
+/// Placeholders the template uses, unknown to the kind.
 #[must_use]
 pub fn unknown_placeholders(kind: PromptKind, template: &str) -> Vec<String> {
     let known = placeholders(kind);

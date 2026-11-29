@@ -15,7 +15,7 @@ use crate::scenario::{Action, Auth, Cli, File, Http, Scenario, Wait};
 const WAIT_POLL: Duration = Duration::from_millis(50);
 /// How long one request may take, and how long a read is retried when the connection drops.
 const REQUEST_LIMIT: Duration = Duration::from_secs(60);
-/// Run states that never change again.
+/// Run states never changing again.
 const FINAL: &[&str] = &["succeeded", "failed", "cancelled", "timed-out", "lost"];
 
 /// Plays a scenario against a fresh daemon and returns what happened, normalized.
@@ -241,7 +241,7 @@ enum Content<'a> {
     Bytes(&'a [u8]),
 }
 
-/// The headers that tell the daemon who asks.
+/// The headers telling the daemon who asks.
 fn credentials(daemon: &Daemon, auth: Auth) -> anyhow::Result<Vec<(String, String)>> {
     Ok(match auth {
         Auth::Token => vec![(
@@ -476,7 +476,7 @@ fn wait_step(
             let entry = json!({ "wait": path, "field": wait.field, "reached": wait.equals });
             return Ok((entry, json!({ "json": json })));
         }
-        // a run that ended otherwise will not change again
+        // a run ended otherwise will not change again
         let ended = wait.field == "status"
             && seen
                 .as_ref()

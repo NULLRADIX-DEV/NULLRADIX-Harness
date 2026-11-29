@@ -199,7 +199,7 @@ fn a_hook_tightens_an_open_data_folder_before_it_spools() {
     assert_eq!(mode_of(&data.join("spool").join("hooks")), 0o700);
 }
 
-/// A daemon as discovery sees it that accepts connections into its backlog but never answers.
+/// A daemon as discovery sees it, accepting connections into its backlog but never answering.
 fn silent_daemon(home: &Path) -> TcpListener {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let discovery = serde_json::json!({

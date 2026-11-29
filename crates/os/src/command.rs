@@ -48,7 +48,7 @@ pub(crate) fn run_env(
     if let Some(mut stdin) = child.stdin.take()
         && let Some(bytes) = input
     {
-        // a program that exits early closes the pipe; its status tells why
+        // a program exiting early closes the pipe; its status tells why
         let _ = stdin.write_all(bytes);
     }
     let drain = |pipe: Option<Box<dyn Read + Send>>| {

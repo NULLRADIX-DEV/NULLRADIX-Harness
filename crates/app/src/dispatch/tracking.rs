@@ -37,7 +37,7 @@ pub trait AutoRunRepository: Send + Sync {
     async fn get(&self, kind: TrackKind, subject: Uuid) -> Result<Option<Tracked>, AppError>;
     /// Every row of the kind by subject.
     async fn all(&self, kind: TrackKind) -> Result<HashMap<Uuid, Tracked>, AppError>;
-    /// Counts a start at `at`; with `auto` the row also records that the automation took it up.
+    /// Counts a start at `at`; with `auto` the row also records the automation taking it up.
     async fn started(
         &self,
         kind: TrackKind,

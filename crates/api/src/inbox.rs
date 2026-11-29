@@ -179,7 +179,7 @@ impl From<List> for InboxList {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboxOrder {
-    /// Repeats, entries that do not exist and entries beyond the first 1000 are dropped.
+    /// Repeats, missing entries and entries beyond the first 1000 are dropped.
     pub items: Vec<InboxRefDto>,
     /// The `orderVersion` the order is based on; a stale one fails with `version-conflict`.
     pub version: i64,

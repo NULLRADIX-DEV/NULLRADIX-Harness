@@ -1,4 +1,4 @@
-//! Start at login via the Run key or an XDG file; a desktop that disabled it stays authoritative.
+//! Start at login via the Run key or an XDG file; a desktop having disabled it stays authoritative.
 
 use std::ffi::OsString;
 use std::io;
@@ -257,7 +257,7 @@ fn desktop_file(entry: &AutostartEntry) -> String {
     )
 }
 
-/// What an autostart file says; a desktop that hides or disables it wins.
+/// What an autostart file says; a desktop hiding or disabling it wins.
 #[cfg(any(target_os = "linux", test))]
 fn desktop_state(content: &str) -> AutostartState {
     let mut state = AutostartState {

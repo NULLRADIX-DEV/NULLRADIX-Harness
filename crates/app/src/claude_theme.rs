@@ -31,7 +31,7 @@ pub trait ClaudeThemeRepository: Send + Sync {
     async fn enabled(&self) -> Result<bool, AppError>;
     /// `None` when the switch stays as it is.
     async fn set_enabled(&self, enabled: bool, at: Timestamp) -> Result<Option<Change>, AppError>;
-    /// Config folders that may still hold the Claude part; a removal finds them again.
+    /// Config folders possibly still holding the Claude part; a removal finds them again.
     async fn targets(&self) -> Result<Vec<String>, AppError>;
     async fn set_targets(&self, targets: &[String], at: Timestamp) -> Result<(), AppError>;
 }
@@ -237,7 +237,7 @@ impl ClaudeThemeService {
         let targets = self.targets().await?;
         let keys: BTreeSet<String> = targets.iter().map(|dir| self.slots.key(dir)).collect();
         let mut kept = BTreeSet::new();
-        // folders that left the list, such as a removed account, are cleaned like the others
+        // folders dropped from the list, such as a removed account, are cleaned like the others
         for old in self.repository.targets().await? {
             if !keys.contains(&self.slots.key(&old)) {
                 match self.slots.clear(&old).await {

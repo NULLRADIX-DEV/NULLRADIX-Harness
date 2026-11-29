@@ -25,7 +25,7 @@ pub trait StandardCatalog: Send + Sync {
     ) -> Result<Option<String>, AppError>;
 }
 
-/// A host that ships nothing yet: every customization is a new one.
+/// A host shipping nothing yet: every customization is a new one.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoStandards;
 
@@ -77,7 +77,7 @@ pub struct OverlayLine {
     pub state: OverlayState,
     /// Reasons the shipped file stays in charge.
     pub problems: Vec<Finding>,
-    /// Hints that leave the customization in charge.
+    /// Hints leaving the customization in charge.
     pub warnings: Vec<Finding>,
     pub base: BaseState,
     /// Whether a shipped file of that name exists.
@@ -90,7 +90,7 @@ pub enum Source {
     Standard,
 }
 
-/// The text that is in charge of a name right now.
+/// The text in charge of a name right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effective {
     pub source: Source,

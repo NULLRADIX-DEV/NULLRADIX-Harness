@@ -28,7 +28,7 @@ pub enum Decision {
     StartFailed,
 }
 
-/// How a run that achieved nothing ended.
+/// How a run achieving nothing ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub category: Option<AbortCategory>,
@@ -51,7 +51,7 @@ impl Decision {
     }
 }
 
-/// Whether the run failed before its process existed; Claude that was not found ran and exited.
+/// Whether the run failed before its process existed; a missing Claude ran and exited.
 #[must_use]
 pub fn never_spawned(run: &Run) -> bool {
     run.exit_code().is_none()
@@ -71,7 +71,7 @@ pub fn decide(
     open_questions: &[QuestionKey],
 ) -> Decision {
     let abort = run.result().and_then(|result| result.abort.as_ref());
-    // Claude that was not found ran and exited; a run that never spawned only waits
+    // a missing Claude ran and exited; a run never spawned only waits
     if abort.is_some_and(|abort| abort.category == AbortCategory::StartFailed)
         && run.exit_code().is_none()
     {
@@ -129,7 +129,7 @@ fn ended(run: &Run, abort: Option<&Abort>) -> Ended {
     }
 }
 
-/// The comment of a run that ended with questions open.
+/// The comment of a run ended with questions open.
 #[must_use]
 pub fn question_comment(questions: &[QuestionKey], branch: Option<&str>) -> String {
     let keys = questions

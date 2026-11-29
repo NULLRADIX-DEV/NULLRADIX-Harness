@@ -17,7 +17,7 @@ use super::jsonl::count;
 use super::unified_diff;
 use crate::worktree::output;
 
-/// Most bytes of a new file that are read; of a longer one only the start counts.
+/// Most bytes of a new file read; of a longer one only the start counts.
 pub(crate) const MAX_UNTRACKED_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Where and against what the session is compared.
@@ -203,7 +203,7 @@ async fn base_branch(root: &Path) -> Option<String> {
     .filter(|remote| !remote.is_empty())
 }
 
-/// New files that are neither tracked nor ignored.
+/// New files neither tracked nor ignored.
 async fn untracked(root: &Path) -> Result<Vec<String>, AppError> {
     Ok(
         raw(root, &["ls-files", "--others", "--exclude-standard", "-z"])
@@ -236,7 +236,7 @@ async fn read_inside(
     blocking(move || read_head(&root, &path, &abort, keep)).await
 }
 
-/// Reads line by line up to [`MAX_UNTRACKED_BYTES`]; text that is not UTF-8 or a stop gives none.
+/// Reads line by line up to [`MAX_UNTRACKED_BYTES`]; text not UTF-8 or a stop gives none.
 fn read_head(root: &Path, path: &str, abort: &AtomicBool, keep: bool) -> Option<Head> {
     let real_root = fs::canonicalize(root).ok()?;
     let real = fs::canonicalize(root.join(path)).ok()?;

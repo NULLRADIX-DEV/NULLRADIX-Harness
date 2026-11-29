@@ -11,7 +11,7 @@ const FILES: usize = 40;
 const FILE_BYTES: usize = 32 * 1024;
 const PINGS: usize = 400;
 
-/// CPU, file and loopback work of a fixed size that runs none of our code.
+/// CPU, file and loopback work of a fixed size, running none of our code.
 pub fn calibration_workload(dir: &Path) -> Result<u64> {
     Ok(sorted(NUMBERS) ^ files(dir)? ^ pings()?)
 }

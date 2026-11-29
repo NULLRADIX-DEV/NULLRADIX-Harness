@@ -9,7 +9,7 @@ const PARTS = [
   { path: webDist, what: 'the web UI' },
 ];
 
-// Builds nothing: fails early with the command that makes the missing parts.
+// Builds nothing: fails early with the command making the missing parts.
 export default function globalSetup(): void {
   const missing = PARTS.filter((part) => !existsSync(part.path));
   if (missing.length > 0) {

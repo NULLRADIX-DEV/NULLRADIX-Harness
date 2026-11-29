@@ -83,7 +83,7 @@ pub(crate) struct Snapshot {
     pub(crate) inbox: Option<InboxLine>,
 }
 
-/// A question comes first, then anything else that waits; a running dispatcher is not waiting.
+/// A question comes first, then anything else waiting; a running dispatcher is not waiting.
 pub(crate) fn state(snapshot: &Snapshot) -> TrayState {
     if snapshot.dispatcher.is_none() && snapshot.inbox.is_none() {
         return TrayState::Offline;
@@ -127,7 +127,7 @@ pub(crate) fn texts(snapshot: &Snapshot) -> Texts {
     }
 }
 
-/// Looks at the daemon of these settings; a daemon that is not running gives an empty snapshot.
+/// Looks at the daemon of these settings; a daemon not running gives an empty snapshot.
 fn fetch(setup: &Setup) -> Snapshot {
     let Ok(paths) = setup.paths() else {
         return Snapshot::default();

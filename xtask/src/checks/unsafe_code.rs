@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::Violation;
 
-/// Files that may opt out of the workspace `unsafe_code` lint.
+/// Files allowed to opt out of the workspace `unsafe_code` lint.
 const ALLOWED: &[&str] = &["crates/os/src/linux.rs", "crates/os/src/windows.rs"];
 const MESSAGE: &str = "unsafe_code opt-out outside the xtask allowlist";
 

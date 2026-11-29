@@ -71,7 +71,7 @@ pub struct PlaceholderDto {
 pub struct PromptDto {
     pub kind: PromptKindDto,
     pub label: String,
-    /// The template that applies without an own one.
+    /// The template applying without an own one.
     pub default: String,
     /// The own template; none means the default applies.
     pub template: Option<String>,
@@ -175,7 +175,7 @@ pub struct PromptPreviewDto {
     /// Sample values were used because no key was given.
     pub sample: bool,
     pub prompt: String,
-    /// Placeholders that show a stand-in text because their data does not exist yet.
+    /// Placeholders showing a stand-in text because their data does not exist yet.
     pub stand_ins: Vec<String>,
 }
 

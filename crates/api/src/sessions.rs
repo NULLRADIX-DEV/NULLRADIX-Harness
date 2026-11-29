@@ -134,7 +134,7 @@ pub struct SessionDto {
     pub model: Option<String>,
     pub transcript_path: Option<String>,
     pub client: SessionClientDto,
-    /// Run that started the session, for NULLRADIX sessions.
+    /// Run starting the session, for NULLRADIX sessions.
     pub run_name: Option<String>,
     pub subagents: Vec<SubagentDto>,
     /// Linked tickets ordered by key.

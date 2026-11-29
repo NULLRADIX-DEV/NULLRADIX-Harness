@@ -28,14 +28,14 @@ pub struct ReadinessFacts<'a> {
     pub handbook: &'a str,
     pub acceptance: &'a str,
     pub depends_open: &'a [TicketKey],
-    /// Done dependencies that still carry a branch.
+    /// Done dependencies still carrying a branch.
     pub depends_unmerged: &'a [TicketKey],
     pub open_questions: &'a [String],
     pub board_dispatch: bool,
     pub repository: RepositoryFact,
 }
 
-/// The first thing that keeps the dispatcher from taking a ticket.
+/// The first thing keeping the dispatcher from taking a ticket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotReady {
     NotPlanned,

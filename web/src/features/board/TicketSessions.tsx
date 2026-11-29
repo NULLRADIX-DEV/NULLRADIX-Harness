@@ -4,7 +4,7 @@ import { formatAgo, sessionTitle, useLiveSessions } from '../sessions/format';
 import { ticketSessionsQuery } from '../sessions/queries';
 import { SessionStateBadge } from '../sessions/SessionStateBadge';
 
-// Sessions that worked on the ticket; hidden while there are none.
+// Sessions having worked on the ticket; hidden while there are none.
 export function TicketSessions({ ticketKey }: { ticketKey: string }) {
   const { data } = useQuery(ticketSessionsQuery(ticketKey));
   const { sessions, now } = useLiveSessions(data);

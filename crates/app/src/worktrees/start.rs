@@ -33,7 +33,7 @@ struct Rights {
     from_agent: bool,
 }
 
-/// Where the ticket goes: its own new worktree or one that already exists.
+/// Where the ticket goes: its own new worktree or an existing one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartMode {
     New,
@@ -222,7 +222,7 @@ impl WorktreeService {
         Ok(Started { cleanup, ..started })
     }
 
-    /// Joins or creates; a join that meets a worktree being merged or removed creates one instead.
+    /// Joins or creates; a join meeting a worktree being merged or removed creates one instead.
     async fn link_to(
         &self,
         ticket: &Ticket,

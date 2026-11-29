@@ -9,7 +9,7 @@ use crate::{AppError, ErrorKind};
 /// The login entry of this host.
 #[async_trait]
 pub trait Autostart: Send + Sync {
-    /// `false` on hosts that cannot start programs at login, such as a container.
+    /// `false` on hosts unable to start programs at login, such as a container.
     fn available(&self) -> bool;
     async fn is_enabled(&self) -> Result<bool, String>;
     /// Creates or refreshes the entry, or removes it.
@@ -95,7 +95,7 @@ impl AutostartService {
         self.status().await
     }
 
-    /// Keeps an existing entry pointing at a program that exists; a failure only goes to the log.
+    /// Keeps an existing entry pointing at an existing program; a failure only goes to the log.
     pub async fn refresh(&self) {
         if self.port.available()
             && let Err(error) = self.port.refresh().await

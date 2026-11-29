@@ -9,7 +9,7 @@ use crate::{Store, StoreError, change_feed};
 
 /// Key of the switch in the settings table.
 const ENABLED_KEY: &str = "claude-theme";
-/// Key of the config folders that may hold the Claude part.
+/// Key of the config folders possibly holding the Claude part.
 const TARGETS_KEY: &str = "claude-theme-targets";
 
 fn corrupt(what: &str) -> StoreError {

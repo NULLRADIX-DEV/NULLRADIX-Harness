@@ -1101,7 +1101,7 @@ mod tests {
         let (_, list) = call(&api, "GET", "/api/v1/themes", None).await;
         assert_eq!(list["items"].as_array().unwrap().len(), 0);
         let confirmed = "/api/v1/themes?confirmed=true";
-        // a token cannot confirm: it gets the refusal and a message that the app confirms
+        // a token cannot confirm: it gets the refusal and a message pointing to the app
         let (status, _, problem) = upload_to(&api, confirmed, with_code(&domains)).await;
         assert_eq!(status, 409, "{problem}");
         assert_eq!(problem["code"], "theme-confirmation-required");
@@ -1113,7 +1113,7 @@ mod tests {
             "{problem}"
         );
         assert_eq!(first_theme_count(&api).await, 0);
-        // a request that names a run or a session is no person either
+        // a request naming a run or a session is no person either
         let cookie = open_session(&api).await;
         for mark in [in_run, in_session] {
             let request = mark(as_person(Request::post(confirmed), &cookie))
@@ -1332,7 +1332,7 @@ main.js=steal()",
         person_upload(&api, "/api/v1/themes?confirmed=true", with_code(MANIFEST)).await;
         let path = "/api/v1/themes/night-blue/code";
         let on = json!({ "enabled": true, "version": 1 });
-        // a token is refused, also for a theme that does not exist
+        // a token is refused, also for a missing theme
         let (status, problem) = call(&api, "PUT", path, Some(on.clone())).await;
         assert_eq!(
             (status, &problem["code"]),
@@ -1342,7 +1342,7 @@ main.js=steal()",
         assert_eq!(status, 403);
         assert_eq!(first_theme(&api).await["codeEnabled"], false);
 
-        // a session that names a run or a session of an agent is refused as well
+        // a session naming a run or a session of an agent is refused as well
         let cookie = open_session(&api).await;
         for mark in [in_run, in_session] {
             let request = mark(as_person(Request::put(path), &cookie))

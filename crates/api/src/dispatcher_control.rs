@@ -50,7 +50,7 @@ pub struct PassReportDto {
     /// Tickets whose planning started.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub planned: Vec<String>,
-    /// Ready tickets that wait for a free place.
+    /// Ready tickets waiting for a free place.
     pub queued: Vec<String>,
     pub released: Vec<String>,
     pub errors: Vec<String>,
@@ -72,7 +72,7 @@ impl From<PassReport> for PassReportDto {
     }
 }
 
-/// A run of the dispatcher that has not ended.
+/// A run of the dispatcher not yet ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatcherRunDto {

@@ -377,7 +377,7 @@ impl Dispatching {
         {
             tracing::warn!("the dispatcher pass did not end in time");
         }
-        // a pass that outlived its caller may still start setups
+        // a pass outliving its caller may still start setups
         if tokio::time::timeout(SHUTDOWN_GRACE, self.pass.settle())
             .await
             .is_err()
@@ -943,7 +943,7 @@ async fn start_runners(
     Ok((runner, Arc::new(runners)))
 }
 
-/// Run services on the local runner, watching runs that outlived the previous daemon.
+/// Run services on the local runner, watching runs left over from the previous daemon.
 async fn start_runs(
     store: &Store,
     runner: Arc<LocalRunner>,

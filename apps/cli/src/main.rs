@@ -85,7 +85,7 @@ enum Command {
     /// Manage the Claude accounts runs are spread over
     #[command(subcommand)]
     Account(account::AccountCommand),
-    /// Configure the dispatcher that starts ready tickets
+    /// Configure the ticket-starting dispatcher
     #[command(subcommand)]
     Dispatcher(dispatcher::DispatcherCommand),
     /// Manage projects

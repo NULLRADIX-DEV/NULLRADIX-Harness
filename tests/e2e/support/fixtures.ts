@@ -12,7 +12,7 @@ interface Options {
   daemonEnv: NodeJS.ProcessEnv;
 }
 
-// Every test gets its own daemon and home, and a browser that is signed in through a handoff.
+// Every test gets its own daemon and home, and a browser signed in through a handoff.
 export const test = base.extend<Fixtures & Options>({
   daemonEnv: [{}, { option: true }],
   daemon: async ({ daemonEnv }, use) => {

@@ -2,7 +2,7 @@
 
 use crate::theme::{ManifestRecord, extension, is_claude_path};
 
-/// Facts about a package that a person confirms before it is installed.
+/// Facts about a package a person confirms before it is installed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThemeRisk {
     /// The package holds script files: `js`, `mjs`, or `ts` and `tsx` below `claude/`.
@@ -13,7 +13,7 @@ pub struct ThemeRisk {
     pub claude_theme: bool,
 }
 
-/// What an update brings that the installed version did not have.
+/// What an update brings beyond the installed version.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RiskAdded {
     pub code: bool,

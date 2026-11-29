@@ -239,7 +239,7 @@ pub(crate) struct InstallPath {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct InstallQuery {
-    /// Replace a theme of the same id that was installed from another source or by upload.
+    /// Replace a theme of the same id installed from another source or by upload.
     #[serde(default)]
     replace: bool,
     /// Checksum of the package the person confirmed, from the refusal; only a person can confirm.
@@ -308,7 +308,7 @@ pub(crate) async fn add_catalog_source(
     ))
 }
 
-/// 0 is the version of a list that was never stored.
+/// 0 is the version of a list never stored.
 fn removal_version(value: i64) -> Result<Option<nullradix_domain::Version>, AppError> {
     if value == 0 {
         return Ok(None);

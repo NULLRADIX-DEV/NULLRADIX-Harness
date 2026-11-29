@@ -138,7 +138,7 @@ impl Row {
     }
 }
 
-/// A name with its time, stored in two columns that are set or empty together.
+/// A name with its time, stored in two columns set or empty together.
 fn stamp(
     name: Option<String>,
     at: Option<i64>,
@@ -427,7 +427,7 @@ impl TicketRepository for Store {
     }
 }
 
-/// Fails when the scope names a project or board that does not exist.
+/// Fails when the scope names a missing project or board.
 async fn missing_scope(
     connection: &mut SqliteConnection,
     scope: TicketScope,

@@ -81,7 +81,7 @@ pub(crate) enum SessionCommand {
         /// Claude Code's session id
         session_id: String,
     },
-    /// List favorite sessions with the command that resumes each
+    /// List favorite sessions with the resume command of each
     Favorites {
         /// Only favorites in this repository id
         #[arg(long)]

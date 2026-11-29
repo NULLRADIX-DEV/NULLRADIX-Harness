@@ -40,7 +40,7 @@ fn range(count: usize) -> String {
     }
 }
 
-/// A list of steps after an edit, with the history line that records it.
+/// A list of steps after an edit, with the history line recording it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepEdit {
     pub steps: Vec<Step>,
@@ -99,7 +99,7 @@ pub fn new_steps<S: AsRef<str>>(
         .collect()
 }
 
-/// Checks that step `number` still reads `expected`; without an expectation nothing is checked.
+/// Checks step `number` still reads `expected`; without an expectation nothing is checked.
 pub fn expect(steps: &[Step], number: i64, expected: Option<&str>) -> Result<(), StepError> {
     let Some(expected) = expected else {
         return Ok(());

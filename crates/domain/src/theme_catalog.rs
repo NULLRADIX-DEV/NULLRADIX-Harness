@@ -25,7 +25,7 @@ const SOURCE_ID_CHARS: usize = 12;
 pub const DEFAULT_SOURCE_URL: &str =
     "https://github.com/NULLRADIX-DEV/NULLRADIX-Themes/releases/download/catalog/index.json";
 
-/// Hosts that serve files of the official repository, and its owner and name in lower case.
+/// Hosts serving files of the official repository, and its owner and name in lower case.
 const OFFICIAL_HOSTS: [&str; 3] = ["github.com", "www.github.com", "raw.githubusercontent.com"];
 const OFFICIAL_OWNER: &str = "nullradix-dev";
 const OFFICIAL_REPO: &str = "nullradix-themes";
@@ -160,7 +160,7 @@ impl CatalogUrl {
     }
 }
 
-/// The host of a request: a name that still needs resolving or an address.
+/// The host of a request: a name still needing resolving or an address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EndpointHost {
     Name(String),
@@ -229,7 +229,7 @@ fn public_v6(address: Ipv6Addr) -> bool {
         return public_v4(mapped);
     }
     let segments = address.segments();
-    // NAT64 and 6to4 carry an IPv4 address that must be public itself
+    // NAT64 and 6to4 carry an IPv4 address needing to be public itself
     let embedded = match segments {
         [0x64, 0xff9b, 0, 0, 0, 0, high, low] | [0x2002, high, low, ..] => Some((high, low)),
         _ => None,

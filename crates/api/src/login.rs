@@ -54,7 +54,7 @@ impl From<LoginStatus> for LoginDto {
     }
 }
 
-/// A new account that is logged in right away.
+/// A new account logged in right away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountLoginDto {
