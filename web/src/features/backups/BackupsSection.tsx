@@ -2,16 +2,21 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
+import { useNow } from '../../shared/lib/useNow';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { Panel } from '../../shared/ui/Panel';
-import { CheckSetting, NumberSetting, TextSetting } from '../dispatcher/controls';
+import { SettingRow } from '../settings/SettingRow';
+import { useSectionLabel } from '../settings/sectionContext';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { STEP_UP_HOW } from '../stepUp/StepUpPanel';
+import { BACKUP_LABEL } from './labels';
 import {
   backupsQuery,
-  restoreDone,
   downloadBackup,
+  restoreDone,
   useCreateBackup,
+  useDeleteBackup,
   useRestoreBackup,
   useSaveBackupSettings,
   type Backup,
@@ -27,8 +32,8 @@ const REASONS: Record<Backup['reason'], string> = {
 };
 
 const SETTINGS_MESSAGES = {
-  'step-up-required': `A new folder needs a confirmation. ${STEP_UP_HOW}`,
-  'command-change-needs-person': 'Only the person in the app can move the backups.',
+  'step-up-required': `A new folder, fewer backups or no schedule need a confirmation. ${STEP_UP_HOW}`,
+  'command-change-needs-person': 'Only the person in the app can change this.',
   'version-conflict': 'The settings changed meanwhile; they are loaded again, save once more.',
 };
 
@@ -37,6 +42,13 @@ const RESTORE_MESSAGES = {
   'backup-restore-runs-active': 'Runs still write to the database. Cancel them or let them end.',
   'backup-restore-pending': 'A restore is already under way.',
 };
+
+const DELETE_MESSAGES = {
+  'step-up-required': `Deleting a backup needs a confirmation. ${STEP_UP_HOW}`,
+};
+
+// The daemon swaps and starts again within seconds; this long without an outcome means it did not.
+const RESTORE_GIVE_UP_MS = 3 * 60_000;
 
 export function sizeText(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -69,6 +81,15 @@ function draftOf(backups: Backups): Draft {
   };
 }
 
+function sameDraft(left: Draft, right: Draft): boolean {
+  return (
+    left.enabled === right.enabled &&
+    left.intervalHours.trim() === right.intervalHours.trim() &&
+    left.keep.trim() === right.keep.trim() &&
+    left.folder.trim() === right.folder.trim()
+  );
+}
+
 function fieldError(error: unknown, field: string): string | undefined {
   if (!(error instanceof ApiProblemError)) return undefined;
   return error.fields.find((problem) => problem.field === field)?.message;
@@ -76,12 +97,13 @@ function fieldError(error: unknown, field: string): string | undefined {
 
 function SettingsForm({ backups }: { backups: Backups }) {
   const save = useSaveBackupSettings();
-  const [draft, setDraft] = useState(() => draftOf(backups));
+  const stored = draftOf(backups);
+  const [draft, setDraft] = useState(stored);
   const version = backups.settings.version ?? undefined;
+  useUnsavedChanges(!sameDraft(draft, stored));
 
   return (
     <form
-      className="backup-settings"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate({
@@ -93,48 +115,81 @@ function SettingsForm({ backups }: { backups: Backups }) {
         });
       }}
     >
-      <CheckSetting
-        label="Back up on a schedule"
-        hint="A backup is also taken before every update changes the database."
-        checked={draft.enabled}
-        onChange={(enabled) => {
-          setDraft({ ...draft, enabled });
-        }}
-      />
-      <NumberSetting
-        label="Hours between backups"
-        value={draft.intervalHours}
-        error={fieldError(save.error, 'intervalHours')}
-        onChange={(intervalHours) => {
-          setDraft({ ...draft, intervalHours });
-        }}
-      />
-      <NumberSetting
-        label="Backups to keep"
-        hint="Older backups of any kind are removed."
-        value={draft.keep}
+      <SettingRow
+        label={BACKUP_LABEL.schedule}
+        hint="A backup is also taken before every update changes the database. Turning it off needs a confirmation."
+        error={fieldError(save.error, 'enabled')}
+      >
+        {(control) => (
+          <input
+            {...control}
+            type="checkbox"
+            role="switch"
+            checked={draft.enabled}
+            onChange={(event) => {
+              setDraft({ ...draft, enabled: event.target.checked });
+            }}
+          />
+        )}
+      </SettingRow>
+      <SettingRow label={BACKUP_LABEL.interval} error={fieldError(save.error, 'intervalHours')}>
+        {(control) => (
+          <input
+            {...control}
+            className="short"
+            inputMode="numeric"
+            value={draft.intervalHours}
+            onChange={(event) => {
+              setDraft({ ...draft, intervalHours: event.target.value });
+            }}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        label={BACKUP_LABEL.keep}
+        hint="Older backups of any kind are removed. Fewer needs a confirmation."
         error={fieldError(save.error, 'keep')}
-        onChange={(keep) => {
-          setDraft({ ...draft, keep });
-        }}
-      />
-      <TextSetting
-        label="Folder"
-        hint="Leave empty for the folder below the data folder. A new folder needs a confirmation."
-        placeholder={backups.settings.folder === null ? backups.folder : ''}
-        value={draft.folder}
-        mono
+      >
+        {(control) => (
+          <input
+            {...control}
+            className="short"
+            inputMode="numeric"
+            value={draft.keep}
+            onChange={(event) => {
+              setDraft({ ...draft, keep: event.target.value });
+            }}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        label={BACKUP_LABEL.folder}
+        hint="Empty for the folder below the data folder. A new folder needs a confirmation; backups in the old one stay there."
         error={fieldError(save.error, 'folder')}
-        onChange={(folder) => {
-          setDraft({ ...draft, folder });
-        }}
-      />
+        wide
+      >
+        {(control) => (
+          <input
+            {...control}
+            className="mono"
+            placeholder={backups.settings.folder === null ? backups.folder : ''}
+            value={draft.folder}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              setDraft({ ...draft, folder: event.target.value });
+            }}
+          />
+        )}
+      </SettingRow>
       <FormError
         message={problemMessage(save.error, SETTINGS_MESSAGES, 'Could not save the settings.')}
       />
-      <Button type="submit" disabled={save.isPending}>
-        Save backup settings
-      </Button>
+      <div className="form-row">
+        <Button type="submit" disabled={save.isPending}>
+          Save backup settings
+        </Button>
+      </div>
     </form>
   );
 }
@@ -152,11 +207,12 @@ function RestoreConfirm({
   const [typed, setTyped] = useState('');
   const matches = typed.trim() === backup.name;
   return (
-    <div className="backup-restore" role="group" aria-label={`Restore ${backup.name}`}>
+    <div className="backup-confirm" role="group" aria-label={`Restore ${backup.name}`}>
       <p>
         <strong>This replaces the whole database</strong> with the backup from{' '}
-        {whenText(backup.createdAt)}. Everything changed since then is lost. Runs must have ended; a
-        backup of the current database is taken first, and the dispatcher stays off afterwards.
+        {whenText(backup.createdAt)}: boards, tickets, settings, tokens and browser sessions go back
+        to that moment, and what changed since then is gone. Runs must have ended. A backup of the
+        current database is taken first, and the dispatcher stays off afterwards.
       </p>
       <label className="field">
         <span>
@@ -180,12 +236,7 @@ function RestoreConfirm({
           variant="danger"
           disabled={!matches || restore.isPending}
           onClick={() => {
-            restore.mutate(
-              { file: backup.name, confirm: typed.trim() },
-              {
-                onSuccess: onStarted,
-              },
-            );
+            restore.mutate({ file: backup.name, confirm: typed.trim() }, { onSuccess: onStarted });
           }}
         >
           Restore and restart
@@ -196,54 +247,92 @@ function RestoreConfirm({
   );
 }
 
+function DeleteConfirm({ backup, onDone }: { backup: Backup; onDone: () => void }) {
+  const remove = useDeleteBackup();
+  return (
+    <div className="backup-confirm" role="group" aria-label={`Delete ${backup.name}`}>
+      <p>
+        Delete the backup from <strong>{whenText(backup.createdAt)}</strong>? This cannot be undone.
+      </p>
+      <FormError message={problemMessage(remove.error, DELETE_MESSAGES, 'Could not delete it.')} />
+      <div className="form-row">
+        <Button
+          variant="danger"
+          disabled={remove.isPending}
+          onClick={() => {
+            remove.mutate(backup.name, { onSuccess: onDone });
+          }}
+        >
+          Delete backup
+        </Button>
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 function LastRestoreNote({ backups }: { backups: Backups }) {
   const last = backups.lastRestore;
   if (!last) return null;
   const outcome = {
-    restored: 'Restored',
-    refused: 'Restore refused',
-    failed: 'Restore failed',
+    restored: `Restored ${last.source}`,
+    refused: `${last.source} was not restored`,
+    failed: `Restoring ${last.source} failed`,
   }[last.outcome];
   return (
     <p className={last.outcome === 'restored' ? 'muted' : 'form-error'}>
-      {outcome}: {last.source} on {whenText(last.at)}. {last.detail}
-      {last.safety ? ` The replaced database is kept as ${last.safety}.` : ''}
+      {outcome} on {whenText(last.at)}: {last.detail}
+      {last.safety ? `. The replaced database is kept as the backup ${last.safety}.` : ''}
     </p>
   );
 }
+
+type Asking = { kind: 'restore' | 'delete'; name: string } | null;
 
 export function BackupsSection() {
   const queryClient = useQueryClient();
   const [restoringSince, setRestoringSince] = useState<number | null>(null);
   const backups = useQuery(backupsQuery(restoringSince));
   const create = useCreateBackup();
-  const [confirming, setConfirming] = useState<string | null>(null);
+  const [asking, setAsking] = useState<Asking>(null);
   const [downloadError, setDownloadError] = useState<unknown>(null);
+  const label = useSectionLabel('Backups');
+  const now = useNow(restoringSince !== null);
   const data = backups.data;
 
-  // the restore is over once the restarted daemon reports an outcome newer than the request
   const finished = restoreDone(data, restoringSince);
-  const waiting = restoringSince !== null && !finished;
+  const gaveUp = restoringSince !== null && !finished && now - restoringSince > RESTORE_GIVE_UP_MS;
+  const waiting = restoringSince !== null && !finished && !gaveUp;
   useEffect(() => {
     if (restoringSince === null || !finished) return;
     // every view read the replaced database
     void queryClient.invalidateQueries();
   }, [finished, restoringSince, queryClient]);
 
-  const chosen = data?.items.find((backup) => backup.name === confirming);
+  const chosen = data?.items.find((backup) => backup.name === asking?.name);
 
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby="backups-heading">
-      <h2 id="backups-heading">Backups</h2>
+    <Panel as="section" className="panel page-section settings-card" {...label}>
       {backups.isError && !waiting && <FormError message="Could not load the backups." />}
+      {gaveUp && (
+        <FormError message="The daemon did not come back after the restore. Start NULLRADIX again; nullradix backup list shows what happened." />
+      )}
       {data && (
         <>
-          <p className="field-hint muted">
+          <p className="setting-hint">
             Folder: <code>{data.folder}</code>
             {data.nextDue !== null && data.nextDue !== undefined
               ? `. Next scheduled backup ${whenText(data.nextDue)}.`
               : '. The schedule is off.'}
           </p>
+          {data.folderProblem && (
+            <FormError message={`The folder is not used: ${data.folderProblem}`} />
+          )}
+          {data.lastFailure && (
+            <FormError
+              message={`The scheduled backup of ${whenText(data.lastFailure.at)} failed: ${data.lastFailure.detail}`}
+            />
+          )}
           {waiting ? (
             <p role="status">Restoring. The daemon stops, swaps the database and starts again.</p>
           ) : (
@@ -257,12 +346,12 @@ export function BackupsSection() {
                 create.mutate();
               }}
             >
-              Back up now
+              {BACKUP_LABEL.now}
             </Button>
           </div>
           <FormError message={problemMessage(create.error, {}, 'Could not write the backup.')} />
           {data.items.length === 0 ? (
-            <p className="muted">No backups yet.</p>
+            !data.folderProblem && <p className="muted">No backups yet.</p>
           ) : (
             <table className="backup-list">
               <thead>
@@ -284,23 +373,33 @@ export function BackupsSection() {
                     <td className="backup-row-actions">
                       <Button
                         variant="ghost"
-                        aria-label={`Download ${backup.name}`}
+                        aria-label={`${BACKUP_LABEL.download} ${backup.name}`}
                         onClick={() => {
                           setDownloadError(null);
                           downloadBackup(backup.name).catch(setDownloadError);
                         }}
                       >
-                        Download
+                        {BACKUP_LABEL.download}
                       </Button>
                       <Button
                         variant="ghost"
-                        aria-label={`Restore ${backup.name}`}
+                        aria-label={`${BACKUP_LABEL.restore} ${backup.name}`}
                         disabled={waiting}
                         onClick={() => {
-                          setConfirming(backup.name);
+                          setAsking({ kind: 'restore', name: backup.name });
                         }}
                       >
-                        Restore
+                        {BACKUP_LABEL.restore}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        aria-label={`${BACKUP_LABEL.remove} ${backup.name}`}
+                        disabled={waiting}
+                        onClick={() => {
+                          setAsking({ kind: 'delete', name: backup.name });
+                        }}
+                      >
+                        {BACKUP_LABEL.remove}
                       </Button>
                     </td>
                   </tr>
@@ -311,16 +410,25 @@ export function BackupsSection() {
           <FormError
             message={problemMessage(downloadError, {}, 'Could not download the backup.')}
           />
-          {chosen && !waiting && (
+          {chosen && !waiting && asking?.kind === 'restore' && (
             <RestoreConfirm
               key={chosen.name}
               backup={chosen}
               onCancel={() => {
-                setConfirming(null);
+                setAsking(null);
               }}
               onStarted={() => {
-                setConfirming(null);
+                setAsking(null);
                 setRestoringSince(Date.now());
+              }}
+            />
+          )}
+          {chosen && !waiting && asking?.kind === 'delete' && (
+            <DeleteConfirm
+              key={chosen.name}
+              backup={chosen}
+              onDone={() => {
+                setAsking(null);
               }}
             />
           )}

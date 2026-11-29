@@ -16,6 +16,8 @@ function overview(changes: Partial<Backups> = {}): Backups {
     items: [{ name: NAME, reason: 'manual', createdAt: 1_764_411_300_123, size: 2048 }],
     nextDue: 1_764_497_700_123,
     lastRestore: null,
+    lastFailure: null,
+    folderProblem: null,
     restoring: false,
     ...changes,
   };
@@ -32,7 +34,7 @@ afterEach(() => {
 describe('BackupsSection', () => {
   it('lists the backups with their reason and size', async () => {
     fakeApi({ [LIST]: () => json(200, overview()) });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     expect(await panel.findByText('Manual')).toBeInTheDocument();
     expect(panel.getByText('2.0 KB')).toBeInTheDocument();
@@ -41,7 +43,7 @@ describe('BackupsSection', () => {
 
   it('says when there is no backup yet', async () => {
     fakeApi({ [LIST]: () => json(200, overview({ items: [] })) });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     expect(await panel.findByText('No backups yet.')).toBeInTheDocument();
   });
@@ -61,7 +63,7 @@ describe('BackupsSection', () => {
         return json(201, made);
       },
     });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: 'Back up now' }));
     expect(await panel.findByText('4.0 KB')).toBeInTheDocument();
@@ -78,7 +80,7 @@ describe('BackupsSection', () => {
         return json(202, { source: NAME, schema: 20261129000000 });
       },
     });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: `Restore ${NAME}` }));
     const confirm = within(screen.getByRole('group', { name: `Restore ${NAME}` }));
@@ -114,7 +116,7 @@ describe('BackupsSection', () => {
       'POST /api/v1/backups/restore': () =>
         problem(403, 'step-up-required', 'needs a confirmation first'),
     });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: `Restore ${NAME}` }));
     const confirm = within(screen.getByRole('group', { name: `Restore ${NAME}` }));
@@ -129,7 +131,7 @@ describe('BackupsSection', () => {
       'POST /api/v1/backups/restore': () =>
         problem(409, 'backup-restore-runs-active', '1 run(s) still write'),
     });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: `Restore ${NAME}` }));
     const confirm = within(screen.getByRole('group', { name: `Restore ${NAME}` }));
@@ -154,7 +156,7 @@ describe('BackupsSection', () => {
           { status: 422, headers: { 'content-type': 'application/problem+json' } },
         ),
     });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     const keep = await panel.findByLabelText('Backups to keep');
     await userEvent.clear(keep);
@@ -187,7 +189,7 @@ describe('BackupsSection', () => {
           headers: { 'content-type': 'application/vnd.sqlite3' },
         }),
     });
-    renderApp('/settings');
+    renderApp('/settings#backups');
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: `Download ${NAME}` }));
     await waitFor(() => {
@@ -196,6 +198,81 @@ describe('BackupsSection', () => {
     expect(api.requests(`GET /api/v1/backups/${NAME}/file`)).toHaveLength(1);
     expect(click).toHaveBeenCalledTimes(1);
     click.mockRestore();
+  });
+
+  it('shows a folder it does not use and a scheduled backup that failed', async () => {
+    fakeApi({
+      [LIST]: () =>
+        json(
+          200,
+          overview({
+            items: [],
+            folderProblem: '//nas/backups is on another machine',
+            lastFailure: { at: 1_764_411_300_123, detail: 'the disk is full' },
+          }),
+        ),
+    });
+    renderApp('/settings#backups');
+    const panel = await section();
+    expect(await panel.findByText(/The folder is not used: \/\/nas\/backups/)).toBeInTheDocument();
+    expect(panel.getByText(/failed: the disk is full/)).toBeInTheDocument();
+    expect(panel.queryByText('No backups yet.')).not.toBeInTheDocument();
+  });
+
+  it('deletes a backup after asking and says when a confirmation is needed', async () => {
+    let deleted = 0;
+    fakeApi({
+      [LIST]: () => json(200, overview(deleted > 1 ? { items: [] } : {})),
+      [`DELETE /api/v1/backups/${NAME}`]: () => {
+        deleted += 1;
+        return deleted === 1
+          ? problem(403, 'step-up-required', 'needs a confirmation first')
+          : new Response(null, { status: 204 });
+      },
+    });
+    renderApp('/settings#backups');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: `Delete ${NAME}` }));
+    const confirm = within(screen.getByRole('group', { name: `Delete ${NAME}` }));
+    await userEvent.click(confirm.getByRole('button', { name: 'Delete backup' }));
+    expect(await confirm.findByText(/Deleting a backup needs a confirmation/)).toBeInTheDocument();
+    await userEvent.click(confirm.getByRole('button', { name: 'Delete backup' }));
+    expect(await panel.findByText('No backups yet.')).toBeInTheDocument();
+  });
+
+  it('gives up waiting when the daemon does not come back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let restoring = false;
+    fakeApi({
+      [LIST]: () => (restoring ? Promise.reject(new TypeError('offline')) : json(200, overview())),
+      'POST /api/v1/backups/restore': () => {
+        restoring = true;
+        return json(202, { source: NAME, schema: 20261129000000 });
+      },
+    });
+    renderApp('/settings#backups');
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const panel = await section();
+    await user.click(await panel.findByRole('button', { name: `Restore ${NAME}` }));
+    const confirm = within(screen.getByRole('group', { name: `Restore ${NAME}` }));
+    await user.type(confirm.getByRole('textbox'), NAME);
+    await user.click(confirm.getByRole('button', { name: 'Restore and restart' }));
+    expect(await panel.findByRole('status')).toHaveTextContent('Restoring');
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(await panel.findByText(/did not come back after the restore/)).toBeInTheDocument();
+    expect(panel.queryByRole('status')).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('marks unsaved settings for the page', async () => {
+    fakeApi({ [LIST]: () => json(200, overview()) });
+    renderApp('/settings#backups');
+    const panel = await section();
+    const keep = await panel.findByLabelText('Backups to keep');
+    await userEvent.clear(keep);
+    await userEvent.type(keep, '9');
+    await userEvent.click(screen.getByRole('link', { name: 'Projects' }));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
   });
 
   it('formats sizes like a file manager', () => {

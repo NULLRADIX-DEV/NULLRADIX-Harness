@@ -16,13 +16,13 @@
   white-space: nowrap;
 }
 
-.backup-restore {
+.backup-confirm {
   border: 1px solid var(--danger);
   border-radius: 6px;
   padding: 0.75rem;
   margin: 0.75rem 0;
 }
 
-.backup-settings {
-  margin-top: 1rem;
+.backup-confirm p {
+  margin: 0 0 10px;
 }

@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react';
 import { AccountsSection } from '../accounts/AccountsSection';
+import { BackupsSection } from '../backups/BackupsSection';
+import { BACKUP_LABEL } from '../backups/labels';
 import { ACCOUNT_LABEL } from '../accounts/labels';
 import { CustomizationsSection } from '../customizations/CustomizationsSection';
 import { CUSTOMIZATION_LABEL } from '../customizations/labels';
@@ -124,6 +126,15 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     icon: 'M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-2a4 4 0 0 0-3-3.9',
     keywords: Object.values(ACCOUNT_LABEL),
     Component: AccountsSection,
+  },
+  {
+    id: 'backups',
+    group: 'workspace',
+    title: 'Backups',
+    hint: 'Copies of the database on a schedule, and the restore of one.',
+    icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+    keywords: Object.values(BACKUP_LABEL),
+    Component: BackupsSection,
   },
   {
     id: 'customizations',

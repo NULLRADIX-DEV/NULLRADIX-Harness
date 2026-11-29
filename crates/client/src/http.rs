@@ -1905,7 +1905,7 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines, reason = "wires every service")]
-    async fn test_state(ready: std::sync::mpsc::Sender<Secret>) -> ApiState {
+    async fn test_state(ready: std::sync::mpsc::Sender<Secret>, scratch: &std::path::Path) -> ApiState {
         let store = Arc::new(Store::in_memory().await.unwrap());
         let auth = Arc::new(AuthService::new(
             store.clone(),
@@ -2043,7 +2043,7 @@ mod tests {
         );
         let themes = theme_service(&store, &signal);
         let catalog = catalog_service(&store, &themes, &signal);
-        let scratch = std::env::temp_dir().join("nullradix-client-tests");
+
         ApiState {
             auth,
             projects,
@@ -2210,7 +2210,8 @@ mod tests {
                 .build()
                 .unwrap();
             runtime.block_on(async move {
-                let state = test_state(ready).await;
+                let scratch = tempfile::tempdir().unwrap();
+                let state = test_state(ready, scratch.path()).await;
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 let shutdown = async {
                     let _ = stopped.await;

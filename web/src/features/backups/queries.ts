@@ -1,6 +1,6 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type components } from '../../shared/api/client';
-import { unwrap } from '../../shared/api/errors';
+import { unwrap, unwrapEmpty } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
 
 export type Backups = components['schemas']['BackupsDto'];
@@ -11,7 +11,7 @@ export const backupKeys = {
   all: ['backups'] as const,
 };
 
-// Settings and the last restore arrive as setting changes; new files do not, so the list polls.
+// Settings and the last restore arrive as setting changes; new files do not, and the list polls.
 export const backupsLive: ChangeRegistry = {
   setting: [backupKeys.all],
 };
@@ -50,6 +50,16 @@ export function useSaveBackupSettings() {
       unwrap(await api.PUT('/api/v1/settings/backups', { body })),
     onSuccess: (backups) => {
       queryClient.setQueryData(backupKeys.all, backups);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: backupKeys.all }),
+  });
+}
+
+export function useDeleteBackup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (name: string) => {
+      unwrapEmpty(await api.DELETE('/api/v1/backups/{name}', { params: { path: { name } } }));
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: backupKeys.all }),
   });

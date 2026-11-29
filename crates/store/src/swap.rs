@@ -160,7 +160,7 @@ pub fn settle_interrupted_swap(database: &Path) -> io::Result<Interrupted> {
     Ok(Interrupted::PutBack { note })
 }
 
-/// Whether a swap is under way or was cut short, so no new database may be created.
+/// Whether a swap is under way or was cut short; no new database may be created then.
 pub fn swap_marked(database: &Path) -> io::Result<bool> {
     present(&marker_of(database))
 }
