@@ -5,7 +5,7 @@ import { BOARD_ID, board, boardServer, entry, ticket } from '../../test/boardSer
 import { FakeEventSource } from '../../test/eventSource';
 import { statusDto } from '../../test/dispatcherFixture';
 import { json } from '../../test/fakeApi';
-import { renderApp } from '../../test/renderApp';
+import { renderApp, renderBrowserApp } from '../../test/renderApp';
 import { boardKeys } from '../boards/queries';
 import { ticketKeys } from '../tickets/queries';
 import { BOARD_STORAGE_KEY } from './boardChoice';
@@ -197,6 +197,29 @@ describe('BoardPage', () => {
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(OTHER_BOARD);
     await userEvent.click(screen.getByRole('button', { name: 'Close notes' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens the new ticket dialog the tray asks for, also on a board already shown', async () => {
+    boardServer({ entries: [entry(ticket())] });
+    renderBrowserApp('/board');
+    expect(await screen.findByText('Show the board')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // what the desktop shell runs in the window
+    act(() => {
+      window.history.pushState({}, '', '/board?new=1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByRole('dialog', { name: /New ticket/ })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+    expect(window.location.pathname).toBe('/board');
+  });
+
+  it('opens the new ticket dialog from the address of a fresh page', async () => {
+    boardServer({ entries: [entry(ticket())] });
+    renderApp('/board?new=1');
+    expect(await screen.findByRole('dialog', { name: /New ticket/ })).toBeInTheDocument();
   });
 
   it('creates a ticket with the fields of the dialog', async () => {

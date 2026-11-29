@@ -22,6 +22,8 @@ export const TICKET_PARAM = 'ticket';
 export const BOARD_PARAM = 'board';
 // Opens the notes dialog of the board; read once, then dropped from the address.
 export const NOTES_PARAM = 'notes';
+// Opens the new ticket dialog, also on a page already shown; read once, then dropped.
+export const NEW_PARAM = 'new';
 
 function NoBoard({ onCreate }: { onCreate: () => void }) {
   return (
@@ -53,16 +55,20 @@ export function BoardPage() {
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
   const linkedNotes = searchParams.has(NOTES_PARAM);
+  const linkedNew = searchParams.has(NEW_PARAM);
+  // the tray asks for it also while the page is open
+  if (searchParams.get(NEW_PARAM) === '1' && !creating) setCreating(true);
 
-  // An inbox link chose the board and the dialog; keep the choice and clear the address.
+  // A link chose the board or a dialog; keep the choice and clear the address.
   useEffect(() => {
-    if (linkedBoard === null && !linkedNotes) return;
+    if (linkedBoard === null && !linkedNotes && !linkedNew) return;
     if (linkedBoard !== null) chooseBoardId(linkedBoard);
     const next = new URLSearchParams(searchParams);
     next.delete(BOARD_PARAM);
     next.delete(NOTES_PARAM);
+    next.delete(NEW_PARAM);
     setSearchParams(next, { replace: true });
-  }, [linkedBoard, linkedNotes, searchParams, setSearchParams]);
+  }, [linkedBoard, linkedNotes, linkedNew, searchParams, setSearchParams]);
 
   // Another board, chosen here or by a theme shell, ends what was open for the old one.
   const boardId = board?.id;

@@ -1,6 +1,7 @@
 //! The desktop shell: starts or finds the daemon, signs its window in and stays in the tray.
 
 mod launch;
+mod nav;
 mod picker;
 mod tray;
 mod update;
@@ -12,7 +13,7 @@ use std::{env, fs, thread};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use url::Url;
 
@@ -33,6 +34,8 @@ struct Shell {
     /// Capabilities of the folder dialog already granted, by origin.
     granted: Mutex<HashSet<String>>,
     has_tray: AtomicBool,
+    /// A page to show once the window is signed in.
+    pending: Mutex<Option<String>>,
 }
 
 impl Shell {
@@ -61,6 +64,17 @@ impl Shell {
     fn set_daemon(&self, origin: Option<Url>) {
         *self.daemon.lock().unwrap_or_else(PoisonError::into_inner) = origin;
     }
+
+    fn set_pending(&self, path: Option<String>) {
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = path;
+    }
+
+    fn take_pending(&self) -> Option<String> {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
 }
 
 pub fn run() -> Result<(), tauri::Error> {
@@ -72,19 +86,27 @@ pub fn run() -> Result<(), tauri::Error> {
             .plugin(tauri_plugin_updater::Builder::new().build());
     }
     let window_shell = Arc::clone(&shell);
+    let (live, woken) = tray::Live::new();
     builder
         .invoke_handler(tauri::generate_handler![picker::pick_folder])
         .manage(Arc::clone(&shell))
         .manage(Arc::new(update::Updates::new(INSTALLED)))
+        .manage(live)
         .setup(move |app| {
             let hidden = env::args_os().any(|arg| arg == HIDDEN);
             let guard = Arc::clone(&window_shell);
+            let loaded = Arc::clone(&window_shell);
             WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
                 .title("NULLRADIX")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(720.0, 480.0)
                 .visible(!hidden)
                 .on_navigation(move |url| allow(&guard, url))
+                .on_page_load(move |window, payload| {
+                    if payload.event() == PageLoadEvent::Finished {
+                        show_pending(&window, &loaded);
+                    }
+                })
                 .on_new_window(|url, _| {
                     open_outside(&url);
                     if new_window_allowed(&url) {
@@ -97,7 +119,7 @@ pub fn run() -> Result<(), tauri::Error> {
             match tray(app) {
                 Ok((rows, update_item)) => {
                     window_shell.has_tray.store(true, Ordering::SeqCst);
-                    tray::watch(app.handle(), rows);
+                    tray::watch(app.handle(), rows, woken);
                     update::check_at_start(app.handle(), &update_item);
                 }
                 Err(error) => eprintln!("no tray icon, closing the window quits: {error}"),
@@ -279,6 +301,44 @@ fn confirm_changes(app: &AppHandle) {
     }
 }
 
+/// Switches the window to a page of the web UI, signing in first when it shows none.
+fn open_page(app: &AppHandle, path: &str) {
+    let Some(window) = app.get_webview_window(MAIN) else {
+        return;
+    };
+    raise(&window);
+    let shell = app.state::<Arc<Shell>>().inner().clone();
+    if confirm_target(window.url().ok().as_ref(), shell.daemon().as_ref()) == ConfirmTarget::Deliver
+    {
+        go_to(&window, path);
+    } else {
+        shell.set_pending(Some(path.to_owned()));
+        reconnect(app);
+    }
+}
+
+fn go_to(window: &tauri::WebviewWindow, path: &str) {
+    if let Err(error) = window.eval(nav::script(path)) {
+        eprintln!("cannot open {path}: {error}");
+    }
+}
+
+/// A page asked for before the sign-in opens once the daemon's page has loaded.
+fn show_pending(window: &tauri::WebviewWindow, shell: &Shell) {
+    if let Some(path) = pending_for(shell, window.url().ok().as_ref()) {
+        go_to(window, &path);
+    }
+}
+
+/// The waiting page; only a window showing the signed-in daemon takes it.
+fn pending_for(shell: &Shell, shown: Option<&Url>) -> Option<String> {
+    if confirm_target(shown, shell.daemon().as_ref()) == ConfirmTarget::Deliver {
+        shell.take_pending()
+    } else {
+        None
+    }
+}
+
 /// Brings the window up and signs in again when it is not showing the daemon.
 fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN) else {
@@ -291,8 +351,12 @@ fn show(app: &AppHandle) {
 }
 
 fn tray(app: &App) -> tauri::Result<(tray::Rows<tauri::Wry>, MenuItem<tauri::Wry>)> {
-    let initial = tray::texts(&tray::Snapshot::default());
+    let nothing = tray::Snapshot::default();
+    let initial = tray::texts(&nothing);
     let open = MenuItem::with_id(app, "open", "Open NULLRADIX", true, None::<&str>)?;
+    let board = MenuItem::with_id(app, "open-board", "Open board", true, None::<&str>)?;
+    let new_ticket = MenuItem::with_id(app, "new-ticket", "New ticket", true, None::<&str>)?;
+    let (pause, agents) = tray::dispatcher_rows(app, &nothing)?;
     let again = MenuItem::with_id(app, "reconnect", "Reconnect", true, None::<&str>)?;
     let confirm = MenuItem::with_id(app, "confirm", "Confirm changes", true, None::<&str>)?;
     let update_state = app.state::<Arc<update::Updates>>().state();
@@ -317,12 +381,17 @@ fn tray(app: &App) -> tauri::Result<(tray::Rows<tauri::Wry>, MenuItem<tauri::Wry
         app,
         &[
             &open,
+            &board,
+            &new_ticket,
+            &PredefinedMenuItem::separator(app)?,
+            &pause,
+            &agents,
+            &dispatcher,
+            &inbox,
+            &PredefinedMenuItem::separator(app)?,
             &again,
             &confirm,
             &update_item,
-            &PredefinedMenuItem::separator(app)?,
-            &dispatcher,
-            &inbox,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -333,17 +402,7 @@ fn tray(app: &App) -> tauri::Result<(tray::Rows<tauri::Wry>, MenuItem<tauri::Wry
         .menu(&menu)
         // on macOS a left click opens the menu; the window needs no click of its own there
         .show_menu_on_left_click(cfg!(target_os = "macos"))
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "open" => show(app),
-            "reconnect" => reconnect(app),
-            "confirm" => {
-                let app = app.clone();
-                thread::spawn(move || confirm_changes(&app));
-            }
-            "update" => update::click(app, &clicked),
-            "quit" => app.exit(0),
-            _ => {}
-        })
+        .on_menu_event(move |app, event| menu_clicked(app, event.id().as_ref(), &clicked))
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -359,7 +418,36 @@ fn tray(app: &App) -> tauri::Result<(tray::Rows<tauri::Wry>, MenuItem<tauri::Wry
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
-    Ok((tray::Rows { dispatcher, inbox }, update_item))
+    Ok((
+        tray::Rows {
+            dispatcher,
+            inbox,
+            pause,
+            agents,
+        },
+        update_item,
+    ))
+}
+
+fn menu_clicked(app: &AppHandle, id: &str, update_item: &MenuItem<tauri::Wry>) {
+    match id {
+        "open" => show(app),
+        "open-board" => open_page(app, nav::BOARD),
+        "new-ticket" => open_page(app, nav::NEW_TICKET),
+        "pause" => tray::toggle_pause(app),
+        "reconnect" => reconnect(app),
+        "confirm" => {
+            let app = app.clone();
+            thread::spawn(move || confirm_changes(&app));
+        }
+        "update" => update::click(app, update_item),
+        "quit" => app.exit(0),
+        id => {
+            if let Some(page) = tray::agent_page(id) {
+                open_page(app, page);
+            }
+        }
+    }
 }
 
 /// Leaves a failure where a windowed build without a console can show it later.
@@ -456,6 +544,25 @@ mod tests {
             confirm_target(None, Some(&daemon)),
             ConfirmTarget::NotSignedIn
         );
+    }
+
+    #[test]
+    fn a_page_asked_for_early_waits_for_the_signed_in_daemon_and_opens_once() {
+        let shell = Shell::default();
+        shell.set_pending(Some(String::from(nav::NEW_TICKET)));
+        let local = local_page(Some("starting")).unwrap();
+        assert_eq!(pending_for(&shell, Some(&local)), None);
+        let daemon = Url::parse("http://127.0.0.1:4711/").unwrap();
+        let board = daemon.join("/board").unwrap();
+        assert_eq!(pending_for(&shell, Some(&board)), None);
+        shell.set_daemon(Some(daemon));
+        let other = Url::parse("http://127.0.0.1:4712/board").unwrap();
+        assert_eq!(pending_for(&shell, Some(&other)), None);
+        assert_eq!(
+            pending_for(&shell, Some(&board)).as_deref(),
+            Some(nav::NEW_TICKET)
+        );
+        assert_eq!(pending_for(&shell, Some(&board)), None);
     }
 
     fn config(text: &str) -> serde_json::Value {
