@@ -16,7 +16,7 @@ async function sized(runs, request) {
   return { ...timing, kb: Math.round(size / 102.4) / 10 };
 }
 
-// Start to the first health answer, and to the first board data, on a seeded home; every run starts a new process.
+// Start to the first health answer and first board data on a seeded home, a new process per run.
 export async function startTimes(app, home, seed, runs) {
   await app.stop();
   const health = [];
@@ -48,14 +48,18 @@ export async function httpScenarios(app, seed, runs, log) {
   out.ticketList = await sized(runs, () => app.ticketList(board));
   out.boardSwitch = await sized(runs, () => app.ticketList(seed.side));
   let at = 0;
-  out.ticketDetail = await sized(runs, () => app.ticketDetail(detailKeys[at++ % detailKeys.length]));
+  out.ticketDetail = await sized(runs, () =>
+    app.ticketDetail(detailKeys[at++ % detailKeys.length]),
+  );
   at = 0;
   out.ticketRuns = await sized(runs, () => app.ticketRuns(detailKeys[at++ % detailKeys.length]));
   out.recentRuns = await sized(runs, () => app.recentRuns());
   log('  reads done');
 
   let counter = 0;
-  out.ticketCreate = await sized(runs, () => app.create(board, `Bench create ${String(now())} ${String(counter++)}`));
+  out.ticketCreate = await sized(runs, () =>
+    app.create(board, `Bench create ${String(now())} ${String(counter++)}`),
+  );
   const detail = (await app.ticketDetail(planned)).json;
   let version = detail.ticket?.version ?? detail.rev;
   let toggle = false;
@@ -66,7 +70,9 @@ export async function httpScenarios(app, seed, runs, log) {
     return moved.ms;
   });
   out.ticketSave = await repeat(runs, async () => {
-    const saved = await app.saveTicket(planned, version, { description: `Edited while measuring, round ${String(counter++)}.` });
+    const saved = await app.saveTicket(planned, version, {
+      description: `Edited while measuring, round ${String(counter++)}.`,
+    });
     version = saved.version;
     return saved.ms;
   });

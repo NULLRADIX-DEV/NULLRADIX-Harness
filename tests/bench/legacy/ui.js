@@ -6,14 +6,23 @@ import { memory, now, pidsWithCommandLine, sleep, stats } from './lib.js';
 
 const SETTLE_MS = 500;
 
-// Runs in every page before its own scripts: when cards appeared, when they stopped changing,
-// when the start overlay was gone, and how often React committed.
+// Runs before page scripts and records card times, the end of the start overlay and React commits.
 function probe() {
-  const state = { first: null, last: 0, count: 0, overlayGone: null, commits: 0, longTasks: 0, longTaskMs: 0 };
+  const state = {
+    first: null,
+    last: 0,
+    count: 0,
+    overlayGone: null,
+    commits: 0,
+    longTasks: 0,
+    longTaskMs: 0,
+  };
   window.__bench = state;
   // the heading of the column a card sits in, to see a ticket change its status
   state.headingOf = (key) => {
-    const card = [...document.getElementsByTagName('article')].find((article) => article.textContent.includes(key));
+    const card = [...document.getElementsByTagName('article')].find((article) =>
+      article.textContent.includes(key),
+    );
     return card?.closest('section, .column')?.querySelector('h2')?.textContent ?? null;
   };
   window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
@@ -79,7 +88,9 @@ async function settled(page) {
   await page.waitForFunction(
     (quiet) => {
       const state = window.__bench;
-      return state.first !== null && performance.now() - state.last > quiet && state.overlayGone !== null;
+      return (
+        state.first !== null && performance.now() - state.last > quiet && state.overlayGone !== null
+      );
     },
     SETTLE_MS,
     { timeout: 60_000, polling: 50 },
@@ -92,7 +103,7 @@ async function coldLoad(app, seed) {
   try {
     const page = await browser.context.newPage();
     const entry = await app.uiEntry(seed);
-    // a first visit signs in and warms the server; then the browser forgets its cache and starts the page again
+    // a first visit signs in and warms the server; the browser then drops its cache and reloads
     await page.goto(app.baseUrl + (entry.signIn ?? entry.path), { waitUntil: 'commit' });
     await settled(page);
     const cdp = await browser.context.newCDPSession(page);
@@ -124,16 +135,31 @@ async function coldLoad(app, seed) {
         domContentLoaded: navigation.domContentLoadedEventEnd,
         requests: resources.length + 1,
         transferKb: resources.reduce((sum, entry) => sum + entry.encodedBodySize, 0) / 1024,
-        scriptKb: resources.filter((entry) => entry.initiatorType === 'script' || entry.name.endsWith('.js')).reduce((sum, entry) => sum + entry.encodedBodySize, 0) / 1024,
+        scriptKb:
+          resources
+            .filter((entry) => entry.initiatorType === 'script' || entry.name.endsWith('.js'))
+            .reduce((sum, entry) => sum + entry.encodedBodySize, 0) / 1024,
       };
     });
-    const named = (found) => Object.fromEntries(found.metrics.map((metric) => [metric.name, metric.value]));
+    const named = (found) =>
+      Object.fromEntries(found.metrics.map((metric) => [metric.name, metric.value]));
     const [start, end] = [named(before), named(await cdp.send('Performance.getMetrics'))];
-    const metrics = Object.fromEntries(Object.keys(end).map((name) => [name, end[name] - (start[name] ?? 0)]));
+    const metrics = Object.fromEntries(
+      Object.keys(end).map((name) => [name, end[name] - (start[name] ?? 0)]),
+    );
     await sleep(1500);
     const heapMb = (await cdp.send('Runtime.getHeapUsage')).usedSize / 1048576;
     const total = await browserMemory(browser.profile);
-    return { ...probe, wall, scriptMs: metrics.ScriptDuration * 1000, layoutMs: metrics.LayoutDuration * 1000, styleMs: metrics.RecalcStyleDuration * 1000, heapMb, browserRssMb: total.rssMb, browserProcesses: total.processes };
+    return {
+      ...probe,
+      wall,
+      scriptMs: metrics.ScriptDuration * 1000,
+      layoutMs: metrics.LayoutDuration * 1000,
+      styleMs: metrics.RecalcStyleDuration * 1000,
+      heapMb,
+      browserRssMb: total.rssMb,
+      browserProcesses: total.processes,
+    };
   } finally {
     await browser.close();
   }
@@ -156,7 +182,10 @@ async function interactions(app, seed, runs, log) {
     for (let i = -1; i < runs; i += 1) {
       const begin = now();
       await card.locator('button, .db-card-open').first().click();
-      await panel.getByText(/\(\d+\/\d+\)/).first().waitFor({ state: 'visible' });
+      await panel
+        .getByText(/\(\d+\/\d+\)/)
+        .first()
+        .waitFor({ state: 'visible' });
       const took = now() - begin;
       await panel.locator('button.db-panel-close').click();
       await panel.waitFor({ state: 'detached' });
@@ -164,14 +193,21 @@ async function interactions(app, seed, runs, log) {
     }
     log('  ui: open ticket done');
     await card.locator('button, .db-card-open').first().click();
-    await panel.getByText(/\(\d+\/\d+\)/).first().waitFor({ state: 'visible' });
+    await panel
+      .getByText(/\(\d+\/\d+\)/)
+      .first()
+      .waitFor({ state: 'visible' });
     const status = panel.locator('select').first();
     for (let i = -1; i < runs; i += 1) {
       const before = await page.evaluate((key) => window.__bench.headingOf(key), ticket);
       const target = (i + 1) % 2 === 0 ? app.uiStatus('in-progress') : app.uiStatus('planned');
       const begin = now();
       await status.selectOption(target);
-      await page.waitForFunction(([key, heading]) => window.__bench.headingOf(key) !== heading, [ticket, before], { polling: 'raf', timeout: 30_000 });
+      await page.waitForFunction(
+        ([key, heading]) => window.__bench.headingOf(key) !== heading,
+        [ticket, before],
+        { polling: 'raf', timeout: 30_000 },
+      );
       const took = now() - begin;
       if (i >= 0) out.moveTicket.push(took);
       await sleep(300);
@@ -181,13 +217,20 @@ async function interactions(app, seed, runs, log) {
     for (let i = -1; i < runs; i += 1) {
       const begin = now();
       await app.uiSwitchBoard(page, 'Side');
-      await page.waitForFunction((count) => window.__bench.count !== count && window.__bench.count > 0, mainCards, { polling: 'raf', timeout: 30_000 });
+      await page.waitForFunction(
+        (count) => window.__bench.count !== count && window.__bench.count > 0,
+        mainCards,
+        { polling: 'raf', timeout: 30_000 },
+      );
       const toSide = now() - begin;
       await app.uiAfterSwitch(page);
       await sleep(300);
       const back = now();
       await app.uiSwitchBoard(page, 'Main');
-      await page.waitForFunction((count) => window.__bench.count === count, mainCards, { polling: 'raf', timeout: 30_000 });
+      await page.waitForFunction((count) => window.__bench.count === count, mainCards, {
+        polling: 'raf',
+        timeout: 30_000,
+      });
       const toMain = now() - back;
       await app.uiAfterSwitch(page);
       if (i >= 0) {
@@ -221,7 +264,7 @@ async function blankBrowser() {
   }
 }
 
-// Browser scenarios: cold load of the board (own browser per run) and interactions on a loaded board.
+// Browser scenarios: cold board load with a browser per run, and actions on a loaded board.
 export async function runUi(app, seed, runs, log) {
   const loads = [];
   for (let i = 0; i < runs + 1; i += 1) {
@@ -229,5 +272,9 @@ export async function runUi(app, seed, runs, log) {
     if (i > 0) loads.push(load);
   }
   log(`  ui: cold board ${String(stats(loads.map((load) => load.allCards)).median)} ms`);
-  return { blankBrowser: await blankBrowser(), coldLoad: summarize(loads), interactions: await interactions(app, seed, runs, log) };
+  return {
+    blankBrowser: await blankBrowser(),
+    coldLoad: summarize(loads),
+    interactions: await interactions(app, seed, runs, log),
+  };
 }

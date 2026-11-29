@@ -14,7 +14,8 @@ export function stats(values) {
   const pick = (share) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
   const round = (value) => Math.round(value * 10) / 10;
   const middle = sorted.length >> 1;
-  const median = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  const median =
+    sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
   return {
     median: round(median),
     min: round(sorted[0]),
@@ -24,7 +25,7 @@ export function stats(values) {
   };
 }
 
-// Calls `action` `runs` times after `warmup` unmeasured calls; the action returns its own time or nothing.
+// Calls `action` `runs` times after `warmup` unmeasured calls; it may return its own time.
 export async function repeat(runs, action, warmup = 1) {
   for (let i = 0; i < warmup; i += 1) await action(-1 - i);
   const times = [];
@@ -51,7 +52,11 @@ export async function freePort() {
 
 // Spawns a program and keeps the last output for error messages.
 export function spawnQuiet(command, args, options) {
-  const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...options });
+  const child = spawn(command, args, {
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...options,
+  });
   const tail = { text: '' };
   const keep = (chunk) => {
     tail.text = `${tail.text}${chunk}`.slice(-4000);
@@ -72,7 +77,8 @@ export async function killTree(child) {
 // Memory of processes in megabytes: resident (working set) and private commit.
 export async function memory(pids) {
   if (pids.length === 0) return { rssMb: 0, privateMb: 0, processes: 0 };
-  const script = `$ids = @(${pids.join(',')}); $p = Get-Process -Id $ids -ErrorAction SilentlyContinue; ` +
+  const script =
+    `$ids = @(${pids.join(',')}); $p = Get-Process -Id $ids -ErrorAction SilentlyContinue; ` +
     `@{ rss = ($p | Measure-Object WorkingSet64 -Sum).Sum; priv = ($p | Measure-Object PrivateMemorySize64 -Sum).Sum; n = @($p).Count } | ConvertTo-Json -Compress`;
   const { stdout } = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]);
   const found = JSON.parse(stdout);
@@ -82,16 +88,14 @@ export async function memory(pids) {
 
 // Ids of the processes whose command line mentions `marker`, with all their descendants.
 export async function pidsWithCommandLine(marker) {
-  const script = `$all = Get-CimInstance Win32_Process; ` +
+  const script =
+    `$all = Get-CimInstance Win32_Process; ` +
     `$set = New-Object 'System.Collections.Generic.HashSet[int]'; ` +
     `foreach ($p in $all) { if ($p.ProcessId -ne $PID -and $p.CommandLine -like '*${marker.replaceAll("'", "''")}*') { [void]$set.Add([int]$p.ProcessId) } }; ` +
     `do { $added = $false; foreach ($p in $all) { if ($set.Contains([int]$p.ParentProcessId) -and -not $set.Contains([int]$p.ProcessId)) { [void]$set.Add([int]$p.ProcessId); $added = $true } } } while ($added); ` +
     `$set -join ' '`;
   const { stdout } = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]);
-  return stdout
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(Number);
+  return stdout.split(/\s+/).filter(Boolean).map(Number);
 }
 
 // Small seeded generator so that both apps get the same tickets.
@@ -107,13 +111,24 @@ export function random(seed) {
 }
 
 export function formatTable(rows, columns) {
-  const widths = columns.map((column) => Math.max(column.length, ...rows.map((row) => String(row[column] ?? '').length)));
+  const widths = columns.map((column) =>
+    Math.max(column.length, ...rows.map((row) => String(row[column] ?? '').length)),
+  );
   const line = (cells) => cells.map((cell, i) => String(cell).padEnd(widths[i])).join('  ');
-  return [line(columns), line(widths.map((width) => '-'.repeat(width))), ...rows.map((row) => line(columns.map((c) => row[c] ?? '')))].join('\n');
+  return [
+    line(columns),
+    line(widths.map((width) => '-'.repeat(width))),
+    ...rows.map((row) => line(columns.map((c) => row[c] ?? ''))),
+  ].join('\n');
 }
 
 // Load of the whole machine in percent right now; busy neighbours such as a compiler show up here.
 export async function cpuLoad() {
-  const { stdout } = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average']);
+  const { stdout } = await run('powershell', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    '(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average',
+  ]);
   return Number(stdout.trim());
 }

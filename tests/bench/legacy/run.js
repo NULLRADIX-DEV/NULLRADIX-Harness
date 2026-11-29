@@ -1,8 +1,4 @@
-// Measures the legacy app (tag legacy-final) and the current main on the same boards.
-//
-//   node tests/bench/legacy/run.js --legacy ../NULLRADIX-Harness-legacy --out result.json
-//
-// Both servers must be built in release mode first; see the options below.
+// Measures legacy-final and main on the same boards in release builds; options below.
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { arch, cpus, release, tmpdir, totalmem } from 'node:os';
@@ -72,19 +68,34 @@ async function prepare(app, size) {
   const seed = await seedBoards(app, size, log);
   await app.stop();
   log('  adding runs and logs');
-  seed.big = app.name === 'legacy'
-    ? seedLegacyRuns(home, seed.tickets, lines, 1, seed.main.id, BIG_LOG_LINES)
-    : seedMainRuns(home, seed.tickets, lines, BIG_LOG_LINES);
+  seed.big =
+    app.name === 'legacy'
+      ? seedLegacyRuns(home, seed.tickets, lines, 1, seed.main.id, BIG_LOG_LINES)
+      : seedMainRuns(home, seed.tickets, lines, BIG_LOG_LINES);
   writeFileSync(seedFile, JSON.stringify(seed));
   return { home, seed };
 }
 
 function machine() {
-  return { os: release(), arch: arch(), cpu: cpus()[0].model, cpus: cpus().length, memGb: Math.round(totalmem() / 2 ** 30), node: process.version };
+  return {
+    os: release(),
+    arch: arch(),
+    cpu: cpus()[0].model,
+    cpus: cpus().length,
+    memGb: Math.round(totalmem() / 2 ** 30),
+    node: process.version,
+  };
 }
 
-const commit = (dir) => execFileSync('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
-const result = { commits: { main: commit(values.main), legacy: values.legacy ? commit(values.legacy) : null }, date: new Date().toISOString(), machine: machine(), options: { reps, samples, lines, bigLogLines: BIG_LOG_LINES }, apps: {} };
+const commit = (dir) =>
+  execFileSync('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+const result = {
+  commits: { main: commit(values.main), legacy: values.legacy ? commit(values.legacy) : null },
+  date: new Date().toISOString(),
+  machine: machine(),
+  options: { reps, samples, lines, bigLogLines: BIG_LOG_LINES },
+  apps: {},
+};
 
 for (const name of values.apps.split(',')) {
   const app = create(name);
@@ -112,7 +123,9 @@ for (const name of values.apps.split(',')) {
     cpSync(pristine, home, { recursive: true });
     const entry = { cpuLoadBefore: await cpuLoad() };
     entry.startSeeded = await startTimes(app, home, seed, reps);
-    log(`  start on the seeded home ${String(entry.startSeeded.health.median)} ms, to the board ${String(entry.startSeeded.board.median)} ms`);
+    log(
+      `  start on the seeded home ${String(entry.startSeeded.health.median)} ms, to the board ${String(entry.startSeeded.board.median)} ms`,
+    );
     await app.start(home);
     entry.idleSeeded = await idleMemory(app);
     Object.assign(entry, await httpScenarios(app, seed, samples, log));

@@ -40,11 +40,15 @@ class App {
     const port = await this.reservePort();
     const begin = now();
     this.spawnedAt = begin;
-    this.child = spawnQuiet(this.binary, this.serveArgs(port, webDir), { env: { ...env, ...this.env(home, port) } });
+    this.child = spawnQuiet(this.binary, this.serveArgs(port, webDir), {
+      env: { ...env, ...this.env(home, port) },
+    });
     const deadline = begin + START_TIMEOUT_MS;
     for (;;) {
-      if (this.child.exitCode !== null) throw new Error(`${this.name} stopped at startup: ${this.child.tail.text}`);
-      if (now() > deadline) throw new Error(`${this.name} did not answer in time: ${this.child.tail.text}`);
+      if (this.child.exitCode !== null)
+        throw new Error(`${this.name} stopped at startup: ${this.child.tail.text}`);
+      if (now() > deadline)
+        throw new Error(`${this.name} did not answer in time: ${this.child.tail.text}`);
       const address = await this.address(home, port);
       if (address !== undefined && (await this.healthy(address))) {
         const took = now() - begin;
@@ -66,7 +70,9 @@ class App {
 
   async healthy(address) {
     try {
-      const response = await fetch(`http://${address}${this.healthPath}`, { signal: AbortSignal.timeout(2000) });
+      const response = await fetch(`http://${address}${this.healthPath}`, {
+        signal: AbortSignal.timeout(2000),
+      });
       await response.arrayBuffer();
       return response.status === 200;
     } catch {
@@ -86,9 +92,14 @@ class App {
     const bytes = new Uint8Array(await response.arrayBuffer());
     const ms = now() - begin;
     const text = new TextDecoder().decode(bytes);
-    if (response.status >= 400) throw new Error(`${method} ${path} gave ${String(response.status)}: ${text.slice(0, 300)}`);
+    if (response.status >= 400)
+      throw new Error(`${method} ${path} gave ${String(response.status)}: ${text.slice(0, 300)}`);
     const contentType = response.headers.get('content-type') ?? '';
-    return { ms, size: bytes.length, json: contentType.includes('json') && text !== '' ? JSON.parse(text) : text };
+    return {
+      ms,
+      size: bytes.length,
+      json: contentType.includes('json') && text !== '' ? JSON.parse(text) : text,
+    };
   }
 
   async get(path) {
@@ -144,7 +155,10 @@ export class Main extends App {
   }
 
   headers(withBody) {
-    return { Authorization: `Bearer ${this.token}`, ...(withBody ? { 'content-type': 'application/json' } : {}) };
+    return {
+      Authorization: `Bearer ${this.token}`,
+      ...(withBody ? { 'content-type': 'application/json' } : {}),
+    };
   }
 
   get pid() {
@@ -182,12 +196,20 @@ export class Main extends App {
       steps: ticket.steps,
       ...(ticket.dependsOn ? { dependsOn: [ticket.dependsOn] } : {}),
     };
-    const { json } = await this.call('POST', `/api/v1/projects/${board.project}/boards/${board.id}/tickets`, body);
+    const { json } = await this.call(
+      'POST',
+      `/api/v1/projects/${board.project}/boards/${board.id}/tickets`,
+      body,
+    );
     return { key: json.key, version: json.version };
   }
 
   async writePlan(ticket, plan, handbook) {
-    await this.call('PATCH', `/api/v1/tickets/${ticket.key}`, { plan, handbook, version: ticket.version });
+    await this.call('PATCH', `/api/v1/tickets/${ticket.key}`, {
+      plan,
+      handbook,
+      version: ticket.version,
+    });
   }
 
   async comment(ticket, body) {
@@ -215,7 +237,10 @@ export class Main extends App {
   }
 
   async moveTicket(key, version, status) {
-    const { json, ms } = await this.call('POST', `/api/v1/tickets/${key}/move`, { status, version });
+    const { json, ms } = await this.call('POST', `/api/v1/tickets/${key}/move`, {
+      status,
+      version,
+    });
     return { ms, version: json.version };
   }
 
@@ -225,7 +250,13 @@ export class Main extends App {
   }
 
   async create(board, title) {
-    const body = { title, description: 'Created while measuring.', acceptance: 'It exists.', priority: 'normal', labels: ['bench'] };
+    const body = {
+      title,
+      description: 'Created while measuring.',
+      acceptance: 'It exists.',
+      priority: 'normal',
+      labels: ['bench'],
+    };
     return this.call('POST', `/api/v1/projects/${board.project}/boards/${board.id}/tickets`, body);
   }
 
@@ -257,16 +288,30 @@ export class Main extends App {
       return { total, bytes, lines };
     };
     const out = { lines: 0, kb: 0 };
-    out.logFirstPage = await repeat(runs, async () => (await this.get(`/api/v1/runs/${big.id}/output?after=0&limit=1000`)).ms);
+    out.logFirstPage = await repeat(
+      runs,
+      async () => (await this.get(`/api/v1/runs/${big.id}/output?after=0&limit=1000`)).ms,
+    );
     out.logFull = await repeat(runs, async () => {
-      const found = await pages(`/api/v1/runs/${big.id}/output`, (json) => json.lines.at(-1).seq, (json) => json.lines.length === 1000);
+      const found = await pages(
+        `/api/v1/runs/${big.id}/output`,
+        (json) => json.lines.at(-1).seq,
+        (json) => json.lines.length === 1000,
+      );
       out.lines = found.lines;
       out.kb = Math.round(found.bytes / 102.4) / 10;
       return found.total;
     });
-    out.transcriptFirstPage = await repeat(runs, async () => (await this.get(`/api/v1/runs/${big.id}/transcript?after=0&limit=1000`)).ms);
+    out.transcriptFirstPage = await repeat(
+      runs,
+      async () => (await this.get(`/api/v1/runs/${big.id}/transcript?after=0&limit=1000`)).ms,
+    );
     out.transcriptFull = await repeat(runs, async () => {
-      const found = await pages(`/api/v1/runs/${big.id}/transcript`, (json) => json.lastSeq, (json) => json.more);
+      const found = await pages(
+        `/api/v1/runs/${big.id}/transcript`,
+        (json) => json.lastSeq,
+        (json) => json.more,
+      );
       out.transcriptKb = Math.round(found.bytes / 102.4) / 10;
       return found.total;
     });
@@ -295,7 +340,11 @@ export class Legacy extends App {
   }
 
   env(home, port) {
-    return { NULLRADIX_HOME: home, NULLRADIX_PORT: String(port), CLAUDE_CONFIG_DIR: join(home, 'cc') };
+    return {
+      NULLRADIX_HOME: home,
+      NULLRADIX_PORT: String(port),
+      CLAUDE_CONFIG_DIR: join(home, 'cc'),
+    };
   }
 
   address(home, port) {
@@ -336,12 +385,27 @@ export class Legacy extends App {
   // The browser only opens a board of a registered project: a git folder joined to the main board.
   async uiEntry(seed) {
     const repo = join(this.home, 'project');
-    const git = (args) => execFileSync('git', args, { cwd: repo, windowsHide: true, encoding: 'utf8' }).trim();
+    const git = (args) =>
+      execFileSync('git', args, { cwd: repo, windowsHide: true, encoding: 'utf8' }).trim();
     if (!existsSync(repo)) {
       mkdirSync(repo, { recursive: true });
       git(['init', '-q']);
-      git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-q', '-m', 'init']);
-      execFileSync(this.binary, ['--json', 'init'], { cwd: repo, windowsHide: true, env: { ...process.env, NULLRADIX_HOME: this.home } });
+      git([
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@t',
+        'commit',
+        '--allow-empty',
+        '-q',
+        '-m',
+        'init',
+      ]);
+      execFileSync(this.binary, ['--json', 'init'], {
+        cwd: repo,
+        windowsHide: true,
+        env: { ...process.env, NULLRADIX_HOME: this.home },
+      });
     }
     const real = git(['rev-parse', '--show-toplevel']);
     const { json } = await this.call('POST', '/api/projects', { path: real });
@@ -410,17 +474,29 @@ export class Legacy extends App {
   }
 
   async moveTicket(key, version, status) {
-    const { json, ms } = await this.call('POST', `/api/db/tickets/${key}/move`, { status: status.replaceAll('-', '_'), rev: version });
+    const { json, ms } = await this.call('POST', `/api/db/tickets/${key}/move`, {
+      status: status.replaceAll('-', '_'),
+      rev: version,
+    });
     return { ms, version: json.rev };
   }
 
   async saveTicket(key, version, change) {
-    const { json, ms } = await this.call('PATCH', `/api/db/tickets/${key}`, { ...change, rev: version });
+    const { json, ms } = await this.call('PATCH', `/api/db/tickets/${key}`, {
+      ...change,
+      rev: version,
+    });
     return { ms, version: json.rev };
   }
 
   async create(board, title) {
-    const body = { title, description: 'Created while measuring.', acceptance: 'It exists.', priority: 'normal', labels: ['bench'] };
+    const body = {
+      title,
+      description: 'Created while measuring.',
+      acceptance: 'It exists.',
+      priority: 'normal',
+      labels: ['bench'],
+    };
     return this.call('POST', `/api/db/boards/${board.id}/tickets`, body);
   }
 
@@ -437,14 +513,20 @@ export class Legacy extends App {
       out.kb = Math.round(size / 102.4) / 10;
       return ms;
     });
-    out.transcriptFirstPage = await repeat(runs, async () => (await this.get(`/api/dispatch/runs/${big.name}/transcript?after=0&limit=500`)).ms);
+    out.transcriptFirstPage = await repeat(
+      runs,
+      async () =>
+        (await this.get(`/api/dispatch/runs/${big.name}/transcript?after=0&limit=500`)).ms,
+    );
     out.transcriptFull = await repeat(runs, async () => {
       let after = '0';
       let total = 0;
       let bytes = 0;
       let entries = 0;
       for (;;) {
-        const { ms, size, json } = await this.get(`/api/dispatch/runs/${big.name}/transcript?after=${after}&limit=500`);
+        const { ms, size, json } = await this.get(
+          `/api/dispatch/runs/${big.name}/transcript?after=${after}&limit=500`,
+        );
         total += ms;
         bytes += size;
         entries += json.entries.length;
