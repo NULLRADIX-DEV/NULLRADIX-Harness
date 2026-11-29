@@ -1,50 +1,27 @@
-; Hooks of the NSIS installer: PATH, running processes, updates without uninstalling.
-
-; PATH goes through PowerShell: NSIS strings would cut long values and expand %VAR% entries.
-; The folder comes in NULLRADIX_BIN_DIR and needs no quoting; `$$` is a `$` for PowerShell.
-!define NULLRADIX_PATH_READ "$$d = $$env:NULLRADIX_BIN_DIR.TrimEnd([char]92); \
-$$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $$true); \
-$$p = [string]$$k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); \
-$$items = @($$p -split ';' | Where-Object { $$_ -ne '' }); \
-$$rest = @($$items | Where-Object { $$_.TrimEnd([char]92) -ne $$d })"
-
-; clearing a missing variable tells new terminals the environment changed
-!define NULLRADIX_PATH_NOTIFY "[Environment]::SetEnvironmentVariable('NULLRADIX_PATH_REFRESH', $$null, 'User')"
-
-!define NULLRADIX_PATH_ADD "${NULLRADIX_PATH_READ}; \
-if ($$rest.Count -ne $$items.Count) { exit 0 }; \
-$$k.SetValue('Path', (($$items + $$d) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString); \
-${NULLRADIX_PATH_NOTIFY}"
-
-!define NULLRADIX_PATH_REMOVE "${NULLRADIX_PATH_READ}; \
-if ($$rest.Count -eq $$items.Count) { exit 0 }; \
-$$k.SetValue('Path', ($$rest -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString); \
-${NULLRADIX_PATH_NOTIFY}"
-
-; backticks delimit the line: the script holds ' and the call holds "
-!macro NULLRADIX_RUN_PATH_SCRIPT SCRIPT
-  System::Call 'Kernel32::SetEnvironmentVariable(t "NULLRADIX_BIN_DIR", t "$INSTDIR")i'
-  ; a failure does not stop the install; $0 stays for the main script
-  Push $0
-  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${SCRIPT}"`
-  Pop $0
-  Pop $0
-!macroend
+; Hooks of the NSIS installer: user PATH, our processes, updates without uninstalling first.
 
 ; __FILEDIR__ is read up here; inside a macro it names the folder of installer.nsi
 !define NULLRADIX_HOOKS_DIR "${__FILEDIR__}"
 
-; runs nullradix-processes.ps1 in a mode; its exit code lands in $0
-!macro NULLRADIX_RUN_PROCESS_SCRIPT MODE
+; runs nullradix-installer.ps1 in a mode; its exit code, or error or timeout, lands in $0
+!macro NULLRADIX_RUN_SCRIPT MODE
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\nullradix-processes.ps1" "${NULLRADIX_HOOKS_DIR}\nullradix-processes.ps1"
+  File "/oname=$PLUGINSDIR\nullradix-installer.ps1" "${NULLRADIX_HOOKS_DIR}\nullradix-installer.ps1"
   System::Call 'Kernel32::SetEnvironmentVariable(t "NULLRADIX_BIN_DIR", t "$INSTDIR")i'
-  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\nullradix-processes.ps1" -Mode ${MODE}`
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\nullradix-installer.ps1" -Mode ${MODE}`
+  Pop $0
+!macroend
+
+; a step that must work: its failure is shown, the installer goes on and the log keeps the reason
+!macro NULLRADIX_STEP MODE WHAT
+  Push $0
+  !insertmacro NULLRADIX_RUN_SCRIPT ${MODE}
+  StrCmp $0 0 +2
+  MessageBox MB_OK|MB_ICONEXCLAMATION "${WHAT} did not work (result $0). The details show why." /SD IDOK
   Pop $0
 !macroend
 
 ; Tauri asks to uninstall first while UninstallString is set; the welcome page moves it aside.
-; The install writes it again; a cancelled or failed install puts the old value back.
 !define /ifndef NULLRADIX_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NULLRADIX"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE NullradixWelcomeLeave
 !define MUI_CUSTOMFUNCTION_ABORT NullradixRestoreUninstallString
@@ -52,10 +29,10 @@ ${NULLRADIX_PATH_NOTIFY}"
 Function NullradixWelcomeLeave
   Push $0
   Push $1
-  !insertmacro NULLRADIX_RUN_PROCESS_SCRIPT runs
+  !insertmacro NULLRADIX_RUN_SCRIPT runs
   StrCpy $1 $0
-  !insertmacro NULLRADIX_RUN_PROCESS_SCRIPT servers
-  ; "error" instead of a number, PowerShell missing, counts as 0
+  !insertmacro NULLRADIX_RUN_SCRIPT servers
+  ; below zero or error: the count failed, the install itself ends what runs
   IntCmp $0 0 nullradix_hidden nullradix_hidden
   StrCpy $0 "NULLRADIX is running and closes for the update."
   IntCmp $1 1 nullradix_one_run nullradix_hint nullradix_many_runs
@@ -93,11 +70,9 @@ Function .onInstFailed
   Call NullradixRestoreUninstallString
 FunctionEnd
 
-; ends the app and `serve`, moves locked files aside and empties the old web folder
+; stops the daemon and the app, moves our locked programs aside and empties the old web build
 !macro NSIS_HOOK_PREINSTALL
-  Push $0
-  !insertmacro NULLRADIX_RUN_PROCESS_SCRIPT install
-  Pop $0
+  !insertmacro NULLRADIX_STEP install "Closing the running NULLRADIX"
 !macroend
 
 ; an update runs the uninstaller with /UPDATE or from the folder; else it asks while runs go on
@@ -105,28 +80,37 @@ FunctionEnd
   Push $0
   StrCmp $UpdateMode 1 nullradix_update
   StrCmp $EXEDIR $INSTDIR nullradix_update
-  !insertmacro NULLRADIX_RUN_PROCESS_SCRIPT runs
-  IntCmp $0 0 nullradix_uninstall nullradix_uninstall
+  !insertmacro NULLRADIX_RUN_SCRIPT runs
+  StrCmp $0 "error" nullradix_unknown
+  StrCmp $0 "timeout" nullradix_unknown
+  IntCmp $0 0 nullradix_uninstall nullradix_unknown
   MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 \
     "NULLRADIX still has $0 running sessions. Uninstalling now stops them.$\r$\n$\r$\nUninstall anyway?" \
     /SD IDYES IDYES nullradix_uninstall
+  Goto nullradix_cancel
+  nullradix_unknown:
+  MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 \
+    "NULLRADIX could not check for running sessions ($0). Uninstalling now stops any that run.$\r$\n$\r$\nUninstall anyway?" \
+    /SD IDYES IDYES nullradix_uninstall
+  nullradix_cancel:
   Pop $0
-  Abort "Cancelled: sessions are still running."
+  Abort "Cancelled: sessions may still be running."
   nullradix_uninstall:
-  !insertmacro NULLRADIX_RUN_PROCESS_SCRIPT uninstall
+  Pop $0
+  !insertmacro NULLRADIX_STEP uninstall "Closing NULLRADIX and its sessions"
   Goto nullradix_done
   nullradix_update:
-  !insertmacro NULLRADIX_RUN_PROCESS_SCRIPT update
-  nullradix_done:
   Pop $0
+  !insertmacro NULLRADIX_STEP update "Closing the running NULLRADIX"
+  nullradix_done:
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   ; the install wrote UninstallString again; the value set aside is no longer needed
   DeleteRegValue SHCTX "${NULLRADIX_UNINSTKEY}" "NullradixUninstallString"
-  !insertmacro NULLRADIX_RUN_PATH_SCRIPT "${NULLRADIX_PATH_ADD}"
+  !insertmacro NULLRADIX_STEP path-add "Adding NULLRADIX to the PATH"
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  !insertmacro NULLRADIX_RUN_PATH_SCRIPT "${NULLRADIX_PATH_REMOVE}"
+  !insertmacro NULLRADIX_STEP path-remove "Removing NULLRADIX from the PATH"
 !macroend
