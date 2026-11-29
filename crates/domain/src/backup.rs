@@ -42,6 +42,12 @@ impl BackupReason {
     pub fn as_str(self) -> &'static str {
         self.into()
     }
+
+    /// A copy taken before an update or a restore changed the database; kept on its own count.
+    #[must_use]
+    pub const fn is_safety_copy(self) -> bool {
+        matches!(self, Self::PreMigration | Self::PreRestore)
+    }
 }
 
 /// The file name of a backup, `nullradix-20261129-101500-123-manual.db` in UTC.
@@ -118,6 +124,8 @@ pub enum BackupSettingsError {
     Interval,
     #[error("between 1 and {MAX_KEEP} backups can be kept")]
     Keep,
+    #[error("between 1 and {MAX_KEEP} safety backups can be kept")]
+    KeepSafety,
     #[error("the folder is an absolute path")]
     FolderRelative,
     #[error("the folder path is longer than {FOLDER_MAX} characters")]
@@ -131,6 +139,7 @@ impl BackupSettingsError {
         match self {
             Self::Interval => "intervalHours",
             Self::Keep => "keep",
+            Self::KeepSafety => "keepSafety",
             Self::FolderRelative | Self::FolderLong => "folder",
         }
     }
@@ -142,6 +151,8 @@ pub struct BackupSettings {
     enabled: bool,
     interval_hours: u32,
     keep: u32,
+    /// Copies taken before an update or a restore to keep; other backups never remove them.
+    keep_safety: u32,
     folder: Option<String>,
 }
 
@@ -151,13 +162,14 @@ impl Default for BackupSettings {
             enabled: true,
             interval_hours: DEFAULT_INTERVAL_HOURS,
             keep: DEFAULT_KEEP,
+            keep_safety: DEFAULT_KEEP,
             folder: None,
         }
     }
 }
 
 impl BackupSettings {
-    /// A blank folder means the default folder below the data folder.
+    /// A blank folder means the default folder below the data folder; safety copies keep `keep`.
     pub fn new(
         enabled: bool,
         interval_hours: u32,
@@ -183,8 +195,25 @@ impl BackupSettings {
             enabled,
             interval_hours,
             keep,
+            keep_safety: keep,
             folder: folder.map(str::to_owned),
         })
+    }
+
+    /// The same settings keeping `keep` copies taken before an update or a restore.
+    pub fn with_keep_safety(self, keep: u32) -> Result<Self, BackupSettingsError> {
+        if !(1..=MAX_KEEP).contains(&keep) {
+            return Err(BackupSettingsError::KeepSafety);
+        }
+        Ok(Self {
+            keep_safety: keep,
+            ..self
+        })
+    }
+
+    #[must_use]
+    pub const fn keep_safety(&self) -> u32 {
+        self.keep_safety
     }
 
     #[must_use]
@@ -232,14 +261,24 @@ impl BackupSettings {
     }
 }
 
-/// The backups to delete: the newest `keep` remain; one dated after `now` counts as oldest.
+/// The backups to delete: of the safety copies and of the others the newest of each count remain.
 #[must_use]
-pub fn expired(names: &[BackupName], keep: u32, now: Timestamp) -> Vec<BackupName> {
-    let mut sorted = names.to_vec();
+pub fn expired(names: &[BackupName], settings: &BackupSettings, now: Timestamp) -> Vec<BackupName> {
+    let (safety, others): (Vec<_>, Vec<_>) = names
+        .iter()
+        .cloned()
+        .partition(|name| name.reason.is_safety_copy());
+    let mut gone = oldest_beyond(others, settings.keep, now);
+    gone.extend(oldest_beyond(safety, settings.keep_safety, now));
+    gone
+}
+
+/// All but the newest `keep`; one dated after `now` counts as oldest.
+fn oldest_beyond(mut names: Vec<BackupName>, keep: u32, now: Timestamp) -> Vec<BackupName> {
     // a clock set back must not keep a backup of the future first in line forever
-    sorted.sort_by_key(|name| std::cmp::Reverse((name.at <= now, name.at, name.reason.as_str())));
+    names.sort_by_key(|name| std::cmp::Reverse((name.at <= now, name.at, name.reason.as_str())));
     let keep = usize::try_from(keep).unwrap_or(usize::MAX);
-    sorted.into_iter().skip(keep).collect()
+    names.into_iter().skip(keep).collect()
 }
 
 #[cfg(test)]
@@ -357,8 +396,15 @@ mod tests {
         assert_eq!(off.next_due(None, now), None);
     }
 
+    fn keeping(keep: u32, keep_safety: u32) -> BackupSettings {
+        BackupSettings::new(true, 24, keep, None)
+            .unwrap()
+            .with_keep_safety(keep_safety)
+            .unwrap()
+    }
+
     #[test]
-    fn retention_keeps_the_newest_of_every_kind() {
+    fn safety_copies_and_other_backups_are_counted_apart() {
         let name = |at: i64, reason| BackupName::new(Timestamp::from_millis(at), reason);
         let names = vec![
             name(3, BackupReason::Manual),
@@ -368,14 +414,34 @@ mod tests {
         ];
         let now = Timestamp::from_millis(10);
         assert_eq!(
-            expired(&names, 2, now),
+            expired(&names, &keeping(1, 1), now),
             vec![
-                name(2, BackupReason::PreMigration),
-                name(1, BackupReason::Scheduled)
+                name(1, BackupReason::Scheduled),
+                name(2, BackupReason::PreMigration)
             ]
         );
-        assert_eq!(expired(&names, 4, now), Vec::new());
-        assert_eq!(expired(&names, 1, now).len(), 3);
+        assert_eq!(expired(&names, &keeping(2, 2), now), Vec::new());
+        assert_eq!(
+            expired(&names, &keeping(2, 1), now),
+            vec![name(2, BackupReason::PreMigration)]
+        );
+    }
+
+    #[test]
+    fn seven_manual_backups_in_a_row_leave_the_safety_copies() {
+        let name = |at: i64, reason| BackupName::new(Timestamp::from_millis(at), reason);
+        let mut names = vec![
+            name(1, BackupReason::PreMigration),
+            name(2, BackupReason::PreRestore),
+        ];
+        names.extend((10..17).map(|at| name(at, BackupReason::Manual)));
+        let now = Timestamp::from_millis(100);
+        assert_eq!(expired(&names, &BackupSettings::default(), now), Vec::new());
+        names.push(name(20, BackupReason::Manual));
+        assert_eq!(
+            expired(&names, &BackupSettings::default(), now),
+            vec![name(10, BackupReason::Manual)]
+        );
     }
 
     #[test]
@@ -383,7 +449,25 @@ mod tests {
         let name = |at: i64| BackupName::new(Timestamp::from_millis(at), BackupReason::Manual);
         let names = vec![name(500), name(3), name(2)];
         let now = Timestamp::from_millis(10);
-        assert_eq!(expired(&names, 2, now), vec![name(500)]);
-        assert_eq!(expired(&names, 1, now), vec![name(2), name(500)]);
+        assert_eq!(expired(&names, &keeping(2, 2), now), vec![name(500)]);
+        assert_eq!(
+            expired(&names, &keeping(1, 1), now),
+            vec![name(2), name(500)]
+        );
+    }
+
+    #[test]
+    fn the_safety_count_has_its_bounds_and_defaults_to_keep() {
+        let settings = BackupSettings::new(true, 24, 5, None).unwrap();
+        assert_eq!(settings.keep_safety(), 5);
+        assert_eq!(
+            settings
+                .clone()
+                .with_keep_safety(0)
+                .map_err(|error| error.field()),
+            Err("keepSafety")
+        );
+        assert!(settings.clone().with_keep_safety(MAX_KEEP).is_ok());
+        assert!(settings.with_keep_safety(MAX_KEEP + 1).is_err());
     }
 }

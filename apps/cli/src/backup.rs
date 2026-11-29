@@ -16,8 +16,8 @@ use crate::connect::{connect, daemon_running};
 use crate::database_backups;
 
 const POLL: Duration = Duration::from_millis(500);
-/// How long the CLI waits for the daemon to come back with the restored database.
-const RESTORE_WAIT: Duration = Duration::from_mins(2);
+/// How often the CLI says it still waits for a restore of a large database.
+const PROGRESS_EVERY: Duration = Duration::from_secs(30);
 
 #[derive(Subcommand)]
 pub(crate) enum BackupCommand {
@@ -105,13 +105,14 @@ fn size_text(bytes: u64) -> String {
 
 fn schedule_text(backups: &BackupsDto) -> String {
     let settings = &backups.settings;
+    let kept = format!(
+        "keeping {} and {} before updates or restores",
+        settings.keep, settings.keep_safety
+    );
     if settings.enabled {
-        format!(
-            "every {} h, keeping {}",
-            settings.interval_hours, settings.keep
-        )
+        format!("every {} h, {kept}", settings.interval_hours)
     } else {
-        format!("schedule off, keeping {}", settings.keep)
+        format!("schedule off, {kept}")
     }
 }
 
@@ -205,7 +206,8 @@ fn restore(
     let asked = now_millis();
     let started = client.restore_backup(&RestoreBackup { file, confirm })?;
     println!("{} is checked; the daemon restarts with it", started.source);
-    let deadline = Instant::now() + RESTORE_WAIT;
+    let begun = Instant::now();
+    let mut said = begun;
     loop {
         thread::sleep(POLL);
         let backups = match client.list_backups() {
@@ -234,8 +236,18 @@ fn restore(
             }
             return Ok(exit_of(last.outcome));
         }
-        if Instant::now() > deadline {
-            bail!("the daemon did not report the restore in time; see `nullradix backup list`");
+        // a large database takes long to copy and migrate; only a daemon gone ends the wait
+        if !daemon_running(profile, home)? {
+            bail!(
+                "the daemon stopped during the restore; `nullradix serve` settles it, then see `nullradix backup list`"
+            );
+        }
+        if said.elapsed() >= PROGRESS_EVERY {
+            said = Instant::now();
+            println!(
+                "still restoring after {} s; the daemon is copying and migrating the database",
+                begun.elapsed().as_secs()
+            );
         }
     }
 }
@@ -304,6 +316,7 @@ mod tests {
                 enabled: true,
                 interval_hours: 24,
                 keep: 7,
+                keep_safety: 3,
                 folder: None,
                 version: None,
             },
@@ -317,7 +330,7 @@ mod tests {
         };
         assert_eq!(
             table(&backups),
-            "/data/backups (every 24 h, keeping 7)\nno backups yet\n"
+            "/data/backups (every 24 h, keeping 7 and 3 before updates or restores)\nno backups yet\n"
         );
         backups.settings.enabled = false;
         backups.items.push(BackupDto {
@@ -335,7 +348,7 @@ mod tests {
         });
         assert_eq!(
             table(&backups),
-            "/data/backups (schedule off, keeping 7)\n\
+            "/data/backups (schedule off, keeping 7 and 3 before updates or restores)\n\
              nullradix-20251129-101500-123-manual.db  manual         4.0 KB\n\
              last restore: old.db was not restored: 1 run(s) started\n"
         );
@@ -348,7 +361,7 @@ mod tests {
         backups.last_restore = None;
         assert_eq!(
             table(&backups),
-            "/data/backups (schedule off, keeping 7)\n\
+            "/data/backups (schedule off, keeping 7 and 3 before updates or restores)\n\
              folder not used: //nas/backups is on another machine\n\
              last scheduled backup failed: the disk is full\n"
         );

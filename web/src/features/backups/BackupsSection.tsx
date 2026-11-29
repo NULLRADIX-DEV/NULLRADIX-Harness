@@ -32,7 +32,7 @@ const REASONS: Record<Backup['reason'], string> = {
 };
 
 const SETTINGS_MESSAGES = {
-  'step-up-required': `A new folder, fewer backups or no schedule need a confirmation. ${STEP_UP_HOW}`,
+  'step-up-required': `A new folder, fewer backups to keep or no schedule need a confirmation. ${STEP_UP_HOW}`,
   'command-change-needs-person': 'Only the person in the app can change this.',
   'version-conflict': 'The settings changed meanwhile; they are loaded again, save once more.',
 };
@@ -47,8 +47,8 @@ const DELETE_MESSAGES = {
   'step-up-required': `Deleting a backup needs a confirmation. ${STEP_UP_HOW}`,
 };
 
-// The daemon swaps and starts again within seconds; this long without an outcome means it did not.
-const RESTORE_GIVE_UP_MS = 3 * 60_000;
+// A small database is back within seconds; past this the page says why it may take longer.
+const RESTORE_SLOW_MS = 3 * 60_000;
 
 export function sizeText(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -69,6 +69,7 @@ interface Draft {
   enabled: boolean;
   intervalHours: string;
   keep: string;
+  keepSafety: string;
   folder: string;
 }
 
@@ -77,6 +78,7 @@ function draftOf(backups: Backups): Draft {
     enabled: backups.settings.enabled,
     intervalHours: String(backups.settings.intervalHours),
     keep: String(backups.settings.keep),
+    keepSafety: String(backups.settings.keepSafety),
     folder: backups.settings.folder ?? '',
   };
 }
@@ -86,6 +88,7 @@ function sameDraft(left: Draft, right: Draft): boolean {
     left.enabled === right.enabled &&
     left.intervalHours.trim() === right.intervalHours.trim() &&
     left.keep.trim() === right.keep.trim() &&
+    left.keepSafety.trim() === right.keepSafety.trim() &&
     left.folder.trim() === right.folder.trim()
   );
 }
@@ -110,6 +113,7 @@ function SettingsForm({ backups }: { backups: Backups }) {
           enabled: draft.enabled,
           intervalHours: Number(draft.intervalHours),
           keep: Number(draft.keep),
+          keepSafety: Number(draft.keepSafety),
           folder: draft.folder.trim() === '' ? null : draft.folder.trim(),
           ...(version === undefined ? {} : { version }),
         });
@@ -147,7 +151,7 @@ function SettingsForm({ backups }: { backups: Backups }) {
       </SettingRow>
       <SettingRow
         label={BACKUP_LABEL.keep}
-        hint="Older backups of any kind are removed. Fewer needs a confirmation."
+        hint="Older scheduled and manual backups are removed. Fewer needs a confirmation."
         error={fieldError(save.error, 'keep')}
       >
         {(control) => (
@@ -158,6 +162,23 @@ function SettingsForm({ backups }: { backups: Backups }) {
             value={draft.keep}
             onChange={(event) => {
               setDraft({ ...draft, keep: event.target.value });
+            }}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        label={BACKUP_LABEL.keepSafety}
+        hint="Backups taken before an update or a restore, counted apart: other backups never remove them. Fewer needs a confirmation."
+        error={fieldError(save.error, 'keepSafety')}
+      >
+        {(control) => (
+          <input
+            {...control}
+            className="short"
+            inputMode="numeric"
+            value={draft.keepSafety}
+            onChange={(event) => {
+              setDraft({ ...draft, keepSafety: event.target.value });
             }}
           />
         )}
@@ -301,8 +322,8 @@ export function BackupsSection() {
   const data = backups.data;
 
   const finished = restoreDone(data, restoringSince);
-  const gaveUp = restoringSince !== null && !finished && now - restoringSince > RESTORE_GIVE_UP_MS;
-  const waiting = restoringSince !== null && !finished && !gaveUp;
+  const waiting = restoringSince !== null && !finished;
+  const waited = restoringSince === null ? 0 : Math.max(0, now - restoringSince);
   useEffect(() => {
     if (restoringSince === null || !finished) return;
     // every view read the replaced database
@@ -314,9 +335,6 @@ export function BackupsSection() {
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
       {backups.isError && !waiting && <FormError message="Could not load the backups." />}
-      {gaveUp && (
-        <FormError message="The daemon did not come back after the restore. Start NULLRADIX again; nullradix backup list shows what happened." />
-      )}
       {data && (
         <>
           <p className="setting-hint">
@@ -334,7 +352,18 @@ export function BackupsSection() {
             />
           )}
           {waiting ? (
-            <p role="status">Restoring. The daemon stops, swaps the database and starts again.</p>
+            <div role="status">
+              <p>
+                Restoring for {Math.round(waited / 1000)} s. The daemon stops, swaps the database
+                and starts again.
+              </p>
+              {waited > RESTORE_SLOW_MS && (
+                <p className="muted">
+                  A large database takes a while to copy and migrate. If NULLRADIX was closed, start
+                  it again; nullradix backup list shows what happened.
+                </p>
+              )}
+            </div>
           ) : (
             <LastRestoreNote backups={data} />
           )}

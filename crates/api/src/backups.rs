@@ -68,8 +68,10 @@ pub struct BackupSettingsDto {
     /// Scheduled backups on or off; the backup before migrations always happens.
     pub enabled: bool,
     pub interval_hours: u32,
-    /// Backups kept; older ones of any reason are removed.
+    /// Manual and scheduled backups kept; older ones of these are removed.
     pub keep: u32,
+    /// Backups before a migration or a restore kept; other backups never remove them.
+    pub keep_safety: u32,
     /// Absolute folder, `null` for the default below the data folder.
     pub folder: Option<String>,
     /// `null` while nothing is stored and the defaults apply.
@@ -137,6 +139,7 @@ impl From<BackupOverview> for BackupsDto {
                 enabled: overview.settings.enabled(),
                 interval_hours: overview.settings.interval_hours(),
                 keep: overview.settings.keep(),
+                keep_safety: overview.settings.keep_safety(),
                 folder: overview.settings.folder().map(str::to_owned),
                 version: overview.version.map(Version::value),
             },
@@ -167,6 +170,7 @@ pub struct SetBackupSettings {
     pub enabled: bool,
     pub interval_hours: u32,
     pub keep: u32,
+    pub keep_safety: u32,
     /// Absolute folder; `null` or blank for the default.
     #[serde(default)]
     pub folder: Option<String>,
@@ -311,7 +315,7 @@ pub(crate) async fn delete_backup(
     responses(
         (status = 200, body = BackupsDto),
         (status = 401, body = Problem),
-        (status = 403, description = "`decision-needs-person` for agents; a new folder, fewer backups to keep or switching the schedule off need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field", body = Problem),
+        (status = 403, description = "`decision-needs-person` for agents; a new folder, fewer backups or safety backups to keep or switching the schedule off need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field", body = Problem),
         (status = 409, description = "`version-conflict`", body = Problem),
         (status = 422, description = "`backup-settings-invalid` or `network-path-refused`, naming the field", body = Problem),
     )
@@ -327,6 +331,7 @@ pub(crate) async fn set_backup_settings(
         input.enabled,
         input.interval_hours,
         input.keep,
+        input.keep_safety,
         input.folder.as_deref(),
     )?;
     let expected = input.version.map(AppError::client_version).transpose()?;

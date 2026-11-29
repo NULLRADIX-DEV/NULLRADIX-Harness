@@ -112,6 +112,7 @@ pub fn settings_json(settings: &BackupSettings) -> Value {
         "enabled": settings.enabled(),
         "intervalHours": settings.interval_hours(),
         "keep": settings.keep(),
+        "keepSafety": settings.keep_safety(),
         "folder": settings.folder(),
     })
 }
@@ -130,13 +131,19 @@ pub fn parse_settings(text: &str) -> Option<BackupSettings> {
         Some(Value::String(folder)) => Some(folder.as_str()),
         Some(_) => return None,
     };
-    BackupSettings::new(
+    let keep = number("keep")?;
+    let settings = BackupSettings::new(
         value.get("enabled")?.as_bool()?,
         number("intervalHours")?,
-        number("keep")?,
+        keep,
         folder,
     )
-    .ok()
+    .ok()?;
+    // rows written before safety copies had a count of their own keep them alike
+    match value.get("keepSafety") {
+        None => Some(settings),
+        Some(_) => settings.with_keep_safety(number("keepSafety")?).ok(),
+    }
 }
 
 /// How a restore ended.
@@ -262,14 +269,17 @@ pub fn settings_from(
     enabled: bool,
     interval_hours: u32,
     keep: u32,
+    keep_safety: u32,
     folder: Option<&str>,
 ) -> Result<BackupSettings, AppError> {
-    BackupSettings::new(enabled, interval_hours, keep, folder).map_err(|error| {
-        field(
-            AppError::invalid("backup-settings-invalid", error.to_string()),
-            error.field(),
-        )
-    })
+    BackupSettings::new(enabled, interval_hours, keep, folder)
+        .and_then(|settings| settings.with_keep_safety(keep_safety))
+        .map_err(|error| {
+            field(
+                AppError::invalid("backup-settings-invalid", error.to_string()),
+                error.field(),
+            )
+        })
 }
 
 /// The backup does not exist.
@@ -402,6 +412,7 @@ impl Drop for StagingGuard<'_> {
 pub enum GuardedChange {
     Folder,
     Keep,
+    KeepSafety,
     Schedule,
 }
 
@@ -411,6 +422,7 @@ impl GuardedChange {
         match self {
             Self::Folder => "folder",
             Self::Keep => "keep",
+            Self::KeepSafety => "keepSafety",
             Self::Schedule => "enabled",
         }
     }
@@ -451,6 +463,10 @@ impl BackupService {
 
     /// Refuses a folder another data folder backs up into; `mark` claims an unmarked one.
     async fn owned(&self, folder: &Path, mark: bool) -> Result<(), AppError> {
+        // the folder below the data folder moves with it and belongs to it wherever it is
+        if folder == self.parts.default_folder {
+            return Ok(());
+        }
         let owner = &self.parts.owner;
         match self.parts.files.owner(folder, owner, mark).await? {
             Some(found) if &found != owner => Err(field(
@@ -517,6 +533,8 @@ impl BackupService {
             Some(GuardedChange::Folder)
         } else if next.keep() < current.keep() {
             Some(GuardedChange::Keep)
+        } else if next.keep_safety() < current.keep_safety() {
+            Some(GuardedChange::KeepSafety)
         } else if current.enabled() && !next.enabled() {
             Some(GuardedChange::Schedule)
         } else {
@@ -566,7 +584,7 @@ impl BackupService {
             .find(|backup| backup.name == name)
             .map_or(0, |backup| backup.size);
         let names: Vec<BackupName> = found.into_iter().map(|backup| backup.name).collect();
-        for old in expired(&names, settings.keep(), self.parts.clock.now()) {
+        for old in expired(&names, &settings, self.parts.clock.now()) {
             if let Err(error) = self.parts.files.remove(&folder.join(old.to_string())).await {
                 tracing::warn!(%error, backup = %old, "cannot remove an old backup");
             }
@@ -1208,7 +1226,9 @@ mod tests {
         assert!(error.message().contains("longer"));
         let just = &long[..SOURCE_MAX];
         assert!(BackupService::source(just, RestoreAsker::Terminal).is_ok());
-        let refused = settings_from(true, 0, 7, None).unwrap_err();
+        let refused = settings_from(true, 0, 7, 7, None).unwrap_err();
+        let safety = settings_from(true, 24, 7, 0, None).unwrap_err();
+        assert_eq!(safety.fields()[0].field, "keepSafety");
         assert_eq!(refused.code(), "backup-settings-invalid");
         assert_eq!(refused.fields()[0].field, "intervalHours");
         let name = "nullradix-20251129-101500-123-manual.db";
@@ -1432,6 +1452,14 @@ mod tests {
         };
         assert_eq!(change(true, 6).await, Some(GuardedChange::Keep));
         assert_eq!(change(false, 7).await, Some(GuardedChange::Schedule));
+        let fewer_safety = BackupSettings::new(true, 24, 7, None)
+            .unwrap()
+            .with_keep_safety(3)
+            .unwrap();
+        assert_eq!(
+            fixture.service.guarded_change(&fewer_safety).await.unwrap(),
+            Some(GuardedChange::KeepSafety)
+        );
         assert_eq!(change(true, 8).await, None);
         assert_eq!(change(true, 7).await, None);
         let off = BackupSettings::new(false, 24, 7, None).unwrap();
@@ -1557,11 +1585,14 @@ mod tests {
     #[tokio::test]
     async fn a_folder_of_another_data_folder_is_refused() {
         let fixture = fixture();
+        let chosen = fixture.folder.with_file_name("shared");
+        let settings = BackupSettings::new(true, 24, 7, Some(&chosen.to_string_lossy())).unwrap();
+        fixture.service.set_settings(settings, None).await.unwrap();
         fixture
             .files
             .owners
             .lock()
-            .insert(fixture.folder.clone(), String::from("/data/two"));
+            .insert(chosen.clone(), String::from("/data/two"));
         let created = fixture.service.create(BackupReason::Manual).await;
         assert_eq!(created.unwrap_err().code(), "backup-folder-taken");
         let overview = fixture.service.overview().await.unwrap();
@@ -1569,17 +1600,70 @@ mod tests {
         let name = BackupName::new(Timestamp::from_millis(START), BackupReason::Manual);
         let file = fixture.service.file(&name.to_string()).await;
         assert_eq!(file.unwrap_err().code(), "backup-folder-taken");
-        assert_eq!(fixture.files.names(&fixture.folder), Vec::<String>::new());
+        assert_eq!(fixture.files.names(&chosen), Vec::<String>::new());
     }
 
     #[tokio::test]
-    async fn the_first_backup_claims_its_folder() {
+    async fn the_first_backup_claims_a_chosen_folder() {
         let fixture = fixture();
+        let chosen = fixture.folder.with_file_name("chosen");
+        let settings = BackupSettings::new(true, 24, 7, Some(&chosen.to_string_lossy())).unwrap();
+        fixture.service.set_settings(settings, None).await.unwrap();
         fixture.service.create(BackupReason::Manual).await.unwrap();
         assert_eq!(
-            fixture.files.owners.lock().get(&fixture.folder).cloned(),
+            fixture.files.owners.lock().get(&chosen).cloned(),
             Some(String::from("/data/one"))
         );
+    }
+
+    #[tokio::test]
+    async fn the_default_folder_is_never_marked_and_works_after_a_move() {
+        let fixture = fixture();
+        // a mark of where the data folder lay before it was copied or moved
+        fixture
+            .files
+            .owners
+            .lock()
+            .insert(fixture.folder.clone(), String::from("/old/place/data"));
+        fixture.service.create(BackupReason::Manual).await.unwrap();
+        let overview = fixture.service.overview().await.unwrap();
+        assert_eq!(overview.folder_problem, None);
+        assert_eq!(overview.backups.len(), 1);
+        assert_eq!(
+            fixture.files.owners.lock().get(&fixture.folder).cloned(),
+            Some(String::from("/old/place/data"))
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_backups_leave_the_copies_before_an_update_and_a_restore() {
+        let fixture = fixture();
+        fixture
+            .service
+            .create(BackupReason::PreMigration)
+            .await
+            .unwrap();
+        fixture
+            .service
+            .create(BackupReason::PreRestore)
+            .await
+            .unwrap();
+        for _ in 0..8 {
+            fixture.advance(HOUR);
+            fixture.service.create(BackupReason::Manual).await.unwrap();
+        }
+        let reasons: Vec<BackupReason> = fixture
+            .service
+            .overview()
+            .await
+            .unwrap()
+            .backups
+            .iter()
+            .map(|backup| backup.name.reason())
+            .collect();
+        assert_eq!(reasons.len(), 9);
+        assert!(reasons.contains(&BackupReason::PreMigration));
+        assert!(reasons.contains(&BackupReason::PreRestore));
     }
 
     #[tokio::test]

@@ -16,12 +16,15 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Connection, Row, SqliteConnection};
 
 use crate::error::database;
+use crate::swap::{remove_if_present, shm_of, wal_of};
 use crate::{BUSY_TIMEOUT, MIGRATOR, Store, StoreError, change_feed};
 
 /// Key of the backup settings in the settings table.
 const SETTINGS_KEY: &str = "backups";
 /// Key of the outcome of the last restore.
 const RESTORE_KEY: &str = "backup-last-restore";
+/// Key of the schema the last backup before migrating was taken of.
+const BEFORE_MIGRATING_KEY: &str = "backup-before-migrating";
 /// Finds the migrations table of a database file.
 const TRACKED: &str =
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'";
@@ -131,12 +134,6 @@ fn partial_of(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
-fn wal_of(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push("-wal");
-    PathBuf::from(name)
-}
-
 /// Removes copies a backup cut short left in `folder`; only the writing lock holder calls it.
 fn remove_partials(folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
@@ -144,6 +141,11 @@ fn remove_partials(folder: &Path) -> io::Result<()> {
         let name = entry.file_name();
         let left = name
             .to_str()
+            .map(|name| {
+                name.strip_suffix("-wal")
+                    .or_else(|| name.strip_suffix("-shm"))
+                    .unwrap_or(name)
+            })
             .and_then(|name| name.strip_suffix(PARTIAL))
             .and_then(BackupName::parse);
         if left.is_some() && entry.file_type()?.is_file() {
@@ -159,13 +161,6 @@ fn copy_into(from: &Path, to: &Path) -> io::Result<()> {
     let mut target = fs::OpenOptions::new().write(true).truncate(true).open(to)?;
     io::copy(&mut source, &mut target)?;
     target.sync_all()
-}
-
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 /// Gives a fresh copy a rollback journal; checks and moves then leave no sidecars.
@@ -202,6 +197,7 @@ async fn keep_if_usable(partial: PathBuf, target: PathBuf) -> Result<Verdict, Ap
         if usable {
             fs::rename(&partial, &target)
         } else {
+            remove_if_present(&shm_of(&partial))?;
             remove_if_present(&wal_of(&partial))?;
             remove_if_present(&partial)
         }
@@ -252,6 +248,47 @@ impl Store {
                 .iter()
                 .filter(|migration| !migration.migration_type.is_down_migration())
                 .any(|migration| !applied.contains(&migration.version)))
+    }
+
+    /// The newest migration applied; 0 for a database without any.
+    async fn newest_applied(&self) -> Result<i64, StoreError> {
+        let tracked: Option<String> = sqlx::query_scalar(TRACKED)
+            .fetch_optional(&self.reader)
+            .await?;
+        if tracked.is_none() {
+            return Ok(0);
+        }
+        let newest: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+            .fetch_one(&self.reader)
+            .await?;
+        Ok(newest.unwrap_or(0))
+    }
+
+    /// Whether a backup before migrating was taken of the schema this database has now.
+    pub async fn backed_up_before_migrating(&self) -> Result<bool, StoreError> {
+        let newest = self.newest_applied().await?;
+        let stored: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+            .bind(BEFORE_MIGRATING_KEY)
+            .fetch_optional(&self.reader)
+            .await?;
+        Ok(stored.is_some_and(|text| text.parse::<i64>() == Ok(newest)))
+    }
+
+    /// Remembers that a backup before migrating was taken of the schema this database has now.
+    pub async fn mark_backed_up_before_migrating(&self, at: Timestamp) -> Result<(), StoreError> {
+        let newest = self.newest_applied().await?;
+        sqlx::query(
+            "INSERT INTO settings (key, value, version, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT (key) DO UPDATE
+                 SET value = excluded.value, version = version + 1,
+                     updated_at = excluded.updated_at",
+        )
+        .bind(BEFORE_MIGRATING_KEY)
+        .bind(newest.to_string())
+        .bind(at.as_millis())
+        .execute(&self.writer)
+        .await?;
+        Ok(())
     }
 
     /// Moves the whole write-ahead log into the database file; a reader in the way fails it.
@@ -831,7 +868,7 @@ mod tests {
         store.checkpoint().await.unwrap();
         store.close().await;
 
-        swap_in(&path, &staged, "note").unwrap();
+        swap_in(&path, &staged, "note", false).unwrap();
         assert!(!staged.exists());
         assert!(matches!(
             settle_interrupted_swap(&path).unwrap(),
@@ -841,7 +878,7 @@ mod tests {
         assert_eq!(project_keys(&restored.reader).await, ["OLD"]);
         assert!(!restored.migrations_pending().await.unwrap());
         restored.close().await;
-        finish_swap(&path).unwrap();
+        assert_eq!(finish_swap(&path).unwrap(), None);
         assert_eq!(
             settle_interrupted_swap(&path).unwrap(),
             Interrupted::Nothing
@@ -868,7 +905,7 @@ mod tests {
         fs::copy(&wal, wal_of(&copy.join("nullradix.db"))).unwrap();
         store.close().await;
         let path = copy.join("nullradix.db");
-        swap_in(&path, &staged, "note").unwrap();
+        swap_in(&path, &staged, "note", false).unwrap();
         assert!(Store::open(&path).await.is_err());
         swap_back(&path).unwrap();
         let back = Store::open(&path).await.unwrap();
@@ -898,12 +935,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_backup_before_migrating_is_remembered_per_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nullradix.db");
+        crate::testing::database_behind(&path).await.unwrap();
+        let old = Store::open_unmigrated(&path).await.unwrap().unwrap();
+        assert!(!old.backed_up_before_migrating().await.unwrap());
+        old.mark_backed_up_before_migrating(Timestamp::from_millis(1))
+            .await
+            .unwrap();
+        assert!(old.backed_up_before_migrating().await.unwrap());
+        old.close().await;
+        // the next schema needs a backup of its own
+        let current = Store::open(&path).await.unwrap();
+        assert!(!current.backed_up_before_migrating().await.unwrap());
+        current.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_open_lets_go_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nullradix.db");
+        crate::testing::database_behind(&path).await.unwrap();
+        // a writer that holds the lock makes the pending migration fail, not the connect
+        let holder = SqlitePool::connect_with(
+            SqliteConnectOptions::new()
+                .filename(&path)
+                .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
+        )
+        .await
+        .unwrap();
+        let mut held = holder.begin().await.unwrap();
+        sqlx::query("CREATE TABLE held (id INTEGER)")
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let failed = Store::open(&path).await.unwrap_err();
+        assert!(matches!(failed, StoreError::Migration(_)), "{failed:?}");
+        held.rollback().await.unwrap();
+        holder.close().await;
+        // Windows refuses to rename a file a pool still holds open
+        fs::rename(&path, dir.path().join("moved.db")).unwrap();
+        assert!(!wal_of(&path).exists() || fs::remove_file(wal_of(&path)).is_ok());
+    }
+
+    #[tokio::test]
     async fn a_copy_cut_short_is_removed_by_the_next_backup() {
         let dir = tempfile::tempdir().unwrap();
         let (store, _) = file_store(dir.path()).await;
         let folder = dir.path().join("backups");
         fs::create_dir_all(&folder).unwrap();
         let left = folder.join(format!("{}{PARTIAL}", name(BackupReason::Scheduled)));
+        let left_log = wal_of(&left);
+        fs::write(&left_log, b"half log").unwrap();
         let foreign = folder.join("notes.partial");
         fs::write(&left, b"half").unwrap();
         fs::write(&foreign, b"mine").unwrap();
@@ -913,6 +997,7 @@ mod tests {
             .unwrap();
         assert!(matches!(verdict, Verdict::Usable { .. }));
         assert!(!left.exists());
+        assert!(!left_log.exists());
         assert!(foreign.exists());
         store.close().await;
     }

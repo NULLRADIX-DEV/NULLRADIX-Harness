@@ -11,7 +11,14 @@ const NAME = 'nullradix-20261129-101500-123-manual.db';
 
 function overview(changes: Partial<Backups> = {}): Backups {
   return {
-    settings: { enabled: true, intervalHours: 24, keep: 7, folder: null, version: null },
+    settings: {
+      enabled: true,
+      intervalHours: 24,
+      keep: 7,
+      keepSafety: 7,
+      folder: null,
+      version: null,
+    },
     folder: '/data/backups',
     items: [{ name: NAME, reason: 'manual', createdAt: 1_764_411_300_123, size: 2048 }],
     nextDue: 1_764_497_700_123,
@@ -29,6 +36,7 @@ async function section() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('BackupsSection', () => {
@@ -71,6 +79,7 @@ describe('BackupsSection', () => {
   });
 
   it('restores only after the name is typed and waits for the restart', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     let restoring = false;
     let lastRestore: NonNullable<Backups['lastRestore']> | null = null;
     const api = fakeApi({
@@ -81,17 +90,18 @@ describe('BackupsSection', () => {
       },
     });
     renderApp('/settings#backups');
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     const panel = await section();
-    await userEvent.click(await panel.findByRole('button', { name: `Restore ${NAME}` }));
+    await user.click(await panel.findByRole('button', { name: `Restore ${NAME}` }));
     const confirm = within(screen.getByRole('group', { name: `Restore ${NAME}` }));
     const go = confirm.getByRole('button', { name: 'Restore and restart' });
     expect(go).toBeDisabled();
-    await userEvent.type(confirm.getByRole('textbox'), 'nullradix');
+    await user.type(confirm.getByRole('textbox'), 'nullradix');
     expect(go).toBeDisabled();
-    await userEvent.clear(confirm.getByRole('textbox'));
-    await userEvent.type(confirm.getByRole('textbox'), NAME);
+    await user.clear(confirm.getByRole('textbox'));
+    await user.type(confirm.getByRole('textbox'), NAME);
     expect(go).toBeEnabled();
-    await userEvent.click(go);
+    await user.click(go);
     expect(await panel.findByRole('status')).toHaveTextContent('Restoring');
     expect(await api.requests('POST /api/v1/backups/restore')[0]?.clone().json()).toEqual({
       file: NAME,
@@ -105,9 +115,8 @@ describe('BackupsSection', () => {
       detail: 'restored; the dispatcher stays off until you turn it on',
       safety: 'nullradix-20261129-111600-000-pre-restore.db',
     };
-    expect(
-      await panel.findByText(/The replaced database is kept as/, {}, { timeout: 4000 }),
-    ).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await panel.findByText(/The replaced database is kept as/)).toBeInTheDocument();
   });
 
   it('tells how to confirm when the session needs a step-up', async () => {
@@ -169,11 +178,13 @@ describe('BackupsSection', () => {
       enabled: true,
       intervalHours: 24,
       keep: 0,
+      keepSafety: 7,
       folder: null,
     });
   });
 
-  it('downloads a backup with the key of the tab', async () => {
+  it('downloads a backup with the key of the tab and lets the browser read it first', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const create = vi.fn(() => 'blob:backup');
     const revoke = vi.fn();
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
@@ -190,13 +201,16 @@ describe('BackupsSection', () => {
         }),
     });
     renderApp('/settings#backups');
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     const panel = await section();
-    await userEvent.click(await panel.findByRole('button', { name: `Download ${NAME}` }));
+    await user.click(await panel.findByRole('button', { name: `Download ${NAME}` }));
     await waitFor(() => {
-      expect(revoke).toHaveBeenCalledWith('blob:backup');
+      expect(click).toHaveBeenCalledTimes(1);
     });
+    expect(revoke).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(revoke).toHaveBeenCalledWith('blob:backup');
     expect(api.requests(`GET /api/v1/backups/${NAME}/file`)).toHaveLength(1);
-    expect(click).toHaveBeenCalledTimes(1);
     click.mockRestore();
   });
 
@@ -240,11 +254,13 @@ describe('BackupsSection', () => {
     expect(await panel.findByText('No backups yet.')).toBeInTheDocument();
   });
 
-  it('gives up waiting when the daemon does not come back', async () => {
+  it('keeps waiting for a large database and says why it takes long', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let restoring = false;
+    let lastRestore: NonNullable<Backups['lastRestore']> | null = null;
     fakeApi({
-      [LIST]: () => (restoring ? Promise.reject(new TypeError('offline')) : json(200, overview())),
+      [LIST]: () =>
+        restoring ? Promise.reject(new TypeError('offline')) : json(200, overview({ lastRestore })),
       'POST /api/v1/backups/restore': () => {
         restoring = true;
         return json(202, { source: NAME, schema: 20261129000000 });
@@ -259,9 +275,39 @@ describe('BackupsSection', () => {
     await user.click(confirm.getByRole('button', { name: 'Restore and restart' }));
     expect(await panel.findByRole('status')).toHaveTextContent('Restoring');
     await vi.advanceTimersByTimeAsync(4 * 60_000);
-    expect(await panel.findByText(/did not come back after the restore/)).toBeInTheDocument();
+    expect(panel.getByRole('status')).toHaveTextContent('Restoring for 240 s');
+    expect(panel.getByText(/A large database takes a while/)).toBeInTheDocument();
+    restoring = false;
+    lastRestore = {
+      at: Date.now(),
+      source: NAME,
+      outcome: 'restored',
+      detail: 'the dispatcher stays off until you turn it on',
+      safety: null,
+    };
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await panel.findByText(new RegExp(`Restored ${NAME}`))).toBeInTheDocument();
     expect(panel.queryByRole('status')).not.toBeInTheDocument();
-    vi.useRealTimers();
+  });
+
+  it('sends the count of safety backups apart from the others', async () => {
+    const api = fakeApi({
+      [LIST]: () => json(200, overview()),
+      'PUT /api/v1/settings/backups': () => json(200, overview()),
+    });
+    renderApp('/settings#backups');
+    const panel = await section();
+    const safety = await panel.findByLabelText('Safety backups to keep');
+    await userEvent.clear(safety);
+    await userEvent.type(safety, '3');
+    await userEvent.click(panel.getByRole('button', { name: 'Save backup settings' }));
+    await waitFor(() => {
+      expect(api.requests('PUT /api/v1/settings/backups')).toHaveLength(1);
+    });
+    expect(await api.requests('PUT /api/v1/settings/backups')[0]?.clone().json()).toMatchObject({
+      keep: 7,
+      keepSafety: 3,
+    });
   });
 
   it('marks unsaved settings for the page', async () => {

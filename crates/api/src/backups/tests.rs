@@ -70,6 +70,7 @@ async fn a_backup_now_is_listed_and_downloads_as_a_database() {
     assert_eq!(status, 200);
     assert_eq!(empty["items"], json!([]));
     assert_eq!(empty["settings"]["keep"], 7);
+    assert_eq!(empty["settings"]["keepSafety"], 7);
     assert_eq!(empty["settings"]["intervalHours"], 24);
     assert_eq!(empty["settings"]["version"], Value::Null);
     assert_eq!(empty["restoring"], false);
@@ -124,7 +125,7 @@ async fn a_backup_now_is_listed_and_downloads_as_a_database() {
 async fn agents_neither_back_up_nor_download_nor_change_settings_nor_restore() {
     let api = test_api().await;
     let name = made(&api).await;
-    let settings = json!({ "enabled": true, "intervalHours": 12, "keep": 3 });
+    let settings = json!({ "enabled": true, "intervalHours": 12, "keep": 3, "keepSafety": 9 });
     for mark in [in_run, in_session] {
         let requests = [
             mark(bearer(Request::post("/api/v1/backups"), &api.token))
@@ -163,12 +164,12 @@ async fn settings_are_checked_versioned_and_a_new_folder_needs_a_confirmation() 
     let (status, json) = call(
         &api,
         put(),
-        Some(json!({ "enabled": true, "intervalHours": 0, "keep": 7 })),
+        Some(json!({ "enabled": true, "intervalHours": 0, "keep": 7, "keepSafety": 7 })),
     )
     .await;
     assert_eq!(problem(status, &json), (422, "backup-settings-invalid"));
     assert_eq!(json["errors"][0]["field"], "intervalHours");
-    let body = json!({ "enabled": true, "intervalHours": 6, "keep": 7 });
+    let body = json!({ "enabled": true, "intervalHours": 6, "keep": 7, "keepSafety": 7 });
     let (status, saved) = call(&api, put(), Some(body.clone())).await;
     assert_eq!(status, 200);
     assert_eq!(saved["settings"]["version"], 1);
@@ -178,8 +179,7 @@ async fn settings_are_checked_versioned_and_a_new_folder_needs_a_confirmation() 
 
     let folder = api.backups_dir.path().join("elsewhere");
     let text = folder.to_string_lossy().into_owned();
-    let moved =
-        json!({ "enabled": true, "intervalHours": 6, "keep": 7, "folder": text, "version": 1 });
+    let moved = json!({ "enabled": true, "intervalHours": 6, "keep": 7, "keepSafety": 7, "folder": text, "version": 1 });
     let (status, json) = call(&api, put(), Some(moved.clone())).await;
     assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
     assert_eq!(json["errors"][0]["field"], "folder");
@@ -191,10 +191,9 @@ async fn settings_are_checked_versioned_and_a_new_folder_needs_a_confirmation() 
     assert_eq!(status, 200, "{json}");
     assert_eq!(json["folder"], text.as_str());
     // keeping the folder needs no confirmation
-    let kept =
-        json!({ "enabled": true, "intervalHours": 8, "keep": 7, "folder": text, "version": 2 });
+    let kept = json!({ "enabled": true, "intervalHours": 8, "keep": 7, "keepSafety": 7, "folder": text, "version": 2 });
     assert_eq!(call(&api, put(), Some(kept)).await.0, 200);
-    let share = json!({ "enabled": true, "intervalHours": 8, "keep": 7, "folder": "//nas/backups", "version": 3 });
+    let share = json!({ "enabled": true, "intervalHours": 8, "keep": 7, "keepSafety": 7, "folder": "//nas/backups", "version": 3 });
     let (status, json) = as_cookie(&api, &cookie, put(), &share).await;
     assert_eq!(problem(status, &json), (422, "network-path-refused"));
     assert_eq!(json["errors"][0]["field"], "folder");
@@ -259,19 +258,23 @@ async fn a_terminal_restores_a_local_file_by_its_path() {
 }
 
 #[tokio::test]
-async fn fewer_backups_or_no_schedule_need_a_confirmed_person_but_more_do_not() {
+async fn fewer_backups_or_safety_copies_or_no_schedule_need_a_confirmed_person_but_more_do_not() {
     let api = test_api().await;
     let put = || Request::put("/api/v1/settings/backups");
-    let more = json!({ "enabled": true, "intervalHours": 24, "keep": 9 });
+    let more = json!({ "enabled": true, "intervalHours": 24, "keep": 9, "keepSafety": 9 });
     let (status, saved) = call(&api, put(), Some(more)).await;
     assert_eq!(status, 200, "{saved}");
     for (body, field) in [
         (
-            json!({ "enabled": true, "intervalHours": 24, "keep": 3, "version": 1 }),
+            json!({ "enabled": true, "intervalHours": 24, "keep": 3, "keepSafety": 9, "version": 1 }),
             "keep",
         ),
         (
-            json!({ "enabled": false, "intervalHours": 24, "keep": 9, "version": 1 }),
+            json!({ "enabled": true, "intervalHours": 24, "keep": 9, "keepSafety": 3, "version": 1 }),
+            "keepSafety",
+        ),
+        (
+            json!({ "enabled": false, "intervalHours": 24, "keep": 9, "keepSafety": 9, "version": 1 }),
             "enabled",
         ),
     ] {
@@ -283,7 +286,8 @@ async fn fewer_backups_or_no_schedule_need_a_confirmed_person_but_more_do_not() 
         assert_eq!(problem(status, &json), (403, "step-up-required"));
     }
     let cookie = confirmed(&api).await;
-    let fewer = json!({ "enabled": false, "intervalHours": 24, "keep": 3, "version": 1 });
+    let fewer =
+        json!({ "enabled": false, "intervalHours": 24, "keep": 3, "keepSafety": 9, "version": 1 });
     let (status, json) = as_cookie(&api, &cookie, put(), &fewer).await;
     assert_eq!(status, 200, "{json}");
 }

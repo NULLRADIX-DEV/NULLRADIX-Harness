@@ -8,6 +8,14 @@ use std::path::{Path, PathBuf};
 const ASIDE: &str = "before-restore";
 /// Suffix of the marker naming a swap under way.
 const MARKER: &str = "restoring";
+/// Suffix of a replaced database kept for good, as no backup of it exists.
+const REPLACED: &str = "replaced";
+/// First line of a marker whose old database is kept when the swap ends.
+const KEEP: &str = "keep";
+/// First line of a marker whose old database goes when the swap ends.
+const DROP: &str = "drop";
+/// Starts the first line of a marker whose old database is being kept at the path after it.
+const KEPT: &str = "kept ";
 
 fn beside(database: &Path, suffix: &str) -> PathBuf {
     let mut name = database.file_name().unwrap_or_default().to_owned();
@@ -23,12 +31,12 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// The log of `path`; it belongs to that file and moves with it.
-fn wal_of(path: &Path) -> PathBuf {
+pub(crate) fn wal_of(path: &Path) -> PathBuf {
     with_suffix(path, "-wal")
 }
 
 /// The shared memory index of `path`; SQLite builds it again from the file and its log.
-fn shm_of(path: &Path) -> PathBuf {
+pub(crate) fn shm_of(path: &Path) -> PathBuf {
     with_suffix(path, "-shm")
 }
 
@@ -40,7 +48,7 @@ fn marker_of(database: &Path) -> PathBuf {
     beside(database, MARKER)
 }
 
-fn remove_if_present(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
@@ -55,14 +63,32 @@ fn present(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Moves `from` and its log to `to`; the index is dropped.
+/// Makes the renames in the folder of `path` durable; Windows journals them by itself.
+#[cfg(unix)]
+fn sync_folder(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(folder) => fs::File::open(folder)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the unix variant"
+)]
+const fn sync_folder(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Moves the log of `from`, then `from`; a crash in between leaves only the log moved.
 fn move_with_log(from: &Path, to: &Path) -> io::Result<()> {
     remove_if_present(&shm_of(from))?;
-    fs::rename(from, to)?;
     if present(&wal_of(from))? {
         fs::rename(wal_of(from), wal_of(to))?;
     }
-    Ok(())
+    fs::rename(from, to)?;
+    sync_folder(to)
 }
 
 fn remove_with_sidecars(path: &Path) -> io::Result<()> {
@@ -71,30 +97,57 @@ fn remove_with_sidecars(path: &Path) -> io::Result<()> {
     remove_if_present(path)
 }
 
-/// Brings the database aside back; without one the database in place is the old one.
+/// Brings the database aside back with its log; without one the database in place is the old one.
 fn put_back(database: &Path) -> io::Result<()> {
     let aside = aside_of(database);
-    if !present(&aside)? {
-        return Ok(());
+    if present(&aside)? {
+        // a database in place next to one aside is the new one, with a log of its own
+        if present(database)? {
+            remove_with_sidecars(database)?;
+        }
+        return move_with_log(&aside, database);
     }
-    remove_with_sidecars(database)?;
-    move_with_log(&aside, database)
+    if present(&wal_of(&aside))? {
+        fs::rename(wal_of(&aside), wal_of(database))?;
+        sync_folder(database)?;
+    }
+    Ok(())
 }
 
-/// Puts `staged` in place of `database`, the old file aside; `note` stays in the marker.
-pub fn swap_in(database: &Path, staged: &Path, note: &str) -> io::Result<()> {
+/// Puts `staged` in place of the closed `database`; the old file and its log stay aside.
+///
+/// Refused while a marker of an earlier swap exists. `note` stays in the marker until
+/// [`finish_swap`] or [`swap_back`]; with `keep_old` the old database is kept as
+/// `<database>.replaced` at the end instead of removed. Any failure puts the old one back.
+pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io::Result<()> {
+    let marker = marker_of(database);
+    if present(&marker)? {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} names a swap that was not settled; start the daemon to settle it first",
+                marker.display()
+            ),
+        ));
+    }
     let aside = aside_of(database);
+    // without a marker a file aside is a leftover of a finished swap
     remove_with_sidecars(&aside)?;
-    nullradix_os::write_private(&marker_of(database), note.as_bytes())?;
+    let mode = if keep_old { KEEP } else { DROP };
+    nullradix_os::write_private(&marker, format!("{mode}\n{note}").as_bytes())?;
+    sync_folder(&marker)?;
     let moved = if present(database)? {
         move_with_log(database, &aside)
     } else {
         Ok(())
     };
-    let swapped = moved.and_then(|()| fs::rename(staged, database));
+    let swapped = moved.and_then(|()| {
+        fs::rename(staged, database)?;
+        sync_folder(database)
+    });
     if let Err(error) = swapped {
         put_back(database)?;
-        remove_if_present(&marker_of(database))?;
+        remove_if_present(&marker)?;
         return Err(error);
     }
     Ok(())
@@ -106,20 +159,61 @@ pub fn swap_back(database: &Path) -> io::Result<()> {
     remove_if_present(&marker_of(database))
 }
 
-/// Drops the old database once the swapped one opened; the marker goes first.
-pub fn finish_swap(database: &Path) -> io::Result<()> {
-    remove_if_present(&marker_of(database))?;
-    remove_with_sidecars(&aside_of(database))
+/// A `.replaced` name no earlier kept database has.
+fn free_replaced(database: &Path) -> io::Result<PathBuf> {
+    let first = beside(database, REPLACED);
+    if !present(&first)? {
+        return Ok(first);
+    }
+    let mut number = 2_u32;
+    loop {
+        let next = beside(database, &format!("{REPLACED}-{number}"));
+        if !present(&next)? {
+            return Ok(next);
+        }
+        number += 1;
+    }
 }
 
-/// Ends the swap like [`finish_swap`] but keeps the old database and its log as `kept`.
-pub fn keep_aside(database: &Path, kept: &Path) -> io::Result<()> {
-    remove_with_sidecars(kept)?;
+/// Ends the swap once the new database opened: the old one goes, or is kept when the marker
+/// says so, which returns where.
+pub fn finish_swap(database: &Path) -> io::Result<Option<PathBuf>> {
+    let marker = marker_of(database);
+    let keep = fs::read_to_string(&marker)
+        .map(|text| text.lines().next() == Some(KEEP))
+        .or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                Ok(false)
+            } else {
+                Err(error)
+            }
+        })?;
+    let aside = aside_of(database);
+    if keep {
+        let kept = free_replaced(database)?;
+        // the marker names the place first: a crash during the move is finished at the start
+        let note = note_of(&fs::read_to_string(&marker)?);
+        let text = format!("{KEPT}{}\n{note}", kept.display());
+        nullradix_os::write_private(&marker, text.as_bytes())?;
+        return keep_at(database, &kept).map(Some);
+    }
+    // the marker goes first: a file aside without one is a leftover the next start drops
+    remove_if_present(&marker)?;
+    remove_with_sidecars(&aside)?;
+    Ok(None)
+}
+
+/// Moves the old database to `kept`, then ends the swap.
+fn keep_at(database: &Path, kept: &Path) -> io::Result<PathBuf> {
     let aside = aside_of(database);
     if present(&aside)? {
         move_with_log(&aside, kept)?;
+    } else if present(&wal_of(&aside))? {
+        fs::rename(wal_of(&aside), wal_of(kept))?;
+        sync_folder(kept)?;
     }
-    remove_if_present(&marker_of(database))
+    remove_if_present(&marker_of(database))?;
+    Ok(kept.to_path_buf())
 }
 
 /// What a swap left behind when the daemon starts.
@@ -136,6 +230,15 @@ pub enum Interrupted {
     Swapped {
         note: String,
     },
+    /// The swap had ended and was keeping the old database; that move is finished now.
+    Kept {
+        kept: PathBuf,
+    },
+}
+
+fn note_of(text: &str) -> String {
+    text.split_once('\n')
+        .map_or_else(String::new, |(_, note)| note.to_owned())
 }
 
 /// Settles what a swap left behind; called before the database opens.
@@ -149,7 +252,13 @@ pub fn settle_interrupted_swap(database: &Path) -> io::Result<Interrupted> {
         }
         return Ok(Interrupted::Nothing);
     }
-    let note = fs::read_to_string(&marker)?;
+    let text = fs::read_to_string(&marker)?;
+    if let Some(kept) = text.lines().next().and_then(|line| line.strip_prefix(KEPT)) {
+        return Ok(Interrupted::Kept {
+            kept: keep_at(database, Path::new(kept))?,
+        });
+    }
+    let note = note_of(&text);
     if present(&aside)? && present(database)? {
         return Ok(Interrupted::Swapped { note });
     }
@@ -174,6 +283,15 @@ mod tests {
         fs::read_to_string(path).unwrap()
     }
 
+    fn files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn a_swap_moves_the_old_file_with_its_log_and_finishing_drops_both() {
         let dir = tempfile::tempdir().unwrap();
@@ -183,21 +301,31 @@ mod tests {
         write(&wal_of(&database), "old log");
         write(&shm_of(&database), "index");
         write(&staged, "new");
-        swap_in(&database, &staged, "note").unwrap();
+        swap_in(&database, &staged, "note", false).unwrap();
         assert_eq!(read(&database), "new");
         assert_eq!(read(&aside_of(&database)), "old");
         assert_eq!(read(&wal_of(&aside_of(&database))), "old log");
         assert!(!present(&wal_of(&database)).unwrap());
         assert!(!present(&shm_of(&database)).unwrap());
         assert!(swap_marked(&database).unwrap());
-        finish_swap(&database).unwrap();
-        assert!(!swap_marked(&database).unwrap());
-        assert!(!present(&aside_of(&database)).unwrap());
-        assert!(!present(&wal_of(&aside_of(&database))).unwrap());
-        assert_eq!(
-            settle_interrupted_swap(&database).unwrap(),
-            Interrupted::Nothing
-        );
+        assert_eq!(finish_swap(&database).unwrap(), None);
+        assert_eq!(files(dir.path()), ["nullradix.db"]);
+    }
+
+    #[test]
+    fn a_swap_refuses_to_start_over_an_unsettled_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        let staged = dir.path().join("restore.db");
+        write(&database, "restored");
+        write(&aside_of(&database), "the only old database");
+        write(&marker_of(&database), "drop\nnote");
+        write(&staged, "newer");
+        let refused = swap_in(&database, &staged, "note", false).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(read(&aside_of(&database)), "the only old database");
+        assert_eq!(read(&database), "restored");
+        assert_eq!(read(&staged), "newer");
     }
 
     #[test]
@@ -207,11 +335,10 @@ mod tests {
         write(&database, "old");
         write(&wal_of(&database), "old log");
         let missing = dir.path().join("gone.db");
-        assert!(swap_in(&database, &missing, "note").is_err());
+        assert!(swap_in(&database, &missing, "note", false).is_err());
         assert_eq!(read(&database), "old");
         assert_eq!(read(&wal_of(&database)), "old log");
-        assert!(!present(&aside_of(&database)).unwrap());
-        assert!(!swap_marked(&database).unwrap());
+        assert_eq!(files(dir.path()), ["nullradix.db", "nullradix.db-wal"]);
     }
 
     #[test]
@@ -222,13 +349,28 @@ mod tests {
         write(&database, "old");
         write(&wal_of(&database), "old log");
         write(&staged, "new");
-        swap_in(&database, &staged, "note").unwrap();
+        swap_in(&database, &staged, "note", false).unwrap();
         write(&wal_of(&database), "new log");
         swap_back(&database).unwrap();
         assert_eq!(read(&database), "old");
         assert_eq!(read(&wal_of(&database)), "old log");
-        assert!(!swap_marked(&database).unwrap());
-        assert!(!present(&aside_of(&database)).unwrap());
+        assert_eq!(files(dir.path()), ["nullradix.db", "nullradix.db-wal"]);
+    }
+
+    #[test]
+    fn a_crash_between_the_log_and_the_file_moves_brings_the_log_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        write(&database, "old");
+        write(&marker_of(&database), "keep\nnote");
+        write(&wal_of(&aside_of(&database)), "old log");
+        assert!(matches!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::PutBack { .. }
+        ));
+        assert_eq!(read(&database), "old");
+        assert_eq!(read(&wal_of(&database)), "old log");
+        assert_eq!(files(dir.path()), ["nullradix.db", "nullradix.db-wal"]);
     }
 
     #[test]
@@ -242,16 +384,14 @@ mod tests {
             settle_interrupted_swap(&database).unwrap(),
             Interrupted::Leftover
         );
-        assert_eq!(read(&database), "live");
-        assert!(!present(&aside_of(&database)).unwrap());
-        assert!(!present(&wal_of(&aside_of(&database))).unwrap());
+        assert_eq!(files(dir.path()), ["nullradix.db"]);
     }
 
     #[test]
     fn a_crash_before_the_new_file_arrived_puts_the_old_one_back() {
         let dir = tempfile::tempdir().unwrap();
         let database = dir.path().join("nullradix.db");
-        write(&marker_of(&database), "from a crash");
+        write(&marker_of(&database), "drop\nfrom a crash");
         write(&aside_of(&database), "old");
         write(&wal_of(&aside_of(&database)), "old log");
         assert_eq!(
@@ -272,7 +412,7 @@ mod tests {
         let staged = dir.path().join("restore.db");
         write(&database, "old");
         write(&staged, "new");
-        swap_in(&database, &staged, "the note").unwrap();
+        swap_in(&database, &staged, "the note", false).unwrap();
         assert_eq!(
             settle_interrupted_swap(&database).unwrap(),
             Interrupted::Swapped {
@@ -284,24 +424,78 @@ mod tests {
     }
 
     #[test]
-    fn keeping_the_old_file_moves_it_with_its_log_and_ends_the_swap() {
+    fn a_kept_old_database_survives_a_crash_at_every_step() {
+        // after the swap: settling finds it swapped, finishing keeps the old file
         let dir = tempfile::tempdir().unwrap();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
-        let kept = dir.path().join("nullradix.db.replaced");
-        write(&database, "old");
-        write(&wal_of(&database), "old log");
+        write(&database, "unopenable");
+        write(&wal_of(&database), "its log");
         write(&staged, "new");
-        swap_in(&database, &staged, "note").unwrap();
-        keep_aside(&database, &kept).unwrap();
-        assert_eq!(read(&kept), "old");
-        assert_eq!(read(&wal_of(&kept)), "old log");
-        assert_eq!(read(&database), "new");
-        assert!(!swap_marked(&database).unwrap());
+        swap_in(&database, &staged, "note", true).unwrap();
+        assert!(matches!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::Swapped { .. }
+        ));
+        let kept = finish_swap(&database).unwrap().unwrap();
+        assert_eq!(read(&kept), "unopenable");
+        assert_eq!(read(&wal_of(&kept)), "its log");
         assert_eq!(
             settle_interrupted_swap(&database).unwrap(),
             Interrupted::Nothing
         );
+        // a crash while keeping, before or after the move: the start finishes it
+        for moved in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let database = dir.path().join("nullradix.db");
+            let kept = beside(&database, REPLACED);
+            write(&database, "new");
+            write(
+                &marker_of(&database),
+                &format!("{KEPT}{}\nnote", kept.display()),
+            );
+            let old = if moved {
+                kept.clone()
+            } else {
+                aside_of(&database)
+            };
+            write(&old, "unopenable");
+            assert_eq!(
+                settle_interrupted_swap(&database).unwrap(),
+                Interrupted::Kept { kept: kept.clone() }
+            );
+            assert_eq!(read(&kept), "unopenable");
+            assert_eq!(read(&database), "new");
+            assert!(!swap_marked(&database).unwrap());
+        }
+        // a crash before the move: the old file comes back
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        write(&marker_of(&database), "keep\nnote");
+        write(&aside_of(&database), "unopenable");
+        assert!(matches!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::PutBack { .. }
+        ));
+        assert_eq!(read(&database), "unopenable");
+    }
+
+    #[test]
+    fn keeping_never_replaces_an_earlier_kept_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        let earlier = beside(&database, REPLACED);
+        write(&earlier, "first kept");
+        for round in ["second", "third"] {
+            let staged = dir.path().join("restore.db");
+            write(&database, round);
+            write(&staged, "new");
+            swap_in(&database, &staged, "note", true).unwrap();
+            finish_swap(&database).unwrap();
+        }
+        assert_eq!(read(&earlier), "first kept");
+        assert_eq!(read(&beside(&database, "replaced-2")), "second");
+        assert_eq!(read(&beside(&database, "replaced-3")), "third");
     }
 
     #[test]
@@ -309,7 +503,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let database = dir.path().join("nullradix.db");
         write(&database, "old");
-        write(&marker_of(&database), "note");
+        write(&marker_of(&database), "drop\nnote");
         assert_eq!(
             settle_interrupted_swap(&database).unwrap(),
             Interrupted::PutBack {

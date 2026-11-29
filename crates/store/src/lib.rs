@@ -29,7 +29,7 @@ mod runs;
 mod sessions;
 mod snippets;
 pub mod swap;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod theme_catalog;
 mod themes;
@@ -81,11 +81,22 @@ impl Store {
             .max_connections(1)
             .connect_with(writer_options)
             .await?;
-        MIGRATOR.run(&writer).await?;
-        let reader = SqlitePoolOptions::new()
+        // a pool left open holds the file, and Windows then refuses to move or remove it
+        if let Err(error) = MIGRATOR.run(&writer).await {
+            writer.close().await;
+            return Err(error.into());
+        }
+        let reader = match SqlitePoolOptions::new()
             .max_connections(READERS)
             .connect_with(base.read_only(true))
-            .await?;
+            .await
+        {
+            Ok(reader) => reader,
+            Err(error) => {
+                writer.close().await;
+                return Err(error.into());
+            }
+        };
         Ok(Self { writer, reader })
     }
 

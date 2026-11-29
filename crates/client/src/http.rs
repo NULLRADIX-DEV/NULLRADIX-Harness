@@ -1533,12 +1533,7 @@ impl Client {
 
     pub fn create_backup(&self) -> Result<BackupDto, ClientError> {
         let mut response = self
-            .agent
-            .post(&self.url("/backups"))
-            .config()
-            .timeout_global(Some(BACKUP_TIMEOUT))
-            .build()
-            .header("Authorization", &self.authorization()?)
+            .post_within("/backups", Some(BACKUP_TIMEOUT))?
             .send_empty()
             .map_err(|source| self.unreachable(source))?;
         decode(&mut response, 201)
@@ -1547,15 +1542,23 @@ impl Client {
     /// Stages the restore; the daemon then restarts with the restored database.
     pub fn restore_backup(&self, input: &RestoreBackup) -> Result<RestoreStarted, ClientError> {
         let mut response = self
-            .agent
-            .post(&self.url("/backups/restore"))
-            .config()
-            .timeout_global(Some(BACKUP_TIMEOUT))
-            .build()
-            .header("Authorization", &self.authorization()?)
+            .post_within("/backups/restore", Some(BACKUP_TIMEOUT))?
             .send_json(input)
             .map_err(|source| self.unreachable(source))?;
         decode(&mut response, 202)
+    }
+
+    /// An authorized POST, with its own overall limit when given.
+    fn post_within(
+        &self,
+        route: &str,
+        limit: Option<Duration>,
+    ) -> Result<ureq::RequestBuilder<ureq::typestate::WithBody>, ClientError> {
+        let mut request = self.agent.post(&self.url(route));
+        if let Some(limit) = limit {
+            request = request.config().timeout_global(Some(limit)).build();
+        }
+        Ok(request.header("Authorization", &self.authorization()?))
     }
 
     fn post_json<I: serde::Serialize, T: DeserializeOwned>(
@@ -1565,9 +1568,7 @@ impl Client {
         expected: u16,
     ) -> Result<T, ClientError> {
         let mut response = self
-            .agent
-            .post(&self.url(route))
-            .header("Authorization", &self.authorization()?)
+            .post_within(route, None)?
             .send_json(input)
             .map_err(|source| self.unreachable(source))?;
         decode(&mut response, expected)
@@ -1580,9 +1581,7 @@ impl Client {
         expected: u16,
     ) -> Result<T, ClientError> {
         let mut response = self
-            .agent
-            .post(&self.url(route))
-            .header("Authorization", &self.authorization()?)
+            .post_within(route, None)?
             .send_empty()
             .map_err(|source| self.unreachable(source))?;
         decode(&mut response, expected)

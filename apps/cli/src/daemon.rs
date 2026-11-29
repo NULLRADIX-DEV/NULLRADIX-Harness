@@ -10,7 +10,7 @@ use nullradix_api::{API_VERSION, AccountDto, AllowedHosts, ApiState, Customizati
 use nullradix_app::accounts::AccountService;
 use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::{Autostart, AutostartService, NoAutostart};
-use nullradix_app::backups::{LastRestore, RestoreRequest, spawn_schedule};
+use nullradix_app::backups::{RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::comments::CommentService;
@@ -63,7 +63,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::claude_slots::{FolderSlots, default_claude_dir};
 use crate::config::{Config, Profile};
-use crate::database_backups::{self, Prepared};
+use crate::database_backups::{self, Prepared, Report};
 use crate::desktop::{LoginEntry, ToastNotifier};
 use crate::intake;
 use crate::logging;
@@ -212,12 +212,12 @@ async fn serve(
     config: &Config,
     discovery: &DiscoveryFile,
     held: &mut Option<std::net::TcpListener>,
-    restored: Option<LastRestore>,
+    restored: Option<Report>,
 ) -> anyhow::Result<Served> {
     let database = database_backups::database_path(config);
     // never past here while a swap is marked: no empty database may replace the one aside
     let settled = database_backups::before_open(config).await?;
-    let restored = restored.or(settled);
+    let unrecorded = database_backups::to_record(settled, restored);
     private_database(&database).context("cannot secure the database file")?;
     let store = Store::open(&database)
         .await
@@ -295,7 +295,7 @@ async fn serve(
         },
     );
     let backups = database_backups::service(config, &store, runs.clone(), &signal);
-    if let Some(restore) = &restored
+    if let Some(restore) = &unrecorded
         && let Err(error) = backups.record_restore(restore).await
     {
         tracing::warn!(%error, "cannot record the outcome of the restore");

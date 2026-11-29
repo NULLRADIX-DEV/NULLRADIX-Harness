@@ -2326,9 +2326,14 @@ export interface components {
             intervalHours: number;
             /**
              * Format: int32
-             * @description Backups kept; older ones of any reason are removed.
+             * @description Manual and scheduled backups kept; older ones of these are removed.
              */
             keep: number;
+            /**
+             * Format: int32
+             * @description Backups before a migration or a restore kept; other backups never remove them.
+             */
+            keepSafety: number;
             /**
              * Format: int64
              * @description `null` while nothing is stored and the defaults apply.
@@ -4322,6 +4327,8 @@ export interface components {
             intervalHours: number;
             /** Format: int32 */
             keep: number;
+            /** Format: int32 */
+            keepSafety: number;
             /**
              * Format: int64
              * @description The version read; leave it out while no settings are stored.
@@ -10991,7 +10998,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `decision-needs-person` for agents; a new folder, fewer backups to keep or switching the schedule off need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field */
+            /** @description `decision-needs-person` for agents; a new folder, fewer backups or safety backups to keep or switching the schedule off need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field */
             403: {
                 headers: {
                     [name: string]: unknown;

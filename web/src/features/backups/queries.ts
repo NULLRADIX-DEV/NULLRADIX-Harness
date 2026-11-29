@@ -72,6 +72,9 @@ export function useRestoreBackup() {
   });
 }
 
+// WebKit reads the object URL after the click returns; revoking it at once cancels the download.
+const REVOKE_AFTER_MS = 60_000;
+
 // Fetches the file with the tab key and hands it to the browser as a download.
 export async function downloadBackup(name: string): Promise<void> {
   const result = await api.GET('/api/v1/backups/{name}/file', {
@@ -86,5 +89,7 @@ export async function downloadBackup(name: string): Promise<void> {
   document.body.append(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, REVOKE_AFTER_MS);
 }
