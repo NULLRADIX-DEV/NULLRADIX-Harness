@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
@@ -24,6 +24,7 @@ export function DispatcherLog({
   onClose: () => void;
 }) {
   const titleId = useId();
+  const linesRef = useRef<HTMLOListElement>(null);
   const [filter, setFilter] = useState<LogFilter>({ level: 'info', subject: '', runId });
   const [subject, setSubject] = useState('');
   const log = useInfiniteQuery(logQuery(filter));
@@ -86,7 +87,7 @@ export function DispatcherLog({
       <FormError message={problemMessage(log.error, {}, 'The log could not be loaded.')} />
       {log.isSuccess && lines.length === 0 && <p className="muted">No lines.</p>}
       {lines.length > 0 && (
-        <ol className="dispatcher-log-lines" aria-label="Log lines">
+        <ol ref={linesRef} tabIndex={-1} className="dispatcher-log-lines" aria-label="Log lines">
           {lines.map((line) => (
             <li key={line.id} className={`log-${line.level}`}>
               <time dateTime={new Date(line.at).toISOString()}>{moment(line.at)}</time>
@@ -104,7 +105,10 @@ export function DispatcherLog({
           type="button"
           disabled={log.isFetchingNextPage}
           onClick={() => {
-            void log.fetchNextPage();
+            // the button goes with the last page; focus stays in the dialog
+            void log.fetchNextPage().then((result) => {
+              if (!result.hasNextPage) linesRef.current?.focus();
+            });
           }}
         >
           {log.isFetchingNextPage ? 'Loading...' : 'Older lines'}

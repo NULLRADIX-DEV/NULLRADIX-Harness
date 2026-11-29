@@ -200,7 +200,8 @@ describe('DispatcherOverview', () => {
     expect(await within(dialog).findByText('claimed ARC-0001')).toBeInTheDocument();
     expect(queryOf(api.requests('GET /api/v1/dispatcher/log'), 1).get('before')).toBe('cursor-1');
     expect(within(dialog).queryByRole('button', { name: 'Older lines' })).not.toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(within(dialog).getByRole('list', { name: 'Log lines' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Log of the run' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Dispatcher' })).toBeInTheDocument();
   });
