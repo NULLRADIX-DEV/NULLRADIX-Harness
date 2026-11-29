@@ -233,7 +233,7 @@ pub struct RunUsageDto {
     pub cache_read_tokens: Option<i64>,
     pub cache_write_tokens: Option<i64>,
     pub num_turns: Option<i64>,
-    /// The model that cost the most.
+    /// The costliest model.
     pub model: Option<String>,
     pub models: Vec<ModelUsageDto>,
 }
@@ -313,7 +313,7 @@ pub struct ScreenshotDto {
     pub id: Uuid,
     pub media_type: String,
     pub bytes: u64,
-    /// The tool call that took it.
+    /// The tool call taking it.
     pub tool_use_id: Option<String>,
     pub created_at: i64,
 }
@@ -335,7 +335,7 @@ pub struct ScreenshotList {
     pub items: Vec<ScreenshotDto>,
 }
 
-/// A run with its prompt, call and the rows that belong to it.
+/// A run with its prompt, call and rows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunDetailDto {

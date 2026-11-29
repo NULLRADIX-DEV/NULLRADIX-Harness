@@ -155,7 +155,7 @@ pub struct ProfileDto {
     pub accounts: Vec<String>,
 }
 
-/// Conditions of a rule; all that are set must hold.
+/// Conditions of a rule; all set ones must hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuleConditionDto {
@@ -178,7 +178,7 @@ pub struct RuleDto {
     pub when: RuleConditionDto,
     /// Name of the profile.
     pub profile: String,
-    /// Account ids that replace those of the profile; none means as the profile.
+    /// Account ids replacing those of the profile; none means as the profile.
     pub accounts: Vec<String>,
 }
 

@@ -27,7 +27,7 @@ pub struct BoardDto {
     pub repository_name: Option<String>,
     /// Whether the dispatcher may take tickets from this board.
     pub dispatch_enabled: bool,
-    /// Tickets that are neither done nor not needed.
+    /// Tickets neither done nor not needed.
     pub open_tickets: u32,
     pub created_at: i64,
     pub updated_at: i64,
@@ -127,7 +127,7 @@ pub(crate) struct BoardPath {
 pub(crate) struct DeleteBoardQuery {
     /// Version the deletion is based on.
     version: i64,
-    /// Also delete tickets that are neither done nor not needed.
+    /// Also delete tickets neither done nor not needed.
     #[serde(default)]
     delete_open_tickets: bool,
 }

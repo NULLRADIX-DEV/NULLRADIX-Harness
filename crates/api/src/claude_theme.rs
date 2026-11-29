@@ -1,4 +1,4 @@
-//! The switch that puts the Claude part of the chosen theme into the Claude config folders.
+//! The switch putting the Claude part of the chosen theme into the Claude config folders.
 
 use axum::extract::State;
 use axum::{Extension, Json};
@@ -85,7 +85,7 @@ pub struct SetClaudeTheme {
     pub enabled: bool,
 }
 
-/// Brings the folders in line after a change that may affect them; a failure only goes to the log.
+/// Brings the folders in line after a relevant change; a failure only goes to the log.
 pub(crate) async fn resync(state: &ApiState) {
     if let Err(error) = state.claude_theme.reconcile().await {
         tracing::warn!(%error, "cannot sync the Claude theme");
@@ -255,7 +255,7 @@ mod tests {
     async fn only_the_person_turns_the_switch_on_and_a_token_only_off() {
         let api = test_api().await;
         let on = json!({ "enabled": true });
-        // a token is refused, and so is a session that names a run or a session of an agent
+        // a token is refused, and so is a session naming a run or a session of an agent
         let (status, problem) = call(&api, "PUT", Some(on.clone())).await;
         assert_eq!(
             (status, &problem["code"]),
@@ -279,7 +279,7 @@ mod tests {
 
         let (status, set) = person_put(&api, on).await;
         assert_eq!((status, &set["enabled"]), (200, &json!(true)));
-        // a token may switch it off, and an off that changes nothing is fine as well
+        // a token may switch it off, and an off changing nothing is fine as well
         let (status, set) = call(&api, "PUT", Some(json!({ "enabled": false }))).await;
         assert_eq!((status, &set["enabled"]), (200, &json!(false)));
         let (status, _) = call(&api, "PUT", Some(json!({ "enabled": false }))).await;

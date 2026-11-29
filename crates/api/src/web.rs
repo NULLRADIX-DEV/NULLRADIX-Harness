@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(super::inline_script_hashes(external), Vec::<String>::new());
         let two = "<script>a()</script><script src=\"/a.js\"></script><script>b()</script>";
         assert_eq!(super::inline_script_hashes(two), [hash("a()"), hash("b()")]);
-        // a script that never ends is no script
+        // a never-ending script is no script
         assert_eq!(
             super::inline_script_hashes("<script>a()"),
             Vec::<String>::new()

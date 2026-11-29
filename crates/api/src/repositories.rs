@@ -26,7 +26,7 @@ impl From<RunnerOs> for RunnerOsDto {
     }
 }
 
-/// A machine that checks out repositories.
+/// A machine checking out repositories.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerDto {

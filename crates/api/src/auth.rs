@@ -165,7 +165,7 @@ impl AgentContext {
     }
 }
 
-/// Whether the person in the app sent the request: a browser session that names no agent.
+/// Whether the person in the app sent the request: a browser session naming no agent.
 pub(crate) fn is_person(principal: &Principal, context: AgentContext) -> bool {
     matches!(principal, Principal::Session { .. }) && !context.is_agent()
 }
@@ -284,7 +284,7 @@ pub(crate) async fn authenticate(
     }
 }
 
-/// One-time code that opens a browser session.
+/// One-time code opening a browser session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Handoff {

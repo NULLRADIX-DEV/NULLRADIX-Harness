@@ -111,7 +111,7 @@ async fn serve_connection(
     }
 }
 
-/// A real server on a loopback port and a client that speaks to it by hand.
+/// A real server on a loopback port and a client speaking to it by hand.
 #[cfg(test)]
 pub(crate) mod wire {
     use std::io;

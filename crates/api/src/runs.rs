@@ -157,7 +157,7 @@ pub(crate) struct ListQuery {
     kind: Option<RunKindDto>,
     /// Only the run of this Claude Code session, together with `runId`.
     session_id: Option<String>,
-    /// With `sessionId`: the run that started the session.
+    /// With `sessionId`: the run starting the session.
     run_id: Option<Uuid>,
 }
 
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(list["items"][0]["status"], "failed");
         assert_eq!(list["items"][0]["label"], "echo");
 
-        // a run that ended without a report still tells followers to stop
+        // a run ending without a report still tells followers to stop
         let id = list["items"][0]["id"].as_str().unwrap();
         let request = bearer(
             Request::get(format!("/api/v1/runs/{id}/output")),

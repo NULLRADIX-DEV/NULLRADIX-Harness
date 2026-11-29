@@ -89,7 +89,7 @@ pub struct NoteList {
     pub items: Vec<NoteDto>,
 }
 
-/// A new note: a title that makes sense without context and optional details.
+/// A new note: a self-explaining title and optional details.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateNote {

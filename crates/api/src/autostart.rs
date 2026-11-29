@@ -1,4 +1,4 @@
-//! The switch that starts NULLRADIX when the person logs in.
+//! The switch starting NULLRADIX when the person logs in.
 
 use axum::Json;
 use axum::extract::State;

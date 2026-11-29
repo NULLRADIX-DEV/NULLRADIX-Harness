@@ -48,7 +48,7 @@ pub struct StatsKpisDto {
     pub aborted: u32,
     /// Subjects with a successful run.
     pub solved: u32,
-    /// Solved among the subjects that finished.
+    /// Solved among the finished subjects.
     pub success_rate: Option<f64>,
     /// Finished subjects solved by the first run, without an abort before.
     pub first_try_rate: Option<f64>,

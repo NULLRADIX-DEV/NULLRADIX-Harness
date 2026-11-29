@@ -36,7 +36,7 @@ impl From<QuestionState> for QuestionStateDto {
     }
 }
 
-/// An open question that holds a ticket back.
+/// An open question holding a ticket back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct OpenQuestionDto {
     /// Human key such as `ARC-Q0007`.
@@ -60,7 +60,7 @@ pub struct QuestionTicketDto {
     pub status: TicketStatusDto,
 }
 
-/// A dependency that is still open, with its question state or ticket status.
+/// A dependency still open, with its question state or ticket status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct WaitingDto {
     pub key: String,
@@ -925,7 +925,7 @@ mod tests {
         let cookie = open_session(&api).await;
         let state = || async { call(&api, "GET", "/api/v1/questions/ARC-Q1", None).await.1 };
 
-        // each decision refuses a token and a session that name an agent, and changes nothing
+        // each decision refuses a token and a session naming an agent, and changes nothing
         let decisions = [
             (
                 "answer",

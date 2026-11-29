@@ -122,7 +122,7 @@ pub struct CustomizationDto {
     pub standard: bool,
     /// Reasons the shipped file stays in charge.
     pub problems: Vec<FindingDto>,
-    /// Hints that leave the customization in charge.
+    /// Hints leaving the customization in charge.
     pub warnings: Vec<FindingDto>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -193,7 +193,7 @@ pub enum SourceDto {
     Standard,
 }
 
-/// The text that is in charge of a name right now.
+/// The text in charge of a name right now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EffectiveDto {
     pub source: SourceDto,
