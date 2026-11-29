@@ -1,20 +1,26 @@
 //! Opens the worktree of a ticket in VS Code, a terminal or the file manager.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
+use std::sync::{Arc, mpsc};
 use std::thread;
-
-use std::sync::Arc;
+use std::time::Duration;
 
 use nullradix_domain::{PathTarget, classify_path};
 use serde::Serialize;
 use url::Url;
 
 use crate::bridge::Refusal;
-use crate::launch::Setup;
-use crate::{ConfirmTarget, Shell, confirm_target, nav, tray};
+use crate::launch::{self, Setup};
+use crate::{ConfirmTarget, Shell, confirm_target, nav};
+
+/// Links followed at most on the way to the worktree; more is a loop.
+const LINK_HOPS: u32 = 40;
+/// A terminal that fails ends within this; a launcher handing over ends with success.
+const QUIT_WINDOW: Duration = Duration::from_secs(1);
 
 /// Where the worktree opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +61,8 @@ pub(crate) enum OpenError {
     Relative(String),
     #[error("The worktree folder is gone: {0}")]
     Gone(String),
+    #[error("The worktree path has more than {LINK_HOPS} links: {0}")]
+    Links(String),
     #[error("Cannot open the worktree: {0}")]
     Open(String),
     #[error("No terminal could be started: {0}")]
@@ -103,7 +111,7 @@ fn worktree_of(key: &str) -> Result<String, OpenError> {
         return Err(OpenError::Key(key.to_owned()));
     }
     let client = Setup::from_env()
-        .and_then(|setup| tray::daemon(&setup))
+        .and_then(|setup| launch::running_client(&setup))
         .map_err(|error| OpenError::Daemon(error.to_string()))?
         .ok_or(OpenError::NoDaemon)?;
     let detail = client
@@ -121,10 +129,60 @@ fn local_folder(folder: String) -> Result<String, OpenError> {
     if !path.is_absolute() {
         return Err(OpenError::Relative(folder));
     }
+    // a link or junction on the way may point at a share; it is read, never followed
+    local_links(path, 0)?;
     if !path.is_dir() {
         return Err(OpenError::Gone(folder));
     }
     Ok(folder)
+}
+
+/// Checks every link on the way to `path` and the links its targets pass through.
+fn local_links(path: &Path, hops: u32) -> Result<(), OpenError> {
+    let mut walked = PathBuf::new();
+    let mut parts = path.components();
+    while let Some(part) = parts.next() {
+        walked.push(part);
+        if !matches!(part, Component::Normal(_)) {
+            continue;
+        }
+        // a part that does not exist leaves the rest to the check for a folder
+        let Ok(meta) = fs::symlink_metadata(&walked) else {
+            return Ok(());
+        };
+        if !meta.file_type().is_symlink() {
+            continue;
+        }
+        let shown = walked.display().to_string();
+        let target = fs::read_link(&walked).map_err(|error| OpenError::Open(error.to_string()))?;
+        let target = link_target(&walked, &target);
+        let text = target.to_string_lossy().into_owned();
+        if classify_path(&text) != PathTarget::Local {
+            return Err(OpenError::Remote(format!("{shown} -> {text}")));
+        }
+        if hops >= LINK_HOPS {
+            return Err(OpenError::Links(path.display().to_string()));
+        }
+        return local_links(&target.join(parts.as_path()), hops + 1);
+    }
+    Ok(())
+}
+
+/// Where a link points, as a plain path: relative to its folder, a local disk without `\\?\`.
+fn link_target(link: &Path, target: &Path) -> PathBuf {
+    let text = target.to_string_lossy();
+    for prefix in [r"\\?\", r"\??\"] {
+        if let Some(rest) = text.strip_prefix(prefix)
+            && let [drive, b':', ..] = rest.as_bytes()
+            && drive.is_ascii_alphabetic()
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    match link.parent() {
+        Some(folder) if target.is_relative() => folder.join(target),
+        _ => target.to_path_buf(),
+    }
 }
 
 /// The address VS Code opens a folder by; forward slashes on every platform.
@@ -210,23 +268,42 @@ fn terminals(folder: &Path) -> Vec<Launch> {
     ]
 }
 
-/// The first terminal to start wins; each starts in the worktree.
 fn open_terminal(folder: &Path) -> Result<(), OpenError> {
+    start_first(terminals(folder), folder, QUIT_WINDOW)
+}
+
+/// The first terminal that starts and does not fail at once wins; each starts in the worktree.
+fn start_first(launches: Vec<Launch>, folder: &Path, window: Duration) -> Result<(), OpenError> {
     let mut last = io::Error::from(io::ErrorKind::NotFound);
-    for launch in terminals(folder) {
+    for launch in launches {
         let mut command = Command::new(launch.program);
         command.args(&launch.args).current_dir(folder);
         own_window(&mut command);
         match command.spawn() {
-            Ok(mut child) => {
-                // reaped in the background; it never lingers as a zombie
-                thread::spawn(move || child.wait());
-                return Ok(());
-            }
+            Ok(child) => match ended(child, window) {
+                Some(Ok(status)) if !status.success() => {
+                    last = io::Error::other(format!("{} ended with {status}", launch.program));
+                }
+                Some(Err(error)) => last = error,
+                // it runs on, or it handed the window to a terminal already open
+                _ => return Ok(()),
+            },
             Err(error) => last = error,
         }
     }
     Err(OpenError::Terminal(last))
+}
+
+/// How the child ended if it did within the window; it is reaped either way.
+fn ended(mut child: Child, window: Duration) -> Option<io::Result<ExitStatus>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        // no zombie: this thread waits for as long as the terminal runs
+        let status = child.wait();
+        // once the window has passed, nobody listens any more
+        let _ = sender.send(status);
+    });
+    receiver.recv_timeout(window).ok()
 }
 
 /// A console of its own with its own input and output; a shell without them ends at once.
@@ -328,6 +405,122 @@ mod tests {
         assert_eq!(local_folder(here.clone()).unwrap(), here);
         let gone = dir.path().join("gone").to_string_lossy().into_owned();
         assert!(matches!(local_folder(gone), Err(OpenError::Gone(_))));
+    }
+
+    #[test]
+    fn a_link_on_the_way_to_a_share_is_refused() {
+        let link = Path::new("/wt/link");
+        for target in ["//host/share/x", r"\\host\share\x", r"\\?\UNC\host\share\x"] {
+            let resolved = link_target(link, Path::new(target));
+            assert_ne!(
+                classify_path(&resolved.to_string_lossy()),
+                PathTarget::Local,
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_local_folder_reads_as_a_plain_path() {
+        let link = Path::new("/wt/link");
+        assert_eq!(
+            link_target(link, Path::new("other")),
+            Path::new("/wt/other")
+        );
+        for target in [r"\\?\C:\work\x", r"\??\C:\work\x"] {
+            assert_eq!(
+                link_target(link, Path::new(target)),
+                Path::new(r"C:\work\x")
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_share_is_never_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("wt");
+        std::os::unix::fs::symlink("//host/share/x", &link).unwrap();
+        let folder = link.join("ARC-1").to_string_lossy().into_owned();
+        assert!(matches!(local_folder(folder), Err(OpenError::Remote(_))));
+        let local = dir.path().join("local");
+        fs::create_dir(&local).unwrap();
+        let chain = dir.path().join("chain");
+        std::os::unix::fs::symlink(&local, &chain).unwrap();
+        let ok = chain.to_string_lossy().into_owned();
+        assert_eq!(local_folder(ok.clone()).unwrap(), ok);
+        let around = dir.path().join("around");
+        std::os::unix::fs::symlink(&around, &around).unwrap();
+        let looped = around.to_string_lossy().into_owned();
+        assert!(matches!(local_folder(looped), Err(OpenError::Links(_))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_to_a_local_folder_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local");
+        fs::create_dir(&local).unwrap();
+        let junction = dir.path().join("junction");
+        let made = Command::new("cmd.exe")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&junction)
+            .arg(&local)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(
+            fs::symlink_metadata(&junction)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let folder = junction.to_string_lossy().into_owned();
+        assert_eq!(local_folder(folder.clone()).unwrap(), folder);
+    }
+
+    /// The shells below end at once; a busy machine still never takes this long.
+    const ENDS_WITHIN: Duration = Duration::from_secs(60);
+
+    /// A shell that runs this and ends at once.
+    fn quitting(code: &'static str) -> Launch {
+        #[cfg(windows)]
+        return Launch::new("cmd.exe", &["/c", code]);
+        #[cfg(not(windows))]
+        return Launch::new("sh", &["-c", code]);
+    }
+
+    #[test]
+    fn a_terminal_that_fails_at_once_gives_way_to_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            start_first(vec![quitting("exit 3")], dir.path(), ENDS_WITHIN),
+            Err(OpenError::Terminal(error)) if error.to_string().contains("ended with")
+        ));
+        let pair = vec![quitting("exit 3"), quitting("exit 0")];
+        assert_eq!(start_first(pair, dir.path(), ENDS_WITHIN).ok(), Some(()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_fallback_shell_gets_a_console_of_its_own() {
+        // regression: a shell sharing no console of its own ended at once from the app
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let script = format!(
+            "Add-Type -Name C -Namespace W -MemberDefinition '[DllImport(\"kernel32.dll\")] \
+             public static extern uint GetConsoleProcessList(uint[] l, uint n);'; \
+             [W.C]::GetConsoleProcessList((New-Object UInt32[] 16), 16) | Out-File -Encoding ascii '{}'",
+            count.display()
+        );
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        own_window(&mut command);
+        assert!(command.status().unwrap().success());
+        // only the shell itself is on its console, not this test
+        assert_eq!(fs::read_to_string(&count).unwrap().trim(), "1");
     }
 
     #[cfg(windows)]
