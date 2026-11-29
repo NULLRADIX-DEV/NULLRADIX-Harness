@@ -1172,7 +1172,24 @@ mod tests {
             json!(["ARC-Q0002", "ARC-0001"])
         );
         assert_eq!(depending["question"]["ready"], false);
+    }
 
+    #[tokio::test]
+    async fn edits_links_and_dependencies_refuse_bad_input_with_their_codes() {
+        let (api, questions) = with_ticket().await;
+        for title in ["Which store?", "Which host?"] {
+            let asked = json!({ "title": title });
+            assert_eq!(call(&api, "POST", &questions, Some(asked)).await.0, 201);
+        }
+        let depends = json!({ "version": 1, "dependsOn": ["ARC-Q2"] });
+        let (status, _) = call(
+            &api,
+            "PUT",
+            "/api/v1/questions/ARC-Q1/depends",
+            Some(depends),
+        )
+        .await;
+        assert_eq!(status, 200);
         let circle = json!({ "version": 1, "dependsOn": ["ARC-Q1"] });
         let (status, problem) = call(
             &api,
@@ -1186,7 +1203,7 @@ mod tests {
             (422, Some("dependency-cycle"))
         );
         let cases = [
-            ("PATCH", "", json!({ "version": 4 }), 422, "nothing-changed"),
+            ("PATCH", "", json!({ "version": 2 }), 422, "nothing-changed"),
             (
                 "PATCH",
                 "",
@@ -1198,28 +1215,28 @@ mod tests {
             (
                 "PATCH",
                 "",
-                json!({ "version": 4, "title": " " }),
+                json!({ "version": 2, "title": " " }),
                 422,
                 "title-empty",
             ),
             (
                 "PUT",
                 "/tickets",
-                json!({ "version": 4, "tickets": ["ARC-9"] }),
+                json!({ "version": 2, "tickets": ["ARC-9"] }),
                 422,
                 "question-ticket-unknown",
             ),
             (
                 "PUT",
                 "/depends",
-                json!({ "version": 4, "dependsOn": ["ARC-Q1"] }),
+                json!({ "version": 2, "dependsOn": ["ARC-Q1"] }),
                 422,
                 "dependency-self",
             ),
             (
                 "PUT",
                 "/depends",
-                json!({ "version": 4, "dependsOn": ["ARC-Q9"] }),
+                json!({ "version": 2, "dependsOn": ["ARC-Q9"] }),
                 422,
                 "dependency-unknown",
             ),

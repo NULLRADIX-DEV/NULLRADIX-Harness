@@ -627,8 +627,7 @@ fn version(detail: &QuestionDetail) -> Version {
 fn code<T>(result: Result<T, nullradix_app::AppError>) -> String {
     result
         .err()
-        .map(|error| error.code().to_owned())
-        .unwrap_or_default()
+        .map_or_else(String::new, |error| error.code().to_owned())
 }
 
 #[tokio::test]
@@ -801,33 +800,26 @@ async fn linking_a_ticket_holds_it_back_and_unlinking_lets_it_go() {
     // an agent may add tickets but never let a held one go
     let agent = f
         .questions
-        .set_tickets(&key, &[first.clone()], version(&linked), true)
+        .set_tickets(&key, std::slice::from_ref(&first), version(&linked), true)
         .await
         .unwrap_err();
     assert_eq!(agent.code(), "decision-needs-person");
     assert!(agent.to_string().contains("letting ARC-0002 go"));
     let freed = f
         .questions
-        .set_tickets(&key, &[first.clone()], version(&linked), false)
+        .set_tickets(&key, std::slice::from_ref(&first), version(&linked), false)
         .await
         .unwrap();
     assert_eq!(freed.view.row.tickets.len(), 1);
-    assert!(
-        f.tickets
-            .get(&second)
-            .await
-            .unwrap()
-            .view
-            .open_questions
-            .is_empty()
-    );
+    let free = f.tickets.get(&second).await.unwrap().view;
+    assert_eq!(free.open_questions, Vec::new());
     assert_eq!(f.start(&second, false).await, Ok(()));
     let cleared = f
         .questions
         .set_tickets(&key, &[], version(&freed), false)
         .await
         .unwrap();
-    assert!(cleared.view.row.question.record().tickets.is_empty());
+    assert_eq!(cleared.view.row.question.record().tickets, Vec::new());
 }
 
 #[tokio::test]
@@ -865,7 +857,7 @@ async fn dependencies_are_set_in_order_and_refuse_unknown_targets_and_circles() 
     let first_detail = f.questions.get(&first).await.unwrap();
     let circle = f
         .questions
-        .set_dependencies(&first, &[third.clone()], version(&first_detail))
+        .set_dependencies(&first, std::slice::from_ref(&third), version(&first_detail))
         .await
         .unwrap_err();
     assert_eq!(circle.code(), "dependency-cycle");
@@ -906,7 +898,7 @@ async fn dependencies_are_set_in_order_and_refuse_unknown_targets_and_circles() 
     assert_eq!(freed.view.row.question.record().tags, ["kept"]);
     let allowed = f
         .questions
-        .set_dependencies(&first, &[third.clone()], version(&first_detail))
+        .set_dependencies(&first, std::slice::from_ref(&third), version(&first_detail))
         .await
         .unwrap();
     assert_eq!(allowed.view.row.question.record().depends_on.len(), 1);

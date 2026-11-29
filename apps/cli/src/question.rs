@@ -215,53 +215,57 @@ pub(crate) fn run(
             let detail = decide(client, "reopen", args)?;
             println!("{} reopened.", detail.question.key);
         }
-        QuestionCommand::Link(args) => {
-            let current = client.get_question(args.key.trim())?;
-            let removed = canonical(&args.remove, |key| {
-                TicketKey::parse(key).map(|key| key.to_string())
-            })?;
-            let known: Vec<String> = current
-                .question
-                .tickets
-                .iter()
-                .map(|t| t.key.clone())
-                .collect();
-            let input = SetQuestionTickets {
-                version: current.question.version,
-                tickets: merged(&known, &removed, &args.add),
-            };
-            let detail = client.set_question_tickets(&current.question.key, &input)?;
-            let keys: Vec<String> = detail
-                .question
-                .tickets
-                .iter()
-                .map(|t| t.key.clone())
-                .collect();
-            report(
-                &detail,
-                args.json,
-                &format!("Tickets of {}: {}", detail.question.key, or_dash(&keys)),
-            )?;
-        }
-        QuestionCommand::Depends(args) => {
-            let current = client.get_question(args.key.trim())?;
-            let removed = canonical(&args.remove, |key| {
-                QuestionRef::parse(key).map(|key| key.to_string())
-            })?;
-            let input = SetQuestionDependencies {
-                version: current.question.version,
-                depends_on: merged(&current.question.depends_on, &removed, &args.add),
-            };
-            let detail = client.set_question_dependencies(&current.question.key, &input)?;
-            let line = format!(
-                "Dependencies of {}: {}",
-                detail.question.key,
-                or_dash(&detail.question.depends_on)
-            );
-            report(&detail, args.json, &line)?;
-        }
+        QuestionCommand::Link(args) => link(client, &args)?,
+        QuestionCommand::Depends(args) => depends(client, &args)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn link(client: &Client, args: &ChangeArgs) -> anyhow::Result<()> {
+    let current = client.get_question(args.key.trim())?;
+    let removed = canonical(&args.remove, |key| {
+        TicketKey::parse(key).map(|key| key.to_string())
+    })?;
+    let known: Vec<String> = current
+        .question
+        .tickets
+        .iter()
+        .map(|t| t.key.clone())
+        .collect();
+    let input = SetQuestionTickets {
+        version: current.question.version,
+        tickets: merged(&known, &removed, &args.add),
+    };
+    let detail = client.set_question_tickets(&current.question.key, &input)?;
+    let keys: Vec<String> = detail
+        .question
+        .tickets
+        .iter()
+        .map(|t| t.key.clone())
+        .collect();
+    report(
+        &detail,
+        args.json,
+        &format!("Tickets of {}: {}", detail.question.key, or_dash(&keys)),
+    )
+}
+
+fn depends(client: &Client, args: &ChangeArgs) -> anyhow::Result<()> {
+    let current = client.get_question(args.key.trim())?;
+    let removed = canonical(&args.remove, |key| {
+        QuestionRef::parse(key).map(|key| key.to_string())
+    })?;
+    let input = SetQuestionDependencies {
+        version: current.question.version,
+        depends_on: merged(&current.question.depends_on, &removed, &args.add),
+    };
+    let detail = client.set_question_dependencies(&current.question.key, &input)?;
+    let line = format!(
+        "Dependencies of {}: {}",
+        detail.question.key,
+        or_dash(&detail.question.depends_on)
+    );
+    report(&detail, args.json, &line)
 }
 
 /// The keys to remove spelled as the daemon prints them; anything else is refused.
