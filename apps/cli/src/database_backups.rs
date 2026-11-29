@@ -524,15 +524,13 @@ mod tests {
     }
 
     fn backups_in(folder: &Path) -> Vec<BackupName> {
+        if !folder.exists() {
+            return Vec::new();
+        }
         std::fs::read_dir(folder)
-            .map(|entries| {
-                entries
-                    .filter_map(|entry| {
-                        BackupName::parse(&entry.ok()?.file_name().to_string_lossy())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+            .unwrap()
+            .filter_map(|entry| BackupName::parse(&entry.unwrap().file_name().to_string_lossy()))
+            .collect()
     }
 
     async fn older_database(database: &Path) {
