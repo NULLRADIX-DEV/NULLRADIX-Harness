@@ -114,7 +114,7 @@ impl Daemon {
 }
 
 impl Daemon {
-    /// Waits for the daemon in the background: an unreaped child stays a zombie, alive to `kill -0`.
+    /// Waits for the daemon in the background; an unreaped child is a zombie, alive to `kill -0`.
     pub(crate) fn reaped(mut self) -> mpsc::Receiver<io::Result<ExitStatus>> {
         let mut child = self.0.take().unwrap();
         let (ended, end) = mpsc::channel();
