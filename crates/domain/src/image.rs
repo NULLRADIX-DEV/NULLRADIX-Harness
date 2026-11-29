@@ -179,6 +179,34 @@ impl ImageName {
     }
 }
 
+/// Every image name a text links to, in one pass: 64 lower hex digits and a known ending.
+#[must_use]
+pub fn image_names_in(text: &str) -> Vec<ImageName> {
+    let bytes = text.as_bytes();
+    let mut names = Vec::new();
+    let mut run = 0;
+    for (at, byte) in bytes.iter().enumerate() {
+        if byte.is_ascii_digit() || (b'a'..=b'f').contains(byte) {
+            run += 1;
+            continue;
+        }
+        if *byte == b'.' && run == DIGEST_CHARS {
+            let tail = &text[at + 1..];
+            let ending = ["png", "jpg", "webp"].into_iter().find(|ending| {
+                tail.starts_with(ending)
+                    && !tail[ending.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+            });
+            if let Some(ending) = ending
+                && let Ok(name) = ImageName::parse(&format!("{}.{ending}", &text[at - run..at]))
+            {
+                names.push(name);
+            }
+        }
+        run = 0;
+    }
+    names
+}
+
 impl std::fmt::Display for ImageName {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.file_name())
@@ -289,6 +317,23 @@ mod tests {
         assert!(ImageName::of(&big).is_ok());
         big.push(0);
         assert_eq!(ImageName::of(&big), Err(ImageError::TooLarge));
+    }
+
+    #[test]
+    fn the_names_a_text_links_to_are_found_and_nothing_else() {
+        let a = "a".repeat(64);
+        let b = "0123456789abcdef".repeat(4);
+        let text = format!(
+            "![x](/api/v1/images/{a}.png) and ![y](/api/v1/images/{b}.webp)\n\
+             {a}.pngs 9{a}.png {}.jpg {a}.gif {a}.JPG {a}",
+            "A".repeat(64)
+        );
+        let found: Vec<String> = image_names_in(&text)
+            .iter()
+            .map(ImageName::file_name)
+            .collect();
+        assert_eq!(found, [format!("{a}.png"), format!("{b}.webp")]);
+        assert_eq!(image_names_in(""), []);
     }
 
     #[test]

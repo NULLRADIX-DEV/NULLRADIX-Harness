@@ -17,6 +17,7 @@ mod dispatcher_state;
 mod error;
 mod favorites;
 mod hooks;
+mod images;
 mod inbox;
 mod memory;
 mod merge_jobs;

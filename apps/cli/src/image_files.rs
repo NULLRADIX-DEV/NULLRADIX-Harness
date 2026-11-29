@@ -1,7 +1,9 @@
 //! The folder behind pasted images: one file per checksum, below a budget for all of them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use nullradix_app::images::{ImageStore, PutError};
@@ -27,6 +29,12 @@ pub(crate) struct FolderImages {
 impl FolderImages {
     pub(crate) fn new(dir: PathBuf) -> Self {
         Self::with_budget(dir, IMAGE_STORE_MAX_BYTES, IMAGE_STORE_MAX_FILES)
+    }
+
+    fn lock(writing: &Mutex<()>) -> std::io::Result<MutexGuard<'_, ()>> {
+        writing
+            .lock()
+            .map_err(|_| std::io::Error::other("an image write panicked"))
     }
 
     fn with_budget(dir: PathBuf, bytes: u64, files: usize) -> Self {
@@ -76,6 +84,11 @@ fn put_file(
     std::fs::create_dir_all(dir)?;
     let path = dir.join(name);
     if path.is_file() {
+        // pasted again: the sweep counts its grace from now
+        std::fs::File::options()
+            .append(true)
+            .open(&path)?
+            .set_modified(SystemTime::now())?;
         return Ok(());
     }
     let (used, files) = usage(dir)?;
@@ -94,6 +107,30 @@ fn put_file(
         return Err(error.into());
     }
     Ok(())
+}
+
+/// Removes the images outside `keep` written longer than `grace` ago; other files stay.
+fn sweep_files(dir: &Path, keep: &BTreeSet<String>, grace: Duration) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let now = SystemTime::now();
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = ImageName::parse(&name).is_ok();
+        let meta = entry.metadata()?;
+        // a clock set back makes a file look new, never old
+        let age = now.duration_since(meta.modified()?).unwrap_or_default();
+        if ours && meta.is_file() && !keep.contains(&name) && age >= grace {
+            std::fs::remove_file(entry.path())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 fn read_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
@@ -120,9 +157,7 @@ impl ImageStore for FolderImages {
             self.checked.clone(),
         );
         tokio::task::spawn_blocking(move || {
-            let _guard = writing
-                .lock()
-                .map_err(|_| std::io::Error::other("an image write panicked"))?;
+            let _guard = Self::lock(&writing)?;
             put_file(&dir, &name, &bytes, budget, &checked)
         })
         .await
@@ -134,6 +169,17 @@ impl ImageStore for FolderImages {
         tokio::task::spawn_blocking(move || read_file(&path))
             .await
             .map_err(std::io::Error::other)?
+    }
+
+    async fn sweep(&self, keep: &BTreeSet<String>, grace: Duration) -> std::io::Result<usize> {
+        let (dir, keep, writing) = (self.dir.clone(), keep.clone(), self.writing.clone());
+        // under the write lock: an upload of the same bytes cannot slip between check and removal
+        tokio::task::spawn_blocking(move || {
+            let _guard = Self::lock(&writing)?;
+            sweep_files(&dir, &keep, grace)
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 }
 
@@ -239,5 +285,60 @@ mod tests {
         first.await.unwrap().unwrap();
         let refused = second.await.unwrap();
         assert!(matches!(refused, Err(PutError::Full)), "{refused:?}");
+    }
+
+    fn age(path: &Path, days: u64) {
+        let then = SystemTime::now() - Duration::from_hours(24 * days);
+        std::fs::File::options()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_sweep_removes_only_old_images_no_text_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("images");
+        let images = FolderImages::new(folder.clone());
+        let (png, jpeg) = (name(PNG), name(JPEG));
+        images.put(&png, PNG.to_vec()).await.unwrap();
+        images.put(&jpeg, JPEG.to_vec()).await.unwrap();
+        let other = folder.join("notes.txt");
+        std::fs::write(&other, b"not an image").unwrap();
+        for path in [
+            folder.join(png.file_name()),
+            folder.join(jpeg.file_name()),
+            other.clone(),
+        ] {
+            age(&path, 8);
+        }
+        let fresh_bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x20";
+        images
+            .put(&name(fresh_bytes), fresh_bytes.to_vec())
+            .await
+            .unwrap();
+        let keep = BTreeSet::from([png.file_name()]);
+        let grace = Duration::from_hours(24 * 7);
+        assert_eq!(images.sweep(&keep, grace).await.unwrap(), 1);
+        assert!(images.get(&png).await.unwrap().is_some());
+        assert!(images.get(&jpeg).await.unwrap().is_none());
+        assert!(images.get(&name(fresh_bytes)).await.unwrap().is_some());
+        assert!(other.exists());
+    }
+
+    #[tokio::test]
+    async fn pasting_an_old_image_again_starts_its_grace_anew() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("images");
+        let images = FolderImages::new(folder.clone());
+        let png = name(PNG);
+        images.put(&png, PNG.to_vec()).await.unwrap();
+        age(&folder.join(png.file_name()), 8);
+        images.put(&png, PNG.to_vec()).await.unwrap();
+        let grace = Duration::from_hours(24 * 7);
+        assert_eq!(images.sweep(&BTreeSet::new(), grace).await.unwrap(), 0);
+        assert!(images.get(&png).await.unwrap().is_some());
     }
 }

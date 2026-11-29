@@ -2095,9 +2095,10 @@ mod tests {
                 Arc::new(nullradix_app::theme_catalog::NoNetwork),
                 Arc::new(nullradix_app::theme_preview::NoPreviewCache),
             )),
-            images: Arc::new(nullradix_app::images::ImageService::new(Arc::new(
-                nullradix_app::images::MemoryImages::default(),
-            ))),
+            images: Arc::new(nullradix_app::images::ImageService::new(
+                Arc::new(nullradix_app::images::MemoryImages::default()),
+                store.clone(),
+            )),
             catalog,
             claude_theme: Arc::new(nullradix_app::claude_theme::ClaudeThemeService::new(
                 store.clone(),

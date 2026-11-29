@@ -338,3 +338,37 @@ async fn only_comments_from_an_agent_session_count_as_delivered() {
         "delivery keeps the version"
     );
 }
+
+#[tokio::test]
+async fn the_texts_that_may_name_pasted_images_are_read_from_tickets_and_comments() {
+    use nullradix_app::images::ImageTexts;
+
+    let f = fixture().await;
+    let png = format!("![x](/api/v1/images/{}.png)", "a".repeat(64));
+    let input = NewTicket {
+        title: String::from("Pictured"),
+        description: Some(png.clone()),
+        acceptance: Some(String::from("no picture")),
+        ..NewTicket::default()
+    };
+    let key = f
+        .tickets
+        .create(
+            f.board.project(),
+            f.board.id(),
+            &input,
+            &f.person,
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap()
+        .ticket
+        .key()
+        .to_string();
+    let webp = format!("see {}.webp", "b".repeat(64));
+    f.add(&key, &webp, PERSON).await.unwrap();
+    f.add(&key, "plain words", PERSON).await.unwrap();
+    let mut texts = f.store.image_texts().await.unwrap();
+    texts.sort();
+    assert_eq!(texts, [png, webp]);
+}

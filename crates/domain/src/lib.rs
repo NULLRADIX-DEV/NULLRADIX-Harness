@@ -107,6 +107,7 @@ pub use hook::{HookDetails, HookError, HookEvent, HookKind, SessionRef};
 pub use id::{Id, ParseIdError};
 pub use image::{
     IMAGE_MAX_BYTES, IMAGE_STORE_MAX_BYTES, IMAGE_STORE_MAX_FILES, ImageError, ImageName,
+    image_names_in,
 };
 pub use inbox::{
     INBOX_DETAIL_MAX, INBOX_ORDER_MAX, INBOX_TITLE_MAX, InboxCounts, InboxError, InboxItem,

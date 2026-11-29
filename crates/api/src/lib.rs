@@ -1194,9 +1194,10 @@ pub(crate) mod tests {
             themes: themes.clone(),
             theme_assets,
             theme_previews,
-            images: Arc::new(nullradix_app::images::ImageService::new(Arc::new(
-                nullradix_app::images::MemoryImages::default(),
-            ))),
+            images: Arc::new(nullradix_app::images::ImageService::new(
+                Arc::new(nullradix_app::images::MemoryImages::default()),
+                store.clone(),
+            )),
             claude_theme: Arc::new(nullradix_app::claude_theme::ClaudeThemeService::new(
                 store.clone(),
                 themes.clone(),
