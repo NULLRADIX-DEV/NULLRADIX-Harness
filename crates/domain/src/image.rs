@@ -108,12 +108,21 @@ mod tests {
     fn an_image_is_named_by_its_checksum_and_kind() {
         let name = ImageName::of(PNG).unwrap();
         let text = name.file_name();
-        assert!(text.ends_with(".png"), "{text}");
-        assert_eq!(text.len(), 64 + 4);
+        let (digest, ending) = text.split_once('.').unwrap();
+        assert_eq!(ending, "png");
+        assert_eq!(digest.len(), 64);
+        assert!(
+            digest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        );
         assert_eq!(ImageName::parse(&text), Ok(name.clone()));
         assert_eq!(name.kind(), PreviewImage::Png);
         let jpeg = ImageName::of(b"\xff\xd8\xff\xe0\0\x10JFIF").unwrap();
-        assert!(jpeg.file_name().ends_with(".jpg"));
+        assert_eq!(
+            jpeg.file_name().split_once('.').map(|(_, ending)| ending),
+            Some("jpg")
+        );
         assert_ne!(jpeg.file_name(), text);
     }
 
