@@ -293,6 +293,74 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo deny --manifest-path apps/desktop/Cargo.toml --config .config/deny.toml check
 
+  # the release bundles as release.yml builds them, without signing keys and updater files
+  desktop-bundle:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            triple: x86_64-pc-windows-msvc
+            exe: .exe
+            bundles: nsis
+          - os: macos-latest
+            triple: aarch64-apple-darwin
+            exe: ''
+            bundles: app,dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            apps/desktop
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w sdk/theme
+      - run: npm run build
+      - run: cargo build --release --locked -p nullradix-cli
+      - name: Place the daemon and the web build beside the app
+        shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          mkdir -p apps/desktop/binaries
+          cp "target/release/nullradix${EXE}" "apps/desktop/binaries/nullradix-${TRIPLE}${EXE}"
+          cp -r web/dist apps/desktop/web
+      - name: Build the bundles
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+        run: >-
+          npm exec --no tauri -- build --config tauri.release.conf.json
+          --config '{"bundle":{"createUpdaterArtifacts":false}}' --bundles "$BUNDLES"
+      - name: Check the bundles
+        working-directory: apps/desktop/target/release/bundle
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            ls nsis/NULLRADIX_*_x64-setup.exe
+          else
+            app=macos/NULLRADIX.app/Contents
+            test -x "$app/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+            test -x "$app/MacOS/nullradix"
+            test -f "$app/Resources/web/index.html"
+            codesign --verify --deep --strict macos/NULLRADIX.app
+            ls dmg/NULLRADIX_*_aarch64.dmg
+          fi
+
   ci-ok:
     if: always()
     needs:
@@ -308,6 +376,7 @@ jobs:
         e2e,
         codegen,
         desktop,
+        desktop-bundle,
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
