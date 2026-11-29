@@ -1,0 +1,146 @@
+[
+  {
+    "file": "<WORK>/pasted.webp",
+    "lines": 0,
+    "name": "the start of a WebP image"
+  },
+  {
+    "file": "<WORK>/pasted.svg",
+    "lines": 0,
+    "name": "an SVG with a script"
+  },
+  {
+    "name": "the person pastes the image",
+    "request": {
+      "auth": "session",
+      "bodyFile": "<WORK>/pasted.webp",
+      "method": "POST",
+      "path": "/api/v1/images"
+    },
+    "response": {
+      "json": {
+        "name": "<SECRET>.webp",
+        "url": "/api/v1/images/<SECRET>.webp"
+      },
+      "location": "/api/v1/images/<SECRET>.webp",
+      "status": 201
+    }
+  },
+  {
+    "name": "the same bytes again keep the name",
+    "request": {
+      "bodyFile": "<WORK>/pasted.webp",
+      "method": "POST",
+      "path": "/api/v1/images"
+    },
+    "response": {
+      "json": {
+        "name": "<SECRET>.webp",
+        "url": "/api/v1/images/<SECRET>.webp"
+      },
+      "location": "/api/v1/images/<SECRET>.webp",
+      "status": 201
+    }
+  },
+  {
+    "name": "an img tag loads it with the cookie alone",
+    "request": {
+      "auth": "sessionNoKey",
+      "method": "GET",
+      "path": "/api/v1/images/<SECRET>.webp"
+    },
+    "response": {
+      "status": 200,
+      "text": "RIFF\u0004\u0000\u0000\u0000WEBPVP8 "
+    }
+  },
+  {
+    "name": "an SVG is no image here",
+    "request": {
+      "bodyFile": "<WORK>/pasted.svg",
+      "method": "POST",
+      "path": "/api/v1/images"
+    },
+    "response": {
+      "json": {
+        "code": "image-invalid",
+        "detail": "the image is not a PNG, JPEG or WebP",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:image-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a name that climbs out of the folder is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/images/..%2Fdaemon.json"
+    },
+    "response": {
+      "json": {
+        "code": "image-name-invalid",
+        "detail": "the image name is not a checksum with a png, jpg or webp ending",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:image-name-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown checksum is not found",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/images/<SECRET>.png"
+    },
+    "response": {
+      "json": {
+        "code": "image-not-found",
+        "detail": "no image has this name",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:image-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "the image needs credentials",
+    "request": {
+      "auth": "none",
+      "method": "GET",
+      "path": "/api/v1/images/<SECRET>.webp"
+    },
+    "response": {
+      "json": {
+        "code": "credentials-missing",
+        "detail": "this route needs a token or a session",
+        "status": 401,
+        "title": "Unauthorized",
+        "type": "urn:nullradix:problem:credentials-missing"
+      },
+      "status": 401
+    }
+  },
+  {
+    "name": "an upload needs the key of the tab, not the cookie alone",
+    "request": {
+      "auth": "sessionNoKey",
+      "bodyFile": "<WORK>/pasted.webp",
+      "method": "POST",
+      "path": "/api/v1/images"
+    },
+    "response": {
+      "json": {
+        "code": "session-key-missing",
+        "detail": "this tab has no key for the session: open NULLRADIX again",
+        "status": 401,
+        "title": "Unauthorized",
+        "type": "urn:nullradix:problem:session-key-missing"
+      },
+      "status": 401
+    }
+  }
+]

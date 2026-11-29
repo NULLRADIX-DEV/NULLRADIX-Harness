@@ -812,10 +812,9 @@
   margin-left: auto;
 }
 
-.db-tabpanel p.db-comment-body {
+.db-tabpanel .db-comment-body {
   margin-top: 2px;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 
 /* Steps */

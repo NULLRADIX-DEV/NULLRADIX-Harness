@@ -28,6 +28,7 @@ use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
+use nullradix_app::images::ImageService;
 use nullradix_app::inbox::InboxService;
 use nullradix_app::login::LoginService;
 use nullradix_app::memory::MemoryService;
@@ -279,6 +280,9 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         themes,
         theme_assets,
         theme_previews,
+        images: Arc::new(ImageService::new(Arc::new(
+            crate::image_files::FolderImages::new(config.paths.data.join("images")),
+        ))),
         catalog,
         claude_theme,
         autostart,

@@ -52,11 +52,18 @@ fn tab_key(request: &Request, route: &str) -> TabKey {
 }
 
 /// Files a page loads with the cookie alone: it cannot add the key header.
-fn is_theme_asset(method: &Method, route: &str) -> bool {
+fn is_cookie_asset(method: &Method, route: &str) -> bool {
     if !matches!(*method, Method::GET | Method::HEAD) {
         return false;
     }
-    is_theme_file(route) || is_catalog_preview(route)
+    is_theme_file(route) || is_catalog_preview(route) || is_image(route)
+}
+
+/// A pasted image, loaded by an `img` tag of a ticket text.
+fn is_image(route: &str) -> bool {
+    route
+        .strip_prefix("/images/")
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
 }
 
 fn is_theme_file(route: &str) -> bool {
@@ -213,12 +220,12 @@ async fn session_principal(
     cookie: &Secret,
     key: &TabKey,
 ) -> Result<Principal, AppError> {
-    if is_theme_asset(method, route) {
+    if is_cookie_asset(method, route) {
         // cookie-only routes refuse a page of another port
         if from_a_sibling_site(headers) {
             return Err(AppError::forbidden(
                 "cross-site-request",
-                "files of themes load only from a page of this very origin",
+                "these files load only from a page of this very origin",
             ));
         }
         return state.auth.authenticate_asset_session(cookie).await;
@@ -872,16 +879,19 @@ mod tests {
             "/themes/night/files/assets/a.png",
             "/themes/night/fetch",
         ] {
-            assert!(is_theme_asset(&get, route), "{route}");
-            assert!(!is_theme_asset(&Method::POST, route), "{route}");
-            assert!(!is_theme_asset(&Method::DELETE, route), "{route}");
+            assert!(is_cookie_asset(&get, route), "{route}");
+            assert!(!is_cookie_asset(&Method::POST, route), "{route}");
+            assert!(!is_cookie_asset(&Method::DELETE, route), "{route}");
         }
         let preview = "/theme-catalog/sources/abc/themes/night/preview";
-        assert!(is_theme_asset(&get, preview));
-        assert!(is_theme_asset(&Method::HEAD, preview));
+        assert!(is_cookie_asset(&get, preview));
+        assert!(is_cookie_asset(&Method::HEAD, preview));
         for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
-            assert!(!is_theme_asset(&method, preview), "{method}");
+            assert!(!is_cookie_asset(&method, preview), "{method}");
         }
+        assert!(is_cookie_asset(&get, "/images/abc.png"));
+        assert!(!is_cookie_asset(&Method::POST, "/images"));
+        assert!(!is_cookie_asset(&Method::POST, "/images/abc.png"));
         for route in [
             "/theme-catalog/sources",
             "/theme-catalog/sources/abc",
@@ -896,7 +906,7 @@ mod tests {
             "/theme-catalog/preview",
             "/theme-catalog/sources/abc/themes/night/preview/../install",
         ] {
-            assert!(!is_theme_asset(&get, route), "{route}");
+            assert!(!is_cookie_asset(&get, route), "{route}");
         }
         for route in [
             "/themes",
@@ -907,10 +917,13 @@ mod tests {
             "/themes/night/files/",
             "/themes//files/a.css",
             "/themes/night/fetch/more",
+            "/images",
+            "/images/",
+            "/images/a/b.png",
             "/auth/me",
             "/dispatcher/config",
         ] {
-            assert!(!is_theme_asset(&get, route), "{route}");
+            assert!(!is_cookie_asset(&get, route), "{route}");
         }
     }
 
@@ -948,9 +961,11 @@ mod tests {
     async fn theme_files_and_previews_refuse_other_credentials_and_foreign_pages() {
         let api = test_api().await;
         let cookie = without_key(&open_session(&api).await);
+        let image = format!("/api/v1/images/{}.png", "0".repeat(64));
         let routes = [
             "/api/v1/themes/none/files/theme.css",
             "/api/v1/theme-catalog/sources/abc/themes/night/preview",
+            image.as_str(),
         ];
         for route in routes {
             // no cookie, a cookie of nobody and a malformed one

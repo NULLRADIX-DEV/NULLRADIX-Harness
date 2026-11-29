@@ -21,6 +21,7 @@ mod favorites;
 mod health;
 mod hooks;
 mod host;
+mod images;
 mod inbox;
 mod limits;
 mod login;
@@ -148,6 +149,7 @@ pub use favorites::{FavoriteDto, FavoriteList, MarkFavorite, ResumptionDto};
 pub use health::Health;
 pub use hooks::{HookEventDto, HookEventList, HookKindDto, HookReplyDto, RecordedHookDto};
 pub use host::AllowedHosts;
+pub use images::ImageDto;
 pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
 };
@@ -295,6 +297,7 @@ pub struct ApiState {
     pub themes: Arc<ThemeService>,
     pub theme_assets: Arc<ThemeAssets>,
     pub theme_previews: Arc<ThemePreviews>,
+    pub images: Arc<nullradix_app::images::ImageService>,
     pub catalog: Arc<CatalogService>,
     pub claude_theme: Arc<ClaudeThemeService>,
     pub autostart: Arc<AutostartService>,
@@ -339,6 +342,8 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             themes::reset_theme_settings
         ))
         .routes(routes!(themes::theme_file))
+        .routes(routes!(images::upload_image))
+        .routes(routes!(images::image))
         .routes(routes!(theme_fetch::fetch_theme_asset))
         .routes(routes!(themes::choose_theme))
         .routes(routes!(
@@ -1189,6 +1194,9 @@ pub(crate) mod tests {
             themes: themes.clone(),
             theme_assets,
             theme_previews,
+            images: Arc::new(nullradix_app::images::ImageService::new(Arc::new(
+                nullradix_app::images::MemoryImages::default(),
+            ))),
             claude_theme: Arc::new(nullradix_app::claude_theme::ClaudeThemeService::new(
                 store.clone(),
                 themes.clone(),
