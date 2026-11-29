@@ -41,8 +41,7 @@ describe('the folder dialog of the desktop shell', () => {
     shellReplies(() => Promise.reject(new Error('not allowed')));
     await expect(pickFolder(null)).rejects.toThrow('The folder dialog failed.');
     // the shell rejects with the plain text of its error
-    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-    shellReplies(() => Promise.reject('This window is not signed in.'));
+    shellReplies(vi.fn().mockRejectedValue('This window is not signed in.'));
     await expect(pickFolder(null)).rejects.toThrow('This window is not signed in.');
   });
 
