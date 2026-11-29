@@ -25,6 +25,20 @@ pub enum DispatcherPhaseDto {
     OutsideWindow,
 }
 
+impl DispatcherPhaseDto {
+    /// The phase as the wire spells it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Idle => "idle",
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::OutsideWindow => "outside-window",
+        }
+    }
+}
+
 impl From<DispatcherPhase> for DispatcherPhaseDto {
     fn from(phase: DispatcherPhase) -> Self {
         match phase {
@@ -281,13 +295,7 @@ impl DispatcherStatusDto {
     /// The state as the wire spells it.
     #[must_use]
     pub const fn state_word(&self) -> &'static str {
-        match self.state {
-            DispatcherPhaseDto::Off => "off",
-            DispatcherPhaseDto::Idle => "idle",
-            DispatcherPhaseDto::Running => "running",
-            DispatcherPhaseDto::Paused => "paused",
-            DispatcherPhaseDto::OutsideWindow => "outside-window",
-        }
+        self.state.word()
     }
 }
 
@@ -496,7 +504,21 @@ mod tests {
     use axum::http::Request;
     use serde_json::json;
 
+    use super::DispatcherPhaseDto;
     use crate::tests::{TestApi, bearer, local, send, test_api};
+
+    #[test]
+    fn every_phase_word_is_its_wire_name() {
+        for phase in [
+            DispatcherPhaseDto::Off,
+            DispatcherPhaseDto::Idle,
+            DispatcherPhaseDto::Running,
+            DispatcherPhaseDto::Paused,
+            DispatcherPhaseDto::OutsideWindow,
+        ] {
+            assert_eq!(serde_json::to_value(phase).unwrap(), json!(phase.word()));
+        }
+    }
 
     async fn call(
         api: &TestApi,

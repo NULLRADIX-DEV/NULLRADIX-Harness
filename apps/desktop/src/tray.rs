@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use nullradix_api::{PauseDispatcher, RunKindDto};
+use nullradix_api::{DispatcherPhaseDto, PauseDispatcher, RunKindDto};
 use nullradix_client::Client;
 use tauri::image::Image;
 use tauri::menu::{MenuItem, Submenu};
@@ -66,7 +66,7 @@ impl TrayState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DispatcherLine {
     pub(crate) enabled: bool,
-    pub(crate) state: String,
+    pub(crate) phase: DispatcherPhaseDto,
     pub(crate) message: String,
     pub(crate) runs: Vec<RunLine>,
 }
@@ -74,7 +74,7 @@ pub(crate) struct DispatcherLine {
 /// A run of the dispatcher not yet ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunLine {
-    pub(crate) kind: &'static str,
+    pub(crate) kind: RunKindDto,
     pub(crate) subject: Option<String>,
     pub(crate) model: Option<String>,
 }
@@ -124,7 +124,7 @@ pub(crate) fn texts(snapshot: &Snapshot) -> Texts {
     let dispatcher = match (&snapshot.dispatcher, snapshot.inbox) {
         (Some(line), _) if !line.enabled => String::from("Dispatcher: off"),
         (Some(line), _) if !line.message.is_empty() => format!("Dispatcher: {}", line.message),
-        (Some(line), _) => format!("Dispatcher: {}", line.state),
+        (Some(line), _) => format!("Dispatcher: {}", line.phase.word()),
         (None, Some(_)) => String::from("Dispatcher: unknown"),
         (None, None) => String::from("Daemon not reachable"),
     };
@@ -151,25 +151,40 @@ pub(crate) enum PauseAction {
 }
 
 /// The pause entry; no action greys it out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PauseEntry {
-    pub(crate) text: &'static str,
+    pub(crate) text: String,
     pub(crate) action: Option<PauseAction>,
 }
 
+/// A span of minutes in words: whole hours as hours.
+fn minutes_words(minutes: u32) -> String {
+    let (count, unit) = if minutes % 60 == 0 {
+        (minutes / 60, "hour")
+    } else {
+        (minutes, "minute")
+    };
+    if count == 1 {
+        format!("1 {unit}")
+    } else {
+        format!("{count} {unit}s")
+    }
+}
+
 /// A paused dispatcher resumes; one off or unknown cannot pause.
-pub(crate) fn pause_entry(snapshot: &Snapshot) -> PauseEntry {
-    match &snapshot.dispatcher {
-        Some(line) if line.state == "paused" => PauseEntry {
-            text: "Resume dispatcher",
+pub(crate) fn pause_entry(dispatcher: Option<&DispatcherLine>) -> PauseEntry {
+    let pause = || format!("Pause dispatcher for {}", minutes_words(PAUSE_MINUTES));
+    match dispatcher {
+        Some(line) if line.phase == DispatcherPhaseDto::Paused => PauseEntry {
+            text: String::from("Resume dispatcher"),
             action: Some(PauseAction::Resume),
         },
         Some(line) if line.enabled => PauseEntry {
-            text: "Pause dispatcher for 1 hour",
+            text: pause(),
             action: Some(PauseAction::Pause),
         },
         _ => PauseEntry {
-            text: "Pause dispatcher for 1 hour",
+            text: pause(),
             action: None,
         },
     }
@@ -193,7 +208,7 @@ pub(crate) fn agents_title(snapshot: &Snapshot) -> String {
 /// Research runs answer a question; every other run works on a ticket.
 fn run_page(run: &RunLine) -> Option<String> {
     let subject = run.subject.as_deref()?;
-    if run.kind == "research" {
+    if run.kind == RunKindDto::Research {
         nav::question(subject)
     } else {
         nav::ticket(subject)
@@ -219,8 +234,8 @@ pub(crate) fn agent_entries(snapshot: &Snapshot) -> Vec<AgentEntry> {
         .enumerate()
         .map(|(index, run)| {
             let mut text = match &run.subject {
-                Some(subject) => format!("{subject} - {}", run.kind),
-                None => format!("{} run", run.kind),
+                Some(subject) => format!("{subject} - {}", run.kind.word()),
+                None => format!("{} run", run.kind.word()),
             };
             if let Some(model) = &run.model {
                 text = format!("{text} ({model})");
@@ -241,46 +256,67 @@ pub(crate) fn agent_page(id: &str) -> Option<&str> {
     (!page.is_empty()).then_some(page)
 }
 
-/// The wire word of a run kind.
-const fn kind_word(kind: RunKindDto) -> &'static str {
-    match kind {
-        RunKindDto::Work => "work",
-        RunKindDto::Merge => "merge",
-        RunKindDto::Research => "research",
-        RunKindDto::Plan => "plan",
-    }
-}
-
 /// What the tray asks of the daemon; tests stand in for it.
 pub(crate) trait Daemon {
-    /// A part the daemon does not answer for stays unknown.
-    fn look(&self) -> Snapshot;
+    fn dispatcher(&self) -> Result<DispatcherLine, String>;
+    fn inbox(&self) -> Result<InboxLine, String>;
     fn pause(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
 }
 
+/// Both parts of the tray; a part that failed stays unknown and its reason is returned.
+fn look(daemon: &impl Daemon) -> (Snapshot, Option<String>) {
+    let dispatcher = daemon.dispatcher();
+    let inbox = daemon.inbox();
+    let problems: Vec<String> = [
+        dispatcher
+            .as_ref()
+            .err()
+            .map(|error| format!("dispatcher: {error}")),
+        inbox.as_ref().err().map(|error| format!("inbox: {error}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let snapshot = Snapshot {
+        dispatcher: dispatcher.ok(),
+        inbox: inbox.ok(),
+    };
+    (
+        snapshot,
+        (!problems.is_empty()).then(|| problems.join("; ")),
+    )
+}
+
 impl Daemon for Client {
-    fn look(&self) -> Snapshot {
-        Snapshot {
-            dispatcher: self.dispatcher_status().ok().map(|status| DispatcherLine {
-                enabled: status.enabled,
-                state: status.state_word().to_owned(),
-                runs: status
-                    .runs
-                    .iter()
-                    .map(|run| RunLine {
-                        kind: kind_word(run.kind),
-                        subject: run.subject.clone(),
-                        model: run.model.clone(),
-                    })
-                    .collect(),
-                message: status.message,
-            }),
-            inbox: self.get_inbox(None, None).ok().map(|inbox| InboxLine {
-                questions: inbox.counts.question,
-                total: inbox.total,
-            }),
-        }
+    fn dispatcher(&self) -> Result<DispatcherLine, String> {
+        let status = self
+            .dispatcher_status()
+            .map_err(|error| error.to_string())?;
+        Ok(DispatcherLine {
+            enabled: status.enabled,
+            phase: status.state,
+            runs: status
+                .runs
+                .iter()
+                .map(|run| RunLine {
+                    kind: run.kind,
+                    subject: run.subject.clone(),
+                    model: run.model.clone(),
+                })
+                .collect(),
+            message: status.message,
+        })
+    }
+
+    fn inbox(&self) -> Result<InboxLine, String> {
+        let inbox = self
+            .get_inbox(None, None)
+            .map_err(|error| error.to_string())?;
+        Ok(InboxLine {
+            questions: inbox.counts.question,
+            total: inbox.total,
+        })
     }
 
     fn pause(&self) -> Result<(), String> {
@@ -300,14 +336,14 @@ impl Daemon for Client {
     }
 }
 
-/// The running daemon of these settings; none while it does not run.
-pub(crate) fn daemon(setup: &Setup) -> Result<Option<Client>, LaunchError> {
+/// The running daemon of these settings, asked with the short timeout of the poll.
+fn daemon(setup: &Setup) -> Result<Option<Client>, LaunchError> {
     Ok(launch::running_client(setup)?.map(|client| client.with_timeout(TIMEOUT)))
 }
 
 /// Looks at the daemon of these settings; a daemon not running gives an empty snapshot.
-fn fetch(setup: &Setup) -> Result<Snapshot, LaunchError> {
-    Ok(daemon(setup)?.map_or_else(Snapshot::default, |client| client.look()))
+fn fetch(setup: &Setup) -> Result<(Snapshot, Option<String>), LaunchError> {
+    Ok(daemon(setup)?.map_or_else(|| (Snapshot::default(), None), |client| look(&client)))
 }
 
 /// What a click on the pause entry came to.
@@ -320,7 +356,7 @@ pub(crate) enum Toggled {
 
 /// Acts only while the daemon still is as the menu showed it: a pause set elsewhere stays.
 pub(crate) fn toggle(daemon: &impl Daemon, shown: PauseAction) -> Result<Toggled, String> {
-    if pause_entry(&daemon.look()).action != Some(shown) {
+    if pause_entry(Some(&daemon.dispatcher()?)).action != Some(shown) {
         return Ok(Toggled::Stale);
     }
     match shown {
@@ -368,7 +404,7 @@ impl Live {
     fn refresh(&self) {
         // the poll thread holds the other end for the life of the app
         if self.wake.send(()).is_err() {
-            eprintln!("cannot refresh the tray: its poll has ended");
+            crate::report_problem("cannot refresh the tray: its poll has ended");
         }
     }
 }
@@ -378,7 +414,7 @@ pub(crate) fn dispatcher_rows<R: Runtime, M: Manager<R>>(
     app: &M,
     snapshot: &Snapshot,
 ) -> tauri::Result<(MenuItem<R>, Submenu<R>)> {
-    let entry = pause_entry(snapshot);
+    let entry = pause_entry(snapshot.dispatcher.as_ref());
     let pause = MenuItem::with_id(
         app,
         "pause",
@@ -413,19 +449,20 @@ pub(crate) fn watch<R: Runtime>(app: &AppHandle<R>, rows: Rows<R>, woken: Receiv
         let mut shown: Option<Snapshot> = None;
         let mut problem: Option<String> = None;
         loop {
-            let looked = Setup::from_env().and_then(|setup| fetch(&setup));
+            let (snapshot, now) = match Setup::from_env().and_then(|setup| fetch(&setup)) {
+                Ok(looked) => looked,
+                Err(error) => (Snapshot::default(), Some(error.to_string())),
+            };
             // a lasting problem is told once, not every few seconds
-            let now = looked.as_ref().err().map(ToString::to_string);
             if now != problem {
                 if let Some(text) = &now {
-                    eprintln!("cannot look at the daemon: {text}");
+                    crate::report_problem(&format!("cannot look at the daemon: {text}"));
                 }
                 problem = now;
             }
-            let snapshot = looked.unwrap_or_default();
             if shown.as_ref() != Some(&snapshot) {
                 if let Err(error) = show(&app, &rows, shown.as_ref(), &snapshot) {
-                    eprintln!("cannot update the tray: {error}");
+                    crate::report_failure(&error);
                 }
                 if let Some(live) = app.try_state::<Live>() {
                     live.set_shown(snapshot.clone());
@@ -444,7 +481,7 @@ pub(crate) fn toggle_pause<R: Runtime>(app: &AppHandle<R>) {
     let Some(live) = app.try_state::<Live>() else {
         return;
     };
-    let Some(action) = pause_entry(&live.shown()).action else {
+    let Some(action) = pause_entry(live.shown().dispatcher.as_ref()).action else {
         return;
     };
     let app = app.clone();
@@ -481,8 +518,8 @@ fn show<R: Runtime>(
     tray.set_tooltip(Some(&texts.tooltip))?;
     rows.dispatcher.set_text(&texts.dispatcher)?;
     rows.inbox.set_text(&texts.inbox)?;
-    let pause = pause_entry(snapshot);
-    rows.pause.set_text(pause.text)?;
+    let pause = pause_entry(snapshot.dispatcher.as_ref());
+    rows.pause.set_text(&pause.text)?;
     rows.pause.set_enabled(pause.action.is_some())?;
     rows.agents.set_text(agents_title(snapshot))?;
     if agents_changed(before, snapshot) {
@@ -500,17 +537,23 @@ fn agents_changed(before: Option<&Snapshot>, snapshot: &Snapshot) -> bool {
 mod tests {
     use super::*;
 
-    #[allow(clippy::unnecessary_wraps)]
-    fn dispatcher(enabled: bool, state: &str, message: &str) -> Option<DispatcherLine> {
+    use DispatcherPhaseDto::{Idle, Off, Paused, Running};
+
+    #[allow(clippy::unnecessary_wraps, reason = "every snapshot takes an Option")]
+    fn dispatcher(
+        enabled: bool,
+        phase: DispatcherPhaseDto,
+        message: &str,
+    ) -> Option<DispatcherLine> {
         Some(DispatcherLine {
             enabled,
-            state: state.to_owned(),
+            phase,
             message: message.to_owned(),
             runs: Vec::new(),
         })
     }
 
-    fn run(kind: &'static str, subject: Option<&str>, model: Option<&str>) -> RunLine {
+    fn run(kind: RunKindDto, subject: Option<&str>, model: Option<&str>) -> RunLine {
         RunLine {
             kind,
             subject: subject.map(str::to_owned),
@@ -519,7 +562,7 @@ mod tests {
     }
 
     fn with_runs(runs: Vec<RunLine>) -> Snapshot {
-        let mut line = dispatcher(true, "running", "").unwrap();
+        let mut line = dispatcher(true, Running, "").unwrap();
         line.runs = runs;
         Snapshot {
             dispatcher: Some(line),
@@ -529,36 +572,41 @@ mod tests {
 
     #[test]
     fn a_paused_dispatcher_resumes_and_one_that_is_off_cannot_pause() {
-        let paused = Snapshot {
-            dispatcher: dispatcher(true, "paused", "paused until 18:00"),
-            inbox: None,
-        };
+        let paused = dispatcher(true, Paused, "paused until 18:00");
         assert_eq!(
-            pause_entry(&paused),
+            pause_entry(paused.as_ref()),
             PauseEntry {
-                text: "Resume dispatcher",
+                text: String::from("Resume dispatcher"),
                 action: Some(PauseAction::Resume)
             }
         );
-        let idle = Snapshot {
-            dispatcher: dispatcher(true, "idle", ""),
-            inbox: None,
-        };
-        assert_eq!(pause_entry(&idle).action, Some(PauseAction::Pause));
-        let off = Snapshot {
-            dispatcher: dispatcher(false, "off", ""),
-            inbox: None,
-        };
-        assert_eq!(pause_entry(&off).action, None);
-        assert_eq!(pause_entry(&Snapshot::default()).action, None);
+        let idle = dispatcher(true, Idle, "");
+        assert_eq!(
+            pause_entry(idle.as_ref()),
+            PauseEntry {
+                text: String::from("Pause dispatcher for 1 hour"),
+                action: Some(PauseAction::Pause)
+            }
+        );
+        let off = dispatcher(false, Off, "");
+        assert_eq!(pause_entry(off.as_ref()).action, None);
+        assert_eq!(pause_entry(None).action, None);
+    }
+
+    #[test]
+    fn a_pause_reads_in_hours_when_it_is_whole_hours() {
+        assert_eq!(minutes_words(60), "1 hour");
+        assert_eq!(minutes_words(120), "2 hours");
+        assert_eq!(minutes_words(1), "1 minute");
+        assert_eq!(minutes_words(90), "90 minutes");
     }
 
     #[test]
     fn running_agents_open_their_ticket_or_question() {
         let snapshot = with_runs(vec![
-            run("work", Some("ARC-0042"), Some("opus")),
-            run("research", Some("ARC-Q0007"), None),
-            run("merge", Some("ARC-0042"), None),
+            run(RunKindDto::Work, Some("ARC-0042"), Some("opus")),
+            run(RunKindDto::Research, Some("ARC-Q0007"), None),
+            run(RunKindDto::Merge, Some("ARC-0042"), None),
         ]);
         assert_eq!(agents_title(&snapshot), "Running agents (3)");
         let entries = agent_entries(&snapshot);
@@ -588,8 +636,8 @@ mod tests {
     #[test]
     fn an_agent_without_a_usable_subject_opens_nothing() {
         let entries = agent_entries(&with_runs(vec![
-            run("plan", None, None),
-            run("work", Some("ARC-1&new=1"), None),
+            run(RunKindDto::Plan, None, None),
+            run(RunKindDto::Work, Some("ARC-1&new=1"), None),
         ]));
         assert_eq!(entries[0].text, "plan run");
         assert!(entries.iter().all(|entry| !entry.enabled));
@@ -614,31 +662,35 @@ mod tests {
 
     #[test]
     fn the_agents_are_rebuilt_only_when_their_lines_change() {
-        let one = with_runs(vec![run("work", Some("ARC-1"), None)]);
+        let one = with_runs(vec![run(RunKindDto::Work, Some("ARC-1"), None)]);
         assert!(agents_changed(None, &one));
         assert!(!agents_changed(Some(&one), &one));
         let mut busier = one.clone();
         busier.inbox = inbox(2, 0);
         assert!(!agents_changed(Some(&one), &busier));
-        let two = with_runs(vec![run("work", Some("ARC-2"), None)]);
+        let two = with_runs(vec![run(RunKindDto::Work, Some("ARC-2"), None)]);
         assert!(agents_changed(Some(&one), &two));
     }
 
     /// A daemon in a given state, counting what it was asked to do.
     struct Fake {
-        state: Snapshot,
+        state: Result<DispatcherLine, String>,
+        inbox: Result<InboxLine, String>,
+        inbox_looks: std::cell::Cell<u32>,
         pauses: std::cell::Cell<u32>,
         resumes: std::cell::Cell<u32>,
         refuse: bool,
     }
 
     impl Fake {
-        fn in_state(state: &str, enabled: bool) -> Self {
+        fn in_state(phase: DispatcherPhaseDto, enabled: bool) -> Self {
             Self {
-                state: Snapshot {
-                    dispatcher: dispatcher(enabled, state, ""),
-                    inbox: None,
-                },
+                state: dispatcher(enabled, phase, "").ok_or_else(String::new),
+                inbox: Ok(InboxLine {
+                    questions: 0,
+                    total: 0,
+                }),
+                inbox_looks: std::cell::Cell::new(0),
                 pauses: std::cell::Cell::new(0),
                 resumes: std::cell::Cell::new(0),
                 refuse: false,
@@ -647,8 +699,13 @@ mod tests {
     }
 
     impl Daemon for Fake {
-        fn look(&self) -> Snapshot {
+        fn dispatcher(&self) -> Result<DispatcherLine, String> {
             self.state.clone()
+        }
+
+        fn inbox(&self) -> Result<InboxLine, String> {
+            self.inbox_looks.set(self.inbox_looks.get() + 1);
+            self.inbox.clone()
         }
 
         fn pause(&self) -> Result<(), String> {
@@ -667,22 +724,51 @@ mod tests {
 
     #[test]
     fn a_click_pauses_or_resumes_a_daemon_still_as_the_menu_showed_it() {
-        let idle = Fake::in_state("idle", true);
+        let idle = Fake::in_state(Idle, true);
         assert_eq!(toggle(&idle, PauseAction::Pause), Ok(Toggled::Done));
         assert_eq!((idle.pauses.get(), idle.resumes.get()), (1, 0));
-        let paused = Fake::in_state("paused", true);
+        let paused = Fake::in_state(Paused, true);
         assert_eq!(toggle(&paused, PauseAction::Resume), Ok(Toggled::Done));
         assert_eq!((paused.pauses.get(), paused.resumes.get()), (0, 1));
+        // a click asks only about the dispatcher
+        assert_eq!(idle.inbox_looks.get() + paused.inbox_looks.get(), 0);
+    }
+
+    #[test]
+    fn a_dispatcher_that_does_not_answer_is_an_error_not_a_change() {
+        let mut slow = Fake::in_state(Idle, true);
+        slow.state = Err(String::from("timed out"));
+        assert_eq!(
+            toggle(&slow, PauseAction::Pause),
+            Err(String::from("timed out"))
+        );
+        assert_eq!(slow.pauses.get(), 0);
+    }
+
+    #[test]
+    fn a_part_that_fails_stays_unknown_and_says_why() {
+        let mut daemon = Fake::in_state(Idle, true);
+        assert_eq!(look(&daemon).1, None);
+        daemon.inbox = Err(String::from("timed out"));
+        let (snapshot, problem) = look(&daemon);
+        assert_eq!(snapshot.inbox, None);
+        assert!(snapshot.dispatcher.is_some());
+        assert_eq!(problem.as_deref(), Some("inbox: timed out"));
+        daemon.state = Err(String::from("refused"));
+        assert_eq!(
+            look(&daemon).1.as_deref(),
+            Some("dispatcher: refused; inbox: timed out")
+        );
     }
 
     #[test]
     fn a_pause_set_elsewhere_is_not_replaced_by_a_stale_menu() {
         // the menu still offered a pause; the board paused for longer meanwhile
-        let paused = Fake::in_state("paused", true);
+        let paused = Fake::in_state(Paused, true);
         assert_eq!(toggle(&paused, PauseAction::Pause), Ok(Toggled::Stale));
-        let resumed = Fake::in_state("idle", true);
+        let resumed = Fake::in_state(Idle, true);
         assert_eq!(toggle(&resumed, PauseAction::Resume), Ok(Toggled::Stale));
-        let off = Fake::in_state("off", false);
+        let off = Fake::in_state(Off, false);
         assert_eq!(toggle(&off, PauseAction::Pause), Ok(Toggled::Stale));
         for daemon in [&paused, &resumed, &off] {
             assert_eq!((daemon.pauses.get(), daemon.resumes.get()), (0, 0));
@@ -691,7 +777,7 @@ mod tests {
 
     #[test]
     fn a_refused_pause_is_reported() {
-        let mut idle = Fake::in_state("idle", true);
+        let mut idle = Fake::in_state(Idle, true);
         idle.refuse = true;
         assert_eq!(
             toggle(&idle, PauseAction::Pause),
@@ -699,13 +785,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn run_kinds_read_as_their_wire_words() {
-        assert_eq!(kind_word(RunKindDto::Research), "research");
-        assert_eq!(kind_word(RunKindDto::Work), "work");
-    }
-
-    #[allow(clippy::unnecessary_wraps)]
+    #[allow(clippy::unnecessary_wraps, reason = "every snapshot takes an Option")]
     fn inbox(questions: u32, others: u32) -> Option<InboxLine> {
         Some(InboxLine {
             questions,
@@ -716,7 +796,7 @@ mod tests {
     #[test]
     fn a_question_comes_before_other_waiting_items() {
         let snapshot = Snapshot {
-            dispatcher: dispatcher(true, "running", "running 1/2"),
+            dispatcher: dispatcher(true, Running, "running 1/2"),
             inbox: inbox(1, 3),
         };
         assert_eq!(state(&snapshot), TrayState::Question);
@@ -740,7 +820,7 @@ mod tests {
     #[test]
     fn a_dispatcher_that_runs_does_not_change_the_icon() {
         let running = Snapshot {
-            dispatcher: dispatcher(true, "running", "running 2/2"),
+            dispatcher: dispatcher(true, Running, "running 2/2"),
             inbox: inbox(0, 0),
         };
         assert_eq!(state(&running), TrayState::Ready);
@@ -749,7 +829,7 @@ mod tests {
     #[test]
     fn the_lines_say_what_the_daemon_reported() {
         let full = texts(&Snapshot {
-            dispatcher: dispatcher(true, "paused", "paused until 18:00"),
+            dispatcher: dispatcher(true, Paused, "paused until 18:00"),
             inbox: inbox(1, 2),
         });
         assert_eq!(full.tooltip, "NULLRADIX - question open");
@@ -757,17 +837,17 @@ mod tests {
         assert_eq!(full.inbox, "Open: 1 questions, 2 more");
 
         let off = texts(&Snapshot {
-            dispatcher: dispatcher(false, "off", ""),
+            dispatcher: dispatcher(false, Off, ""),
             inbox: inbox(0, 0),
         });
         assert_eq!(off.dispatcher, "Dispatcher: off");
         assert_eq!(off.tooltip, "NULLRADIX - ready");
 
         let bare = texts(&Snapshot {
-            dispatcher: dispatcher(true, "idle", ""),
+            dispatcher: dispatcher(true, DispatcherPhaseDto::OutsideWindow, ""),
             inbox: None,
         });
-        assert_eq!(bare.dispatcher, "Dispatcher: idle");
+        assert_eq!(bare.dispatcher, "Dispatcher: outside-window");
         assert_eq!(bare.inbox, "Open: unknown");
     }
 
@@ -793,7 +873,7 @@ mod tests {
             daemon: home.path().join("nullradix"),
             web_dir: None,
         };
-        assert_eq!(fetch(&setup).unwrap(), Snapshot::default());
+        assert_eq!(fetch(&setup).unwrap(), (Snapshot::default(), None));
     }
 
     #[test]

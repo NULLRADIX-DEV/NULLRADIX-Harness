@@ -14,6 +14,7 @@ mod window;
 mod worktree;
 
 use std::collections::HashSet;
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -249,7 +250,7 @@ pub(crate) fn tell(text: &str) {
     let text = text.to_owned();
     thread::spawn(move || {
         if let Err(error) = nullradix_os::show_toast("NULLRADIX", &text, None) {
-            eprintln!("cannot show the notice: {error}");
+            report_problem(&format!("cannot show the notice: {error}"));
         }
     });
 }
@@ -496,14 +497,24 @@ fn menu_clicked(app: &AppHandle, id: &str, update_item: &MenuItem<tauri::Wry>) {
 
 /// Leaves a failure where a windowed build without a console can show it later.
 pub fn report_failure(error: &dyn std::error::Error) {
-    eprintln!("error: {error}");
+    report_problem(&error.to_string());
+}
+
+/// The same for a problem told in words.
+pub(crate) fn report_problem(text: &str) {
+    eprintln!("error: {text}");
     let logs = Setup::from_env()
         .and_then(|setup| setup.paths().map_err(LaunchError::from))
         .map(|paths| paths.logs);
     if let Ok(logs) = logs
         && fs::create_dir_all(&logs).is_ok()
+        && let Ok(mut log) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(logs.join("desktop.log"))
     {
-        let _ = fs::write(logs.join("desktop.log"), format!("{error}\n"));
+        // stderr above already has it; a log that cannot be written has no one to tell
+        let _ = writeln!(log, "{text}");
     }
 }
 

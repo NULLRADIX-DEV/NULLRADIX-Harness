@@ -33,6 +33,19 @@ pub enum RunKindDto {
     Plan,
 }
 
+impl RunKindDto {
+    /// The kind as the wire spells it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Work => "work",
+            Self::Merge => "merge",
+            Self::Research => "research",
+            Self::Plan => "plan",
+        }
+    }
+}
+
 impl From<RunKind> for RunKindDto {
     fn from(kind: RunKind) -> Self {
         match kind {
@@ -728,8 +741,20 @@ mod tests {
     use axum::http::Request;
     use serde_json::{Value, json};
 
-    use super::screenshot_response;
+    use super::{RunKindDto, screenshot_response};
     use crate::tests::{TestApi, bearer, local, open_session, send, test_api};
+
+    #[test]
+    fn every_kind_word_is_its_wire_name() {
+        for kind in [
+            RunKindDto::Work,
+            RunKindDto::Merge,
+            RunKindDto::Research,
+            RunKindDto::Plan,
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.word()));
+        }
+    }
 
     async fn get(api: &TestApi, path: &str) -> (u16, Value) {
         let request = bearer(Request::get(path), &api.token)
