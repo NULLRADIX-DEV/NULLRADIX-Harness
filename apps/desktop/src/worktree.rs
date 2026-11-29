@@ -155,17 +155,29 @@ fn local_links(path: &Path, hops: u32) -> Result<(), OpenError> {
         }
         let shown = walked.display().to_string();
         let target = fs::read_link(&walked).map_err(|error| OpenError::Open(error.to_string()))?;
-        let target = link_target(&walked, &target);
-        let text = target.to_string_lossy().into_owned();
-        if classify_path(&text) != PathTarget::Local {
-            return Err(OpenError::Remote(format!("{shown} -> {text}")));
-        }
+        let target = local_target(&walked, &target)
+            .map_err(|text| OpenError::Remote(format!("{shown} -> {text}")))?;
         if hops >= LINK_HOPS {
             return Err(OpenError::Links(path.display().to_string()));
         }
         return local_links(&target.join(parts.as_path()), hops + 1);
     }
     Ok(())
+}
+
+/// Where a link points if that is local; else the target as it reads.
+fn local_target(link: &Path, target: &Path) -> Result<PathBuf, String> {
+    // as written first: joined to the folder of the link, a share would read as a name
+    let written = target.to_string_lossy();
+    if classify_path(&written) != PathTarget::Local {
+        return Err(written.into_owned());
+    }
+    let resolved = link_target(link, target);
+    let text = resolved.to_string_lossy();
+    if classify_path(&text) != PathTarget::Local {
+        return Err(text.into_owned());
+    }
+    Ok(resolved)
 }
 
 /// Where a link points, as a plain path: relative to its folder, a local disk without `\\?\`.
@@ -411,13 +423,16 @@ mod tests {
     fn a_link_on_the_way_to_a_share_is_refused() {
         let link = Path::new("/wt/link");
         for target in ["//host/share/x", r"\\host\share\x", r"\\?\UNC\host\share\x"] {
-            let resolved = link_target(link, Path::new(target));
-            assert_ne!(
-                classify_path(&resolved.to_string_lossy()),
-                PathTarget::Local,
+            assert_eq!(
+                local_target(link, Path::new(target)),
+                Err(target.to_owned()),
                 "{target}"
             );
         }
+        assert_eq!(
+            local_target(link, Path::new("other")),
+            Ok(PathBuf::from("/wt/other"))
+        );
     }
 
     #[test]
