@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { BOARD_ID, PROJECT_ID, ticket } from '../../test/boardServer';
 import { boardAdminServer, boardNumber } from '../../test/boardAdminServer';
+import { FakeEventSource } from '../../test/eventSource';
 import { problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { BOARD_CONFLICT_MESSAGE } from './boardMessages';
@@ -67,7 +68,7 @@ describe('DeleteBoardDialog', () => {
 
   it('needs a tick before it takes open tickets along', async () => {
     const server = boardAdminServer({
-      boards: [{ ...MAIN, openTickets: 2 }],
+      boards: [MAIN],
       tickets: [
         ticket({ number: 1 }),
         ticket({ number: 2, status: 'in-progress', column: 'in-progress' }),
@@ -133,5 +134,46 @@ describe('DeleteBoardDialog', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(server.api.requests(DELETE)).toHaveLength(0);
+  });
+
+  it('starts on Cancel so that a stray Enter deletes nothing', async () => {
+    boardAdminServer({ tickets: [ticket({ number: 1, status: 'done', column: 'done' })] });
+    renderApp('/board');
+    const dialog = await openDialog();
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await dialog.findByText(/for good?/);
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('starts on Cancel with open tickets too, not on the tick', async () => {
+    boardAdminServer({ tickets: [ticket({ number: 1 })] });
+    renderApp('/board');
+    const dialog = await openDialog();
+    expect(await dialog.findByRole('checkbox')).not.toHaveFocus();
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('drops the tick when the number of open tickets changes under it', async () => {
+    const server = boardAdminServer({ tickets: [ticket({ number: 1 })] });
+    renderApp('/board');
+    const dialog = await openDialog();
+    await userEvent.click(
+      await dialog.findByRole('checkbox', { name: 'Delete the open ticket too.' }),
+    );
+    expect(dialog.getByRole('button', { name: 'Delete board' })).toBeEnabled();
+
+    server.addTicket({ number: 2 });
+    act(() => {
+      FakeEventSource.latest().emit(
+        'change',
+        { seq: 1, entity: 'ticket', entityId: 'x', op: 'insert', at: 1 },
+        '1',
+      );
+    });
+    const again = await dialog.findByRole('checkbox', { name: 'Delete the 2 open tickets too.' });
+    expect(again).not.toBeChecked();
+    expect(dialog.getByRole('button', { name: 'Delete board' })).toBeDisabled();
+    await userEvent.click(again);
+    expect(dialog.getByRole('button', { name: 'Delete board' })).toBeEnabled();
   });
 });

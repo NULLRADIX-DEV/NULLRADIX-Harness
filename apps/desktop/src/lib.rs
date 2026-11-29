@@ -4,6 +4,7 @@ mod launch;
 mod tray;
 mod update;
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{env, fs, thread};
@@ -12,6 +13,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 use url::Url;
 
 use crate::launch::{LaunchError, Setup};
@@ -46,7 +48,7 @@ impl Shell {
 
 pub fn run() -> Result<(), tauri::Error> {
     let shell = Arc::new(Shell::default());
-    let mut builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     if INSTALLED {
         builder = builder
             .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
@@ -54,6 +56,7 @@ pub fn run() -> Result<(), tauri::Error> {
     }
     let window_shell = Arc::clone(&shell);
     builder
+        .invoke_handler(tauri::generate_handler![pick_folder])
         .manage(Arc::clone(&shell))
         .manage(Arc::new(update::Updates::new(INSTALLED)))
         .setup(move |app| {
@@ -202,6 +205,30 @@ fn confirm_target(shown: Option<&Url>, daemon: Option<&Url>) -> ConfirmTarget {
         }
         _ => ConfirmTarget::NotSignedIn,
     }
+}
+
+/// Asks for a folder with the system dialog; `None` when the person cancels.
+#[tauri::command]
+async fn pick_folder(
+    webview: tauri::Webview,
+    shell: tauri::State<'_, Arc<Shell>>,
+    start: Option<String>,
+) -> Result<Option<String>, String> {
+    let shown = webview.url().ok();
+    if confirm_target(shown.as_ref(), shell.daemon().as_ref()) == ConfirmTarget::NotSignedIn {
+        return Err(String::from(NOT_SIGNED_IN));
+    }
+    let mut dialog = webview.dialog().file().set_parent(&webview.window());
+    if let Some(folder) = start.map(PathBuf::from).filter(|folder| folder.is_dir()) {
+        dialog = dialog.set_directory(folder);
+    }
+    let Some(chosen) = dialog.blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|error| error.to_string())?;
+    path.to_str()
+        .map(|text| Some(text.to_owned()))
+        .ok_or_else(|| String::from("The folder name is not valid text."))
 }
 
 const NOT_SIGNED_IN: &str =
@@ -397,6 +424,22 @@ mod tests {
         ] {
             assert_eq!(target(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn the_page_may_only_ask_for_a_folder_and_only_from_the_loopback() {
+        let text = include_str!("../capabilities/folder-picker.json");
+        let capability: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            capability["permissions"],
+            serde_json::json!(["allow-pick-folder"])
+        );
+        assert_eq!(capability["windows"], serde_json::json!(["main"]));
+        assert_eq!(
+            capability["remote"]["urls"],
+            serde_json::json!(["http://127.0.0.1:*"])
+        );
+        assert!(include_str!("../build.rs").contains("&[\"pick_folder\"]"));
     }
 
     #[test]

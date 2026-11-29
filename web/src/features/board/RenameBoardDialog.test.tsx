@@ -68,7 +68,7 @@ describe('RenameBoardDialog', () => {
     const server = boardAdminServer();
     renderApp('/board');
     const dialog = await openDialog();
-    server.bumpElsewhere(BOARD_ID, { openTickets: 2 });
+    server.bumpElsewhere(BOARD_ID);
     await userEvent.type(dialog.getByRole('textbox', { name: 'Name' }), ' two');
     await userEvent.click(dialog.getByRole('button', { name: 'Rename' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(BOARD_CONFLICT_MESSAGE);

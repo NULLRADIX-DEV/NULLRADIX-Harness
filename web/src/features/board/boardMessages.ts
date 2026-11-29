@@ -11,6 +11,8 @@ const COMMON: ProblemMessages = {
   'version-conflict': BOARD_CONFLICT_MESSAGE,
   'board-not-found': BOARD_GONE_MESSAGE,
   'project-not-found': 'This project no longer exists. The list is up to date now.',
+  'runner-unreachable': 'This machine is not connected to the daemon. Try again in a moment.',
+  'runner-not-found': 'The daemon does not know this machine any more. Reload the page.',
   'decision-needs-person': 'Only a person can do this, not an agent.',
 };
 
@@ -60,6 +62,10 @@ export function renameBoardProblem(error: unknown): string | null {
 
 export function deleteBoardProblem(error: unknown): string | null {
   return formProblem(error, 'Could not delete the board.');
+}
+
+export function projectFormProblem(error: unknown): string | null {
+  return formProblem(error, 'Could not create the project.');
 }
 
 export function repositoryProblem(error: unknown): string | null {

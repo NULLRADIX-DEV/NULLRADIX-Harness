@@ -2,6 +2,7 @@ import { queryOptions, useMutation } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
+import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
 import { ticketKeys } from '../tickets/queries';
 import { boardKeys, type Board } from './queries';
@@ -13,6 +14,12 @@ export type Repository = components['schemas']['RepositoryDto'];
 export const machineKeys = {
   runners: ['runners'] as const,
   repositories: ['repositories'] as const,
+};
+
+// A checkout bound by a board changes the repository and the board list.
+export const machinesLive: ChangeRegistry = {
+  runner: [machineKeys.runners],
+  repository: [machineKeys.repositories, boardKeys.all],
 };
 
 export function runnersQuery() {

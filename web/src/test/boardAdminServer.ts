@@ -46,7 +46,7 @@ export function boardAdminServer(options: Options = {}) {
 
   const api = fakeApi({
     'GET /api/v1/projects': () => json(200, { items: projects }),
-    'GET /api/v1/boards': () => json(200, { items: boards }),
+    'GET /api/v1/boards': () => json(200, { items: boards.map(counted) }),
     'GET /api/v1/tickets': (request) => {
       const boardId = new URL(request.url).searchParams.get('boardId');
       return json(200, { items: tickets.filter((item) => item.boardId === boardId) });
@@ -64,6 +64,14 @@ export function boardAdminServer(options: Options = {}) {
       return json(201, created);
     },
   });
+
+  // the daemon counts the open tickets of a board itself
+  function counted(item: Board): Board {
+    const open = tickets.filter(
+      (each) => each.boardId === item.id && each.status !== 'done' && each.status !== 'not-needed',
+    );
+    return { ...item, openTickets: open.length };
+  }
 
   function patch(id: string, change: Partial<Board>): Board {
     const current = boards.find((item) => item.id === id);
@@ -99,14 +107,14 @@ export function boardAdminServer(options: Options = {}) {
       });
       boards = [...boards, created];
       register(owner);
-      return json(201, created);
+      return json(201, counted(created));
     });
     for (const each of boards.filter((item) => item.projectId === owner.id)) {
       const path = `${base}/${each.id}`;
       api.set(`PATCH ${path}`, async (request) => {
         const body = (await request.json()) as { name: string; version: number };
         const response = refused('PATCH board') ?? stale(each.id, body.version);
-        return response ?? json(200, patch(each.id, { name: body.name }));
+        return response ?? json(200, counted(patch(each.id, { name: body.name })));
       });
       api.set(`DELETE ${path}`, (request) => {
         const query = new URL(request.url).searchParams;
@@ -132,13 +140,16 @@ export function boardAdminServer(options: Options = {}) {
           name: 'Arches',
           checkouts: [{ runnerId: body.runnerId, path: body.path }],
         };
-        return json(200, patch(each.id, { repositoryId: REPOSITORY_ID, repositoryName: 'Arches' }));
+        return json(
+          200,
+          counted(patch(each.id, { repositoryId: REPOSITORY_ID, repositoryName: 'Arches' })),
+        );
       });
       api.set(`DELETE ${path}/repository`, (request) => {
         const version = Number(new URL(request.url).searchParams.get('version'));
         const response = refused('DELETE repository') ?? stale(each.id, version);
         if (response) return response;
-        return json(200, patch(each.id, { repositoryId: null, repositoryName: null }));
+        return json(200, counted(patch(each.id, { repositoryId: null, repositoryName: null })));
       });
     }
   }
@@ -147,9 +158,7 @@ export function boardAdminServer(options: Options = {}) {
 
   return {
     api,
-    projects,
     boards: () => boards,
-    tickets: () => tickets,
     // The next request of this kind fails with the response, such as "POST board".
     refuseNext(kind: string, response: Response) {
       refusals.set(kind, response);
@@ -158,8 +167,12 @@ export function boardAdminServer(options: Options = {}) {
     bumpElsewhere(id: string, change: Partial<Board> = {}) {
       patch(id, change);
     },
-    openTicket(number: number, boardId = BOARD_ID) {
-      tickets = [...tickets, ticket({ number, boardId, title: `Ticket ${String(number)}` })];
+    // A ticket another client made; the daemon counts it on the next list of boards.
+    addTicket(overrides: Partial<Ticket> = {}) {
+      tickets = [
+        ...tickets,
+        ticket({ number: tickets.length + 1, boardId: BOARD_ID, ...overrides }),
+      ];
     },
   };
 }

@@ -47,9 +47,18 @@ export function Modal({
   useEffect(() => {
     const node = ref.current;
     const previous = document.activeElement;
-    if (node) (focusables(node)[0] ?? node).focus();
+    // a field with autofocus took the focus while mounting
+    if (node && !node.contains(document.activeElement)) (focusables(node)[0] ?? node).focus();
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      if (previous instanceof HTMLElement && previous.isConnected) {
+        previous.focus();
+        return;
+      }
+      // the opening button is gone: the dialog below, if any, takes the focus
+      const below = Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]'))
+        .filter((other) => other !== node)
+        .at(-1);
+      below?.focus();
     };
   }, []);
 

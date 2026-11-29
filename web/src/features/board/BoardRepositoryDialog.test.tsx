@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   REPOSITORY_ID,
   RUNNER_ID,
@@ -9,6 +9,7 @@ import {
 } from '../../test/boardAdminServer';
 import { BOARD_ID, PROJECT_ID } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
+import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
 
 const REPOSITORY = `/api/v1/projects/${PROJECT_ID}/boards/${BOARD_ID}/repository`;
@@ -74,7 +75,8 @@ describe('BoardRepositoryDialog', () => {
     );
     renderApp('/board');
     const dialog = await openDialog();
-    expect(await dialog.findByText('Works in Arches at C:/work/arches.')).toBeInTheDocument();
+    expect(dialog.getByText('Works in Arches.')).toBeInTheDocument();
+    expect(await dialog.findByDisplayValue('C:/work/arches')).toBeInTheDocument();
     await userEvent.click(dialog.getByRole('button', { name: 'Remove repository' }));
 
     await waitFor(() => {
@@ -121,5 +123,127 @@ describe('BoardRepositoryDialog', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(server.api.requests(`PUT ${REPOSITORY}`)).toHaveLength(0);
+  });
+
+  it('takes a pasted path without the quotes of Copy as path', async () => {
+    const server = boardAdminServer();
+    renderApp('/board');
+    const dialog = await openDialog();
+    await typeFolder(String.raw`"C:\work\arches"`);
+    await userEvent.click(dialog.getByRole('button', { name: 'Set repository' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    const [request] = server.api.requests(`PUT ${REPOSITORY}`);
+    expect(await request?.clone().json()).toMatchObject({ path: String.raw`C:\work\arches` });
+  });
+
+  it('says why it cannot set the repository yet', async () => {
+    const server = boardAdminServer();
+    const hold = gate();
+    server.api.set('GET /api/v1/runners', async () => {
+      await hold.opened;
+      return json(200, { items: [{ id: RUNNER_ID, name: 'local', os: 'linux', local: true }] });
+    });
+    renderApp('/board');
+    const dialog = await openDialog();
+    const set = dialog.getByRole('button', { name: 'Set repository' });
+    expect(set).toBeDisabled();
+    expect(dialog.getByText('Looking up this machine...')).toBeInTheDocument();
+    hold.open();
+    expect(await dialog.findByText('Enter the folder to set the repository.')).toBeInTheDocument();
+    await typeFolder('/work/arches');
+    expect(dialog.getByText('Any folder inside the checkout works.')).toBeInTheDocument();
+    expect(set).toBeEnabled();
+  });
+
+  it('says so when the daemon has no local machine', async () => {
+    const server = boardAdminServer();
+    server.api.set('GET /api/v1/runners', () =>
+      json(200, {
+        items: [{ id: RUNNER_ID, name: 'build', os: 'linux', local: false }],
+      }),
+    );
+    renderApp('/board');
+    const dialog = await openDialog();
+    await typeFolder('/work/arches');
+    expect(
+      await dialog.findByText('The daemon has no local machine to take a folder from.'),
+    ).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Set repository' })).toBeDisabled();
+  });
+
+  it('shows the machine refusals without the id of the machine', async () => {
+    const server = boardAdminServer();
+    server.refuseNext(
+      'PUT repository',
+      problem(503, 'runner-unreachable', `runner ${RUNNER_ID} is not connected to this daemon`),
+    );
+    renderApp('/board');
+    const dialog = await openDialog();
+    await typeFolder('/work/arches');
+    await userEvent.click(dialog.getByRole('button', { name: 'Set repository' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'This machine is not connected to the daemon. Try again in a moment.',
+    );
+
+    server.refuseNext('PUT repository', problem(404, 'runner-not-found', `runner ${RUNNER_ID}`));
+    await userEvent.click(dialog.getByRole('button', { name: 'Set repository' }));
+    await waitFor(() => {
+      expect(dialog.getByRole('alert')).toHaveTextContent(
+        'The daemon does not know this machine any more. Reload the page.',
+      );
+    });
+    expect(dialog.getByRole('alert')).not.toHaveTextContent(RUNNER_ID);
+  });
+
+  describe('in the desktop app', () => {
+    afterEach(() => {
+      Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+    });
+
+    it('offers no folder dialog in a plain browser', async () => {
+      boardAdminServer();
+      renderApp('/board');
+      const dialog = await openDialog();
+      expect(dialog.queryByRole('button', { name: 'Browse...' })).not.toBeInTheDocument();
+    });
+
+    it('fills the folder from the dialog of the shell, starting at the current one', async () => {
+      const invoke = vi.fn(() => Promise.resolve('D:/picked/arches'));
+      Reflect.set(window, '__TAURI_INTERNALS__', { invoke });
+      boardAdminServer();
+      renderApp('/board');
+      const dialog = await openDialog();
+      await typeFolder('C:/work/arches');
+      await userEvent.click(dialog.getByRole('button', { name: 'Browse...' }));
+      expect(await dialog.findByDisplayValue('D:/picked/arches')).toBeInTheDocument();
+      expect(invoke).toHaveBeenCalledWith('pick_folder', { start: 'C:/work/arches' });
+    });
+
+    it('keeps the folder when the person cancels the dialog', async () => {
+      Reflect.set(window, '__TAURI_INTERNALS__', { invoke: () => Promise.resolve(null) });
+      boardAdminServer();
+      renderApp('/board');
+      const dialog = await openDialog();
+      await typeFolder('C:/work/arches');
+      await userEvent.click(dialog.getByRole('button', { name: 'Browse...' }));
+      await waitFor(() => {
+        expect(dialog.getByRole('button', { name: 'Browse...' })).toBeEnabled();
+      });
+      expect(dialog.getByDisplayValue('C:/work/arches')).toBeInTheDocument();
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('shows why the dialog of the shell failed', async () => {
+      Reflect.set(window, '__TAURI_INTERNALS__', {
+        invoke: () => Promise.reject(new Error('internal')),
+      });
+      boardAdminServer();
+      renderApp('/board');
+      const dialog = await openDialog();
+      await userEvent.click(dialog.getByRole('button', { name: 'Browse...' }));
+      expect(await dialog.findByRole('alert')).toHaveTextContent('The folder dialog failed.');
+    });
   });
 });

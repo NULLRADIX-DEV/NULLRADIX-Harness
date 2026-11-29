@@ -20,24 +20,26 @@ export function DeleteBoardDialog({
 }) {
   const tickets = useQuery(ticketsQuery(board.id));
   const remove = useDeleteBoard();
-  const [openToo, setOpenToo] = useState(false);
+  // the tick counts for the number of open tickets it was given for
+  const [tickedFor, setTickedFor] = useState<number | null>(null);
   const titleId = useId();
   const bodyId = useId();
   const total = tickets.data?.length;
   const open = board.openTickets;
+  const openToo = tickedFor === open;
   const ready = total !== undefined && (open === 0 || openToo);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ready || remove.isPending) return;
-    remove.mutate(
-      { board, deleteOpenTickets: open > 0 },
-      {
-        onSuccess: (deleted) => {
-          onDeleted(board, deleted.deletedTickets.length);
-        },
-      },
-    );
+    // the list drops the board before the call returns: a hook callback would be lost
+    remove
+      .mutateAsync({ board, deleteOpenTickets: open > 0 })
+      .then((deleted) => {
+        onDeleted(board, deleted.deletedTickets.length);
+      })
+      // a refusal shows through the state of the mutation
+      .catch(() => undefined);
   }
 
   return (
@@ -66,7 +68,7 @@ export function DeleteBoardDialog({
             type="checkbox"
             checked={openToo}
             onChange={(event) => {
-              setOpenToo(event.target.checked);
+              setTickedFor(event.target.checked ? open : null);
             }}
           />
           <span>
@@ -81,7 +83,7 @@ export function DeleteBoardDialog({
         <Button type="submit" variant="danger" disabled={!ready || remove.isPending}>
           Delete board
         </Button>
-        <Button type="button" disabled={remove.isPending} onClick={onClose}>
+        <Button type="button" autoFocus disabled={remove.isPending} onClick={onClose}>
           Cancel
         </Button>
       </div>

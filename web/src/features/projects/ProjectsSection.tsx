@@ -11,9 +11,7 @@ import {
 } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
-
-export const KEY_MAX_LENGTH = 6;
-export const NAME_MAX_LENGTH = 200;
+import { KEY_MAX_LENGTH, NAME_MAX_LENGTH } from './limits';
 
 export const CONFLICT_MESSAGE = 'This project changed in the meantime. The list is up to date now.';
 export const GONE_MESSAGE = 'This project no longer exists.';

@@ -5,13 +5,10 @@ import { boardsQuery } from '../boards/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { NotesDialog } from '../notes/NotesDialog';
 import { BoardColumns } from './BoardColumns';
-import { BoardMenu, type BoardAction } from './BoardMenu';
+import { BoardDialogs, type BoardDialogState } from './BoardDialogs';
+import { BoardManagerDialog } from './BoardManagerDialog';
+import { BoardMenu } from './BoardMenu';
 import { BoardPicker } from './BoardPicker';
-import { BoardRepositoryDialog } from './BoardRepositoryDialog';
-import { ticketCount } from './boardMessages';
-import { DeleteBoardDialog } from './DeleteBoardDialog';
-import { NewBoardDialog } from './NewBoardDialog';
-import { RenameBoardDialog } from './RenameBoardDialog';
 import { pickBoard } from './boardChoice';
 import { chooseBoardId, useBoardChoice } from './useBoardChoice';
 import { NewTicketDialog } from './NewTicketDialog';
@@ -46,7 +43,11 @@ export function BoardPage() {
   const stored = useBoardChoice();
   const choice = linkedBoard ?? stored;
   const [creating, setCreating] = useState(false);
-  const [managing, setManaging] = useState<BoardAction | null>(null);
+  const [dialog, setDialog] = useState<BoardDialogState | null>(null);
+  const [managing, setManaging] = useState(false);
+  // the first board replaces the button of its dialog
+  const refocus = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [noting, setNoting] = useState(() => searchParams.get(NOTES_PARAM) === '1');
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
@@ -68,7 +69,7 @@ export function BoardPage() {
   const shownBoard = useRef(boardId);
   const leaveBoard = useEffectEvent(() => {
     setCreating(false);
-    setManaging(null);
+    setDialog(null);
     setNoting(false);
     if (openKey !== null) closeTicket();
   });
@@ -77,6 +78,12 @@ export function BoardPage() {
     shownBoard.current = boardId;
     if (before !== undefined && before !== boardId) leaveBoard();
   }, [boardId]);
+
+  useEffect(() => {
+    if (!refocus.current || board === undefined) return;
+    heading.current?.focus();
+    refocus.current = false;
+  }, [board]);
 
   useEffect(() => {
     if (notice === null) return;
@@ -92,10 +99,6 @@ export function BoardPage() {
     setSearchParams({ [TICKET_PARAM]: key });
   }
 
-  function closeManaging() {
-    setManaging(null);
-  }
-
   function closeTicket() {
     setSearchParams({});
   }
@@ -103,7 +106,9 @@ export function BoardPage() {
   return (
     <div className="page db-board">
       <div className="db-board-head">
-        <h1 className="page-title">Board</h1>
+        <h1 ref={heading} tabIndex={-1} className="page-title">
+          Board
+        </h1>
         {board && boards.data && (
           <BoardPicker boards={boards.data} value={board.id} onChange={chooseBoardId} />
         )}
@@ -111,7 +116,10 @@ export function BoardPage() {
           hasBoard={board !== undefined}
           onChoose={(action) => {
             setNotice(null);
-            setManaging(action);
+            if (action === 'manage') setManaging(true);
+            else if (action === 'new')
+              setDialog({ kind: 'new', projectId: board?.projectId ?? null });
+            else if (board) setDialog({ kind: action, boardId: board.id });
           }}
         />
         <div className="db-board-dispatcher">
@@ -149,7 +157,7 @@ export function BoardPage() {
         <NoBoard
           onCreate={() => {
             setNotice(null);
-            setManaging('new');
+            setDialog({ kind: 'new', projectId: null });
           }}
         />
       )}
@@ -178,50 +186,21 @@ export function BoardPage() {
           }}
         />
       )}
-      {managing === 'new' && (
-        <NewBoardDialog
-          currentProjectId={board?.projectId ?? null}
-          onClose={closeManaging}
-          onCreated={(created) => {
-            chooseBoardId(created.id);
-            setManaging(null);
-            setNotice(
-              `Board ${created.name} created. Set its repository under Boards to start work.`,
-            );
-          }}
-        />
-      )}
-      {managing === 'rename' && board && (
-        <RenameBoardDialog
-          board={board}
-          onClose={closeManaging}
-          onRenamed={(renamed) => {
-            setManaging(null);
-            setNotice(`Board renamed to ${renamed.name}.`);
-          }}
-        />
-      )}
-      {managing === 'repository' && board && (
-        <BoardRepositoryDialog
-          board={board}
-          onClose={closeManaging}
-          onChanged={(changed) => {
-            setManaging(null);
-            setNotice(
-              typeof changed.repositoryId === 'string'
-                ? `Repository of ${changed.name} set.`
-                : `Repository of ${changed.name} removed.`,
-            );
-          }}
-        />
-      )}
-      {managing === 'delete' && board && (
-        <DeleteBoardDialog
-          board={board}
-          onClose={closeManaging}
-          onDeleted={(deleted, tickets) => {
-            setManaging(null);
-            setNotice(`Board ${deleted.name} deleted with ${ticketCount(tickets)}.`);
+      <BoardDialogs
+        state={dialog}
+        boards={boards.data ?? []}
+        onClose={() => {
+          setDialog(null);
+        }}
+        onDone={(message) => {
+          refocus.current = board === undefined;
+          setNotice(message);
+        }}
+      />
+      {managing && (
+        <BoardManagerDialog
+          onClose={() => {
+            setManaging(false);
           }}
         />
       )}

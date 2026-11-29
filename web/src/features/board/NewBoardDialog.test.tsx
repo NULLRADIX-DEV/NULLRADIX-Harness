@@ -3,7 +3,8 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_ID } from '../../test/boardServer';
 import { boardAdminServer, project } from '../../test/boardAdminServer';
-import { problem } from '../../test/fakeApi';
+import { json, problem } from '../../test/fakeApi';
+import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
 
 const OPS_ID = '0190a0b0-0000-7000-8000-000000000002';
@@ -172,5 +173,57 @@ describe('NewBoardDialog', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(server.api.requests(`POST /api/v1/projects/${PROJECT_ID}/boards`)).toHaveLength(0);
+  });
+
+  it('waits for the projects before it decides what to ask', async () => {
+    const server = boardAdminServer();
+    const hold = gate();
+    server.api.set('GET /api/v1/projects', async () => {
+      await hold.opened;
+      return json(200, { items: [project()] });
+    });
+    renderApp('/board');
+    const dialog = await openDialog();
+    expect(dialog.getByText('Loading the projects...')).toBeInTheDocument();
+    expect(dialog.queryByRole('textbox', { name: 'Project key' })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Create board' })).toBeDisabled();
+
+    hold.open();
+    const name = await dialog.findByRole('textbox', { name: 'Board name' });
+    expect(dialog.queryByRole('textbox', { name: 'Project key' })).not.toBeInTheDocument();
+    expect(dialog.getByRole('combobox', { name: 'Project' })).toHaveValue(PROJECT_ID);
+    expect(name).toHaveFocus();
+  });
+
+  it('puts the focus on the key when the first project has to be made', async () => {
+    const server = boardAdminServer({ projects: [], boards: [] });
+    const hold = gate();
+    server.api.set('GET /api/v1/projects', async () => {
+      await hold.opened;
+      return json(200, { items: [] });
+    });
+    renderApp('/board');
+    await screen.findByRole('heading', { name: 'No board yet' });
+    await userEvent.click(screen.getByRole('button', { name: 'New board' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New board' }));
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    hold.open();
+    expect(await dialog.findByRole('textbox', { name: 'Project key' })).toHaveFocus();
+  });
+
+  it('moves the focus to the page when the first board takes the place of the button', async () => {
+    boardAdminServer({ projects: [], boards: [] });
+    renderApp('/board');
+    await screen.findByRole('heading', { name: 'No board yet' });
+    await userEvent.click(screen.getByRole('button', { name: 'New board' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New board' }));
+    await userEvent.type(await dialog.findByRole('textbox', { name: 'Project key' }), 'ARC');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Project name' }), 'Arches');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Board name' }), 'Main');
+    await userEvent.click(dialog.getByRole('button', { name: 'Create board' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Board', level: 1 })).toHaveFocus();
+    });
   });
 });
