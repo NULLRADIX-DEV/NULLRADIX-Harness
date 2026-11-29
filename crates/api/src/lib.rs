@@ -87,7 +87,7 @@ use nullradix_app::worktrees::WorktreeService;
 use nullradix_app::{AppError, ChangeFeed, ChangeSignal};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceBuilder;
-use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
+use tower_http::compression::predicate::{Predicate, SizeAbove};
 use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -526,7 +526,7 @@ pub(crate) const APP_CSP: &str = concat!(
     "style-src 'self'; connect-src 'self'; media-src 'self'"
 );
 
-/// Smaller bodies fit in one packet, so compressing them only costs time.
+/// Bodies up to this many bytes fit in one packet, so compressing them only costs time.
 const COMPRESS_ABOVE: u64 = 1400;
 
 pub fn router(state: ApiState) -> Router {
@@ -562,15 +562,41 @@ pub fn router(state: ApiState) -> Router {
         .with_state(state)
 }
 
-/// Bodies above a few kilobytes go out compressed at the fastest level; the event stream never.
+/// Text bodies above one packet go out compressed at the fastest level when the client asks.
 fn compression() -> CompressionLayer<impl Predicate> {
-    let worth_it = SizeAbove::new(COMPRESS_ABOVE)
-        .and(NotForContentType::GRPC)
-        .and(NotForContentType::IMAGES)
-        .and(NotForContentType::SSE);
     CompressionLayer::new()
         .quality(CompressionLevel::Fastest)
-        .compress_when(worth_it)
+        .compress_when(SizeAbove::new(COMPRESS_ABOVE).and(Compressible))
+}
+
+/// Only types that shrink: JSON, text, scripts and SVG; never the event stream, which must flow.
+#[derive(Clone, Copy)]
+struct Compressible;
+
+impl Predicate for Compressible {
+    fn should_compress<B: axum::body::HttpBody>(&self, response: &Response<B>) -> bool {
+        let Some(kind) = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+        else {
+            return false;
+        };
+        let essence = kind
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        match essence.split_once('/') {
+            Some(("text", subtype)) => subtype != "event-stream",
+            Some(("application", subtype)) => {
+                matches!(subtype, "json" | "javascript") || subtype.ends_with("+json")
+            }
+            Some((kind, subtype)) => kind == "image" && subtype == "svg+xml",
+            None => false,
+        }
+    }
 }
 
 fn security_header(
@@ -1328,6 +1354,16 @@ pub(crate) mod tests {
         assert_eq!(to_bytes(body, 64 * 1024).await.unwrap(), script.as_bytes());
         let (_, encoded, _) = fetch("/", Some("gzip")).await;
         assert_eq!(encoded, None, "a body of one packet stays as it is");
+        let drawing = format!("<svg>{}</svg>", "<path d=\"M0 0h10v10z\"/>".repeat(200));
+        std::fs::write(dir.path().join("assets").join("logo.svg"), drawing).unwrap();
+        let (_, encoded, _) = fetch("/assets/logo.svg", Some("gzip")).await;
+        assert_eq!(encoded.unwrap(), "gzip");
+        // packed formats are left alone; only listed types are compressed
+        for name in ["photo.png", "font.woff2"] {
+            std::fs::write(dir.path().join("assets").join(name), vec![7_u8; 8000]).unwrap();
+            let (_, encoded, _) = fetch(&format!("/assets/{name}"), Some("gzip")).await;
+            assert_eq!(encoded, None, "{name}");
+        }
         let (headers, encoded, _) = fetch("/api/v1/events", Some("gzip, br")).await;
         assert_eq!(headers[header::CONTENT_TYPE], "text/event-stream");
         assert_eq!(encoded, None, "events must reach the page as they happen");

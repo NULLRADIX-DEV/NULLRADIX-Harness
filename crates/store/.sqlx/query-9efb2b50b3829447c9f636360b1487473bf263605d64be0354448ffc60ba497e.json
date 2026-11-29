@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT rowid AS \"rowid!\" FROM runs WHERE (claude_session_id = ?1 OR id = ?2)\n             AND (?3 IS NULL OR kind = ?3)\n           ORDER BY created_at DESC, id DESC LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "rowid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "rowid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9efb2b50b3829447c9f636360b1487473bf263605d64be0354448ffc60ba497e"
+}

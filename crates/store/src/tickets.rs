@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use nullradix_app::questions::OpenQuestion;
 use nullradix_app::tickets::{
-    HistoryLine, StepProgress, TicketRead, TicketRepository, TicketRow, TicketScope,
+    HistoryLine, Reach, StepProgress, TicketRead, TicketRepository, TicketRow, TicketScope,
     TicketSnapshot, TicketWrite,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity, boards, projects, tickets};
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::boards::missed;
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed, comments, questions};
+use crate::{Store, StoreError, change_feed, comments, id_list, questions};
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid {what}"))
@@ -223,7 +223,7 @@ pub(crate) async fn selected(
                 .await?
         }
     };
-    serde_json::to_string(&rids).map_err(|_| corrupt("ticket ids"))
+    Ok(id_list(&rids))
 }
 
 async fn rows(connection: &mut SqliteConnection, rids: &str) -> Result<Vec<Row>, StoreError> {
@@ -361,19 +361,22 @@ async fn ticket_rows(
 }
 
 /// Keys as a JSON list of `[project, number]` pairs.
-fn key_list<'a>(keys: impl IntoIterator<Item = &'a TicketKey>) -> Result<String, StoreError> {
-    let pairs: Vec<(&str, u32)> = keys
+fn key_list<'a>(keys: impl IntoIterator<Item = &'a TicketKey>) -> String {
+    let pairs: Vec<serde_json::Value> = keys
         .into_iter()
-        .map(|key| (key.project().as_str(), key.number()))
+        .map(|key| serde_json::json!([key.project().as_str(), key.number()]))
         .collect();
-    serde_json::to_string(&pairs).map_err(|_| corrupt("ticket keys"))
+    serde_json::Value::from(pairs).to_string()
 }
 
-/// The index around `keys`: what they reach, their dependents and what those depend on.
+/// The index around `keys`: their dependencies, their dependents and what those depend on.
 async fn dependency_index(
     connection: &mut SqliteConnection,
     keys: &str,
+    reach: Reach,
 ) -> Result<DependencyIndex, StoreError> {
+    // the chain behind the dependencies matters only to cycle checks
+    let chains = matches!(reach, Reach::Chains);
     let rows = sqlx::query!(
         r#"WITH RECURSIVE
              seed(id) AS (
@@ -382,8 +385,11 @@ async fn dependency_index(
                JOIN tickets t ON t.project_id = p.id AND t.number = k.value ->> 1),
              reach(id) AS (
                SELECT id FROM seed
+               UNION SELECT e.depends_on_id FROM seed s
+                     JOIN ticket_dependencies e ON e.ticket_id = s.id
                UNION SELECT e.depends_on_id FROM reach r
-                     JOIN ticket_dependencies e ON e.ticket_id = r.id),
+                     JOIN ticket_dependencies e ON e.ticket_id = r.id
+                     WHERE ?2),
              dependent(id) AS (
                SELECT e.ticket_id FROM seed s
                JOIN ticket_dependencies e ON e.depends_on_id = s.id),
@@ -402,6 +408,7 @@ async fn dependency_index(
            LEFT JOIN projects dp ON dp.id = d.project_id
            ORDER BY t.id, e.position"#,
         keys,
+        chains,
     )
     .fetch_all(connection)
     .await?;
@@ -482,8 +489,8 @@ impl TicketRepository for Store {
         if rows.is_empty() {
             missing_scope(&mut read, scope).await?;
         }
-        let keys = key_list(rows.iter().map(|row| row.ticket.key()))?;
-        let index = dependency_index(&mut read, &keys).await?;
+        let keys = key_list(rows.iter().map(|row| row.ticket.key()));
+        let index = dependency_index(&mut read, &keys, Reach::Direct).await?;
         read.commit().await.map_err(database)?;
         Ok(TicketSnapshot { rows, index })
     }
@@ -496,7 +503,7 @@ impl TicketRepository for Store {
         let Some(row) = ticket_rows(&mut read, Selection::Ticket(id)).await?.pop() else {
             return Ok(None);
         };
-        let index = dependency_index(&mut read, &key_list([key])?).await?;
+        let index = dependency_index(&mut read, &key_list([key]), Reach::Direct).await?;
         let history = history(&mut read, id).await?;
         let steps = steps(&mut read, id).await?;
         let comments = comments::ticket_comments(&mut read, id, false).await?;
@@ -600,7 +607,7 @@ impl TicketWrite for Write {
         if matches.is_empty() {
             return Ok(None);
         }
-        let rids = serde_json::to_string(&matches).map_err(|_| corrupt("ticket ids"))?;
+        let rids = id_list(&matches);
         let first = sqlx::query!(
             r#"SELECT p.key AS project_key, t.number
                FROM tickets t JOIN projects p ON p.id = t.project_id
@@ -617,8 +624,9 @@ impl TicketWrite for Write {
     async fn dependency_index(
         &mut self,
         around: &[TicketKey],
+        reach: Reach,
     ) -> Result<DependencyIndex, AppError> {
-        Ok(dependency_index(&mut self.0, &key_list(around)?).await?)
+        Ok(dependency_index(&mut self.0, &key_list(around), reach).await?)
     }
 
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError> {

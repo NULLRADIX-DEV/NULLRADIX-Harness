@@ -7,11 +7,11 @@ use nullradix_domain::{
     Timestamp, Version,
 };
 use serde_json::{Map, Value, json};
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed};
+use crate::{Store, StoreError, change_feed, id_list};
 
 struct Row {
     id: Uuid,
@@ -265,25 +265,17 @@ fn changed_at(run: &Run) -> Timestamp {
         .unwrap_or_else(|| run.created_at())
 }
 
-/// Runs about a ticket or question, newest first, through `ix_runs_subject`.
+/// Row ids of the runs about a ticket or question, newest first, through `ix_runs_subject`.
 async fn by_subject(
-    reader: &SqlitePool,
+    connection: &mut SqliteConnection,
     subject: &str,
     kind: Option<&str>,
     session: Option<&str>,
     run: Option<Uuid>,
     limit: u32,
-) -> Result<Vec<Row>, sqlx::Error> {
-    sqlx::query_as!(
-        Row,
-        r#"SELECT id AS "id: Uuid", label, status, pid, exit_code, error, created_at,
-                  started_at, finished_at, version, kind, triggered_by, subject_key,
-                  profile_id AS "profile_id: Uuid", profile_name, model, effort, max_turns,
-                  timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
-                  command_args, prompt, claude_session_id, abort_category, abort_reason,
-                  num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-                  cache_write_tokens, model_usage, denied_count, outcome, agent
-           FROM runs WHERE subject_key = ?1
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT rowid AS "rowid!" FROM runs WHERE subject_key = ?1
              AND (?2 IS NULL OR kind = ?2)
              AND (?3 IS NULL OR claude_session_id = ?3 OR id = ?4)
            ORDER BY created_at DESC, id DESC LIMIT ?5"#,
@@ -293,28 +285,20 @@ async fn by_subject(
         run,
         limit,
     )
-    .fetch_all(reader)
+    .fetch_all(connection)
     .await
 }
 
-/// Runs of a Claude session or with the run id, newest first.
+/// Row ids of the runs of a Claude session or with the run id, newest first.
 async fn by_session(
-    reader: &SqlitePool,
+    connection: &mut SqliteConnection,
     session: &str,
     run: Option<Uuid>,
     kind: Option<&str>,
     limit: u32,
-) -> Result<Vec<Row>, sqlx::Error> {
-    sqlx::query_as!(
-        Row,
-        r#"SELECT id AS "id: Uuid", label, status, pid, exit_code, error, created_at,
-                  started_at, finished_at, version, kind, triggered_by, subject_key,
-                  profile_id AS "profile_id: Uuid", profile_name, model, effort, max_turns,
-                  timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
-                  command_args, prompt, claude_session_id, abort_category, abort_reason,
-                  num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-                  cache_write_tokens, model_usage, denied_count, outcome, agent
-           FROM runs WHERE (claude_session_id = ?1 OR id = ?2)
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT rowid AS "rowid!" FROM runs WHERE (claude_session_id = ?1 OR id = ?2)
              AND (?3 IS NULL OR kind = ?3)
            ORDER BY created_at DESC, id DESC LIMIT ?4"#,
         session,
@@ -322,16 +306,32 @@ async fn by_session(
         kind,
         limit,
     )
-    .fetch_all(reader)
+    .fetch_all(connection)
     .await
 }
 
-/// The newest runs, read in the order of `ix_runs_created_at` up to the limit.
+/// Row ids of the newest runs, read in the order of `ix_runs_created_at` up to the limit.
 async fn newest(
-    reader: &SqlitePool,
+    connection: &mut SqliteConnection,
     kind: Option<&str>,
     limit: u32,
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT rowid AS "rowid!" FROM runs WHERE ?1 IS NULL OR kind = ?1
+           ORDER BY created_at DESC, id DESC LIMIT ?2"#,
+        kind,
+        limit,
+    )
+    .fetch_all(connection)
+    .await
+}
+
+/// The runs with these row ids, newest first.
+async fn runs_by_rowid(
+    connection: &mut SqliteConnection,
+    rowids: &[i64],
 ) -> Result<Vec<Row>, sqlx::Error> {
+    let rowids = id_list(rowids);
     sqlx::query_as!(
         Row,
         r#"SELECT id AS "id: Uuid", label, status, pid, exit_code, error, created_at,
@@ -341,12 +341,11 @@ async fn newest(
                   command_args, prompt, claude_session_id, abort_category, abort_reason,
                   num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
                   cache_write_tokens, model_usage, denied_count, outcome, agent
-           FROM runs WHERE ?1 IS NULL OR kind = ?1
-           ORDER BY created_at DESC, id DESC LIMIT ?2"#,
-        kind,
-        limit,
+           FROM runs WHERE rowid IN (SELECT value FROM json_each(?1))
+           ORDER BY created_at DESC, id DESC"#,
+        rowids,
     )
-    .fetch_all(reader)
+    .fetch_all(connection)
     .await
 }
 
@@ -593,15 +592,16 @@ impl RunRepository for Store {
             .as_ref()
             .and_then(|link| link.run)
             .map(|run| run.as_uuid());
-        // one query per leading filter, so each takes its index instead of a scan
-        let found = match (subject, session) {
-            (Some(subject), _) => {
-                by_subject(&self.reader, subject, kind, session, run, limit).await
-            }
-            (None, Some(session)) => by_session(&self.reader, session, run, kind, limit).await,
-            (None, None) => newest(&self.reader, kind, limit).await,
-        };
-        let rows = found.map_err(database)?;
+        let mut read = self.reader.begin().await.map_err(database)?;
+        // one id query per leading filter, so each takes its index instead of a scan
+        let rowids = match (subject, session) {
+            (Some(subject), _) => by_subject(&mut read, subject, kind, session, run, limit).await,
+            (None, Some(session)) => by_session(&mut read, session, run, kind, limit).await,
+            (None, None) => newest(&mut read, kind, limit).await,
+        }
+        .map_err(database)?;
+        let rows = runs_by_rowid(&mut read, &rowids).await.map_err(database)?;
+        read.commit().await.map_err(database)?;
         runs_of(rows)
     }
 

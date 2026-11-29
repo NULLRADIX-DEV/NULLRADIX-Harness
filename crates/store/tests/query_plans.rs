@@ -11,12 +11,12 @@ use std::sync::{Arc, Mutex};
 
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::projects::ProjectService;
-use nullradix_app::runs::{RunFilter, RunRepository};
+use nullradix_app::runs::{RunFilter, RunLink, RunRepository};
 use nullradix_app::tickets::{
     NewTicket, TicketFilter, TicketPatch, TicketScope, TicketService, WriteOptions,
 };
 use nullradix_app::{ChangeSignal, SystemClock, UuidV7Generator};
-use nullradix_domain::Actor;
+use nullradix_domain::{Actor, Id};
 use nullradix_store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection, Row, SqliteConnection};
@@ -127,7 +127,7 @@ fn aliases(sql: &str, tables: &BTreeSet<String>) -> HashMap<String, String> {
     found
 }
 
-/// Plan lines that read a whole table of the schema.
+/// Plan lines that read a whole table of the schema, also to build an automatic index.
 async fn scans(
     connection: &mut SqliteConnection,
     sql: &str,
@@ -141,10 +141,12 @@ async fn scans(
     plan.iter()
         .map(|row| row.get::<String, _>("detail"))
         .filter(|detail| {
-            detail
-                .strip_prefix("SCAN ")
-                .and_then(|rest| rest.split_whitespace().next())
-                .is_some_and(|name| names.contains_key(name))
+            // an automatic index is built from the whole table at every run of the statement
+            detail.contains("AUTOMATIC")
+                || detail
+                    .strip_prefix("SCAN ")
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .is_some_and(|name| names.contains_key(name))
         })
         .collect()
 }
@@ -211,7 +213,7 @@ async fn board(dir: &std::path::Path) -> Board {
     }
 }
 
-/// Detail, list by board, create, move, save, a new dependency and the runs of a ticket.
+/// Detail, lists by board and project, create, move, save, a new dependency and run lists.
 async fn use_the_board(board: &Board) {
     let Board {
         store,
@@ -260,13 +262,35 @@ async fn use_the_board(board: &Board) {
         .update("ARC-2", &rewired, person, version, PERSON)
         .await
         .unwrap();
-    let filter = RunFilter {
-        subject_key: Some(String::from("ARC-2")),
-        ..RunFilter::default()
+    let project = TicketScope {
+        project: Some(main.project()),
+        board: None,
     };
-    RunRepository::find(store.as_ref(), &filter, 50)
+    tickets
+        .list(&TicketFilter {
+            scope: project,
+            ..TicketFilter::default()
+        })
         .await
         .unwrap();
+    let link = RunLink {
+        claude_session: String::from("session-1"),
+        run: Some(Id::from_uuid(uuid::Uuid::nil())),
+    };
+    for filter in [
+        RunFilter {
+            subject_key: Some(String::from("ARC-2")),
+            ..RunFilter::default()
+        },
+        RunFilter {
+            link: Some(link),
+            ..RunFilter::default()
+        },
+    ] {
+        RunRepository::find(store.as_ref(), &filter, 50)
+            .await
+            .unwrap();
+    }
 }
 
 /// Plan lines of the recorded statements that read a whole table, each with its statement.

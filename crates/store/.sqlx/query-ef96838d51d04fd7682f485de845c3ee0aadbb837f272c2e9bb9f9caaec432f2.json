@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH RECURSIVE\n             seed(id) AS (\n               SELECT t.id FROM json_each(?1) k\n               JOIN projects p ON p.key = k.value ->> 0\n               JOIN tickets t ON t.project_id = p.id AND t.number = k.value ->> 1),\n             reach(id) AS (\n               SELECT id FROM seed\n               UNION SELECT e.depends_on_id FROM seed s\n                     JOIN ticket_dependencies e ON e.ticket_id = s.id\n               UNION SELECT e.depends_on_id FROM reach r\n                     JOIN ticket_dependencies e ON e.ticket_id = r.id\n                     WHERE ?2),\n             dependent(id) AS (\n               SELECT e.ticket_id FROM seed s\n               JOIN ticket_dependencies e ON e.depends_on_id = s.id),\n             near(id) AS (\n               SELECT id FROM reach\n               UNION SELECT id FROM dependent\n               UNION SELECT e.depends_on_id FROM dependent d\n                     JOIN ticket_dependencies e ON e.ticket_id = d.id)\n           SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.number, t.status,\n                  dp.key AS \"dependency_project?\", d.number AS \"dependency_number?\"\n           FROM near n\n           JOIN tickets t ON t.id = n.id\n           JOIN projects p ON p.id = t.project_id\n           LEFT JOIN ticket_dependencies e ON e.ticket_id = t.id\n           LEFT JOIN tickets d ON d.id = e.depends_on_id\n           LEFT JOIN projects dp ON dp.id = d.project_id\n           ORDER BY t.id, e.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "project_key",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "dependency_project?",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "dependency_number?",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ef96838d51d04fd7682f485de845c3ee0aadbb837f272c2e9bb9f9caaec432f2"
+}

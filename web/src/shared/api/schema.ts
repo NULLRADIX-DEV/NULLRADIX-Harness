@@ -3166,8 +3166,7 @@ export interface components {
         OutputLineDto: {
             /** Format: int64 */
             seq: number;
-            /** @description Left out for standard output, the stream of nearly every line. */
-            stream?: components["schemas"]["OutputStreamDto"];
+            stream: components["schemas"]["OutputStreamDto"];
             text: string;
         };
         /** @enum {string} */

@@ -14,7 +14,7 @@ use nullradix_app::comments::CommentWrite;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{OpenQuestion, QuestionWrite};
 use nullradix_app::tickets::{
-    NewTicket, PlanInput, StepGuard, StepPatch, TicketDetail, TicketFilter, TicketPatch,
+    NewTicket, PlanInput, Reach, StepGuard, StepPatch, TicketDetail, TicketFilter, TicketPatch,
     TicketRead, TicketRepository, TicketScope, TicketService, TicketSnapshot, TicketWrite,
     WriteOptions,
 };
@@ -2062,11 +2062,20 @@ async fn tickets_move_between_boards_of_one_project_all_or_none() {
 struct Counting {
     inner: Box<dyn TicketWrite>,
     reads: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    gate: Option<Arc<Gate>>,
+}
+
+/// Holds a write right after it read the dependency index, until the test lets it go on.
+#[derive(Default)]
+struct Gate {
+    reached: tokio::sync::Notify,
+    release: tokio::sync::Notify,
 }
 
 struct Reading {
     store: Arc<Store>,
     reads: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    gate: Option<Arc<Gate>>,
 }
 
 #[async_trait::async_trait]
@@ -2075,6 +2084,7 @@ impl TicketRepository for Reading {
         Ok(Box::new(Counting {
             inner: TicketRepository::begin(self.store.as_ref()).await?,
             reads: self.reads.clone(),
+            gate: self.gate.clone(),
         }))
     }
 
@@ -2232,9 +2242,15 @@ impl TicketWrite for Counting {
     async fn dependency_index(
         &mut self,
         tickets: &[TicketKey],
+        reach: Reach,
     ) -> Result<DependencyIndex, AppError> {
         self.reads.lock().unwrap().push("dependency_index");
-        self.inner.dependency_index(tickets).await
+        let index = self.inner.dependency_index(tickets, reach).await;
+        if let Some(gate) = &self.gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+        index
     }
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError> {
         self.inner.autopilot_keep_label().await
@@ -2300,6 +2316,7 @@ async fn a_claim_reads_dependencies_and_questions_only_when_the_checks_before_th
         Arc::new(Reading {
             store: fx.store.clone(),
             reads: reads.clone(),
+            gate: None,
         }),
         fx.store.clone(),
         Arc::new(SystemClock),
@@ -2355,8 +2372,58 @@ async fn a_claim_reads_dependencies_and_questions_only_when_the_checks_before_th
             vec!["dependency_index"]
         )
     );
+    // a forced claim skips the dependency and question locks, so it reads neither
     let (result, seen) = claim("ARC-3", None, true).await;
-    assert_eq!((result, seen), (Ok(()), vec!["dependency_index"]));
+    assert_eq!((result, seen), (Ok(()), vec![]));
+}
+
+#[tokio::test]
+async fn an_update_reads_the_dependency_index_once_for_all_its_checks() {
+    let fx = fixture().await;
+    let (_, board) = fx.board("ARC").await;
+    let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tickets = TicketService::new(
+        Arc::new(Reading {
+            store: fx.store.clone(),
+            reads: reads.clone(),
+            gate: None,
+        }),
+        fx.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    );
+    for title in ["One", "Two"] {
+        let done = NewTicket {
+            status: Some(String::from("done")),
+            acceptance: Some(String::from("It works.")),
+            ..titled(title)
+        };
+        fx.create(&board, done, PERSON).await.unwrap();
+    }
+    let both = NewTicket {
+        depends_on: vec![String::from("ARC-1"), String::from("ARC-2")],
+        ..titled("Three")
+    };
+    fx.create(&board, both, PERSON).await.unwrap();
+    // the cycle check, the agent's dropped dependency and the status lock all need the index
+    let patch = TicketPatch {
+        depends_on: Some(vec![String::from("ARC-2")]),
+        status: Some(String::from("planned")),
+        ..TicketPatch::default()
+    };
+    let version = Version::parse(1).unwrap();
+    let updated = tickets
+        .update("ARC-3", &patch, &fx.person, version, FROM_AGENT)
+        .await
+        .unwrap();
+    assert_eq!(updated.view.ticket.record().status, TicketStatus::Planned);
+    let seen = reads.lock().unwrap().clone();
+    let index_reads = seen
+        .iter()
+        .filter(|read| **read == "dependency_index")
+        .count();
+    assert_eq!(index_reads, 1, "{seen:?}");
 }
 
 /// Plants a reason on a ticket not blocked, like a legacy row.
@@ -2794,27 +2861,31 @@ async fn the_index_reads_only_the_tickets_around_the_asked_ones() {
     crossing_boards(&fx).await;
     let mut write = TicketRepository::begin(fx.store.as_ref()).await.unwrap();
     let around = [TicketKey::parse("ARC-3").unwrap()];
-    let index = write.dependency_index(&around).await.unwrap();
-    let mut read: Vec<String> = index.edges().keys().map(ToString::to_string).collect();
-    read.sort();
-    // what it reaches, its dependents and what those depend on; never ARC-6 or WEB-3
+    let mut read = async |reach| {
+        let index = write.dependency_index(&around, reach).await.unwrap();
+        let mut keys: Vec<String> = index.edges().keys().map(ToString::to_string).collect();
+        keys.sort();
+        keys
+    };
+    // its dependencies, its dependents and what those depend on; never ARC-6 or WEB-3
     assert_eq!(
-        read,
+        read(Reach::Direct).await,
+        ["ARC-0002", "ARC-0003", "ARC-0004", "WEB-0001", "WEB-0002"]
+    );
+    // a cycle check follows the chain down to ARC-1 as well
+    assert_eq!(
+        read(Reach::Chains).await,
         [
             "ARC-0001", "ARC-0002", "ARC-0003", "ARC-0004", "WEB-0001", "WEB-0002"
         ]
     );
-    let nothing = write.dependency_index(&[]).await.unwrap();
-    assert!(nothing.edges().is_empty());
-    let unknown = [TicketKey::parse("ARC-99").unwrap()];
-    assert!(
-        write
-            .dependency_index(&unknown)
-            .await
-            .unwrap()
-            .edges()
-            .is_empty()
-    );
+    for reach in [Reach::Direct, Reach::Chains] {
+        let nothing = write.dependency_index(&[], reach).await.unwrap();
+        assert!(nothing.edges().is_empty());
+        let unknown = [TicketKey::parse("ARC-99").unwrap()];
+        let missing = write.dependency_index(&unknown, reach).await.unwrap();
+        assert!(missing.edges().is_empty());
+    }
 }
 
 #[tokio::test]
@@ -2870,28 +2941,49 @@ async fn cycles_across_boards_and_projects_are_refused_with_their_path() {
 }
 
 #[tokio::test]
-async fn two_writes_closing_a_cycle_at_once_leave_one_of_them_refused() {
+async fn a_write_closing_a_cycle_waits_for_the_one_in_flight_and_is_refused() {
     let fx = fixture().await;
     let (_, arc) = fx.board("ARC").await;
     let (_, web) = fx.board("WEB").await;
     fx.create(&arc, titled("Here"), AGENT).await.unwrap();
     fx.create(&web, titled("There"), AGENT).await.unwrap();
+    let gate = Arc::new(Gate::default());
+    let gated = TicketService::new(
+        Arc::new(Reading {
+            store: fx.store.clone(),
+            reads: Arc::new(std::sync::Mutex::new(Vec::new())),
+            gate: Some(gate.clone()),
+        }),
+        fx.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    );
     let towards = |key: &str| TicketPatch {
         depends_on: Some(vec![key.to_owned()]),
         ..TicketPatch::default()
     };
     let version = Version::parse(1).unwrap();
     let (here, there) = (towards("WEB-1"), towards("ARC-1"));
-    let (first, second) = tokio::join!(
-        fx.tickets
-            .update("ARC-1", &here, &fx.person, version, AGENT),
-        fx.tickets
-            .update("WEB-1", &there, &fx.person, version, AGENT),
-    );
-    let mut codes: Vec<&str> = [&first, &second]
-        .iter()
-        .map(|result| result.as_ref().map_or_else(AppError::code, |_| "ok"))
-        .collect();
-    codes.sort_unstable();
-    assert_eq!(codes, ["dependency-cycle", "ok"]);
+    let first = gated.update("ARC-1", &here, &fx.person, version, AGENT);
+    let second = fx
+        .tickets
+        .update("WEB-1", &there, &fx.person, version, AGENT);
+    tokio::pin!(first, second);
+    // the first write checked its cycle and holds the writer, not yet committed
+    tokio::select! {
+        biased;
+        _ = &mut first => panic!("the first write passed its gate"),
+        () = gate.reached.notified() => {}
+    }
+    // the second starts now and has to wait instead of checking the old edges
+    tokio::select! {
+        biased;
+        _ = &mut second => panic!("the second write ran beside the first"),
+        () = std::future::ready(()) => {}
+    }
+    gate.release.notify_one();
+    let (first, second) = tokio::join!(first, second);
+    assert!(first.is_ok(), "{first:?}");
+    assert_eq!(second.unwrap_err().code(), "dependency-cycle");
 }

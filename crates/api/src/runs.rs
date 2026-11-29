@@ -102,24 +102,16 @@ pub struct StartRun {
     pub timeout_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum OutputStreamDto {
-    #[default]
     Stdout,
     Stderr,
-}
-
-/// Whether a field holds its default, so serde leaves it out.
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct OutputLineDto {
     pub seq: i64,
-    /// Left out for standard output, the stream of nearly every line.
-    #[serde(default, skip_serializing_if = "is_default")]
     pub stream: OutputStreamDto,
     pub text: String,
 }
@@ -342,23 +334,6 @@ mod tests {
     use serde_json::json;
 
     use crate::tests::{bearer, local, open_session, send, test_api};
-
-    #[test]
-    fn output_lines_name_their_stream_only_when_it_is_not_standard_output() {
-        use super::{OutputLineDto, OutputStreamDto};
-
-        let line = |stream| OutputLineDto {
-            seq: 7,
-            stream,
-            text: String::from("{\"type\":\"result\"}"),
-        };
-        let out = serde_json::to_string(&line(OutputStreamDto::Stdout)).unwrap();
-        assert_eq!(out, r#"{"seq":7,"text":"{\"type\":\"result\"}"}"#);
-        let err = serde_json::to_value(line(OutputStreamDto::Stderr)).unwrap();
-        assert_eq!(err["stream"], "stderr");
-        let read: OutputLineDto = serde_json::from_str(&out).unwrap();
-        assert_eq!(read, line(OutputStreamDto::Stdout));
-    }
 
     #[tokio::test]
     async fn only_token_holders_start_runs_and_failures_are_recorded() {

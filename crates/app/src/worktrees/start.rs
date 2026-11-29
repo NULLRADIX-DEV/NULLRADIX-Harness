@@ -496,7 +496,9 @@ impl WorktreeService {
         after.worktree = Some(worktree.path().as_str().to_owned());
         after.status = TicketStatus::InProgress;
         after.blocked_reason = None;
-        crate::tickets::guard_agent_write(write.as_mut(), from_agent, before, &after).await?;
+        let mut index = crate::tickets::WriteIndex::around(record, &after);
+        crate::tickets::guard_agent_write(write.as_mut(), from_agent, before, &after, &mut index)
+            .await?;
         let now = self.clock.now();
         let revised = before.revised(after, now);
         let history = self
@@ -536,7 +538,9 @@ async fn fresh(
 ) -> Result<Ticket, AppError> {
     let ticket = tickets::load(write, key, None).await?;
     refuse_started(&ticket)?;
-    let index = write.dependency_index(&ticket.record().depends_on).await?;
+    let index = write
+        .dependency_index(&ticket.record().depends_on, crate::tickets::Reach::Direct)
+        .await?;
     let questions = tickets::open_question_keys(write, ticket.id()).await?;
     check_start(
         &ticket,

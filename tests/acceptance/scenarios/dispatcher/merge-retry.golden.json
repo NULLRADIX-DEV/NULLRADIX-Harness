@@ -1807,6 +1807,7 @@
         "lines": [
           {
             "seq": 1,
+            "stream": "stdout",
             "text": "Merge ARC-0001 \"Build the discount\" (ticket/ARC-0001-build-the-discount)"
           }
         ]
