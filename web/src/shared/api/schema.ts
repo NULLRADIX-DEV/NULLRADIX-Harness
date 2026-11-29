@@ -245,6 +245,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_backups"];
+        put?: never;
+        post: operations["create_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_backup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/{name}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["backup_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/boards": {
         parameters: {
             query?: never;
@@ -1350,6 +1414,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_backup_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/claude-theme": {
         parameters: {
             query?: never;
@@ -2217,6 +2297,61 @@ export interface components {
             available: boolean;
             /** @description Whether the login entry exists now. */
             enabled: boolean;
+        };
+        BackupDto: {
+            /** Format: int64 */
+            createdAt: number;
+            /** @description File name, also the key for download and restore. */
+            name: string;
+            reason: components["schemas"]["BackupReasonDto"];
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            size: number;
+        };
+        BackupFailureDto: {
+            /** Format: int64 */
+            at: number;
+            detail: string;
+        };
+        /** @enum {string} */
+        BackupReasonDto: "scheduled" | "manual" | "pre-migration" | "pre-restore";
+        BackupSettingsDto: {
+            /** @description Scheduled backups on or off; the backup before migrations always happens. */
+            enabled: boolean;
+            /** @description Absolute folder, `null` for the default below the data folder. */
+            folder?: string | null;
+            /** Format: int32 */
+            intervalHours: number;
+            /**
+             * Format: int32
+             * @description Backups kept; older ones of any reason are removed.
+             */
+            keep: number;
+            /**
+             * Format: int64
+             * @description `null` while nothing is stored and the defaults apply.
+             */
+            version?: number | null;
+        };
+        BackupsDto: {
+            /** @description The folder backups go to now. */
+            folder: string;
+            /** @description Why the folder is not used, such as a share host no longer allowed; the list is empty then. */
+            folderProblem?: string | null;
+            /** @description Newest first. */
+            items: components["schemas"]["BackupDto"][];
+            lastFailure?: components["schemas"]["BackupFailureDto"] | null;
+            lastRestore?: components["schemas"]["LastRestoreDto"] | null;
+            /**
+             * Format: int64
+             * @description When the next scheduled backup is due, `null` when the schedule is off.
+             */
+            nextDue?: number | null;
+            /** @description A restore waits for the daemon to stop and swap the database. */
+            restoring: boolean;
+            settings: components["schemas"]["BackupSettingsDto"];
         };
         /**
          * @description How the starting point of a replacement compares with the shipped file today.
@@ -3127,6 +3262,15 @@ export interface components {
         };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
+        LastRestoreDto: {
+            /** Format: int64 */
+            at: number;
+            detail: string;
+            outcome: components["schemas"]["RestoreOutcomeDto"];
+            /** @description The backup of the database the restore replaced. */
+            safety?: string | null;
+            source: string;
+        };
         /**
          * @description What a log line is about.
          * @enum {string}
@@ -3791,6 +3935,22 @@ export interface components {
             /** Format: int64 */
             wip: number;
         };
+        RestoreBackup: {
+            /** @description The backup name again, or the file name of the path, typed by the person. */
+            confirm: string;
+            /** @description A backup name; a token outside runs may give an absolute path to a local file. */
+            file: string;
+        };
+        /** @enum {string} */
+        RestoreOutcomeDto: "restored" | "refused" | "failed";
+        RestoreStarted: {
+            /**
+             * Format: int64
+             * @description Newest migration of the backup; an older schema is migrated after the swap.
+             */
+            schema: number;
+            source: string;
+        };
         /**
          * @description What a resume did with the ticket's worktree.
          * @enum {string}
@@ -4153,6 +4313,20 @@ export interface components {
         SetAutostart: {
             /** @description Start NULLRADIX at login, or stop doing so. */
             enabled: boolean;
+        };
+        SetBackupSettings: {
+            enabled: boolean;
+            /** @description Absolute folder; `null` or blank for the default. */
+            folder?: string | null;
+            /** Format: int32 */
+            intervalHours: number;
+            /** Format: int32 */
+            keep: number;
+            /**
+             * Format: int64
+             * @description The version read; leave it out while no settings are stored.
+             */
+            version?: number | null;
         };
         /** @description Points a board to the repository checked out at a folder on a runner. */
         SetBoardRepository: {
@@ -5862,6 +6036,262 @@ export interface operations {
             };
             /** @description Sessions cannot create codes; neither can runs of agents */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_backups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    /** @description URL of the backup file */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `network-path-refused` for a folder on an unlisted host */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup-check-failed`: the copy failed its integrity check */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restore_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreBackup"];
+            };
+        };
+        responses: {
+            /** @description Checked and staged; the daemon stops, swaps the database and starts again, with the dispatcher off */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStarted"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for agents, `step-up-required` for a session without a confirmation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup-restore-runs-active` while runs write, `backup-restore-pending` while one waits */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup-confirm-mismatch`, `backup-name-invalid`, `backup-damaged`, `backup-foreign`, `backup-unfinished`, `backup-newer` or `network-path-refused`, naming the field */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Backup name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup file is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for agents, `command-change-needs-person` for tokens, `step-up-required` without a confirmation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `network-path-refused` for a folder on a host no longer allowed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    backup_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Backup name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The database file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.sqlite3": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup-not-found` */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10523,6 +10953,64 @@ export interface operations {
             };
             /** @description `autostart-unavailable`: this host has no login */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_backup_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBackupSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for agents; a new folder, fewer backups to keep or switching the schedule off need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup-settings-invalid` or `network-path-refused`, naming the field */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

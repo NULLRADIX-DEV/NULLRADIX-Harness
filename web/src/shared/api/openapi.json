@@ -1117,6 +1117,296 @@
         ]
       }
     },
+    "/api/v1/backups": {
+      "get": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "list_backups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "create_backup",
+        "responses": {
+          "201": {
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the backup file"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`network-path-refused` for a folder on an unlisted host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`backup-check-failed`: the copy failed its integrity check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backups/restore": {
+      "post": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "restore_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBackup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Checked and staged; the daemon stops, swaps the database and starts again, with the dispatcher off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for agents, `step-up-required` for a session without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`backup-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`backup-restore-runs-active` while runs write, `backup-restore-pending` while one waits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`backup-confirm-mismatch`, `backup-name-invalid`, `backup-damaged`, `backup-foreign`, `backup-unfinished`, `backup-newer` or `network-path-refused`, naming the field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backups/{name}": {
+      "delete": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "delete_backup",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Backup name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The backup file is gone"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for agents, `command-change-needs-person` for tokens, `step-up-required` without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`backup-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`network-path-refused` for a folder on a host no longer allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backups/{name}/file": {
+      "get": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "backup_file",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Backup name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The database file",
+            "content": {
+              "application/vnd.sqlite3": {}
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`backup-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/boards": {
       "get": {
         "tags": [
@@ -7258,6 +7548,74 @@
         }
       }
     },
+    "/api/v1/settings/backups": {
+      "put": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "set_backup_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBackupSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for agents; a new folder, fewer backups to keep or switching the schedule off need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`backup-settings-invalid` or `network-path-refused`, naming the field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/claude-theme": {
       "get": {
         "tags": [
@@ -11890,6 +12248,164 @@
           }
         }
       },
+      "BackupDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "reason",
+          "createdAt",
+          "size"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "File name, also the key for download and restore."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BackupReasonDto"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes.",
+            "minimum": 0
+          }
+        }
+      },
+      "BackupFailureDto": {
+        "type": "object",
+        "required": [
+          "at",
+          "detail"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "BackupReasonDto": {
+        "type": "string",
+        "enum": [
+          "scheduled",
+          "manual",
+          "pre-migration",
+          "pre-restore"
+        ]
+      },
+      "BackupSettingsDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "intervalHours",
+          "keep"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Scheduled backups on or off; the backup before migrations always happens."
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute folder, `null` for the default below the data folder."
+          },
+          "intervalHours": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "keep": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Backups kept; older ones of any reason are removed.",
+            "minimum": 0
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` while nothing is stored and the defaults apply."
+          }
+        }
+      },
+      "BackupsDto": {
+        "type": "object",
+        "required": [
+          "settings",
+          "folder",
+          "items",
+          "restoring"
+        ],
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "The folder backups go to now."
+          },
+          "folderProblem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the folder is not used, such as a share host no longer allowed; the list is empty then."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupDto"
+            },
+            "description": "Newest first."
+          },
+          "lastFailure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupFailureDto",
+                "description": "The last scheduled backup that failed, until one works again."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastRestore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastRestoreDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nextDue": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the next scheduled backup is due, `null` when the schedule is off."
+          },
+          "restoring": {
+            "type": "boolean",
+            "description": "A restore waits for the daemon to stop and swap the database."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/BackupSettingsDto"
+          }
+        }
+      },
       "BaseStateDto": {
         "type": "string",
         "description": "How the starting point of a replacement compares with the shipped file today.",
@@ -14805,6 +15321,37 @@
           "same-spec"
         ]
       },
+      "LastRestoreDto": {
+        "type": "object",
+        "required": [
+          "at",
+          "source",
+          "outcome",
+          "detail"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/RestoreOutcomeDto"
+          },
+          "safety": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The backup of the database the restore replaced."
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
       "LineKindDto": {
         "type": "string",
         "description": "What a log line is about.",
@@ -16864,6 +17411,49 @@
           }
         }
       },
+      "RestoreBackup": {
+        "type": "object",
+        "required": [
+          "file",
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "description": "The backup name again, or the file name of the path, typed by the person."
+          },
+          "file": {
+            "type": "string",
+            "description": "A backup name; a token outside runs may give an absolute path to a local file."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RestoreOutcomeDto": {
+        "type": "string",
+        "enum": [
+          "restored",
+          "refused",
+          "failed"
+        ]
+      },
+      "RestoreStarted": {
+        "type": "object",
+        "required": [
+          "source",
+          "schema"
+        ],
+        "properties": {
+          "schema": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Newest migration of the backup; an older schema is migrated after the swap."
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
       "ResumeOutcome": {
         "type": "string",
         "description": "What a resume did with the ticket's worktree.",
@@ -18053,6 +18643,45 @@
           "enabled": {
             "type": "boolean",
             "description": "Start NULLRADIX at login, or stop doing so."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetBackupSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "intervalHours",
+          "keep"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute folder; `null` or blank for the default."
+          },
+          "intervalHours": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "keep": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The version read; leave it out while no settings are stored."
           }
         },
         "additionalProperties": false
