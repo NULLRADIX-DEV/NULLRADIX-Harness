@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nullradix_client::{Client, ClientError, Discovery, DiscoveryError, DiscoveryFile, token};
+use nullradix_client::{
+    Client, ClientError, Discovery, DiscoveryError, DiscoveryFile, STOP_GRACE, StartHold, token,
+};
 use nullradix_os::{Paths, PathsError, process_alive, spawn_detached};
 use url::Url;
 
 const STARTUP: Duration = Duration::from_secs(20);
-/// Shutdown waits up to 10 s each for requests, the scheduler, a pass and setups.
-const STOP: Duration = Duration::from_secs(60);
 #[cfg(windows)]
 const RELEASE_TRIES: u32 = 10;
 #[cfg(windows)]
@@ -40,8 +40,10 @@ pub(crate) enum LaunchError {
     Timeout(PathBuf),
     #[error("an update is installing; the daemon stays down until the app restarts")]
     Updating,
-    #[error("the daemon did not stop within {} seconds", STOP.as_secs())]
+    #[error("the daemon did not stop within {} seconds", STOP_GRACE.as_secs())]
     StopTimeout,
+    #[error("cannot mark the update in the data folder: {0}")]
+    Hold(io::Error),
     #[error(
         "the running daemon (pid {pid}) speaks API version {found}, this app needs {expected}; quit that daemon and open NULLRADIX again"
     )]
@@ -233,9 +235,7 @@ pub(crate) fn running_client(setup: &Setup) -> Result<Option<Client>, LaunchErro
 
 /// The daemon of these paths while its process lives, whatever API version it speaks.
 fn alive(paths: &Paths) -> Result<Option<Discovery>, LaunchError> {
-    Ok(DiscoveryFile::in_dir(&paths.data)
-        .read()?
-        .filter(Discovery::process_alive))
+    Ok(DiscoveryFile::in_dir(&paths.data).alive()?)
 }
 
 /// Whether a process holds the program open; Windows refuses write access to such a file.
@@ -274,8 +274,21 @@ pub(crate) fn program_released(_program: &Path) -> bool {
 /// Set while an update installs; no caller may start a daemon then.
 static DAEMON_HELD_DOWN: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn hold_daemon_down(held: bool) {
+/// Holds starts in this app and, through a file in the data folder, in `nullradix stop --restart`.
+pub(crate) fn hold_daemon_down(setup: &Setup, held: bool) {
     DAEMON_HELD_DOWN.store(held, Ordering::SeqCst);
+    let marked = setup.paths().map_err(LaunchError::from).and_then(|paths| {
+        let marker = StartHold::in_dir(&paths.data);
+        if held {
+            marker.hold()
+        } else {
+            marker.release()
+        }
+        .map_err(LaunchError::Hold)
+    });
+    if let Err(error) = marked {
+        crate::report_failure(&error);
+    }
 }
 
 fn refuse_start(held: bool) -> Result<(), LaunchError> {
@@ -293,14 +306,11 @@ pub(crate) fn stop_daemon(setup: &Setup) -> Result<(), LaunchError> {
         return Ok(());
     };
     local_client(&paths, &discovery)?.stop_daemon()?;
-    let deadline = Instant::now() + STOP;
-    while Instant::now() < deadline {
-        if !process_alive(discovery.pid) {
-            return Ok(());
-        }
-        thread::sleep(POLL);
+    if discovery.wait_until_gone(STOP_GRACE) {
+        Ok(())
+    } else {
+        Err(LaunchError::StopTimeout)
     }
-    Err(LaunchError::StopTimeout)
 }
 
 /// Finds the running daemon or starts one, then asks it for a one-time sign-in URL.
@@ -566,12 +576,22 @@ mod tests {
             daemon: home.path().join("nullradix"),
             web_dir: None,
         };
-        hold_daemon_down(true);
+        let data = setup.paths().unwrap().data;
+        fs::create_dir_all(&data).unwrap();
+        hold_daemon_down(&setup, true);
+        let marked = StartHold::in_dir(&data).holder().unwrap();
         let held = sign_in_url(&setup).err();
-        hold_daemon_down(false);
+        let names: Vec<String> = fs::read_dir(&data)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        hold_daemon_down(&setup, false);
         assert!(matches!(held, Some(LaunchError::Updating)), "{held:?}");
+        // the command line sees the hold too, and its end
+        assert_eq!(marked, Some(std::process::id()));
+        assert_eq!(StartHold::in_dir(&data).holder().unwrap(), None);
         // the gate sits before anything is created or spawned
-        assert!(!setup.paths().unwrap().data.exists());
+        assert_eq!(names, ["daemon-hold"]);
     }
 
     #[test]
@@ -585,6 +605,7 @@ mod tests {
             version: String::from("0.1.0"),
             api_version: 1,
             started_at: 0,
+            serve_args: Vec::new(),
         };
         DiscoveryFile::in_dir(&paths.data).write(&record).unwrap();
         assert!(alive(&paths).unwrap().is_none());
@@ -614,6 +635,7 @@ mod tests {
                 version: String::from("0.1.0"),
                 api_version: 1,
                 started_at: 0,
+                serve_args: Vec::new(),
             };
             DiscoveryFile::in_dir(&paths.data).write(&record).unwrap();
             assert!(running(&paths).unwrap().is_none(), "pid {pid}");

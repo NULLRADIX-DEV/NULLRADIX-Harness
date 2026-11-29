@@ -2,7 +2,6 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::net::SocketAddr;
 use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
@@ -10,25 +9,23 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use clap::Args;
-use nullradix_client::{Client, Discovery, DiscoveryError, DiscoveryFile};
-use nullradix_os::{Paths, process_alive, spawn_detached};
+use nullradix_client::{Client, Discovery, DiscoveryFile, STOP_GRACE, StartHold};
+use nullradix_os::{Paths, spawn_detached};
 
 use crate::config::Profile;
 use crate::connect::connect;
 
-/// Shutdown waits up to 10 s each for requests, the scheduler, a pass and setups.
-const STOP: Duration = Duration::from_secs(60);
 const STARTUP: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(150);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) const STOP_AFTER: &str = "Runs go on while the daemon is down. \
-The next command that needs the daemon, the desktop app or `nullradix serve` starts it again.";
+The desktop app or `nullradix serve` starts it again; `--restart` does it right away.";
 
 #[derive(Args)]
 pub(crate) struct StopArgs {
-    /// Start the daemon again on the same port when it was running
+    /// Start the daemon again on the same port and with the same flags when it was running
     #[arg(long)]
     restart: bool,
 }
@@ -39,67 +36,73 @@ pub(crate) fn run(
     home: Option<&Path>,
 ) -> anyhow::Result<ExitCode> {
     let paths = Paths::resolve(profile.app_name(), home)?;
-    let Some(old) = alive(&paths)? else {
+    let discovery = DiscoveryFile::in_dir(&paths.data);
+    let Some(old) = discovery.alive()? else {
         println!("daemon is not running");
         return Ok(ExitCode::SUCCESS);
     };
+    // the updater replaces the program; a daemon started now would hold it
+    let hold = StartHold::in_dir(&paths.data);
+    if args.restart
+        && let Some(holder) = hold.holder()?
+    {
+        bail!(
+            "an update is installing (pid {holder}); stop without --restart or try again after it"
+        );
+    }
     connect(profile, home)?.stop_daemon()?;
-    wait_until_gone(old.pid)?;
+    if !old.wait_until_gone(STOP_GRACE) {
+        bail!(
+            "the daemon did not stop within {} seconds",
+            STOP_GRACE.as_secs()
+        );
+    }
     if !args.restart {
         println!("daemon stopped");
         return Ok(ExitCode::SUCCESS);
     }
     let program = env::current_exe().context("cannot find this program")?;
-    let serve = serve_args(profile, home, old.address);
-    spawn_detached(&program, &serve, &paths.data)
+    let started = spawn_detached(&program, &serve_args(profile, home, &old), &paths.data)
         .with_context(|| format!("cannot start {}", program.display()))?;
-    let new = wait_until_ready(&paths, old.pid)?;
+    let new = wait_until_ready(&discovery, started, &paths)?;
     println!("daemon restarted at {} (pid {})", new.address, new.pid);
     Ok(ExitCode::SUCCESS)
 }
 
-/// The daemon of these paths while its process lives; a damaged file counts as none.
-fn alive(paths: &Paths) -> anyhow::Result<Option<Discovery>> {
-    match DiscoveryFile::in_dir(&paths.data).read() {
-        Ok(found) => Ok(found.filter(Discovery::process_alive)),
-        Err(DiscoveryError::Invalid { .. }) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// The same data and port as the stopped daemon.
-fn serve_args(profile: Profile, home: Option<&Path>, address: SocketAddr) -> Vec<OsString> {
+/// The same data, flags and port as the stopped daemon.
+fn serve_args(profile: Profile, home: Option<&Path>, old: &Discovery) -> Vec<OsString> {
     let mut args = vec![OsString::from("--profile"), OsString::from(profile.flag())];
     if let Some(home) = home {
         args.push(OsString::from("--home"));
         args.push(home.as_os_str().to_owned());
     }
-    args.extend(["serve", "--port"].map(OsString::from));
-    args.push(OsString::from(address.port().to_string()));
+    args.push(OsString::from("serve"));
+    args.extend(old.serve_args.iter().map(OsString::from));
+    args.push(OsString::from("--port"));
+    args.push(OsString::from(old.address.port().to_string()));
     args
 }
 
-fn wait_until_gone(pid: u32) -> anyhow::Result<()> {
-    let deadline = Instant::now() + STOP;
-    while process_alive(pid) {
-        if Instant::now() >= deadline {
-            bail!("the daemon did not stop within {} seconds", STOP.as_secs());
-        }
-        thread::sleep(POLL);
-    }
-    Ok(())
-}
-
-/// Waits for a new daemon to answer; the stopped one never counts.
-fn wait_until_ready(paths: &Paths, old_pid: u32) -> anyhow::Result<Discovery> {
+/// Waits for the daemon this command started to answer; any other one does not count.
+fn wait_until_ready(
+    discovery: &DiscoveryFile,
+    started: u32,
+    paths: &Paths,
+) -> anyhow::Result<Discovery> {
     let deadline = Instant::now() + STARTUP;
     loop {
-        if let Some(found) = alive(paths)?.filter(|found| found.pid != old_pid)
+        if let Some(found) = discovery.alive()?.filter(|found| found.pid == started)
             && Client::new(found.address, CONNECT_TIMEOUT, TIMEOUT)
                 .handshake()
                 .is_ok()
         {
             return Ok(found);
+        }
+        if !nullradix_os::process_alive(started) {
+            bail!(
+                "the daemon ended right after it started; its log is in {}",
+                paths.logs.display()
+            );
         }
         if Instant::now() >= deadline {
             bail!(
@@ -114,25 +117,39 @@ fn wait_until_ready(paths: &Paths, old_pid: u32) -> anyhow::Result<Discovery> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use super::*;
 
+    fn stopped(serve_args: &[&str]) -> Discovery {
+        Discovery {
+            pid: 1,
+            address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 47_011),
+            version: String::from("0.5.0"),
+            api_version: 1,
+            started_at: 0,
+            serve_args: serve_args.iter().map(|arg| (*arg).to_owned()).collect(),
+        }
+    }
+
     #[test]
-    fn a_restart_keeps_the_data_and_the_port() {
-        let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 47_011);
-        let args = serve_args(Profile::Dev, Some(Path::new("/tmp/nx")), address);
+    fn a_restart_keeps_the_data_the_flags_and_the_port() {
+        let old = stopped(&["--log", "debug", "--theme-catalog-local"]);
+        let args = serve_args(Profile::Dev, Some(Path::new("/tmp/nx")), &old);
         let expected = [
             "--profile",
             "dev",
             "--home",
             "/tmp/nx",
             "serve",
+            "--log",
+            "debug",
+            "--theme-catalog-local",
             "--port",
             "47011",
         ];
         assert_eq!(args, expected.map(OsString::from));
-        let bare = serve_args(Profile::Release, None, address);
+        let bare = serve_args(Profile::Release, None, &stopped(&[]));
         assert_eq!(
             bare,
             ["--profile", "release", "serve", "--port", "47011"].map(OsString::from)

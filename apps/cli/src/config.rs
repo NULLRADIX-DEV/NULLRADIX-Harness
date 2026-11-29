@@ -108,6 +108,32 @@ pub(crate) struct Overrides {
     pub(crate) no_default_theme_catalog: bool,
 }
 
+impl Overrides {
+    /// The same values as flags of `serve`, the port left out.
+    pub(crate) fn serve_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(bind) = self.bind {
+            args.extend([String::from("--bind"), bind.to_string()]);
+        }
+        if let Some(log) = &self.log {
+            args.extend([String::from("--log"), log.clone()]);
+        }
+        if let Some(dir) = &self.web_dir {
+            args.extend([
+                String::from("--web-dir"),
+                dir.to_string_lossy().into_owned(),
+            ]);
+        }
+        if self.theme_catalog_local {
+            args.push(String::from("--theme-catalog-local"));
+        }
+        if self.no_default_theme_catalog {
+            args.push(String::from("--no-default-theme-catalog"));
+        }
+        args
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) profile: Profile,
@@ -124,6 +150,8 @@ pub(crate) struct Config {
     pub(crate) no_default_theme_catalog: bool,
     /// A home override keeps secrets and Claude logins away from the real ones of the user.
     pub(crate) isolated: bool,
+    /// The flags this daemon was started with; a restart repeats them.
+    pub(crate) serve_args: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -157,8 +185,10 @@ impl Config {
     ) -> Result<Self, ConfigError> {
         let paths = Paths::resolve(profile.app_name(), home)?;
         let file = read_file(&paths.config.join("config.toml"))?;
+        let serve_args = overrides.serve_args();
         Ok(Self {
             isolated: home.is_some(),
+            serve_args,
             ..Self::merge(profile, paths, file, overrides, bundled_web_dir())
         })
     }
@@ -201,6 +231,7 @@ impl Config {
             theme_catalog_local: overrides.theme_catalog_local,
             no_default_theme_catalog: overrides.no_default_theme_catalog,
             isolated: false,
+            serve_args: Vec::new(),
         }
     }
 }
@@ -241,6 +272,32 @@ fn read_file(path: &Path) -> Result<FileConfig, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_override_but_the_port_becomes_a_flag_again() {
+        let overrides = Overrides {
+            bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            port: Some(4711),
+            log: Some(String::from("nullradix=debug")),
+            web_dir: Some(PathBuf::from("/opt/web")),
+            theme_catalog_local: true,
+            no_default_theme_catalog: true,
+        };
+        assert_eq!(
+            overrides.serve_args(),
+            [
+                "--bind",
+                "127.0.0.1",
+                "--log",
+                "nullradix=debug",
+                "--web-dir",
+                "/opt/web",
+                "--theme-catalog-local",
+                "--no-default-theme-catalog"
+            ]
+        );
+        assert_eq!(Overrides::default().serve_args(), Vec::<String>::new());
+    }
 
     #[test]
     fn the_web_ui_is_found_in_every_install_layout() {

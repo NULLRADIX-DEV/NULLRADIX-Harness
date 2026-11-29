@@ -293,11 +293,18 @@ fn log(error: &UpdateError, asked: bool) {
 }
 
 fn install(app: &AppHandle, item: &MenuItem<Wry>, updates: &Updates, update: &Update) {
-    launch::hold_daemon_down(true);
-    let Err(blocked) = replace(app, update) else {
+    let setup = match Setup::from_env() {
+        Ok(setup) => setup,
+        Err(error) => {
+            log(&UpdateError::Setup(error), true);
+            return;
+        }
+    };
+    launch::hold_daemon_down(&setup, true);
+    let Err(blocked) = replace(app, &setup, update) else {
         return;
     };
-    launch::hold_daemon_down(false);
+    launch::hold_daemon_down(&setup, false);
     if let Blocked::Failed(error) = &blocked {
         log(error, true);
     }
@@ -310,11 +317,10 @@ fn install(app: &AppHandle, item: &MenuItem<Wry>, updates: &Updates, update: &Up
 }
 
 /// Downloads first; the daemon is down only from the stop until the installer has run.
-fn replace(app: &AppHandle, update: &Update) -> Result<(), Blocked> {
-    let setup = Setup::from_env().map_err(UpdateError::Setup)?;
+fn replace(app: &AppHandle, setup: &Setup, update: &Update) -> Result<(), Blocked> {
     let bytes = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}))
         .map_err(UpdateError::Download)?;
-    launch::stop_daemon(&setup).map_err(UpdateError::Daemon)?;
+    launch::stop_daemon(setup).map_err(UpdateError::Daemon)?;
     // runs and CLI calls outlive the daemon and may still hold its program
     if !launch::program_released(&setup.daemon) {
         return Err(Blocked::Held);

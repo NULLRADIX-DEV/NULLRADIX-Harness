@@ -37,6 +37,13 @@ impl Daemon {
         Self::launch(home, nullradix(home))
     }
 
+    /// Starts the daemon with these flags after `serve`.
+    pub(crate) fn start_with(home: &Path, flags: &[&str]) -> Self {
+        let mut command = nullradix(home);
+        command.args(["serve"]).args(flags).arg("--port").arg("0");
+        Self::spawned(home, command)
+    }
+
     /// Starts the daemon with `first` ahead of the real path, as a fake `claude` needs.
     pub(crate) fn start_with_path_first(home: &Path, first: &Path) -> Self {
         let mut folders = vec![first.to_path_buf()];
@@ -49,8 +56,12 @@ impl Daemon {
     }
 
     fn launch(home: &Path, mut command: Command) -> Self {
+        command.args(["serve", "--port", "0"]);
+        Self::spawned(home, command)
+    }
+
+    fn spawned(home: &Path, mut command: Command) -> Self {
         let child = command
-            .args(["serve", "--port", "0"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

@@ -192,8 +192,7 @@ fn a_run_outlives_a_daemon_restart() {
     assert_eq!(stdout(&followed).trim(), "done");
 }
 
-/// Shutdown waits up to 10 s each for requests, the scheduler, a pass and setups.
-const STOP_GRACE: Duration = Duration::from_secs(60);
+use nullradix_client::STOP_GRACE;
 
 fn discovered(home: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(home.join("data").join("daemon.json")).unwrap();
@@ -220,7 +219,7 @@ fn stop_ends_the_daemon_and_says_so_when_none_runs() {
 #[test]
 fn stop_restart_starts_a_new_daemon_on_the_same_port() {
     let home = tempfile::tempdir().unwrap();
-    let ended = Daemon::start(home.path()).reaped();
+    let ended = Daemon::start_with(home.path(), &["--theme-catalog-local"]).reaped();
     let before = discovered(home.path());
     let restarted = run(home.path(), &["stop", "--restart"]);
     assert!(restarted.status.success(), "{}", stderr(&restarted));
@@ -228,12 +227,38 @@ fn stop_restart_starts_a_new_daemon_on_the_same_port() {
     let after = discovered(home.path());
     assert_ne!(after["pid"], before["pid"]);
     assert_eq!(after["address"], before["address"]);
+    assert_eq!(
+        after["serveArgs"],
+        serde_json::json!(["--theme-catalog-local"])
+    );
+    assert_eq!(after["serveArgs"], before["serveArgs"]);
     assert!(stdout(&restarted).starts_with("daemon restarted at "));
     assert!(status(home.path()).status.success());
 
     let stopped = run(home.path(), &["stop"]);
     assert!(stopped.status.success(), "{}", stderr(&stopped));
     assert!(stdout(&status(home.path())).contains("not running"));
+}
+
+#[test]
+fn no_restart_while_the_desktop_app_installs_an_update() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = Daemon::start(home.path());
+    // the updater's hold, with a process that lives: this test
+    let hold = nullradix_client::StartHold::in_dir(&home.path().join("data"));
+    hold.hold().unwrap();
+    let refused = run(home.path(), &["stop", "--restart"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("an update is installing"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        status(home.path()).status.success(),
+        "the daemon must keep running"
+    );
+    hold.release().unwrap();
 }
 
 #[test]
