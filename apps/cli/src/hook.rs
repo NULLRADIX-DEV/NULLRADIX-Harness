@@ -31,7 +31,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_millis(1000);
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(300);
 /// Time kept back from the daemon call so the spool is written before the deadline.
 const SPOOL_RESERVE: Duration = Duration::from_millis(800);
-/// Claude Code stops a hook after 5 s, so a longer deadline makes no sense.
+/// Claude Code stops a hook after 5 s; a longer deadline makes no sense.
 const MAX_DEADLINE: Duration = Duration::from_millis(4500);
 
 /// The arguments after the program name when they ask for a hook, read without the parser.

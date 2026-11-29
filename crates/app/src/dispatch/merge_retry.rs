@@ -81,7 +81,7 @@ impl MergeRetry {
         Self { parts }
     }
 
-    /// Queues the merge again and runs it on its own task, so a caller that leaves cancels nothing.
+    /// Queues the merge again and runs it on its own task; a caller that leaves cancels nothing.
     pub async fn retry(
         self: &Arc<Self>,
         key: &str,

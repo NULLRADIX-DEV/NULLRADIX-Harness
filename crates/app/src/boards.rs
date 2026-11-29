@@ -144,7 +144,7 @@ impl BoardService {
             .ok_or_else(|| not_found(board.id()))
     }
 
-    /// Boards of `project`, which must exist, or of all projects.
+    /// Boards of an existing `project`, or of all projects.
     pub async fn list(&self, project: Option<Id<Project>>) -> Result<Vec<BoardSummary>, AppError> {
         let boards = self.repository.list(project).await?;
         if let Some(project) = project
@@ -156,7 +156,7 @@ impl BoardService {
         Ok(boards)
     }
 
-    /// The board, which must belong to `project`.
+    /// The board, checked to belong to `project`.
     pub async fn get(&self, project: Id<Project>, id: Id<Board>) -> Result<BoardSummary, AppError> {
         match self.repository.get(id).await? {
             Some(summary) if summary.board.project() == project => Ok(summary),

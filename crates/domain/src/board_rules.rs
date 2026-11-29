@@ -15,7 +15,7 @@ pub const AREA_MAX: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuleError {
-    /// Carries only the start of the label, so a huge one never floods a message.
+    /// Carries only the start of the label; a huge one never floods a message.
     #[error("label {label}... is too long ({length} characters, at most {LABEL_MAX})")]
     LabelTooLong { label: String, length: usize },
     #[error("{field} has more than {AREA_ENTRIES_MAX} entries")]
@@ -128,7 +128,7 @@ fn reaches_folder(paths: &[String], folders: &[String]) -> bool {
     })
 }
 
-/// Drops duplicates and keeps the order in which dependencies were given.
+/// Drops duplicates and keeps the order the dependencies were given in.
 #[must_use]
 pub fn normalize_dependencies(keys: Vec<TicketKey>) -> Vec<TicketKey> {
     let mut seen = HashSet::new();
@@ -164,7 +164,7 @@ pub fn validate_dependencies<S: BuildHasher>(
     if let Some(unknown) = dependencies.iter().find(|key| !edges.contains_key(*key)) {
         return Err(RuleError::UnknownDependency(unknown.clone()));
     }
-    // a node whose walk missed the ticket once never reaches it, so one set serves all walks
+    // a node whose walk missed the ticket once never reaches it; one set serves all walks
     let mut visited = HashSet::new();
     for dependency in dependencies {
         if let Some(path) = path_back(dependency, ticket, edges, &mut visited) {
@@ -234,7 +234,7 @@ impl DependencyIndex {
             index.statuses.insert(key.clone(), status);
             index.edges.insert(key, depends_on);
         }
-        // legacy sorted the key text, so ARC-10000 comes before ARC-9999
+        // legacy sorted the key text; ARC-10000 comes before ARC-9999
         for dependents in index.dependents.values_mut() {
             dependents.sort_by_cached_key(ToString::to_string);
         }

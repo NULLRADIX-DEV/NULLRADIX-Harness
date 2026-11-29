@@ -41,7 +41,7 @@ impl Daemon {
         let daemon = Self(child);
         let discovery = home.join("data").join("daemon.json");
         let deadline = Instant::now() + STARTUP;
-        // a killed daemon leaves its file behind, so wait for ours
+        // a killed daemon leaves its file behind; wait for ours
         while discovered_pid(&discovery) != Some(pid) {
             assert!(Instant::now() < deadline, "daemon did not start in time");
             thread::sleep(Duration::from_millis(50));

@@ -91,7 +91,7 @@ impl Api {
         read(response, path).map(|_| ())
     }
 
-    /// Sequence number of the newest change, which the event stream names first.
+    /// Sequence number of the newest change; the event stream names it first.
     pub fn event_head(&self) -> Result<i64> {
         let mut stream = self.events("/api/v1/events")?;
         loop {

@@ -1,4 +1,4 @@
-//! Logs an account in through `claude auth login`, which opens the browser itself.
+//! Logs an account in through `claude auth login`; the browser opens by itself.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -344,7 +344,7 @@ impl LoginService {
         self.end(account, keep, true);
     }
 
-    /// Ends a running login and gives its process a moment to exit, so it lets go of its files.
+    /// Ends a running login and gives its process a moment to exit; it lets go of its files.
     pub async fn stop(&self, account: Id<Account>) {
         if let Some(mut ended) = self.end(account, false, false) {
             let _ = tokio::time::timeout(STOP_GRACE, ended.wait_for(|done| *done)).await;

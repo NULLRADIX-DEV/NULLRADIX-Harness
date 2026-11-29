@@ -52,9 +52,9 @@ export function ticketSessionsQuery(ticketKey: string) {
   });
 }
 
-// The feed does not name sessions, so a detail is fetched again this often while it runs.
+// The feed does not name sessions; a detail is fetched again this often while it runs.
 export const LIVE_REFRESH_MS = 3000;
-// An ended session may be resumed under the same id, so its detail still looks this often.
+// An ended session may be resumed under the same id; its detail still looks this often.
 export const ENDED_REFRESH_MS = 15_000;
 
 export function sessionDetailQuery(sessionId: string) {

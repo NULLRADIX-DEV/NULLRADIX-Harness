@@ -368,7 +368,7 @@ fn strip(pattern: &LazyLock<Option<Regex>>, text: &str) -> String {
     }
 }
 
-// constant patterns, so `None` never happens
+// constant patterns; `None` never happens
 static REMINDERS: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").ok());
 static TAGS: LazyLock<Option<Regex>> =

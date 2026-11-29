@@ -96,7 +96,7 @@ struct CachedScan {
     used: Instant,
 }
 
-/// Read states of recent transcripts, so a growing file is read only anew.
+/// Read states of recent transcripts; a growing file is read only anew.
 #[derive(Debug, Default)]
 pub(crate) struct ScanCache {
     scans: Mutex<HashMap<PathBuf, CachedScan>>,

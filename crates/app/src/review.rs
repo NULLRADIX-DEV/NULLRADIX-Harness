@@ -172,7 +172,7 @@ pub struct ReviewView {
     pub files: Vec<ChangedFile>,
     pub files_truncated: bool,
     pub tests: Vec<TestRun>,
-    /// When the review was opened, which is when the tests were read.
+    /// When the review was opened and the tests were read.
     pub tests_at: Option<Timestamp>,
     pub run: Option<Id<Run>>,
     pub state: Option<ReviewState>,
@@ -232,7 +232,7 @@ pub struct ReviewParts {
     pub signal: ChangeSignal,
 }
 
-/// Whether the failure is git not being able to compare, which a view reports as a reason.
+/// Whether the failure is git being unable to compare; a view reports it as a reason.
 fn is_git_problem(error: &AppError) -> bool {
     matches!(error.code(), "git-failed" | "review-branch-invalid")
 }
@@ -473,7 +473,7 @@ impl ReviewService {
         self.reviews.blocked(run).await
     }
 
-    /// Notes that the ticket of the run is blocked, so a later pass never blocks it again.
+    /// Notes that the ticket of the run is blocked; a later pass never blocks it again.
     pub(crate) async fn mark_blocked(&self, run: Id<Run>) -> Result<(), AppError> {
         self.reviews.mark_blocked(run, self.clock.now()).await
     }

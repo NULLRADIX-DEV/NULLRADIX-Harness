@@ -21,7 +21,7 @@ use tokio::task;
 
 use crate::config::Profile;
 
-/// The desktop shell, which a release install puts next to the daemon.
+/// The desktop shell; a release install puts it next to the daemon.
 const SHELL: &str = "nullradix-desktop";
 /// Passed to the shell so a login does not open its window.
 const HIDDEN: &str = "--hidden";
@@ -73,15 +73,15 @@ impl Notifier for ToastNotifier {
         let (title, body) = toast_text(notice);
         let show = Arc::clone(&self.show);
         let missing_logged = Arc::clone(&self.missing_logged);
-        // a cold helper takes seconds, which the dispatcher must not wait for
+        // a cold helper takes seconds and the dispatcher must not wait for it
         task::spawn_blocking(move || {
             let _permit = permit;
             if let Err(error) = show(&title, &body) {
                 let failure = toast_failed(&error.to_string());
                 if loud(&error, &missing_logged) {
-                    tracing::warn!("{}", failure.message());
+                    tracing::warn!(error = %failure, "toast not shown");
                 } else {
-                    tracing::debug!("{}", failure.message());
+                    tracing::debug!(error = %failure, "toast not shown");
                 }
             }
         });
@@ -181,7 +181,7 @@ fn entry_for(
     }
 }
 
-/// `$APPIMAGE` reaches every child of an image, so it counts only for a daemon that runs inside it.
+/// `$APPIMAGE` reaches every child of an image; it counts only for a daemon that runs inside it.
 fn trusted_appimage(
     exe: &Path,
     appimage: Option<&OsStr>,
@@ -330,7 +330,7 @@ mod tests {
             let (gate, started, finished) = (gate.clone(), started.clone(), finished.clone());
             Arc::new(move |_, _| {
                 started.fetch_add(1, Ordering::SeqCst);
-                // blocks until the test lets go, which a caller that waited would never survive
+                // blocks until the test lets go; waiting on it would hang the caller
                 let _ = gate.lock().unwrap().recv();
                 finished.fetch_add(1, Ordering::SeqCst);
                 Ok(())

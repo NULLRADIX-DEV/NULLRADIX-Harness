@@ -27,7 +27,7 @@ pub struct LocalLoginRunner {
     prefix: Vec<String>,
     /// What `~` stands for in an account folder.
     home: Option<PathBuf>,
-    /// Folder for the default account, which otherwise follows the environment of the daemon.
+    /// Folder for the default account; otherwise it follows the environment of the daemon.
     default_folder: Option<PathBuf>,
     shares: NetworkShares,
 }
@@ -62,7 +62,7 @@ impl LocalLoginRunner {
         Self::with_launcher(program, prefix)
     }
 
-    /// Starts `program` with `prefix` before the login arguments, so tests can stand in for Claude.
+    /// Starts `program` with `prefix` before the login arguments; tests can stand in for Claude.
     #[must_use]
     pub fn with_launcher(program: String, prefix: Vec<String>) -> Self {
         Self {
@@ -88,7 +88,7 @@ impl LocalLoginRunner {
         self
     }
 
-    /// Logs the default account in in this folder, which then exists before Claude starts.
+    /// Logs the default account in in this folder; it exists before Claude starts.
     #[must_use]
     pub fn with_default_folder(mut self, folder: Option<PathBuf>) -> Self {
         self.default_folder = folder;
@@ -152,7 +152,7 @@ impl LoginRunner for LocalLoginRunner {
                 .map_err(AppError::internal)?;
         }
         let mut command = self.build(spec);
-        // the start waits for the reaper to report, so it runs off the async threads
+        // the start waits for the reaper to report; it runs off the async threads
         let mut tree = tokio::task::spawn_blocking(move || ProcessTree::spawn(&mut command))
             .await
             .map_err(AppError::internal)?
@@ -221,7 +221,7 @@ mod tests {
 
     use super::*;
 
-    /// A stand-in for Claude Code: a shell running `script`, which the login arguments follow.
+    /// A stand-in for Claude Code: a shell running `script`, followed by the login arguments.
     fn shell(script: &str) -> LocalLoginRunner {
         if cfg!(windows) {
             LocalLoginRunner::with_launcher(

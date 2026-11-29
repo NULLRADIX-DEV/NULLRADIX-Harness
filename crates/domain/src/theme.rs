@@ -599,7 +599,7 @@ pub fn check_entry_path(name: &str) -> Result<Vec<&str>, PackageError> {
     trimmed
         .split('/')
         .map(|segment| {
-            // Windows drops a trailing dot or space, so such names could alias others
+            // Windows drops a trailing dot or space; such names could alias others
             (!segment.is_empty() && !segment.ends_with(['.', ' ']))
                 .then_some(segment)
                 .ok_or_else(unsafe_path)

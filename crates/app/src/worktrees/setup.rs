@@ -1,4 +1,4 @@
-//! Where a worktree stands with its setup commands, which run before Claude starts in it.
+//! Where a worktree stands with its setup commands; they run before Claude starts in it.
 
 use nullradix_domain::{Id, SetupState, Worktree};
 

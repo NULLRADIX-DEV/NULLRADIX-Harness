@@ -100,7 +100,7 @@ export function sessionRuntime(session: Session, now: number): number {
 // Without a hook for this long a live session shows as stale, as the daemon decides.
 export const STALE_MS = 30 * 60_000;
 
-// The state as of `now`: the daemon computed it when read, so a page kept open recomputes it.
+// The state as of `now`: the daemon computed it when read; a page kept open recomputes it.
 export function withLiveState(session: Session, now: number): Session {
   if (session.state === 'ended') return session;
   const stale = now - session.lastEventAt > STALE_MS;

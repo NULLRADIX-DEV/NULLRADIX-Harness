@@ -6,7 +6,7 @@ export function formatPercent(rate: number | null | undefined): string {
   return rate === null || rate === undefined ? NONE : `${String(Math.round(rate * 100))} %`;
 }
 
-// -0 as 0, so it never shows a minus sign.
+// -0 as 0; it never shows a minus sign.
 function noNegativeZero(n: number): number {
   return n === 0 ? 0 : n;
 }
@@ -62,7 +62,7 @@ export function isoDay(date: Date): string {
   return `${String(date.getFullYear())}-${month}-${day}`;
 }
 
-// The day `days` after (or before) a `YYYY-MM-DD` day; local noon keeps clock shifts out.
+// The day `days` after or before a `YYYY-MM-DD` day; local noon keeps clock shifts out.
 export function addDays(day: string, days: number): string {
   const [y, m, d] = day.split('-').map(Number);
   return isoDay(new Date(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + days, 12));

@@ -82,7 +82,7 @@ impl OverlayName {
         Ok(name)
     }
 
-    /// A stored name: the shape only, so an older row can still be read and dropped.
+    /// A stored name: the shape only; an older row can still be read and dropped.
     pub fn parse_stored(text: &str) -> Result<Self, OverlayError> {
         let valid = !text.is_empty()
             && text.len() <= OVERLAY_NAME_MAX

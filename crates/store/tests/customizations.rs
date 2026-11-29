@@ -159,7 +159,7 @@ async fn updates_check_the_version() {
     let ghost = overlay(ExtensionPoint::Skill, "ghost", OverlayKind::New, 1);
     let mut write = store.begin().await.unwrap();
     let error = write.update(&ghost, Version::INITIAL).await.unwrap_err();
-    assert_eq!(error.code(), "customization-missing");
+    assert_eq!(error.code(), "customization-not-found");
 }
 
 #[tokio::test]
@@ -345,7 +345,7 @@ async fn the_service_copies_edits_rebases_and_drops_against_the_database() {
         )
         .await
         .unwrap();
-    // the shipped file did not move, so rebasing is a no-op
+    // the shipped file did not move; rebasing is a no-op
     assert_eq!(rebased.overlay.record().version, Version::from_stored(2));
     service
         .delete(

@@ -17,7 +17,7 @@ export function ReviewTests({ tests }: { tests: readonly TestRun[] }) {
       {tests.map((test, index) => {
         const result = badge(test.ok);
         return (
-          // the same command can run twice, so the order is the identity
+          // the same command can run twice; the order is the identity
           <details key={`${String(index)}:${test.command}`} className="review-test">
             <summary>
               <span className={`review-badge ${result.kind}`}>{result.text}</span>

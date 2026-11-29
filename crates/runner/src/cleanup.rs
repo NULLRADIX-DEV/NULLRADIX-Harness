@@ -86,7 +86,7 @@ async fn dirty(path: &Path) -> Option<String> {
         .map(|file| format!("it has uncommitted changes, such as {file}"))
 }
 
-/// The line without its status letters, which the trimmed output leaves unaligned.
+/// The line without its status letters; the trimmed output leaves them unaligned.
 fn strip_status(line: &str) -> &str {
     match line.split_once(char::is_whitespace) {
         Some((_, rest)) => rest.trim_start(),
@@ -261,7 +261,7 @@ mod tests {
         assert!(path.exists());
     }
 
-    /// A junction on Windows, which needs no privileges; a symlink elsewhere.
+    /// A junction on Windows, needing no privileges; a symlink elsewhere.
     fn link_dir(target: &Path, link: &Path) {
         #[cfg(windows)]
         {

@@ -20,7 +20,7 @@ export function PatchView({ ticketKey, path }: { ticketKey: string; path: string
     <>
       <pre className="review-patch" aria-label={`Changes of ${path}`}>
         {lines.map((line, index) => (
-          // lines repeat, so their place in the patch is their identity
+          // lines repeat; their place in the patch is their identity
           <span key={`${String(index)}:${line}`} className={lineClass(line)}>{`${line}\n`}</span>
         ))}
       </pre>

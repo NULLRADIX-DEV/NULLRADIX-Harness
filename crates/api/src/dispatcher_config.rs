@@ -90,7 +90,7 @@ impl From<AccountStrategyDto> for AccountStrategy {
     }
 }
 
-/// Local time window in which new runs may start; `to` before `from` wraps past midnight.
+/// Local time window for starting new runs; `to` before `from` wraps past midnight.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimeWindowDto {

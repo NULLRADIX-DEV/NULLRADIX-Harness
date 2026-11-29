@@ -31,7 +31,7 @@ export function snippetsVersion(snippets: readonly SnippetStamp[]): string | nul
     .join(',');
 }
 
-// Turns a name into an id (a-z, 0-9, hyphen) that is not taken yet.
+// Turns a name into a free id of a-z, 0-9 and hyphen.
 export function snippetId(name: string, taken: Iterable<string>): string {
   const used = new Set(taken);
   const slug = name

@@ -482,7 +482,7 @@ impl CatalogEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Availability {
     NotInstalled,
-    /// Installed at this version, which is not older than the entry.
+    /// Installed at this version, not older than the entry.
     Installed(String),
     /// Installed at this older version.
     Update(String),

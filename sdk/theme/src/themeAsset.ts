@@ -41,7 +41,7 @@ export function themeAssetUrl(
   return `/api/v1/themes/${encodeURIComponent(themeId)}/fetch?${query.toString()}`;
 }
 
-// Reads the error from the proxy reply (`{ code, message }`), else `http_<status>`
+// Reads the error from the proxy reply, `{ code, message }`, else `http_<status>`
 async function readError(res: Response): Promise<ThemeAssetError> {
   try {
     const body = (await res.json()) as { code?: unknown; message?: unknown };

@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn the_windows_script_is_fixed_ascii_without_any_text() {
         assert!(WINDOWS_SCRIPT.is_ascii());
-        // the same script whatever the notice says, so no text can reach the script source
+        // the same script whatever the notice says; no text can reach the script source
         let args = windows_args();
         assert_eq!(args[2], "-EncodedCommand");
         assert_eq!(args[3], encoded_command(WINDOWS_SCRIPT));

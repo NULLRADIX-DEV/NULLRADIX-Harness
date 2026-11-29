@@ -14,7 +14,7 @@ export function AppShell() {
     <ChangeStream
       enabled={session.isSuccess}
       registry={liveRegistry}
-      // EventSource hides the status, so an expired session shows up as a stream error
+      // EventSource hides the status; an expired session shows up as a stream error
       onError={() => void recheckSession(queryClient)}
     >
       <>

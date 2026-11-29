@@ -199,7 +199,7 @@ mod tests {
     fn a_config_folder_added_while_the_guard_lives_is_read_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("accounts").join("max");
-        // not shaped like an encoded working folder, so only a listed root allows it
+        // not shaped like an encoded working folder; only a listed root allows it
         let folder = root.join("projects").join("plain");
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("s.jsonl");

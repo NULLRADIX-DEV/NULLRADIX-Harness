@@ -103,7 +103,7 @@ fn merge_session(prompt: &str) -> ExitCode {
             .args(args)
             .output()
     };
-    // the merge stops on the conflicts, which are written over below
+    // the merge stops on the conflicts; they are written over below
     if git(&["merge", "--no-edit", target]).is_err() {
         return ExitCode::FAILURE;
     }
@@ -428,7 +428,7 @@ fn split() {
     write(&bytes[1..]);
 }
 
-/// Leaves the process group of its starter, so only killing its own id stops it.
+/// Leaves the process group of its starter; only killing its own id stops it.
 fn escape() -> ExitCode {
     #[cfg(unix)]
     {

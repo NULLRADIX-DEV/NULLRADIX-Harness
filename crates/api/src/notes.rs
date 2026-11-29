@@ -125,7 +125,7 @@ pub struct SeenNote {
 pub struct PromoteNote {
     /// The note's title when left out.
     pub title: Option<String>,
-    /// Backlog when left out; read as text, so an unknown one is `status-invalid`.
+    /// Backlog when left out; an unknown text is `status-invalid`.
     #[schema(value_type = Option<TicketStatusDto>)]
     pub status: Option<String>,
     /// Normal when left out.

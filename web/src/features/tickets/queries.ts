@@ -142,7 +142,7 @@ export interface DeleteTicketVars {
   version: number;
 }
 
-// Refetches the lists; the ticket itself only after a refusal, so a retry sends its new version.
+// Refetches the lists; the ticket itself only after a refusal, giving a retry its new version.
 export function useDeleteTicket() {
   const queryClient = useQueryClient();
   const changed = useTicketsChanged(TICKET_LISTS);

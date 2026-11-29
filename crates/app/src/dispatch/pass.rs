@@ -18,17 +18,17 @@ use crate::{AppError, Clock};
 /// The places of a pass, in the order they run. Later slices fill the free ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PassPhase {
-    /// Settle finished runs: outcomes, retries, escalation, pauses (evaluation of runs).
+    /// Settle finished runs: outcomes, retries, escalation and pauses.
     Evaluate,
-    /// Remove research worktrees whose runs are gone (research).
+    /// Remove research worktrees whose runs are gone.
     ResearchOrphans,
-    /// Remove plan worktrees whose runs are gone (planning).
+    /// Remove plan worktrees whose runs are gone.
     PlanOrphans,
     /// Give back claims whose agent shows no sign of life.
     ReleaseStale,
-    /// Queue merges for done tickets that have none (merge catch-up).
+    /// Queue merges for done tickets that have none.
     MergeCatchUp,
-    /// Process the merge jobs of every branch (merging).
+    /// Process the merge jobs of every branch.
     MergeAll,
     /// Start ready tickets up to the limit.
     StartReady,
@@ -36,7 +36,7 @@ pub enum PassPhase {
     StartResearch,
     /// Plan tickets that need it, within the free places of the ticket limit.
     StartPlanning,
-    /// Write down what evaluated or failed runs left for the dashboard (run recorder).
+    /// Write down what evaluated or failed runs left for the dashboard.
     RecorderFlush,
 }
 
@@ -243,12 +243,12 @@ impl DispatchPass {
         work().await
     }
 
-    /// One pass on its own task; a caller who comes while one runs gets its result.
+    /// One pass on its own task; a caller arriving while one runs gets its result.
     pub async fn run(&self) -> PassReport {
         let Some(this) = self.me.upgrade() else {
             return self.exclusive(|| self.pass()).await;
         };
-        // a pass that ended without a result (it panicked) is tried once more
+        // a pass without a result, say after a panic, is tried once more
         for _ in 0..2 {
             let mut receiver = Self::join_or_start(&this);
             loop {

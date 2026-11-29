@@ -468,7 +468,7 @@ impl PlanningRuns {
         outcome
     }
 
-    /// A run that never spawned leaves no comment, so the start is tried again by the next pass.
+    /// A run that never spawned leaves no comment; the start is tried again by the next pass.
     async fn log_never_spawned(&self, run: &Run, key: &str) -> DispatchOutcome {
         self.parts
             .log

@@ -16,7 +16,7 @@ const MANIFEST = {
   permissions: { network: [] },
 };
 
-// It takes React and the SDK from the host, so it runs only if the import map and the CSP work.
+// It takes React and the SDK from the host; it runs only if the import map and the CSP work.
 const MAIN = `import React from 'react';
 import { SDK_VERSION } from '@nullradix/theme-sdk';
 document.documentElement.dataset.themeCode = React.version + ' ' + SDK_VERSION;

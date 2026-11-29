@@ -32,7 +32,7 @@ impl FolderThemes {
         self
     }
 
-    /// The cache is only a copy, so a folder that cannot be emptied is logged and left.
+    /// The cache is only a copy; a folder that cannot be emptied is logged and left.
     async fn clear_cache(&self, id: &ThemeId) {
         let Some(cache) = self.cache.clone() else {
             return;
@@ -315,7 +315,7 @@ mod tests {
         let error = themes.install(code.clone(), false, true).await.unwrap_err();
         assert_eq!(error.code(), "theme-confirmation-required");
 
-        // too many files: the old risk is unknown, so code counts as added
+        // too many files: the old risk is unknown; code counts as added
         let crowd = folder.join("crowd");
         std::fs::create_dir(&crowd).unwrap();
         for n in 0..=MAX_ENTRIES {

@@ -761,7 +761,7 @@ async fn the_transcript_formats_the_output_in_pages() {
         .unwrap();
     assert_eq!(rest.entries.len(), 2);
     assert_eq!(rest.last_seq, 4);
-    // still running, so a reader must come back
+    // still running; a reader must come back
     assert!(!rest.finished);
     fx.runner
         .scripts
@@ -782,7 +782,7 @@ async fn the_transcript_formats_the_output_in_pages() {
 async fn a_dispatch_run_that_outlives_the_daemon_is_settled_by_the_next_one() {
     let fx = fixture().await;
     let run = fx.dispatch.start(request("ARC-0001")).await.unwrap();
-    // the first service stops watching only with its process, so a second one picks the run up
+    // the first service stops watching only with its process; a second one picks the run up
     let signal = ChangeSignal::new();
     let restarted = run_service(&fx.store, &fx.runner, &signal);
     assert_eq!(restarted.recover().await.unwrap(), 1);

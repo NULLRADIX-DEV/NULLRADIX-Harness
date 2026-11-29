@@ -1937,7 +1937,7 @@ export interface components {
         };
         /** @description A Claude account as the API shows it; the run token itself never leaves the daemon. */
         AccountDto: {
-            /** @description Claude folder as typed; none for the default account, which uses the server login. */
+            /** @description Claude folder as typed; none for the default account, using the server login. */
             configDir?: string | null;
             /** Format: int64 */
             createdAt: number;
@@ -1963,7 +1963,7 @@ export interface components {
             pauseReason?: string | null;
             /**
              * Format: int64
-             * @description Unix milliseconds until which the dispatcher keeps runs off the account, if it does.
+             * @description End of the dispatcher's pause for the account in Unix milliseconds, if one is set.
              */
             pausedUntil?: number | null;
             /** @description Short id used in labels such as `account:max` and on the command line. */
@@ -2052,7 +2052,7 @@ export interface components {
         };
         /** @description An answer: exactly one of `option` and `text`; only a person answers. */
         AnswerQuestion: {
-            /** @description Name of the person who decides; the acting person when left out. */
+            /** @description Name of the deciding person; the acting person when left out. */
             author?: string | null;
             /** @description An option of the newest round, such as `O2`. */
             option?: string | null;
@@ -2310,7 +2310,7 @@ export interface components {
         /** @enum {string} */
         ColorSchemeDto: "light" | "dark";
         /**
-         * @description A board column: the statuses plus waiting, which open dependencies derive.
+         * @description A board column: the statuses plus waiting, derived from open dependencies.
          * @enum {string}
          */
         ColumnDto: "backlog" | "waiting" | "in-planning" | "planned" | "in-progress" | "blocked" | "done" | "not-needed";
@@ -2716,7 +2716,7 @@ export interface components {
             /** @description Shell command that resumes the session in its folder. */
             command: string;
             cwd: string;
-            /** @description Whether the folder still exists, so the command can work. */
+            /** @description Whether the folder still exists: the command needs it. */
             cwdExists: boolean;
             displayState: components["schemas"]["DisplayStateDto"];
             /** @description Name to show, such as `SE-001: Fix the login`; may be empty. */
@@ -2822,7 +2822,7 @@ export interface components {
             entrypoint?: string | null;
             /**
              * Format: uuid
-             * @description Chosen by the reporter, so a resend is recognised.
+             * @description Chosen by the reporter: a resend carries the same id and is recognised.
              */
             id: string;
             message?: string | null;
@@ -3942,7 +3942,7 @@ export interface components {
             enabled: boolean;
             /**
              * Format: int64
-             * @description Version of the theme the person saw, so a later update cannot slip in; needed to turn on.
+             * @description Version of the theme the person saw, needed to turn it on; a later update cannot slip in.
              */
             version?: number | null;
         };
@@ -4354,7 +4354,7 @@ export interface components {
         };
         /** @enum {string} */
         TicketStatusDto: "backlog" | "in-planning" | "planned" | "in-progress" | "blocked" | "done" | "not-needed";
-        /** @description Local time window in which new runs may start; `to` before `from` wraps past midnight. */
+        /** @description Local time window for starting new runs; `to` before `from` wraps past midnight. */
         TimeWindowDto: {
             /** @description `HH:MM`, inclusive. */
             from: string;
@@ -4536,7 +4536,7 @@ export interface components {
              * @description Moves the ticket to another board of its project.
              */
             boardId?: string | null;
-            /** @description Only null, which clears both branch and worktree; a value is refused. */
+            /** @description Only null, clearing both branch and worktree; a value is refused. */
             branch?: string | null;
             /** @description Replaces the interfaces the ticket uses. */
             consumes?: string[] | null;
@@ -4572,7 +4572,7 @@ export interface components {
              * @description Version the change is based on.
              */
             version: number;
-            /** @description Only null, which clears both branch and worktree; a value is refused. */
+            /** @description Only null, clearing both branch and worktree; a value is refused. */
             worktree?: string | null;
         };
         /** @description The limits of the subscription behind an account; without numbers `reason` says why. */
@@ -10176,7 +10176,7 @@ export interface operations {
                 from?: string;
                 /** @description Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days. */
                 to?: string;
-                /** @description `work` (default), `merge` or `research`. */
+                /** @description Run kind: `work` when left out, `merge` or `research`. */
                 kind?: string;
                 /** @description Count the runs of this board's tickets only. */
                 boardId?: string;
@@ -10761,7 +10761,7 @@ export interface operations {
             query: {
                 /** @description https address of the resource; its host must be a domain the theme declares. */
                 url: string;
-                /** @description Expected sha256 checksum (hex) of the resource, or of the archive when `entry` is set. */
+                /** @description Expected hex sha256 checksum of the resource, or of the archive when `entry` is set. */
                 sha256?: string;
                 /** @description Path of a file inside the zip archive at `url`. */
                 entry?: string;

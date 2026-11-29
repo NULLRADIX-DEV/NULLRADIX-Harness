@@ -595,13 +595,13 @@ impl TicketStarter {
     fn defer(self: &Arc<Self>, config: DispatcherConfig, launch: Launch) -> bool {
         let text = launch.key.to_string();
         {
-            // checked under the lock that wait_idle reads, so no setup starts after it
+            // checked under the lock that wait_idle reads; no setup starts after it
             let mut launching = self.launching.lock();
             if self.cancel.is_cancelled() {
                 return false;
             }
             launching.insert(text.clone(), launch.cwd.clone());
-            // the run does not exist yet, so the pick must count as work under way meanwhile
+            // the run does not exist yet; the pick must count as work under way meanwhile
             self.accounts
                 .hold(&text, &launch.picked.account, &launch.picked.request);
         }

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "tests/acceptance", "tests/bench", "xtask"]
-# the desktop shell is its own workspace, so the webview stack stays out of the main build
+# the desktop shell is its own workspace; the webview stack stays out of the main build
 exclude = ["apps/desktop"]
 
 [workspace.package]

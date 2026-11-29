@@ -12,7 +12,7 @@ use nullradix_api::HookKindDto;
 use serde_json::Value;
 
 const ROOT_VARIABLE: &str = "${CLAUDE_PLUGIN_ROOT}/";
-/// The binary is copied into the plugin by the installer, so the source folder has none.
+/// The binary is copied into the plugin by the installer; the source folder has none.
 const INSTALLED_BINARY: &str = "bin/nullradix";
 const SKILLS: [&str; 8] = [
     "board",

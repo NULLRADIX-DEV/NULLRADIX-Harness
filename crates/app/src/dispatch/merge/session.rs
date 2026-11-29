@@ -313,7 +313,7 @@ impl MergeAll {
         if let Err(error) = self.save(started, version).await {
             // the job does not know the run: it must not run on its own
             if let Err(stop) = self.parts.runs.cancel(run.id()).await {
-                tracing::warn!("cannot stop the merge session: {}", stop.message());
+                tracing::warn!(error = %stop, "cannot stop the merge session");
             }
             return Err(error);
         }
@@ -322,7 +322,7 @@ impl MergeAll {
         let body = session_started_note(files, &tip.into, &choice.profile, numbered);
         // the job is saved: a failed note must not block a running session
         if let Err(error) = self.note_run(&done, &body, run.id()).await {
-            tracing::warn!("cannot note the merge session: {}", error.message());
+            tracing::warn!(%error, "cannot note the merge session");
         }
         let names = key_list(&done);
         self.parts

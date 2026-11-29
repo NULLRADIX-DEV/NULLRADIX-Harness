@@ -340,11 +340,11 @@
     },
     "response": {
       "json": {
-        "code": "conflict",
+        "code": "ticket-assigned",
         "detail": "ARC-0001 is already assigned to claude; take the next free ticket",
         "status": 409,
         "title": "Conflict",
-        "type": "urn:nullradix:problem:conflict"
+        "type": "urn:nullradix:problem:ticket-assigned"
       },
       "status": 409
     }

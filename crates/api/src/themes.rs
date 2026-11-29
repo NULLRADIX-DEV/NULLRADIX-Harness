@@ -290,7 +290,7 @@ fn expected_version(value: i64) -> Result<Option<Version>, AppError> {
 pub struct SetThemeCode {
     /// Let the web UI run `main.js` of the theme while it is chosen, or stop it.
     pub enabled: bool,
-    /// Version of the theme the person saw, so a later update cannot slip in; needed to turn on.
+    /// Version of the theme the person saw, needed to turn it on; a later update cannot slip in.
     #[serde(default)]
     pub version: Option<i64>,
 }
@@ -358,7 +358,7 @@ pub(crate) async fn install_theme(
     ApiQuery(query): ApiQuery<InstallQuery>,
     body: Body,
 ) -> Result<(StatusCode, HeaderMap, Json<ThemeDto>), ApiError> {
-    // the default body limit of extractors is far below a package, so the limit is set here
+    // the default body limit of extractors is far below a package; the limit is set here
     let limit = usize::try_from(MAX_PACKAGE_BYTES).unwrap_or(usize::MAX);
     let archive = to_bytes(body, limit).await.map_err(|_| {
         AppError::invalid(
@@ -573,7 +573,7 @@ pub(crate) async fn theme_file(
     Ok((
         [
             (header::CONTENT_TYPE, asset.content_type),
-            // themes are replaced in place, so the browser asks again every time
+            // themes are replaced in place; the browser asks again every time
             (header::CACHE_CONTROL, "no-cache"),
             // an svg or html file must not run script on the app origin
             (header::CONTENT_SECURITY_POLICY, ASSET_CSP),

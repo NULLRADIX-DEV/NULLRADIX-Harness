@@ -155,7 +155,7 @@ pub fn unpack_zip(archive: &[u8], limits: Limits) -> Result<Vec<Entry>, ArchiveE
         if file.size() > limits.file {
             return Err(too_large());
         }
-        // the stated size can lie, so read one byte more than allowed
+        // the stated size can lie; read one byte more than allowed
         let mut data = Vec::new();
         (&mut file)
             .take(limits.file + 1)
@@ -419,7 +419,7 @@ pub fn read_within(root: &Path, path: &[String], max: u64) -> io::Result<Option<
     if !target.starts_with(&root) {
         return Ok(None);
     }
-    // the file may vanish between the checks, which is a miss, not a failure
+    // the file may vanish between the checks; that is a miss, not a failure
     let Some(metadata) = missing_as_none(fs::metadata(&target))? else {
         return Ok(None);
     };
@@ -854,7 +854,7 @@ mod tests {
         let outside = parent.path().join("outside");
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("secret.txt"), "secret").unwrap();
-        // a folder link always works (junction on Windows), so this cannot pass by skipping
+        // a folder link always works, as a junction on Windows; this cannot pass by skipping
         assert!(link(&outside, &root.join("out")), "no folder link possible");
         assert_eq!(
             read_within(&root, &segments("out/secret.txt"), 16).unwrap(),
@@ -954,7 +954,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("secret.js"), "x").unwrap();
-        // a folder link always works (junction on Windows), so this cannot pass by skipping
+        // a folder link always works, as a junction on Windows; this cannot pass by skipping
         assert!(link(&outside, &dir.join("out")), "no folder link possible");
         assert_eq!(list_files(&dir, 1).unwrap(), Vec::<String>::new());
         assert_eq!(list_files(&dir, 0), None);

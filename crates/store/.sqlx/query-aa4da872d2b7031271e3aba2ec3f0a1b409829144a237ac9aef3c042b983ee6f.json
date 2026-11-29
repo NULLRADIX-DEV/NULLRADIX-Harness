@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.project_id AS \"project_id: Uuid\",\n                  t.board_id AS \"board_id: Uuid\", t.number, t.title, t.description, t.acceptance,\n                  t.plan, t.handbook, t.diagram, t.status, t.priority, t.sort_order, t.assignee,\n                  t.needs_planning, t.blocked_reason, t.target_branch, t.spec, t.spec_task,\n                  t.touches, t.consumes, t.produces,\n                  w.branch AS \"branch?\", w.path AS \"worktree?\", t.planned_by,\n                  t.planned_at, t.planning_claim_by, t.planning_claim_at,\n                  t.created_by AS \"created_by: Uuid\", a.name AS created_by_name, t.created_at,\n                  t.updated_at, t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           JOIN actors a ON a.id = t.created_by\n           LEFT JOIN worktree_tickets l ON l.ticket_id = t.id AND l.released_at IS NULL\n           LEFT JOIN worktrees w ON w.id = l.worktree_id\n           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)\n             AND (?3 IS NULL OR t.id = ?3)",
+  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.project_id AS \"project_id: Uuid\",\n                  t.board_id AS \"board_id: Uuid\", t.number, t.title, t.description, t.acceptance,\n                  t.plan, t.handbook, t.diagram, t.status, t.priority, t.assignee,\n                  t.needs_planning, t.blocked_reason, t.target_branch, t.spec, t.spec_task,\n                  t.touches, t.consumes, t.produces,\n                  w.branch AS \"branch?\", w.path AS \"worktree?\", t.planned_by,\n                  t.planned_at, t.planning_claim_by, t.planning_claim_at,\n                  t.created_by AS \"created_by: Uuid\", a.name AS created_by_name, t.created_at,\n                  t.updated_at, t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           JOIN actors a ON a.id = t.created_by\n           LEFT JOIN worktree_tickets l ON l.ticket_id = t.id AND l.released_at IS NULL\n           LEFT JOIN worktrees w ON w.id = l.worktree_id\n           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)\n             AND (?3 IS NULL OR t.id = ?3)",
   "describe": {
     "columns": [
       {
@@ -147,19 +147,8 @@
         }
       },
       {
-        "name": "sort_order",
-        "ordinal": 13,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "tickets",
-            "name": "sort_order"
-          }
-        }
-      },
-      {
         "name": "assignee",
-        "ordinal": 14,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -170,7 +159,7 @@
       },
       {
         "name": "needs_planning",
-        "ordinal": 15,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -181,7 +170,7 @@
       },
       {
         "name": "blocked_reason",
-        "ordinal": 16,
+        "ordinal": 15,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +181,7 @@
       },
       {
         "name": "target_branch",
-        "ordinal": 17,
+        "ordinal": 16,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -203,7 +192,7 @@
       },
       {
         "name": "spec",
-        "ordinal": 18,
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -214,7 +203,7 @@
       },
       {
         "name": "spec_task",
-        "ordinal": 19,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -225,7 +214,7 @@
       },
       {
         "name": "touches",
-        "ordinal": 20,
+        "ordinal": 19,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -236,7 +225,7 @@
       },
       {
         "name": "consumes",
-        "ordinal": 21,
+        "ordinal": 20,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -247,7 +236,7 @@
       },
       {
         "name": "produces",
-        "ordinal": 22,
+        "ordinal": 21,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -258,7 +247,7 @@
       },
       {
         "name": "branch?",
-        "ordinal": 23,
+        "ordinal": 22,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -269,7 +258,7 @@
       },
       {
         "name": "worktree?",
-        "ordinal": 24,
+        "ordinal": 23,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -280,7 +269,7 @@
       },
       {
         "name": "planned_by",
-        "ordinal": 25,
+        "ordinal": 24,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -291,7 +280,7 @@
       },
       {
         "name": "planned_at",
-        "ordinal": 26,
+        "ordinal": 25,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -302,7 +291,7 @@
       },
       {
         "name": "planning_claim_by",
-        "ordinal": 27,
+        "ordinal": 26,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -313,7 +302,7 @@
       },
       {
         "name": "planning_claim_at",
-        "ordinal": 28,
+        "ordinal": 27,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -324,7 +313,7 @@
       },
       {
         "name": "created_by: Uuid",
-        "ordinal": 29,
+        "ordinal": 28,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -335,7 +324,7 @@
       },
       {
         "name": "created_by_name",
-        "ordinal": 30,
+        "ordinal": 29,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -346,7 +335,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 31,
+        "ordinal": 30,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -357,7 +346,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 32,
+        "ordinal": 31,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -368,7 +357,7 @@
       },
       {
         "name": "version",
-        "ordinal": 33,
+        "ordinal": 32,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -382,7 +371,6 @@
       "Right": 3
     },
     "nullable": [
-      false,
       false,
       false,
       false,
@@ -418,5 +406,5 @@
       false
     ]
   },
-  "hash": "a97dab7796018d66cb49200902bf4be6e0e54cb693eb84faa4122614fcd24b11"
+  "hash": "aa4da872d2b7031271e3aba2ec3f0a1b409829144a237ac9aef3c042b983ee6f"
 }

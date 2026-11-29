@@ -65,7 +65,7 @@ pub(crate) fn run(command: CatalogCommand, client: &Client) -> anyhow::Result<()
     }
 }
 
-/// The text with control and direction characters replaced, so an index cannot steer the terminal.
+/// The text with control and direction characters replaced; an index cannot steer the terminal.
 pub(crate) fn plain(text: &str) -> String {
     text.chars()
         .map(|c| {

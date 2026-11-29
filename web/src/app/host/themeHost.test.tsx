@@ -266,7 +266,7 @@ describe('theme settings', () => {
         last().themeSettings.set('accent', 'red'),
       ]);
     });
-    // the second save carries the version of the first, so nothing conflicts
+    // the second save carries the version of the first; nothing conflicts
     const bodies = await Promise.all(
       fakeCalls('PUT /api/v1/themes/ocean/settings').map((request) => request.clone().json()),
     );

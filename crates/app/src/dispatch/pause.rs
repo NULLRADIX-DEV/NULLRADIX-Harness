@@ -15,7 +15,7 @@ pub enum PauseKind {
 /// Takes runs that ended on the usage limit or because Claude was missing.
 #[async_trait]
 pub trait PauseHook: Send + Sync {
-    /// Whether too many limit pauses came in a row, so the run counts as an attempt.
+    /// Whether too many limit pauses came in a row: the run then counts as an attempt.
     async fn limit_exhausted(&self, _run: &Run, _ticket: &TicketRecord) -> Result<bool, AppError> {
         Ok(false)
     }
@@ -52,7 +52,7 @@ pub trait PauseHook: Send + Sync {
     }
 }
 
-/// Pauses nothing yet, so these runs count as aborted attempts.
+/// Pauses nothing yet; these runs count as aborted attempts.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoPauseHook;
 

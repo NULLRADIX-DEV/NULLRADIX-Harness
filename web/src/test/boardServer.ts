@@ -14,7 +14,7 @@ export const PROJECT_ID = '0190a0b0-0000-7000-8000-000000000001';
 export const BOARD_ID = '0190a0b0-0000-7000-8000-0000000000b1';
 export const USER_ID = '0190a0b0-0000-7000-8000-0000000000c1';
 
-// A step id from a small number, so tests can name steps.
+// A step id from a small number; tests can name steps.
 export function stepId(number: number): string {
   return `0190a0b0-0000-7000-8000-${String(900 + number).padStart(12, '0')}`;
 }
@@ -170,7 +170,7 @@ function setup(boards: Board[], initial: Entry[]) {
     const found = item.steps.find((each) => each.id === id);
     if (!found) return problem(404, 'step-not-found', `no step ${id}`);
     if (expectText !== undefined && expectText !== null && found.text !== expectText) {
-      return problem(409, 'conflict', 'the step changed');
+      return problem(409, 'step-changed', 'the step changed');
     }
     return found;
   }

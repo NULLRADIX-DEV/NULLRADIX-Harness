@@ -84,7 +84,7 @@ impl Store {
             .in_memory(true)
             .foreign_keys(true)
             .busy_timeout(BUSY_TIMEOUT);
-        // the one connection is shared, so a stalled machine must not turn waiting into failing
+        // the one connection is shared; a stalled machine must not turn waiting into failing
         let pool = SqlitePoolOptions::new()
             .min_connections(1)
             .max_connections(1)

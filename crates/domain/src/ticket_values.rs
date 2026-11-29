@@ -51,7 +51,7 @@ impl TicketKey {
         Self { project, number }
     }
 
-    /// Accepts any case and unpadded numbers, so `arc-42` is `ARC-0042`.
+    /// Accepts any case and unpadded numbers; `arc-42` is `ARC-0042`.
     pub fn parse(text: &str) -> Result<Self, TicketError> {
         let invalid = || TicketError::InvalidKey(text.to_owned());
         let (key, number) = text.trim().rsplit_once('-').ok_or_else(invalid)?;
@@ -119,7 +119,7 @@ impl TicketStatus {
     }
 }
 
-/// A board column: the statuses plus waiting, which open dependencies derive.
+/// A board column: the statuses plus waiting, derived from open dependencies.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, IntoStaticStr, EnumString, EnumIter,
 )]

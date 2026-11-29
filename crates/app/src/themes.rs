@@ -15,7 +15,7 @@ use crate::theme_package::{PackageFile, check_package};
 use crate::theme_settings::settings_invalid;
 use crate::{AppError, Change, ChangeSignal, Clock, ConfirmationFacts, IdGenerator};
 
-/// Entity id of the chosen theme in the change feed, which only takes UUIDs.
+/// Entity id of the chosen theme in the change feed; the feed takes only UUIDs.
 pub const SELECTION_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_7468_656d_6500);
 
 /// A file of an installed theme with the type it is served as.
@@ -156,7 +156,7 @@ pub trait ThemeWrite: Send {
     /// The change is `None` when the choice stays as it is.
     async fn select(&mut self, id: &str, at: Timestamp) -> Result<Option<Change>, AppError>;
     async fn settings(&mut self, id: &ThemeId) -> Result<Option<StoredSettings>, AppError>;
-    /// Stores the values when the row is at `expected` (`None`: no row yet), else a conflict.
+    /// Stores the values when the row is at `expected`, `None` for no row yet, else a conflict.
     async fn put_settings(
         &mut self,
         id: &ThemeId,
@@ -309,7 +309,7 @@ pub struct ThemeService {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
-    /// One install or removal at a time, so files and rows never disagree.
+    /// One install or removal at a time; files and rows never disagree.
     writes: tokio::sync::Mutex<()>,
 }
 
@@ -351,7 +351,7 @@ impl ThemeService {
         Ok(ThemeList { themes, active })
     }
 
-    /// Installs or replaces the theme; risky packages need `confirmed`, which only a person gives.
+    /// Installs or replaces the theme; risky packages need `confirmed` from a person.
     pub async fn install(
         &self,
         archive: Vec<u8>,
@@ -517,7 +517,7 @@ impl ThemeService {
         expected: Option<Version>,
     ) -> Result<(InstalledTheme, ThemeCode), AppError> {
         let theme_id = ThemeId::parse(id).map_err(|error| id_invalid(&error))?;
-        // installs and removals wait, so the files and the row stay the ones checked here
+        // installs and removals wait; the files and the row stay the ones checked here
         let _writing = self.writes.lock().await;
         let theme = self
             .repository
@@ -560,7 +560,7 @@ impl ThemeService {
         };
         let now = self.clock.now();
         let mut write = self.repository.begin().await?;
-        // the Claude part is read in the write, so a reinstall cannot change it in between
+        // the Claude part is read in the write; a reinstall cannot change it in between
         let claude_part = match &theme {
             Some(theme) => {
                 write
@@ -641,7 +641,7 @@ impl ThemeService {
     ) -> Result<ThemeSettings, AppError> {
         let theme_id = ThemeId::parse(id).map_err(|error| id_invalid(&error))?;
         let mut write = self.repository.begin().await?;
-        // the manifest and the row are read in one transaction, so a reinstall cannot slip in
+        // the manifest and the row are read in one transaction; a reinstall cannot slip in
         let theme = write
             .theme(&theme_id)
             .await?
@@ -698,7 +698,7 @@ impl ThemeService {
             .get(&theme_id)
             .await?
             .ok_or_else(|| theme_not_found(id))?;
-        // installs and the switch keep it off without a main.js, so the switch alone decides
+        // installs and the switch keep it off without a main.js; the switch alone decides
         if !self.code_is_on(&theme_id).await? {
             return Err(crate::theme_fetch::code_is_off());
         }
@@ -2107,7 +2107,7 @@ pub(crate) mod tests {
             .set_code("night-blue", true, Some(version))
             .await
             .unwrap();
-        // the library still counts as code, so nothing is added later
+        // the library still counts as code; nothing is added later
         let dropped = fixture
             .service
             .install(lib("1.1.0", false), true, true)
@@ -2203,7 +2203,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(settled(), ["night-blue"]);
-        // a refused install changes nothing, so nothing is settled
+        // a refused install changes nothing; nothing is settled
         let error = fixture
             .service
             .install(archive(&[file("manifest.json", "{}")]), true, true)

@@ -64,7 +64,7 @@ impl BoardChoice {
         Ok(Some(board))
     }
 
-    /// Keeps other keys, so CLIs of other versions can share the file.
+    /// Keeps other keys; CLIs of other versions can share the file.
     pub(crate) fn set_active(&self, board: Option<Uuid>) -> anyhow::Result<()> {
         // a broken file is replaced rather than blocking the fix
         let mut state = self.read().unwrap_or_default();
@@ -75,7 +75,7 @@ impl BoardChoice {
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
         }
-        // a temp file per call, so parallel calls never write into each other's file
+        // a temp file per call; parallel calls never write into each other's file
         let temp = self
             .file
             .with_extension(format!("toml.{}.tmp", Uuid::now_v7().simple()));

@@ -17,7 +17,7 @@ const VERSION_FILES: &[(&str, &str, &str)] = &[
     ("plugin/.claude-plugin/plugin.json", "json", "$.version"),
 ];
 
-/// Names of lockfile packages that come from this repository (no registry source).
+/// Names of lockfile packages from this repository, those with no registry source.
 fn local_packages(lock: &str) -> Vec<String> {
     lock.split("[[package]]")
         .skip(1)

@@ -483,7 +483,7 @@ impl ResearchRuns {
         Ok(outcome)
     }
 
-    /// A run that never spawned leaves no comment, so the start is tried again by the next pass.
+    /// A run that never spawned leaves no comment; the start is tried again by the next pass.
     async fn log_never_spawned(&self, run: &Run, key: &str) -> DispatchOutcome {
         self.parts
             .log
@@ -880,9 +880,9 @@ impl ResearchRuns {
             .and_then(|row| row.auto_at))
     }
 
-    /// Starts of today and the local day (days since 1970-01-01, as `YYYY-MM-DD` counts them).
+    /// Starts of today and the local day in days since 1970-01-01, as `YYYY-MM-DD` counts them.
     async fn used_today(&self, now: Timestamp) -> Result<(u32, Timestamp), AppError> {
-        // the key is the local calendar day, so a change of the clock inside it counts on
+        // the key is the local calendar day; a change of the clock inside it counts on
         let offset = self.parts.local.offset_minutes(now).await;
         let day = Timestamp::from_millis(nullradix_domain::local_day_of(now, offset));
         let used = match self.tracking_row(DAY_ROW).await? {

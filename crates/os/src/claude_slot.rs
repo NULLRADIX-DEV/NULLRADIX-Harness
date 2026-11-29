@@ -236,7 +236,7 @@ fn apply_with(
     let before = fs::read(slot.join(MARKER_FILE)).ok();
     let wanted_lower: BTreeSet<String> = wanted.iter().map(|path| path.to_lowercase()).collect();
     let leftover: Vec<&String> = old.difference(&wanted).collect();
-    // a case-only rename is the same file on a case-insensitive disk, so only its own entry goes
+    // a case-only rename is the same file on a case-insensitive disk; only its own entry goes
     let renamed: BTreeSet<&String> = leftover
         .iter()
         .copied()
@@ -248,7 +248,7 @@ fn apply_with(
             .iter()
             .any(|(path, data)| !same_file(&slot, path, data));
     if changes {
-        // old and new files are listed before any is written, so an interrupted apply still clears
+        // old and new files are listed before any is written; an interrupted apply still clears
         let both: BTreeSet<String> = old.union(&wanted).cloned().collect();
         write(&slot.join(MARKER_FILE), &marker_bytes(theme, &both, ""))?;
     }
@@ -419,7 +419,7 @@ fn settings_module(settings: &BTreeMap<String, SlotValue>) -> String {
     )
 }
 
-/// Stable fingerprint (FNV-1a) of the settings file a theme gets.
+/// Stable FNV-1a fingerprint of the settings file a theme gets.
 #[must_use]
 pub fn settings_hash(settings: &BTreeMap<String, SlotValue>) -> String {
     let hash = settings_module(settings)

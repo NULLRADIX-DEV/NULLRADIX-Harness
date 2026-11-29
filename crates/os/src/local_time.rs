@@ -12,7 +12,7 @@ impl LocalZone {
         TimeZone::try_system().ok().map(Self)
     }
 
-    /// Minutes local time is ahead of UTC at a moment (Unix milliseconds).
+    /// Minutes local time is ahead of UTC at a moment in Unix milliseconds.
     #[must_use]
     pub fn offset_minutes(&self, at_millis: i64) -> Option<i32> {
         let moment = Timestamp::from_millisecond(at_millis).ok()?;
@@ -41,7 +41,7 @@ mod tests {
         }
     }
 
-    // The test runs itself with a zone set, so no test mutates its own environment.
+    // The test runs itself with a zone set; no test mutates its own environment.
     #[cfg(unix)]
     fn in_child(name: &str, zone: &str) {
         let output = std::process::Command::new(std::env::current_exe().unwrap())

@@ -45,7 +45,7 @@ impl std::fmt::Debug for TokenReply {
 /// The token endpoint; tests stand in for it.
 #[async_trait]
 pub trait TokenEndpoint: Send + Sync {
-    /// The error text never holds the request body, which carries the refresh token.
+    /// The error text never holds the request body: the body carries the refresh token.
     async fn post(&self, body: &Value) -> Result<TokenReply, String>;
 }
 
@@ -67,9 +67,9 @@ impl CurlTokenEndpoint {
         }
     }
 
-    /// The request as a curl config, so the refresh token never appears on a command line.
+    /// The request as a curl config; the refresh token never appears on a command line.
     fn config(&self, body: &Value) -> Option<String> {
-        // JSON text escapes control characters, so it fits a quoted config string
+        // JSON text escapes control characters; it fits a quoted config string
         let text = serde_json::to_string(body).ok()?;
         Some(format!(
             "url = \"{}\"\n{}request = \"POST\"\nheader = \"Content-Type: application/json\"\nheader = \"User-Agent: nullradix\"\ndata = \"{}\"\n",
@@ -101,10 +101,10 @@ pub struct LocalLoginRenewal {
     logins: Arc<LocalClaudeLogins>,
     endpoint: Arc<dyn TokenEndpoint>,
     clock: Arc<dyn Clock>,
-    /// The login lives in the keychain, which is not renewed here.
+    /// The login lives in the keychain; it is not renewed here.
     keychain: bool,
     locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
-    /// Per file, the SHA-256 of the refresh token the endpoint refused, so it is not asked again.
+    /// Per file, the SHA-256 of the refresh token the endpoint refused; it is not asked again.
     refused: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// Per file, a grant not yet written, with the SHA-256 of the refresh token it replaces.
     pending: Mutex<HashMap<PathBuf, (Vec<u8>, Grant)>>,
@@ -214,7 +214,7 @@ impl LocalLoginRenewal {
         self.store(file, grant, refresh_token).await
     }
 
-    /// The old refresh token is used up, so the new one must reach the file: on its latest state.
+    /// The old refresh token is used up: the new one must reach the file, against its latest state.
     async fn store(&self, file: &Path, grant: Grant, sent: &str) -> Renewal {
         let expires = grant.expires_at;
         let mut latest = match read_document(file).await {
@@ -295,7 +295,7 @@ impl LoginRenewal for LocalLoginRenewal {
 
 enum Document {
     Missing,
-    /// Not readable JSON, which may be half a file Claude Code is writing.
+    /// Not readable JSON; it may be half a file Claude Code is writing.
     Unreadable,
     Found(Value),
 }
@@ -642,7 +642,7 @@ mod tests {
         assert_eq!(rig.renew().await, Renewal::NeedsLogin);
         assert_eq!(endpoint.asks(), 1);
         assert_eq!(rig.text(), EXPIRED);
-        // a new login brings a new refresh token, which is worth asking with
+        // a new login brings a new refresh token; it is worth asking with
         std::fs::write(rig.file(), EXPIRED.replace("old-refresh", "again")).unwrap();
         assert_eq!(rig.renew().await, Renewal::NeedsLogin);
         assert_eq!(endpoint.asks(), 2);

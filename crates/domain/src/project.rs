@@ -26,7 +26,7 @@ impl ProjectKey {
             .ok_or(ProjectError::InvalidKey)
     }
 
-    /// Legacy leniency: uppercases and drops anything but letters and digits, so `Inc-1` is `INC1`.
+    /// Legacy leniency: uppercases and drops anything but letters and digits; `Inc-1` is `INC1`.
     pub fn normalize(text: &str) -> Result<Self, ProjectError> {
         let key: String = text
             .to_uppercase()

@@ -152,7 +152,7 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
-/// Copies a stopped daemon's home, so a later start finds the same data.
+/// Copies a stopped daemon's home; a later start finds the same data.
 pub fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {

@@ -12,7 +12,7 @@ export interface ThemeLoadResult {
   themeId?: string;
 }
 
-// Replaceable parts, so tests bring their own.
+// Replaceable parts; tests bring their own.
 export interface ThemeModuleDeps {
   fetchThemes: () => Promise<ThemeList>;
   importModule?: (url: string) => Promise<unknown>;

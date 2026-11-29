@@ -33,7 +33,7 @@ impl Spool {
         }
     }
 
-    /// Keeps the hook under its event id, so a second push of it changes nothing.
+    /// Keeps the hook under its event id; a second push of it changes nothing.
     pub fn push(&self, hook: &SpooledHook) -> io::Result<()> {
         self.create_private_dir()?;
         let json = serde_json::to_vec(hook).map_err(io::Error::other)?;

@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(keys(&plan_list), keys(&[plan]));
     }
 
-    /// A junction on Windows, which needs no privileges; a symlink elsewhere.
+    /// A junction on Windows, needing no privileges; a symlink elsewhere.
     fn link_dir(target: &Path, link: &Path) {
         #[cfg(windows)]
         {

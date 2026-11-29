@@ -276,7 +276,7 @@ mod tests {
         .await;
         run(&store, "INSERT INTO projects (id, key, name, created_at, updated_at) VALUES (?2, 'ARC', 'Arches', 0, 0)").await;
         run(&store, "INSERT INTO boards (id, project_id, name, owner_id, created_at, updated_at) VALUES (?3, ?2, 'Main', ?1, 0, 0)").await;
-        run(&store, "INSERT INTO tickets (id, project_id, board_id, number, title, description, acceptance, plan, handbook, diagram, status, priority, sort_order, needs_planning, created_by, created_at, updated_at) VALUES (?4, ?2, ?3, 1, 'Gone', '', '', '', '', '', 'backlog', 'normal', 0, 0, ?1, 0, 0)").await;
+        run(&store, "INSERT INTO tickets (id, project_id, board_id, number, title, description, acceptance, plan, handbook, diagram, status, priority, needs_planning, created_by, created_at, updated_at) VALUES (?4, ?2, ?3, 1, 'Gone', '', '', '', '', '', 'backlog', 'normal', 0, ?1, 0, 0)").await;
         for (n, body) in [(5_u128, "soon gone"), (6, "me too")] {
             sqlx::query("INSERT INTO comments (id, ticket_id, author_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)")
                 .bind(Uuid::from_u128(n))

@@ -131,7 +131,7 @@ pub fn exists(point: ExtensionPoint, name: &OverlayName) -> AppError {
 #[must_use]
 pub fn missing(point: ExtensionPoint, name: &OverlayName) -> AppError {
     AppError::not_found(
-        "customization-missing",
+        "customization-not-found",
         format!("{} is not customized", label(point, name)),
     )
 }
@@ -1002,7 +1002,7 @@ mod tests {
             .service
             .effective(ExtensionPoint::Skill, "absent")
             .await;
-        assert_eq!(none.unwrap_err().code(), "customization-missing");
+        assert_eq!(none.unwrap_err().code(), "customization-not-found");
         fixture.ship("skill", "only-shipped", "x");
         let shipped = fixture
             .service
@@ -1051,7 +1051,7 @@ mod tests {
             .update(ExtensionPoint::Skill, "absent", None, None, version)
             .await
             .unwrap_err();
-        assert_eq!(gone.code(), "customization-missing");
+        assert_eq!(gone.code(), "customization-not-found");
         let blank = fixture
             .service
             .update(ExtensionPoint::Skill, "review", Some(" "), None, version)
@@ -1162,7 +1162,7 @@ mod tests {
             .rebase(ExtensionPoint::Skill, "other", Version::INITIAL)
             .await
             .unwrap_err();
-        assert_eq!(error.code(), "customization-missing");
+        assert_eq!(error.code(), "customization-not-found");
     }
 
     #[tokio::test]
@@ -1207,7 +1207,7 @@ mod tests {
             .delete(ExtensionPoint::Skill, "beta", Version::INITIAL)
             .await
             .unwrap_err();
-        assert_eq!(gone.code(), "customization-missing");
+        assert_eq!(gone.code(), "customization-not-found");
         assert_eq!(fixture.service.list().await.unwrap().len(), 2);
     }
 }

@@ -139,7 +139,7 @@ fn read_batch(spool: &Spool) -> io::Result<Batch> {
         .collect())
 }
 
-/// Tidies each file on its own, so one stuck file cannot hold up the others.
+/// Tidies each file on its own; one stuck file cannot hold up the others.
 fn settle(verdicts: &[(PathBuf, Verdict)]) {
     for (path, verdict) in verdicts {
         let tidied = match verdict {

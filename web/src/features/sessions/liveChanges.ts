@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { sessionKeys } from './queries';
 
-// Reading changes starts several git processes, so they load again at most this often.
+// Reading changes starts several git processes; they load again at most this often.
 export const CHANGES_REFRESH_MS = 10_000;
 
 interface Seen {

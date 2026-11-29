@@ -41,7 +41,7 @@ fn present(program: &str, args: &[&str]) -> bool {
 fn run(root: &Path, program: &str, args: &[&str]) -> Outcome {
     let mut command = Command::new(program);
     command.args(args).current_dir(root);
-    // the build settings this repository uses locally, so the gate reuses that cache
+    // the build settings this repository uses locally; the gate reuses that cache
     for (key, value) in [("CARGO_INCREMENTAL", "0"), ("CARGO_PROFILE_DEV_DEBUG", "0")] {
         if std::env::var_os(key).is_none() {
             command.env(key, value);
@@ -124,7 +124,7 @@ fn linux_clippy(root: &Path) -> Outcome {
 
 fn deny(root: &Path) -> Outcome {
     if !present("cargo", &["deny", "--version"]) {
-        // CI always runs it, so a missing tool is no pass
+        // CI always runs it; a missing tool is no pass
         return Outcome::Failed("cargo-deny is not installed".to_owned());
     }
     run(
@@ -206,7 +206,7 @@ fn step(name: &'static str, reports: &mut Vec<Report>, work: impl FnOnce() -> Ou
     });
 }
 
-/// Every step must see what CI sees, so uncommitted work fails the gate.
+/// Every step must see what CI sees; uncommitted work fails the gate.
 fn clean_tree(root: &Path) -> Outcome {
     match Command::new("git")
         .args(["status", "--porcelain"])
@@ -281,7 +281,7 @@ pub(crate) fn gate(root: &Path, skip_web: bool) -> ExitCode {
             });
         }
     } else {
-        // the web app imports the built SDK, so lint, types, tests and build need it
+        // the web app imports the built SDK; lint, types, tests and build need it
         step("sdk build", &mut reports, || {
             run(root, npm, &["run", "build", "-w", "sdk/theme"])
         });

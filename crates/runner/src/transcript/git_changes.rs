@@ -38,7 +38,7 @@ async fn blocking<T: Send + 'static>(
         .map_err(AppError::internal)
 }
 
-/// The arguments with paths taken literally, so `a[1].txt` is no pattern.
+/// The arguments with paths taken literally; `a[1].txt` is no pattern.
 fn literal<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec!["--literal-pathspecs"];
     all.extend_from_slice(args);
@@ -262,7 +262,7 @@ fn read_head(root: &Path, path: &str, abort: &AtomicBool, keep: bool) -> Option<
         if reader.read_until(b'\n', &mut line).ok()? == 0 {
             return Some(head);
         }
-        // the cap may cut the last line, which then does not count
+        // the cap may cut the last line; it then does not count
         if head.cut && line.last() != Some(&b'\n') {
             return Some(head);
         }

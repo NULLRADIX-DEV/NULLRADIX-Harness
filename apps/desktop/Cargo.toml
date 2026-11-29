@@ -1,4 +1,4 @@
-# Its own workspace, so the main build and CI stay free of the webview stack.
+# Its own workspace; the main build and CI stay free of the webview stack.
 [workspace]
 
 [package]

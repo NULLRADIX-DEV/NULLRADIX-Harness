@@ -136,7 +136,7 @@ fn command_program(data: &str) -> Option<PathBuf> {
     (!program.is_empty()).then(|| PathBuf::from(program))
 }
 
-/// Whether the `StartupApproved` value says off: its first byte is odd (3), on is even (2).
+/// Whether the `StartupApproved` value says off: its first byte is odd, like 3; on is even, like 2.
 #[cfg(any(windows, test))]
 fn approved_off(output: &str) -> bool {
     let Some(line) = output.lines().find(|line| line.contains("REG_BINARY")) else {

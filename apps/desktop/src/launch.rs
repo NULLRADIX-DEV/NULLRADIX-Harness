@@ -331,7 +331,7 @@ fn running(paths: &Paths) -> Result<Option<Discovery>, LaunchError> {
     }
 }
 
-/// Starts a detached daemon, which outlives this shell, and waits until it answers.
+/// Starts a detached daemon, outliving this shell, and waits until it answers.
 fn start(setup: &Setup, paths: &Paths) -> Result<Discovery, LaunchError> {
     refuse_start(DAEMON_HELD_DOWN.load(Ordering::SeqCst))?;
     fs::create_dir_all(&paths.data).map_err(|source| LaunchError::DataDir {
@@ -349,7 +349,7 @@ fn start(setup: &Setup, paths: &Paths) -> Result<Discovery, LaunchError> {
         if let Some(discovery) = running(paths)? {
             return Ok(discovery);
         }
-        // another daemon of these paths may have won the start, so only give up when none runs
+        // another daemon of these paths may have won the start; only give up when none runs
         if !process_alive(pid) && DiscoveryFile::in_dir(&paths.data).read()?.is_none() {
             return Err(LaunchError::Stopped(paths.logs.clone()));
         }

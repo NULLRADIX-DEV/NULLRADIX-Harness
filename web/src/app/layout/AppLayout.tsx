@@ -24,7 +24,7 @@ function buildParts(): ShellParts {
       </NavLink>
     );
   }
-  // one object serves the theme and the built-in shell, so neither can change it for the other
+  // one object serves the theme and the built-in shell; neither can change it for the other
   return Object.freeze({
     // the app has no global search or connection banner yet
     search: null,

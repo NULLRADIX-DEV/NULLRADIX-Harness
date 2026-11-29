@@ -225,7 +225,7 @@ pub(crate) async fn active_snippets(State(state): State<ApiState>) -> Result<Res
     Ok((
         [
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            // the stylesheet changes with every edit, so the browser asks again
+            // the stylesheet changes with every edit; the browser asks again
             (header::CACHE_CONTROL, "no-cache"),
         ],
         css,
@@ -349,7 +349,10 @@ mod tests {
         let (status, _) = call(&api, "DELETE", "/api/v1/snippets/red?version=2", None).await;
         assert_eq!(status, 204);
         let (status, problem) = call(&api, "DELETE", "/api/v1/snippets/red?version=2", None).await;
-        assert_eq!((status, &problem["code"]), (404, &json!("snippet-missing")));
+        assert_eq!(
+            (status, &problem["code"]),
+            (404, &json!("snippet-not-found"))
+        );
     }
 
     #[tokio::test]
@@ -476,7 +479,10 @@ mod tests {
         let (status, found) = call(&api, "GET", &location, None).await;
         assert_eq!((status, &found["id"]), (200, &json!("red")));
         let (status, problem) = call(&api, "GET", "/api/v1/snippets/none", None).await;
-        assert_eq!((status, &problem["code"]), (404, &json!("snippet-missing")));
+        assert_eq!(
+            (status, &problem["code"]),
+            (404, &json!("snippet-not-found"))
+        );
         let (status, problem) = call(&api, "GET", "/api/v1/snippets/Bad", None).await;
         assert_eq!(
             (status, &problem["code"]),

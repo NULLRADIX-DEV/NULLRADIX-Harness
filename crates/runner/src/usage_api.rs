@@ -1,4 +1,4 @@
-//! Asks the usage endpoint of Anthropic through `curl`, which every supported system ships.
+//! Asks the usage endpoint of Anthropic through `curl`; every supported system ships it.
 
 use std::time::Duration;
 
@@ -33,7 +33,7 @@ impl CurlUsageApi {
         }
     }
 
-    /// The request as a curl config, so the token never appears on a command line.
+    /// The request as a curl config; the token never appears on a command line.
     fn config(&self, token: &str) -> Option<String> {
         Some(format!(
             "url = \"{}\"\n{}header = \"Authorization: Bearer {}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\nheader = \"User-Agent: nullradix\"\n",

@@ -178,7 +178,7 @@ impl ClaudeStream {
     }
 
     pub fn feed(&mut self, pipe: Pipe, line: &str) {
-        // a result is rare and an image line is huge, so look only at lines that can matter
+        // a result is rare and an image line is huge; look only at lines that can matter
         let wants_event = pipe == Pipe::Stdout && line.trim_start().starts_with('{');
         match wants_event.then(|| event(line)).flatten() {
             Some(object) => self.event(object),

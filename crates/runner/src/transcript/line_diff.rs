@@ -1,8 +1,8 @@
-//! Line diff of two texts (common ends, longest common subsequence between) and its hunks.
+//! Line diff of two texts and its hunks: common ends, longest common subsequence between.
 
 use nullradix_app::session_detail::{DiffHunk, DiffLine, DiffLineKind};
 
-/// Largest subsequence table (old lines times new lines); beyond, all goes and all comes.
+/// Largest subsequence table, old lines times new lines; beyond it, all goes and all comes.
 const MAX_CELLS: usize = 4_000_000;
 /// Context lines around each change.
 pub(crate) const CONTEXT: usize = 3;

@@ -249,7 +249,7 @@ pub(crate) fn slug_from(title: &str, max: usize) -> String {
     shorten(dashed.trim_matches('-'), max)
 }
 
-/// Cuts at the last dash within the limit, so no word is split.
+/// Cuts at the last dash within the limit; no word is split.
 fn shorten(slug: &str, max: usize) -> String {
     if slug.len() <= max {
         return slug.to_owned();
@@ -624,15 +624,7 @@ mod tests {
             produces: Vec::new(),
         };
         let key = TicketKey::parse("ARC-1").unwrap();
-        let created = Ticket::new(
-            id(4),
-            key,
-            &board,
-            draft,
-            0,
-            id(3),
-            Timestamp::from_millis(9),
-        );
+        let created = Ticket::new(id(4), key, &board, draft, id(3), Timestamp::from_millis(9));
         let mut record = created.record().clone();
         record.blocked_reason = reason.map(str::to_owned);
         Ticket::restore(record)

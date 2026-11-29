@@ -596,7 +596,7 @@ fn start_sessions(
     (favorites, sessions)
 }
 
-/// Where the proxy keeps what it loaded for themes; only a copy, so it lives in the cache folder.
+/// Where the proxy keeps what it loaded for themes; only copies, in the cache folder.
 fn theme_asset_cache(config: &Config) -> std::path::PathBuf {
     config.paths.cache.join("theme-assets")
 }
@@ -882,7 +882,7 @@ async fn start_transcript_roots(
     Ok(roots)
 }
 
-/// Reads the account folders again after every change, so a new account's transcripts open at once.
+/// Reads the account folders again after every change; a new account's transcripts open at once.
 fn keep_roots_current(
     folders: LocalAccountFolders,
     accounts: Arc<AccountService>,

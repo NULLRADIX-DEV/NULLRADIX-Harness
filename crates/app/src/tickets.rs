@@ -26,7 +26,7 @@ pub const IMPORT_MAX: usize = 200;
 /// Longest text of a plan write: plan, handbook, diagram and acceptance each.
 pub const PLAN_TEXT_MAX: usize = 200_000;
 
-/// A ticket with the name of the actor who created it.
+/// A ticket with the name of its creator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketRow {
     pub ticket: Ticket,
@@ -106,12 +106,6 @@ pub trait TicketWrite: WorktreeWrite + CommentWrite + QuestionWrite + Send {
     async fn bundles_by_spec(&mut self) -> Result<bool, AppError>;
     /// The next number of the project; numbers are never handed out twice.
     async fn take_number(&mut self, project: Id<Project>) -> Result<u32, AppError>;
-    /// The place after the last ticket in this column of the board.
-    async fn next_sort_order(
-        &mut self,
-        board: Id<Board>,
-        status: TicketStatus,
-    ) -> Result<i64, AppError>;
     async fn insert(
         &mut self,
         ticket: &Ticket,
@@ -437,7 +431,7 @@ fn board_move_error(error: &BoardMoveError) -> AppError {
 
 fn claim_error(error: ClaimError) -> AppError {
     match error {
-        ClaimError::Assigned { .. } => AppError::conflict("conflict", error.to_string()),
+        ClaimError::Assigned { .. } => AppError::conflict("ticket-assigned", error.to_string()),
         ClaimError::Locked(lock) => locked(&lock),
     }
 }
@@ -462,7 +456,7 @@ fn step_error(error: &StepError) -> AppError {
             AppError::not_found("step-not-found", message)
         }
         StepError::NothingChanged => AppError::invalid("nothing-changed", message),
-        StepError::Changed { .. } => AppError::conflict("conflict", message),
+        StepError::Changed { .. } => AppError::conflict("step-changed", message),
     }
 }
 
@@ -569,7 +563,7 @@ impl TicketService {
         self.repository.as_ref()
     }
 
-    /// Creates a ticket at the end of its column, checking in the order legacy checked.
+    /// Creates a ticket, checking in the order legacy checked.
     pub async fn create(
         &self,
         project: Id<Project>,
@@ -585,7 +579,7 @@ impl TicketService {
             .await?
             .filter(|(found, _)| found.project() == project);
         if found.is_some() && !options.allow_duplicate {
-            // legacy compared the raw title, so a blank one never counts as a duplicate
+            // legacy compared the raw title; a blank one never counts as a duplicate
             let wanted = input.title.trim().to_lowercase();
             if !wanted.is_empty()
                 && let Some((existing, _)) = write
@@ -639,7 +633,6 @@ impl TicketService {
                 .map_err(|error| broken_rule(&error))?;
         }
         let labels = normalize_labels(&input.labels).map_err(|error| broken_rule(&error))?;
-        let sort_order = write.next_sort_order(board.id(), status).await?;
         let target_branch = match input.target_branch.as_deref() {
             Some(text) => TargetBranch::parse(text).map_err(|error| invalid(&error))?,
             None => None,
@@ -685,7 +678,6 @@ impl TicketService {
             key,
             board,
             draft,
-            sort_order,
             actor.id(),
             self.clock.now(),
         );
@@ -785,10 +777,7 @@ impl TicketService {
         let key = TicketKey::parse(key).map_err(|error| invalid(&error))?;
         let mut write = self.repository.begin().await?;
         let before = load(write.as_mut(), &key, expected).await?;
-        let mut after = before.moved(status, acceptance);
-        if before.record().changes_column(&after) {
-            after.sort_order = write.next_sort_order(after.board, status).await?;
-        }
+        let after = before.moved(status, acceptance);
         if changes(before.record(), &after).is_empty() {
             drop(write);
             return Ok(self.get(&key.to_string()).await?.view);
@@ -880,13 +869,12 @@ impl TicketService {
         }
         let now = self.clock.now();
         let mut last = None;
-        for (before, mut after) in tickets.iter().zip(moved_records) {
+        for (before, after) in tickets.iter().zip(moved_records) {
             let record = before.record();
             let source = match write.board(record.board).await? {
                 Some((source, _)) => source.name().as_str().to_owned(),
                 None => record.board.to_string(),
             };
-            after.sort_order = write.next_sort_order(target.id(), record.status).await?;
             let revised = before.revised(after, now);
             let note = format!("taken from board {source}");
             let history = self.history(before, &revised, actor, now, Some(&note));
@@ -929,10 +917,7 @@ impl TicketService {
         let name = agent_name(agent)?;
         let before = load(write.as_mut(), &key, expected).await?;
         before.claim_precheck(status, force).map_err(claim_error)?;
-        let mut after = before.claimed(name, status);
-        if before.record().changes_column(&after) {
-            after.sort_order = write.next_sort_order(after.board, status).await?;
-        }
+        let after = before.claimed(name, status);
         let options = WriteOptions {
             force,
             from_agent,
@@ -955,10 +940,7 @@ impl TicketService {
         let key = TicketKey::parse(key).map_err(|error| invalid(&error))?;
         let mut write = self.repository.begin().await?;
         let before = load(write.as_mut(), &key, expected).await?;
-        let mut after = before.released(status);
-        if before.record().changes_column(&after) {
-            after.sort_order = write.next_sort_order(after.board, after.status).await?;
-        }
+        let after = before.released(status);
         self.save(write, &before, after, actor, Some("released"), options)
             .await
     }
@@ -978,12 +960,9 @@ impl TicketService {
         let key = TicketKey::parse(key).map_err(|error| invalid(&error))?;
         let mut write = self.repository.begin().await?;
         let before = load(write.as_mut(), &key, expected).await?;
-        let mut after = before
+        let after = before
             .accepted()
             .map_err(|error| AppError::invalid("accept-not-possible", error.to_string()))?;
-        after.sort_order = write
-            .next_sort_order(after.board, TicketStatus::Done)
-            .await?;
         self.save(write, &before, after, actor, Some("accepted"), options)
             .await
     }
@@ -1038,7 +1017,7 @@ impl TicketService {
         let mut write = self.repository.begin().await?;
         let before = load(write.as_mut(), &key, None).await?;
         let record = before.record();
-        let mut after = before.planned(&PlanChange {
+        let after = before.planned(&PlanChange {
             plan: input.plan.as_deref(),
             handbook: input.handbook.as_deref(),
             diagram: input.diagram.as_deref(),
@@ -1047,9 +1026,6 @@ impl TicketService {
             by: actor.name().as_str(),
             at: self.clock.now(),
         });
-        if record.changes_column(&after) {
-            after.sort_order = write.next_sort_order(after.board, status).await?;
-        }
         let note = if status == record.status {
             "plan updated"
         } else {
@@ -1343,7 +1319,7 @@ fn optional_status(text: Option<&str>) -> Result<Option<TicketStatus>, AppError>
         .map_err(|error| invalid(&error))
 }
 
-/// The ticket with this key, which must still have `expected` when one is given.
+/// The ticket with this key, still at `expected` when one is given.
 pub(crate) async fn load(
     write: &mut dyn TicketWrite,
     key: &TicketKey,
@@ -1445,9 +1421,6 @@ async fn apply(
             .on_board(&target)
             .map_err(|error| board_move_error(&error))?
             .board;
-    }
-    if old.changes_column(&after) {
-        after.sort_order = write.next_sort_order(after.board, after.status).await?;
     }
     Ok(after)
 }

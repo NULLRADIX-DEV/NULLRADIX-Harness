@@ -1,4 +1,4 @@
-//! Runs `curl`, which every supported system ships, with the request as a config on stdin.
+//! Runs `curl`, shipped by every supported system, with the request as a config on stdin.
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -29,7 +29,7 @@ pub(crate) fn pinned(url: &str) -> &'static str {
     }
 }
 
-/// Runs curl with `config`, so secrets never appear on a command line; the answer includes headers.
+/// Runs curl with a config on stdin, keeping secrets off the command line; the answer has headers.
 pub(crate) async fn run(config: &str, limit: Duration) -> Result<String, String> {
     let mut command = tokio::process::Command::new("curl");
     command
@@ -67,7 +67,7 @@ pub(crate) async fn run(config: &str, limit: Duration) -> Result<String, String>
         .map_err(|_| String::from("curl did not finish in time"))?
 }
 
-/// Whether this curl knows `--suppress-connect-headers`, which came with 7.54; found once.
+/// Whether this curl knows `--suppress-connect-headers` from 7.54; found once.
 async fn suppresses_connect_headers() -> bool {
     static KNOWN: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
     *KNOWN
@@ -119,7 +119,7 @@ fn arguments(limit: Duration, suppress_connect_headers: bool) -> Vec<String> {
     arguments
 }
 
-/// Reads both streams together, so a full pipe on one never stalls curl writing the other.
+/// Reads both streams together; a full pipe on one never stalls curl writing the other.
 async fn read_both(
     stdout: impl AsyncRead + Unpin,
     mut stderr: impl AsyncRead + Unpin,

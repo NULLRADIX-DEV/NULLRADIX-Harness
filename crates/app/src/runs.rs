@@ -61,7 +61,7 @@ pub struct RunSpec {
     pub cwd: PathBuf,
     pub timeout: Option<Duration>,
     pub env: RunEnv,
-    /// Written to the program's input, which is closed afterwards.
+    /// Written to the program's input, closed afterwards.
     pub stdin: Option<String>,
     /// The program speaks Claude's stream-json; the runner reads usage and screenshots from it.
     pub claude: bool,
@@ -301,7 +301,7 @@ impl RunService {
         self.start_planned(self.next_id(), label, spec, None).await
     }
 
-    /// Records the run first, so a crash during the start leaves a trace instead of an orphan.
+    /// Records the run first; a crash during the start leaves a trace instead of an orphan.
     pub async fn start_planned(
         self: &Arc<Self>,
         id: Id<Run>,
@@ -325,7 +325,7 @@ impl RunService {
                 let saved = self.save(&running, run.version()).await;
                 self.watch(run.id());
                 if let Err(error) = saved {
-                    // the caller hears of a failure, so the run must not go on unseen
+                    // the caller hears of a failure; the run must not go on unseen
                     if let Err(cancel) = self.runner.cancel(run.id()).await {
                         tracing::warn!(run = %run.id(), error = %cancel, "cannot cancel run");
                     }
@@ -448,7 +448,7 @@ impl RunService {
         let report = match (progress.report, progress.alive) {
             (Some(report), _) => Some(report),
             (None, true) => return Ok(false),
-            // the supervisor writes the report just before it exits, so look once more
+            // the supervisor writes the report just before it exits; look once more
             (None, false) => self.runner.progress(id, i64::MAX, 0).await?.report,
         };
         let (next, details) = match report {

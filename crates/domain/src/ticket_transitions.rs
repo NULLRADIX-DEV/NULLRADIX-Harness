@@ -51,12 +51,6 @@ pub struct PlanChange<'a> {
 }
 
 impl TicketRecord {
-    /// Whether the next state sits in another column and so goes to the end of it.
-    #[must_use]
-    pub fn changes_column(&self, after: &Self) -> bool {
-        after.status != self.status || after.board != self.board
-    }
-
     /// The block reason after a change: it lives only in blocked, and a new one needs blocked.
     pub fn blocked_reason_after(
         &self,
@@ -88,7 +82,7 @@ impl TicketRecord {
         self
     }
 
-    /// The state on `target`, which must be another board of the same project.
+    /// The state on `target`, another board of the same project.
     pub fn on_board(&self, target: &Board) -> Result<Self, BoardMoveError> {
         if self.board == target.id() {
             return Err(BoardMoveError::AlreadyThere {
@@ -274,7 +268,6 @@ mod tests {
             TicketKey::parse("ARC-7").unwrap(),
             &board(1, 2, "Main"),
             draft,
-            0,
             id(3),
             Timestamp::from_millis(9),
         )
@@ -390,21 +383,6 @@ mod tests {
             record.blocked_reason_after(TicketStatus::Blocked, Some(Some(&long))),
             Err(TicketError::BlockedReason(_))
         ));
-    }
-
-    #[test]
-    fn only_a_new_status_or_board_goes_to_the_end_of_a_column() {
-        let before = ticket(TicketStatus::Backlog).record().clone();
-        assert!(!before.changes_column(&before));
-        let mut next = before.clone();
-        next.status = TicketStatus::Planned;
-        assert!(before.changes_column(&next));
-        let mut next = before.clone();
-        next.board = id(9);
-        assert!(before.changes_column(&next));
-        let mut next = before.clone();
-        next.priority = Priority::High;
-        assert!(!before.changes_column(&next));
     }
 
     #[test]

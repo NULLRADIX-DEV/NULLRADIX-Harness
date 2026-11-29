@@ -207,7 +207,7 @@ pub(crate) fn install_into(
         }
     }
     if fresh {
-        // init turns the plugin on per project, so it costs nothing elsewhere
+        // init turns the plugin on per project; it costs nothing elsewhere
         let off = claude.run(dir, &["plugin", "disable", &id, "--scope", "user"]);
         if !off.ok {
             return failed(

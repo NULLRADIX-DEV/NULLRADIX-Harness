@@ -1004,12 +1004,12 @@ main.js=run()",
         turn_on().await;
         assert_eq!(enabled().await, json!(true));
 
-        // nothing is added, so the person's own update keeps the switch
+        // nothing is added; the person's own update keeps the switch
         let request = person("POST", install.clone(), Body::empty());
         assert_eq!(send(&api.router, request).await.0, 200);
         assert_eq!(enabled().await, json!(true));
 
-        // a token cannot confirm the package again, so nothing changes
+        // a token cannot confirm the package again; nothing changes
         let (status, problem) = call(&api, "POST", &install, None).await;
         assert_eq!(
             (status, problem["code"].as_str()),

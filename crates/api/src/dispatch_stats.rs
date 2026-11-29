@@ -20,7 +20,7 @@ pub(crate) struct StatsQuery {
     from: Option<String>,
     /// Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days.
     to: Option<String>,
-    /// `work` (default), `merge` or `research`.
+    /// Run kind: `work` when left out, `merge` or `research`.
     kind: Option<String>,
     /// Count the runs of this board's tickets only.
     board_id: Option<Uuid>,

@@ -25,7 +25,7 @@ pub enum SecretError {
     Damaged { path: PathBuf },
 }
 
-/// One place that keeps secrets by key; calls block, so async callers move them to a thread.
+/// Keeps secrets by key in one place; calls block and belong on a thread in async code.
 pub trait SecretBackend: Send + Sync + Debug {
     fn name(&self) -> &'static str;
     fn get(&self, key: &str) -> Result<Option<String>, SecretError>;

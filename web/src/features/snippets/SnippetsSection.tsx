@@ -18,7 +18,7 @@ const NAME_MAX = 100;
 
 const MESSAGES = {
   'version-conflict': 'This snippet changed in the meantime. The list is up to date now.',
-  'snippet-missing': 'This snippet no longer exists.',
+  'snippet-not-found': 'This snippet no longer exists.',
   'snippet-exists': 'A snippet with this id exists already.',
   'snippet-id-invalid': 'The name does not give a usable id.',
   'snippet-name-invalid': `Give the snippet a name of at most ${String(NAME_MAX)} characters.`,

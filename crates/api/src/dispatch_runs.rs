@@ -557,7 +557,7 @@ pub(crate) async fn screenshot(
     Ok(screenshot_response(&artifact.screenshot.media_type, bytes))
 }
 
-/// The stored type is the model's word, so only image types a browser shows safely pass.
+/// The stored type is the model's word; only image types a browser shows safely pass.
 fn served_type(media_type: &str) -> &'static str {
     match media_type {
         "image/png" => "image/png",

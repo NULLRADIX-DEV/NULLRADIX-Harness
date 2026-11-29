@@ -725,11 +725,11 @@ async fn each_run_lands_on_the_local_day_of_its_own_moment() {
         f.clock.clone(),
         Arc::new(Berlin),
     );
-    // now is after the switch, so today's offset is +2 h
+    // now is after the switch; today's offset is +2 h
     f.clock
         .0
         .store(at("2026-03-30T12:00:00Z"), Ordering::SeqCst);
-    // 23:30 local on 03-28 (+1 h), 00:30 local on 03-30 (+2 h)
+    // 23:30 local on 03-28 at +1 h, 00:30 local on 03-30 at +2 h
     for (subject, time) in [
         ("ARC-0001", "2026-03-28T22:30:00Z"),
         ("ARC-0002", "2026-03-29T22:30:00Z"),
@@ -767,11 +767,11 @@ async fn the_range_bounds_use_the_offset_at_each_midnight() {
         f.clock.clone(),
         Arc::new(Berlin),
     );
-    // today is before the switch (+1 h) but the day ends after it (+2 h)
+    // today is before the switch at +1 h but the day ends after it at +2 h
     f.clock
         .0
         .store(at("2026-03-29T00:00:00Z"), Ordering::SeqCst);
-    // 00:30 local on 03-30, so outside a range that ends on 03-29
+    // 00:30 local on 03-30; outside a range that ends on 03-29
     f.raw
         .run(run(
             "ARC-0001",
@@ -802,7 +802,7 @@ async fn a_midnight_inside_a_clock_gap_starts_the_day_at_the_jump() {
         f.clock.clone(),
         Arc::new(Santiago),
     );
-    // today is before the jump, which a single guess from today's offset gets wrong
+    // today is before the jump; a single guess from today's offset gets it wrong
     f.clock
         .0
         .store(at("2026-09-01T12:00:00Z"), Ordering::SeqCst);

@@ -5,7 +5,7 @@ import type { DispatchStats } from './queries';
 // Up to this many buckets every one has a date label, beyond it every fourth.
 const LABEL_ALL = 14;
 
-// Axis top: a multiple of 4, at least 4, so the middle stays whole.
+// Axis top: a multiple of 4, at least 4; the middle stays whole.
 export function axisMax(max: number): number {
   return Math.ceil(Math.max(4, max) / 4) * 4;
 }

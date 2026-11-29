@@ -85,7 +85,7 @@ impl ZipEntries for NoZipEntries {
     }
 }
 
-/// The bytes handed to a cache come back, so they are served without a copy.
+/// The bytes handed to a cache come back; they are served without a copy.
 #[derive(Debug)]
 pub struct Stored {
     pub bytes: Vec<u8>,
@@ -145,7 +145,7 @@ fn forbidden(message: impl Into<String>) -> AppError {
     AppError::forbidden("theme-fetch-forbidden", message)
 }
 
-/// The code of the theme is not on, so nothing it asks for is loaded.
+/// The code of the theme is not on; nothing it asks for is loaded.
 #[must_use]
 pub fn code_is_off() -> AppError {
     forbidden("the code switch of the theme is off")
@@ -306,7 +306,7 @@ impl ThemeAssets {
         })
     }
 
-    /// The file of an archive; the archive is cached too, so more files cost no download.
+    /// The file of an archive; more files of a cached archive cost no download.
     async fn entry(
         &self,
         grant: &AssetGrant,
@@ -314,19 +314,19 @@ impl ThemeAssets {
         sum: Option<&str>,
         entry: &str,
     ) -> Result<Vec<u8>, AppError> {
-        // the checksum is of the archive, so a file is kept for the checksum it was taken under
+        // the checksum is of the archive; a file is kept for the checksum it was taken under
         let key = cache_key(&[url.as_str(), entry, sum.unwrap_or_default()]);
         if let Some(cached) = self.cached_entry(&grant.id, &key).await {
             return Ok(cached);
         }
         let archive_key = cache_key(&[url.as_str()]);
-        // an archive is read whole, so only a few are read, downloaded or cut open at once
+        // an archive is read whole; only a few are read, downloaded or cut open at once
         let permit = self.archives.acquire().await.map_err(AppError::internal)?;
         // whoever was ahead may have cut the file out meanwhile
         if let Some(cached) = self.cached_entry(&grant.id, &key).await {
             return Ok(cached);
         }
-        // a cached archive needs no flight, so cold reads of its files run side by side
+        // a cached archive needs no flight; cold reads of its files run side by side
         let cached = self
             .cached(grant, &archive_key, sum, MAX_ARCHIVE_BYTES)
             .await?;
@@ -347,7 +347,7 @@ impl ThemeAssets {
             let archive = self
                 .load(grant, url, sum, MAX_ARCHIVE_BYTES, &archive_key)
                 .await?;
-            // the bytes are in hand, so the next request may read the archive while this one cuts
+            // the bytes are in hand; the next request may read the archive while this one cuts
             drop(flight);
             (archive, permit)
         };
@@ -727,7 +727,7 @@ mod tests {
         }
     }
 
-    /// The cache key of the archive at `url`, which must be on a declared domain.
+    /// The cache key of the archive at `url` on a declared domain.
     fn archive_key(url: &str) -> String {
         let url = AssetUrl::parse(url, &["cdn.example.com".to_owned()]).unwrap();
         cache_key(&[url.as_str()])
@@ -1778,7 +1778,7 @@ mod tests {
             gated.entered.arrived().await;
         }
         setup.hosts.release.add_permits(1);
-        // the first cuts now and all places are taken, so the second waits for one
+        // the first cuts now and all places are taken; the second waits for one
         gated.entered.arrived().await;
         for _ in 0..100 {
             tokio::task::yield_now().await;

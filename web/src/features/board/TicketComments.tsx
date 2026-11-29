@@ -8,7 +8,7 @@ import { Button } from '../../shared/ui/Button';
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
-// Two letters for the avatar: the start of two words, else of the one ("Florian" -> "FL").
+// Two letters for the avatar: the start of two words, else of the one, as "Florian" -> "FL".
 export function initials(name: string): string {
   const words = name
     .trim()
@@ -20,7 +20,7 @@ export function initials(name: string): string {
   return letters.toUpperCase();
 }
 
-// Text box with the send button below; Ctrl+Enter (Cmd+Enter) sends, blank text never.
+// Text box with the send button below; Ctrl+Enter or Cmd+Enter sends, blank text never.
 function Composer({ actions }: { actions: TicketActions }) {
   const [body, setBody] = useState('');
   const id = useId();

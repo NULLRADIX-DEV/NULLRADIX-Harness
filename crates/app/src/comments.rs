@@ -23,7 +23,7 @@ pub struct CommentLine {
     pub author_kind: ActorKind,
 }
 
-/// Comment changes inside a ticket write, so they commit together with the ticket.
+/// Comment changes inside a ticket write; they commit together with the ticket.
 #[async_trait]
 pub trait CommentWrite: Send {
     async fn insert_comment(&mut self, comment: &Comment) -> Result<Change, AppError>;

@@ -8,7 +8,7 @@ use nullradix_domain::{
 /// The decision for one finished work run; the first match in legacy order wins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// The ticket was finished; a gate decides what follows (review, merge).
+    /// The ticket was finished; a gate decides what follows, review or merge.
     Done,
     /// The ticket waits for a person and autopilot accepts it itself.
     AutoAccept { reason: String },
@@ -79,7 +79,7 @@ pub fn decide(
     }
     let assignee = ticket.assignee.as_deref();
     if ticket.status == TicketStatus::Done {
-        // a person who took the ticket and finished it keeps it out of the dispatcher's hands
+        // a ticket taken and finished by a person stays out of the dispatcher's hands
         return if assignee.is_some_and(|name| name != agent) {
             Decision::Taken
         } else {
@@ -205,7 +205,6 @@ mod tests {
             priority: Priority::Normal,
             labels: Vec::new(),
             depends_on: Vec::new(),
-            sort_order: 0,
             assignee: assignee.map(str::to_owned),
             needs_planning: false,
             blocked_reason: reason.map(str::to_owned),

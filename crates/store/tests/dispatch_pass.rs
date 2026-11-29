@@ -668,7 +668,7 @@ impl WorktreeSetupPort for ScriptedSetup {
 struct Hooked {
     inner: Arc<Store>,
     bump: Mutex<Option<String>>,
-    /// A person renames this ticket right after its nth read from now, which stays stale.
+    /// A person renames this ticket right after its nth read from now; that read stays stale.
     rename_on_get: Mutex<Option<(String, usize)>>,
     /// Reads of a ticket blocked by a failed setup, comment included, fail while set.
     fail_setup_block_reads: std::sync::atomic::AtomicBool,
@@ -1169,7 +1169,7 @@ async fn nothing_starts_while_off_paused_or_outside_the_window() {
     assert_eq!(report.idle.as_deref(), Some("Paused"));
     assert!(report.started.is_empty());
     f.dispatcher.service.resume().await.unwrap();
-    // the fake clock reads 2027-01-15 08:00 UTC, so a window of the afternoon is closed
+    // the fake clock reads 2027-01-15 08:00 UTC; a window of the afternoon is closed
     f.configure(|config| {
         config.window = Some(nullradix_domain::TimeWindow {
             from: String::from("13:00"),
@@ -1956,7 +1956,7 @@ async fn settle_waits_for_a_pass_that_lost_its_caller() {
     assert!(!settled.is_finished(), "the pass is still running");
     step.gate.notify_one();
     settled.await.unwrap();
-    // nothing runs any more, so settling again returns at once
+    // nothing runs any more; settling again returns at once
     f.dispatcher.pass.settle().await;
 }
 
@@ -3099,7 +3099,7 @@ impl Fixture {
             .unwrap();
     }
 
-    /// The default account is off, so the test accounts are the only choice.
+    /// The default account is off; the test accounts are the only choice.
     async fn with_accounts(&self, names: &[&str]) -> Vec<Account> {
         self.enable().await;
         self.disable("default").await;
@@ -3539,7 +3539,7 @@ async fn the_reserve_comes_from_the_history_of_finished_runs_instead_of_the_buff
         "{body}"
     );
     assert!(body.contains("); duration about 10 min)."), "{body}");
-    // at 85 % the run under way still needs 5 of its 6 points, so a new one does not fit
+    // at 85 % the run under way still needs 5 of its 6 points; a new one does not fit
     f.limits.set(max.id(), 85, 20, Fixture::resets_in(4));
     f.configure(|config| config.wip = 21).await;
     let blocked = f.ready("Blocked", &["auto"]).await;
@@ -3572,7 +3572,7 @@ async fn two_starts_with_setup_in_one_pass_do_not_share_a_nearly_full_account() 
     let (max, pro) = (&accounts[0], &accounts[1]);
     f.configure(setup_config).await;
     f.configure(|config| config.wip = 20).await;
-    // the buffer of 10 fits once on max (75 + 10) but not twice (75 + 10 + 10 > 90)
+    // the buffer of 10 fits once on max, 75 + 10, but not twice: 75 + 10 + 10 > 90
     f.limits.set(max.id(), 75, 10, Fixture::resets_in(4));
     f.limits.set(pro.id(), 78, 10, Fixture::resets_in(4));
     let gate = Arc::new(Notify::new());
@@ -3789,7 +3789,7 @@ async fn a_usage_limit_pauses_that_account_and_the_next_run_uses_the_other() {
         .await;
     f.dispatcher.pass.run().await;
     assert_eq!(f.outcome(run).await, Some(DispatchOutcome::PauseLimit));
-    // no reading names a reset, so the pause lasts the configured minutes
+    // no reading names a reset; the pause lasts the configured minutes
     let pauses = f.dispatcher.pauses.active().await.unwrap();
     assert_eq!(pauses.len(), 1);
     assert_eq!(pauses[0].account.as_uuid(), limited);
@@ -3854,7 +3854,7 @@ async fn when_every_account_is_paused_the_dispatcher_pauses_until_the_first_retu
     );
     let body = f.marked(&key, SystemMarker::Pause).await.remove(0);
     assert!(body.contains("All accounts are paused"), "{body}");
-    // the account's own time (09:00) differs from the dispatcher's (08:20)
+    // the account's own time, 09:00, differs from the dispatcher's 08:20
     assert!(body.contains(" paused until 09:00. All"), "{body}");
     assert!(body.contains("nothing new until 08:20."), "{body}");
 }
@@ -4012,7 +4012,7 @@ async fn a_pause_never_shortens_a_longer_pause_a_person_set() {
 
 #[tokio::test]
 async fn the_shown_pause_date_follows_the_real_utc_offset() {
-    // (offset in minutes, minutes to wait first, the pause as shown)
+    // offset in minutes, minutes to wait first, the pause as shown
     let cases = [
         (-600, 0, "2027-01-15 22:00"),
         (14 * 60, 0, "2027-01-16 22:00"),
@@ -4849,7 +4849,7 @@ async fn a_repository_fault_pauses_the_automation_for_thirty_minutes() {
     assert!(report.research.is_empty());
     assert_eq!(report.errors.len(), 1, "{report:?}");
     assert!(report.errors[0].contains("git is broken"), "{report:?}");
-    // within the pause nothing is tried, so nothing is reported again
+    // within the pause nothing is tried; nothing is reported again
     f.detached.fail_create.store(false, Ordering::SeqCst);
     f.advance(29);
     let report = f.dispatcher.pass.run().await;
@@ -5169,7 +5169,7 @@ async fn a_later_run_of_the_worktree_replaces_the_review_that_still_waits() {
             .unwrap();
     assert_eq!(latest.review.id(), later.id());
     assert!(latest.tests.is_empty());
-    // the replaced review is gone, so its run has none
+    // the replaced review is gone; its run has none
     assert!(
         !nullradix_app::review::ReviewRepository::held(f.store.as_ref(), run)
             .await
@@ -6584,7 +6584,7 @@ impl Fixture {
         created: i64,
         ended_with: Option<i32>,
     ) -> Id<Run> {
-        // the profile and configuration of the running session, which the store knows
+        // the profile and configuration of the running session, known to the store
         let mut dispatch = self.session_of(key).await.dispatch().unwrap().clone();
         dispatch.trigger = trigger;
         dispatch.agent = None;
@@ -7049,7 +7049,7 @@ async fn catch_up_queues_a_finished_autopilot_ticket_nobody_queued() {
     let key = f.start_tickets(1).await.remove(0);
     f.agent_changes(&key, "done", None).await;
     let run = f.finish_run(&key).await;
-    // the run is settled elsewhere, so the done gate never saw it
+    // the run is settled elsewhere; the done gate never saw it
     f.runs
         .settle_outcome(run, DispatchOutcome::Done)
         .await
@@ -7728,7 +7728,7 @@ async fn the_planning_automation_marks_ticket_faults_and_waits_after_machine_fau
     assert!(report.planned.is_empty());
     assert_eq!(report.errors.len(), 1, "{report:?}");
     assert!(report.errors[0].contains("git is broken"), "{report:?}");
-    // within the pause nothing is tried, so nothing is reported again
+    // within the pause nothing is tried; nothing is reported again
     f.detached.fail_create.store(false, Ordering::SeqCst);
     f.advance(29);
     let report = f.dispatcher.pass.run().await;
@@ -7903,7 +7903,7 @@ async fn a_retry_unblocks_the_ticket_and_merges_the_branch() {
 async fn a_retry_forgets_the_conflict_and_merges_again() {
     let f = fixture().await;
     let key = f.finished_ticket().await;
-    // no session may start while paused, so the job keeps the conflict
+    // no session may start while paused; the job keeps the conflict
     f.dispatcher
         .service
         .pause(nullradix_app::dispatch::control::PauseFor::Minutes(15))

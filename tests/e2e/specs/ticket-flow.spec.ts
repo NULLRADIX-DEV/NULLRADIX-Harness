@@ -48,7 +48,7 @@ test('a ticket is created, dispatched, reviewed and merged', async ({ page, daem
     })
     .toBe('succeeded');
 
-  // the fake Claude does not call the CLI, so the test plays the agent that finishes its ticket
+  // the fake Claude does not call the CLI; the test plays the agent that finishes its ticket
   await daemon.cli([
     'ticket',
     'move',

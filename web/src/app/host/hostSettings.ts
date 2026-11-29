@@ -11,7 +11,7 @@ import {
 } from '../../shared/query/themes';
 import { useTheme } from '../../shared/ui/ThemeProvider';
 
-// The user settings; a theme may switch only to a built-in theme, which has no code or Claude part.
+// The user settings; a theme may switch only to a built-in theme, with no code or Claude part.
 export function useHostSettings(): SettingsState {
   const themes = useQuery(themesQuery());
   const { mutateAsync: choose } = useChooseTheme();

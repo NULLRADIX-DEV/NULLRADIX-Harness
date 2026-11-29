@@ -28,7 +28,7 @@ pub enum Resumed {
     Ready(ResumedWorktree),
     /// The worktree was cleaned up: branch and worktree are cleared, the old branch stays.
     Reset(String),
-    /// The branch is not in the repository on the runner, so the ticket waits.
+    /// The branch is not in the repository on the runner; the ticket waits.
     Skipped(String),
 }
 
@@ -54,7 +54,7 @@ impl WorktreeService {
         match self.restore(&entry, Mark::Ensure).await? {
             Restore::Done(worktree) => Ok(worktree),
             Restore::BranchMissing => Err(missing(&entry)),
-            // under the lock a removed row is final, so ensure always records the folder
+            // under the lock a removed row is final; ensure always records the folder
             Restore::Lost => Err(not_found(entry.worktree.id())),
         }
     }
@@ -174,7 +174,7 @@ impl WorktreeService {
     }
 }
 
-/// The branch is gone, which git would have reported as an invalid reference.
+/// The branch is gone; git would have reported an invalid reference.
 fn missing(entry: &WorktreeEntry) -> AppError {
     let record = entry.worktree.record();
     git_failed(

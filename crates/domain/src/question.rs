@@ -95,7 +95,7 @@ impl QuestionKey {
         Self { project, number }
     }
 
-    /// Accepts any case and unpadded numbers, so `arc-q7` is `ARC-Q0007`.
+    /// Accepts any case and unpadded numbers; `arc-q7` is `ARC-Q0007`.
     pub fn parse(text: &str) -> Result<Self, QuestionError> {
         let invalid = || QuestionError::InvalidKey(text.to_owned());
         let (key, rest) = text.trim().rsplit_once('-').ok_or_else(invalid)?;

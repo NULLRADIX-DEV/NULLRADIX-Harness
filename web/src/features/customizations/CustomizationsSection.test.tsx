@@ -54,7 +54,7 @@ function server(initial: Customization[] = []) {
         enabled?: boolean;
       };
       const current = items.find((row) => row.name === 'review');
-      if (!current) return problem(404, 'customization-missing', 'gone');
+      if (!current) return problem(404, 'customization-not-found', 'gone');
       if (current.version !== body.version) return problem(409, 'version-conflict', 'stale');
       const next = {
         ...current,
@@ -71,7 +71,7 @@ function server(initial: Customization[] = []) {
     'DELETE /api/v1/customizations/skill/review': (request) => {
       const version = Number(new URL(request.url).searchParams.get('version'));
       const current = items.find((row) => row.name === 'review');
-      if (!current) return problem(404, 'customization-missing', 'gone');
+      if (!current) return problem(404, 'customization-not-found', 'gone');
       if (current.version !== version) return problem(409, 'version-conflict', 'stale');
       items = items.filter((row) => row.name !== 'review');
       return new Response(null, { status: 204 });

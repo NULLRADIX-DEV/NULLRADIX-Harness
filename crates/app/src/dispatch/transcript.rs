@@ -91,7 +91,7 @@ fn string<'a>(value: &'a Value, name: &str) -> &'a str {
     value.get(name).and_then(Value::as_str).unwrap_or("")
 }
 
-/// Text of a tool result, which is a string or a list of blocks.
+/// Text of a tool result, a string or a list of blocks.
 fn result_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(text)) => text.clone(),

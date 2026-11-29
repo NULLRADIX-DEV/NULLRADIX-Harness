@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::accounts::{expand_home, refuses_typed};
 
-/// Claude Code writes `.credentials.json` in place on Windows, so a reader may see half a file.
+/// Claude Code writes `.credentials.json` in place on Windows; a reader may see half a file.
 const UNREADABLE_RETRIES: u32 = 2;
 const UNREADABLE_DELAY: Duration = Duration::from_millis(150);
 const KEYCHAIN_BASE: &str = "Claude Code-credentials";
@@ -24,7 +24,7 @@ const KEYCHAIN_BASE: &str = "Claude Code-credentials";
 #[derive(Debug)]
 pub struct LocalClaudeLogins {
     home: Option<PathBuf>,
-    /// `CLAUDE_CONFIG_DIR` of the daemon, which the default account follows.
+    /// `CLAUDE_CONFIG_DIR` of the daemon; the default account follows it.
     server_dir: Option<PathBuf>,
     delay: Duration,
     last: Mutex<HashMap<PathBuf, ClaudeLogin>>,

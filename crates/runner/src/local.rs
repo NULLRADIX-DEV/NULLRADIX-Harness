@@ -156,7 +156,7 @@ impl RunnerPort for LocalRunner {
             args.push(files.dir().as_os_str().to_owned());
             let pid = spawn_detached(&supervisor.program, &args, files.dir())?;
             if let Err(error) = write_atomic(&files.supervisor(), pid.to_string().as_bytes()) {
-                // the start counts as failed, so the command must not run unseen
+                // the start counts as failed; the command must not run unseen
                 let _ = write_atomic(&files.cancel(), b"");
                 return Err(error);
             }
@@ -267,7 +267,7 @@ impl RunnerPort for LocalRunner {
     }
 }
 
-/// A screenshot file name is one plain segment, so it cannot leave the run folder.
+/// A screenshot file name is one plain segment; it cannot leave the run folder.
 fn plain_file_name(name: &str) -> bool {
     !name.is_empty()
         && name

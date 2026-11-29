@@ -217,7 +217,7 @@ export function AbortReasonsCard({ stats }: { stats: DispatchStats }) {
 
 // Readiness reasons that wait for another ticket, a merge or a question.
 const WAITING = /^waits for (?:the merge of |question )?/;
-// Reasons that hang on a label (opt-in missing or opt-out set).
+// Reasons hanging on a label: opt-in missing or opt-out set.
 const LABEL_PREFIX = 'label "';
 const KEY = /[A-Z][A-Z0-9]*-[A-Z]?\d+/g;
 // This many keys the dependency line names.

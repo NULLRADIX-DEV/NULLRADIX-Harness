@@ -397,7 +397,7 @@ impl SessionService {
                 return;
             }
         };
-        // placed first, so a hook that finds the repository known finds no one left to place
+        // placed first; a hook that finds the repository known finds no one left to place
         if let Some(repository) = repository
             && let Err(error) = self.place(&cwd, repository).await
         {

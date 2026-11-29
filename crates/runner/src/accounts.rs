@@ -102,7 +102,7 @@ pub fn expand_home(home: Option<&Path>, typed: &str) -> PathBuf {
     }
 }
 
-/// `local_key` that also works below folders which do not exist yet or any more.
+/// Like `local_key`, but also for paths below folders not created yet or already gone.
 fn resolved_key(path: &Path) -> String {
     let mut head = path.to_path_buf();
     let mut tail: Vec<String> = Vec::new();

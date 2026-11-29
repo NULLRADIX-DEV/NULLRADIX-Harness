@@ -13,7 +13,7 @@ pub const NEXT_SESSION: &str = ", next attempt.";
 /// Words that mark the comment of a session that started.
 const STARTED: &str = " started (profile ";
 
-/// Most merge sessions one conflict gets under autopilot (`autopilot.maxMergeSessions`, 1 to 5).
+/// Most merge sessions a conflict gets under autopilot, 1 to 5 by `autopilot.maxMergeSessions`.
 #[must_use]
 pub fn merge_session_limit(config: &DispatcherConfig) -> u32 {
     u32::try_from(
@@ -46,7 +46,7 @@ fn at_least_default(config: &DispatcherConfig, mut choice: ProfileChoice) -> Pro
     choice
 }
 
-/// Session `session` (from 1) goes one ladder step above the first; the top step repeats.
+/// Session `session`, counted from 1, goes one ladder step above the first; the top step repeats.
 fn step_up(config: &DispatcherConfig, mut choice: ProfileChoice, session: u32) -> ProfileChoice {
     if session <= 1 {
         return choice;

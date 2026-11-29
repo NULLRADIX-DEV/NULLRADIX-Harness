@@ -60,7 +60,7 @@ async fn capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Capped, AppErro
     let read = async {
         let mut reader = (&mut stdout).take(limit);
         let read = reader.read_to_end(&mut bytes).await;
-        // git may still be writing and would block on the full pipe, so it is stopped here
+        // git may still be writing and would block on the full pipe; it is stopped here
         if bytes.len() > cap {
             let _ = child.start_kill();
         }
@@ -70,7 +70,7 @@ async fn capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Capped, AppErro
     let errors = async {
         let mut reader = (&mut stderr).take(MAX_ERROR_BYTES);
         reader.read_to_end(&mut detail).await?;
-        // the rest is read and dropped, so git never blocks on a full pipe
+        // the rest is read and dropped; git never blocks on a full pipe
         tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await
     };
     let (read, errors) = tokio::join!(read, errors);
@@ -173,7 +173,7 @@ async fn list(request: &ReviewRequest, max_files: usize) -> Result<BranchChanges
     )
     .await?;
     let cut = named.cut;
-    // the lists are large, so parsing them stays off the async runtime
+    // the lists are large; parsing them stays off the async runtime
     let (lines, mut entries) = tokio::task::spawn_blocking(move || {
         (
             numstat_of(&String::from_utf8_lossy(&counted.bytes)),
@@ -229,7 +229,7 @@ async fn entry_of(root: &Path, range: &str, path: &str) -> Result<Option<StatusE
     let found = name_status_of(&String::from_utf8_lossy(&one.bytes))
         .into_iter()
         .find(|entry| entry.path == path);
-    // limited to its own path a rename shows as an added file, so only then are all names read
+    // limited to its own path a rename shows as an added file; only then are all names read
     if found.as_ref().is_some_and(|entry| entry.status == "A") {
         let all = capped(
             root,
@@ -324,7 +324,7 @@ struct Stat {
     binary: bool,
 }
 
-/// The fields of a `-z` output without the last one, which is empty or cut off by the cap.
+/// The fields of a `-z` output without the last one; it is empty or cut off by the cap.
 fn fields(output: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = output.split('\0').collect();
     // the last part is empty after a complete output and half written after a cut one
@@ -448,7 +448,7 @@ mod tests {
         git_in(dir, &["commit", "-q", "-m", message]);
     }
 
-    /// A base commit, a ticket branch (change, new, binary, deleted, renamed) and a commit on main.
+    /// A base commit, a branch with change, new, binary, deleted, renamed files, a commit on main.
     fn repository() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");

@@ -17,7 +17,7 @@ pub struct Discovery {
 }
 
 impl Discovery {
-    /// False when the recorded process is gone, which makes the file stale without a network call.
+    /// False when the recorded process is gone; the file is then stale without a network call.
     #[must_use]
     pub fn process_alive(&self) -> bool {
         nullradix_os::process_alive(self.pid)

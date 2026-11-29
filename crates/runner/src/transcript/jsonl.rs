@@ -32,7 +32,7 @@ fn line_text(raw: &[u8]) -> &str {
     text.trim_start_matches('\u{FEFF}')
 }
 
-/// Complete lines of a source one at a time, so a page never holds more than one line.
+/// Complete lines of a source one at a time; a page never holds more than one line.
 pub(crate) struct LineReader<R> {
     source: R,
     /// Offset of the next unread byte.

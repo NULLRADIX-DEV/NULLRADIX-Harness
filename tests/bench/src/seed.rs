@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::api::Api;
 
-/// Changes the event stream must hold, so a replay has a full page to read.
+/// Changes the event stream must hold; a replay has a full page to read.
 const MIN_CHANGES: i64 = 1_100;
 const SIDE_TICKETS: usize = 10;
 

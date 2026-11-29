@@ -29,7 +29,7 @@ pub struct FavoriteDto {
     /// Ticket keys of the session, or of the snapshot once it is gone.
     pub tickets: Vec<String>,
     pub cwd: String,
-    /// Whether the folder still exists, so the command can work.
+    /// Whether the folder still exists: the command needs it.
     pub cwd_exists: bool,
     pub title: Option<String>,
     /// Name to show, such as `SE-001: Fix the login`; may be empty.

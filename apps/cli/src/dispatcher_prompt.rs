@@ -158,7 +158,7 @@ fn shown(prompt: &PromptDto, default: bool) -> &str {
     }
 }
 
-/// Writes exactly the stored text, so `show > file` then `set --file file` changes nothing.
+/// Writes exactly the stored text; `show > file` then `set --file file` changes nothing.
 fn write_shown(out: &mut impl Write, prompt: &PromptDto, default: bool) -> std::io::Result<()> {
     out.write_all(shown(prompt, default).as_bytes())?;
     out.flush()

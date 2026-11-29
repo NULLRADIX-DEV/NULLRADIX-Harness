@@ -63,7 +63,7 @@ impl AssetUrl {
         self.0.as_str()
     }
 
-    /// The path of the address, which names the type of the resource.
+    /// The path of the address; it names the type of the resource.
     #[must_use]
     pub fn path(&self) -> String {
         Url::parse(self.0.as_str()).map_or_else(|_| String::new(), |url| url.path().to_owned())
@@ -86,7 +86,7 @@ pub fn parse_sha256(text: &str) -> Option<String> {
 #[must_use]
 pub fn foreign_content_type(path: &str) -> &'static str {
     let kind = content_type(path);
-    // a script or style from outside never passes the checks of a package, so it must not run
+    // a script or style from outside never passes the checks of a package; it must not run
     if kind.starts_with("text/") {
         OPAQUE_TYPE
     } else {

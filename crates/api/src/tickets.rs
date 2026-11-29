@@ -90,7 +90,7 @@ impl From<PriorityDto> for Priority {
     }
 }
 
-/// A board column: the statuses plus waiting, which open dependencies derive.
+/// A board column: the statuses plus waiting, derived from open dependencies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ColumnDto {
@@ -322,10 +322,10 @@ pub struct CreateTicket {
     pub title: String,
     pub description: Option<String>,
     pub acceptance: Option<String>,
-    /// Read as text, so an unknown status is `status-invalid` as on the legacy board.
+    /// Read as text; an unknown status is `status-invalid` as on the legacy board.
     #[schema(value_type = Option<TicketStatusDto>)]
     pub status: Option<String>,
-    /// Read as text, so an unknown priority is `priority-invalid`.
+    /// Read as text; an unknown priority is `priority-invalid`.
     #[schema(value_type = Option<PriorityDto>)]
     pub priority: Option<String>,
     /// Entries may hold several labels split by commas.
@@ -474,7 +474,7 @@ pub struct UpdateTicket {
     /// Replaces the interfaces the ticket delivers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub produces: Option<Vec<String>>,
-    /// Only null, which clears both branch and worktree; a value is refused.
+    /// Only null, clearing both branch and worktree; a value is refused.
     #[serde(
         default,
         deserialize_with = "present",
@@ -482,7 +482,7 @@ pub struct UpdateTicket {
     )]
     #[schema(value_type = Option<String>, nullable)]
     pub branch: Option<Option<String>>,
-    /// Only null, which clears both branch and worktree; a value is refused.
+    /// Only null, clearing both branch and worktree; a value is refused.
     #[serde(
         default,
         deserialize_with = "present",
@@ -2138,7 +2138,7 @@ mod tests {
             .body(Body::from(same.to_string()))
             .unwrap();
         assert_eq!(send(&api.router, request).await.0, 200);
-        // the person at a terminal (no run or session) and in the app may move it
+        // the person in the app and at a terminal without run or session may move it
         let request = bearer(Request::post(format!("{path}/move")), &api.token)
             .header("content-type", "application/json")
             .body(Body::from(json!({ "status": "planned" }).to_string()))
@@ -2283,7 +2283,7 @@ mod tests {
     #[tokio::test]
     async fn an_agent_cannot_take_off_the_label_that_keeps_a_person_in() {
         let api = test_api().await;
-        // a label of its own, so the default one is no part of what the test relies on
+        // a label of its own; the default one is no part of what the test relies on
         keep_label(&api, "keep-me").await;
         let board = board_path(&api).await;
         let created = json!({

@@ -25,7 +25,7 @@ const PASSES: usize = 20;
 const PAUSE: Duration = Duration::from_millis(5);
 /// How often the reaper looks for children to reap and signals to pass on, as the supervisor does.
 const TICK: Duration = Duration::from_millis(100);
-/// The descriptor on which the reaper reports whether the command started; the command lacks it.
+/// The descriptor the reaper reports on whether the command started; the command lacks it.
 const STATUS_VAR: &str = "NULLRADIX_REAPER_STATUS";
 /// The name the reaper shows in process lists.
 const REAPER_NAME: &str = "nullradix";
@@ -147,7 +147,7 @@ fn parse_stat(id: u32, text: &str) -> Option<Entry> {
     })
 }
 
-/// The start time in clock ticks since boot, which tells a process from a later owner of its id.
+/// The start time in clock ticks since boot; it tells a process from a later owner of its id.
 fn start_time(id: u32) -> Option<u64> {
     let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
     text.rsplit_once(") ")?
@@ -265,7 +265,7 @@ pub(crate) struct Report {
     write: OwnedFd,
 }
 
-/// Opens the channel on which the reaper of `command` reports; none for a plain command.
+/// Opens the channel the reaper of `command` reports on; none for a plain command.
 pub(crate) fn prepare(command: &mut Command) -> io::Result<Option<Report>> {
     if !is_reaped(command) {
         return Ok(None);
@@ -276,7 +276,7 @@ pub(crate) fn prepare(command: &mut Command) -> io::Result<Option<Report>> {
         return Err(io::Error::other("the standard streams are closed"));
     }
     command.env(STATUS_VAR, raw.to_string());
-    // SAFETY: between fork and exec the closure only calls fcntl, which is async-signal-safe
+    // SAFETY: between fork and exec the closure only calls fcntl; that is async-signal-safe
     unsafe {
         command.pre_exec(move || {
             let fd = BorrowedFd::borrow_raw(raw);
@@ -376,13 +376,13 @@ pub(crate) fn run_reaper(args: &[OsString]) -> i32 {
     };
     let catch = SigAction::new(SigHandler::Handler(note), SaFlags::empty(), SigSet::empty());
     let handled = FORWARDED
-        // SAFETY: the handler only stores into an atomic, so it is async-signal-safe
+        // SAFETY: the handler only stores into an atomic; it is async-signal-safe
         .map(|signal| unsafe { sigaction(signal, &catch) });
     if handled.iter().any(Result::is_err) || prctl::set_child_subreaper(true).is_err() {
         tell("err 1");
         return 1;
     }
-    // an own group, so a signal to the group of the reaper reaches the command once, through us
+    // an own group; a signal to the group of the reaper reaches the command once, through us
     let child = match Command::new(program)
         .args(rest)
         .env_remove(STATUS_VAR)
@@ -470,7 +470,7 @@ pub(crate) struct Guard {
 
 impl Guard {
     pub(crate) fn start() -> io::Result<Self> {
-        // an own group, so a signal to the group of the holder does not reach it
+        // an own group; a signal to the group of the holder does not reach it
         let mut child = Command::new("/bin/sh")
             .args(["-c", GUARD])
             .stdin(Stdio::piped())
@@ -514,7 +514,7 @@ impl Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        // a closed pipe arms the guard, which ends the tree, so only its exit is collected
+        // a closed pipe arms the guard; it ends the tree and only its exit is collected
         drop(self.stdin.take());
         if let Some(mut child) = self.child.take() {
             thread::spawn(move || child.wait());
@@ -746,7 +746,7 @@ mod tests {
         write_atomic(&dir.join("done"), b"").unwrap();
     }
 
-    /// The stand-in leads a group of its own, which a test may kill as a whole.
+    /// The stand-in leads a group of its own; a test may kill it as a whole.
     fn start_stand_in(mode: &str, dir: &Path) -> Child {
         Command::new(std::env::current_exe().unwrap())
             .args([
@@ -893,7 +893,7 @@ mod tests {
         let id = tree.id();
         let cmdline = fs::read(format!("/proc/{id}/cmdline")).unwrap();
         assert!(cmdline.starts_with(b"nullradix\0"), "{cmdline:?}");
-        // a test runs the reaper on a thread of its own, so any thread may carry the name
+        // a test runs the reaper on a thread of its own; any thread may carry the name
         let names: Vec<String> = fs::read_dir(format!("/proc/{id}/task"))
             .unwrap()
             .filter_map(|task| fs::read_to_string(task.ok()?.path().join("comm")).ok())
@@ -924,7 +924,7 @@ mod tests {
         wait_until("the first TERM", || {
             lines_of(&log).contains(&String::from("t"))
         });
-        // later signals are passed on in later passes, so a second TERM would show before them
+        // later signals are passed on in later passes; a second TERM would show before them
         kill(reaper, Signal::SIGUSR1).unwrap();
         wait_until("USR1", || lines_of(&log).contains(&String::from("u")));
         kill(reaper, Signal::SIGUSR2).unwrap();

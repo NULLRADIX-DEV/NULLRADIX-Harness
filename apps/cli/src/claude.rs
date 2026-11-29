@@ -84,7 +84,7 @@ impl SystemClaude {
     }
 }
 
-/// Keeps the first part of what a pipe delivers and discards the rest, so the writer never blocks.
+/// Keeps the first part of what a pipe delivers and discards the rest; the writer never blocks.
 fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {

@@ -94,7 +94,7 @@ impl ReviewGate {
                     whole.push(text);
                 }
             }
-            // the lines can be large, so parsing them stays off the async runtime
+            // the lines can be large; parsing them stays off the async runtime
             tests = tokio::task::spawn_blocking(move || {
                 for line in &whole {
                     tests.feed(line);
@@ -151,7 +151,7 @@ impl ReviewGate {
             text: format!("waiting for approval - {changes}"),
         };
         if let Err(error) = self.notifier.notify(&notice).await {
-            tracing::warn!(ticket = %ticket.key, "cannot show the review notice: {}", error.message());
+            tracing::warn!(ticket = %ticket.key, %error, "cannot show the review notice");
         }
         Ok(())
     }
@@ -171,7 +171,7 @@ impl ReviewGate {
             ..WriteOptions::default()
         };
         for _ in 0..BLOCK_TRIES {
-            // the comment and a person both move the version, so each try reads it afresh
+            // the comment and a person both move the version; each try reads it afresh
             let fresh = self.tickets.get(&key).await?;
             let record = fresh.view.ticket.record();
             if record.status != TicketStatus::Done {
@@ -212,7 +212,7 @@ impl DoneGate for ReviewGate {
         let tests = self.tests_of(run).await?;
         match self.review.hold(ticket, run.id(), &tests).await? {
             Held::NoWorktree | Held::NoBranch => return Ok(DispatchOutcome::Done),
-            // blocked once: a person may have decided since, so it is never blocked again
+            // blocked once: a person may have decided since; it is never blocked again
             Held::Already
                 if self.review.blocked(run.id()).await? || self.commented(ticket, run).await? =>
             {
@@ -223,7 +223,7 @@ impl DoneGate for ReviewGate {
             }
             Held::New | Held::Already => {}
         }
-        // blocked and noted before commented, so a lost pass never leaves a done ticket held
+        // blocked and noted before commented; a lost pass never leaves a done ticket held
         self.block(ticket).await?;
         self.review.mark_blocked(run.id()).await?;
         self.comment(ticket, run, &tests).await?;
@@ -234,7 +234,7 @@ impl DoneGate for ReviewGate {
         if !self.review.held(run.id()).await? {
             return Ok(false);
         }
-        // blocked for the review but not commented: a pass was lost, so the comment is posted now
+        // blocked for the review but not commented: a pass was lost; the comment is posted now
         let waiting = ticket.status == TicketStatus::Blocked
             && ticket.blocked_reason.as_deref() == Some(review_reason().as_str());
         if waiting && !self.commented(ticket, run).await? {

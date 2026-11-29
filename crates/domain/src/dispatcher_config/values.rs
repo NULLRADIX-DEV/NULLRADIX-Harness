@@ -177,7 +177,7 @@ impl PromptTemplates {
     }
 }
 
-/// Local time window in which new runs may start; `to` before `from` wraps past midnight.
+/// Local time window for starting new runs; `to` before `from` wraps past midnight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimeWindow {
     /// `HH:MM`, inclusive.

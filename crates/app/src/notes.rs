@@ -28,7 +28,7 @@ pub struct NoteRow {
     pub author_name: String,
 }
 
-/// Note changes inside a ticket write, so a promotion commits with its ticket.
+/// Note changes inside a ticket write; a promotion commits with its ticket.
 #[async_trait]
 pub trait NoteWrite: TicketWrite + Send {
     /// Notes of the board in one of `states`, by number.
@@ -212,7 +212,7 @@ async fn load(write: &mut dyn NoteWrite, number: i64) -> Result<NoteRow, AppErro
     write.note(number).await?.ok_or_else(|| not_found(number))
 }
 
-/// The board of a stored note, which the board's deletion would have taken along.
+/// The board of a stored note; deleting the board would have taken the note along.
 async fn board_of(
     write: &mut dyn NoteWrite,
     note: &Note,

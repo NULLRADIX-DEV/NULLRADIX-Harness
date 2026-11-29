@@ -129,7 +129,7 @@ export function DashboardPage({ today }: { today?: Date }) {
   );
   const params = statsParams(filter, day);
   const config = useQuery(dispatcherConfigQuery());
-  // the last answer stays while the next range loads, so "since config change" keeps its date
+  // the last answer stays while the next range loads; "since config change" keeps its date
   const stats = useQuery({ ...statsQuery(params), placeholderData: keepPreviousData });
   const loaded = stats.data;
   const changedAt = loaded?.configChangedAt ?? null;
