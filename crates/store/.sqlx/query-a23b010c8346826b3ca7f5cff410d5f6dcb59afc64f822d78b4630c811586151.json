@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM dispatcher_log WHERE rowid IN (\n               SELECT rowid FROM dispatcher_log ORDER BY at, id LIMIT ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "a23b010c8346826b3ca7f5cff410d5f6dcb59afc64f822d78b4630c811586151"
+}

@@ -5,6 +5,7 @@ import { useInvalidate } from '../../shared/query/useInvalidate';
 import { dispatcherKeys } from './queries';
 
 export type DispatcherStatus = components['schemas']['DispatcherStatusDto'];
+export type DispatcherOverview = components['schemas']['DispatcherOverviewDto'];
 export type DispatcherPhase = components['schemas']['DispatcherPhaseDto'];
 export type PassReport = components['schemas']['PassReportDto'];
 
@@ -14,6 +15,19 @@ export function dispatcherStatusQuery() {
   return queryOptions({
     queryKey: dispatcherKeys.status(),
     queryFn: async () => unwrap(await api.GET('/api/v1/dispatcher')),
+  });
+}
+
+// The state with what the overview shows; with a board, the readiness of its tickets only.
+export function dispatcherOverviewQuery(boardId: string | null) {
+  return queryOptions({
+    queryKey: dispatcherKeys.overview(boardId),
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/v1/dispatcher/overview', {
+          params: { query: boardId === null ? {} : { boardId } },
+        }),
+      ),
   });
 }
 

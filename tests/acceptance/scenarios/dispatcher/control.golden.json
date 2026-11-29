@@ -165,13 +165,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 1,
@@ -203,13 +207,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 1,
@@ -244,13 +252,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 2,
@@ -285,13 +297,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 3,
@@ -323,13 +339,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 4,
@@ -380,13 +400,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 4,
@@ -571,13 +595,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 4,
@@ -641,13 +669,17 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 7,

@@ -1,0 +1,316 @@
+/* Dispatcher overview and log: cards for workers, a queue of merges, planned steps */
+.dispatcher-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(1100px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+
+.dispatcher-log {
+  width: min(900px, 100%);
+}
+
+.dispatcher-dialog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.dispatcher-dialog-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.overview-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.overview-state {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.overview-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  gap: 16px;
+}
+
+@media (max-width: 760px) {
+  .overview-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.overview-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.overview-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.overview-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.overview-card-top,
+.overview-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.overview-card-title {
+  margin: 0;
+}
+
+.overview-id {
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+}
+
+.overview-kind {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--line-soft);
+  font-size: 12px;
+}
+
+.overview-time {
+  margin-left: auto;
+  color: var(--text-soft);
+}
+
+.overview-frees {
+  color: var(--text-soft);
+}
+
+.overview-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.overview-queue ul,
+.overview-errors ul,
+.overview-steps,
+.overview-steps ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-queue li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.overview-queue h3,
+.overview-errors h3,
+.overview-planned h3,
+.dispatcher-suggestions h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.overview-planned {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.overview-step > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.overview-step-preview {
+  overflow: hidden;
+  flex: 1;
+  color: var(--text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-step-count {
+  margin-left: auto;
+  color: var(--text-soft);
+}
+
+.overview-next {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft, var(--line-soft));
+  font-size: 12px;
+}
+
+.overview-step li {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0 4px 16px;
+  font-size: 13px;
+}
+
+.overview-step-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.overview-reason {
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.overview-reason.ready {
+  color: var(--ok, var(--text));
+  font-weight: 600;
+}
+
+.dispatcher-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.dispatcher-suggestions p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.suggestion-group {
+  margin: 4px 0;
+  font-size: 13px;
+}
+
+.suggestion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+
+.suggestion-card h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.suggestion-diff {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+}
+
+.suggestion-card .actions {
+  display: flex;
+  gap: 6px;
+}
+
+.suggestion-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.dispatcher-log-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.dispatcher-log-filter label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dispatcher-log-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.dispatcher-log-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.dispatcher-log-lines time,
+.log-subject {
+  color: var(--text-soft);
+}
+
+.log-level {
+  min-width: 40px;
+  font-weight: 600;
+}
+
+.log-warn .log-level,
+.log-error .log-level {
+  color: var(--danger, var(--text));
+}
+
+.log-message {
+  flex: 1 1 320px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

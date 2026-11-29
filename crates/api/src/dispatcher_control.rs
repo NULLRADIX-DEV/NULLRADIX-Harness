@@ -1,7 +1,10 @@
 use axum::Json;
 use axum::extract::State;
 use nullradix_app::AppError;
-use nullradix_app::dispatch::control::{DispatcherStatus, PauseFor};
+use nullradix_app::dispatch::accounts::PauseReason;
+use nullradix_app::dispatch::control::{
+    ActiveRun, DispatcherOverview, DispatcherStatus, PauseFor, PausedAccount, QueuedMerge,
+};
 use nullradix_app::dispatch::pass::PassReport;
 use nullradix_domain::{DispatcherPhase, Id, Run, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -9,6 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::dispatch_runs::RunKindDto;
+use crate::merge::MergePhaseDto;
 use crate::{ApiError, ApiJson, ApiQuery, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -87,6 +91,19 @@ pub struct DispatcherRunDto {
     pub started_at: Option<i64>,
 }
 
+/// A running worker as the overview shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerDto {
+    pub run: DispatcherRunDto,
+    /// Id of the account the run uses.
+    pub account: Option<String>,
+    /// Title of its ticket or question; none once the subject is gone.
+    pub title: Option<String>,
+    /// Planned tickets waiting for its ticket, also through others.
+    pub unlocks: u32,
+}
+
 /// A planned ticket and why the dispatcher does or does not take it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +111,84 @@ pub struct TicketReadinessDto {
     pub key: String,
     pub title: String,
     pub reason: String,
+    /// Tickets it waits for, directly or for their merge.
+    pub waits_on: Vec<String>,
+    /// The dispatcher takes it now or once a place is free.
+    pub ready: bool,
+}
+
+/// Planned tickets whose prerequisites all lie in earlier steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStepDto {
+    /// One-based.
+    pub number: u32,
+    /// At least one ticket of the step is ready.
+    pub next: bool,
+    pub keys: Vec<String>,
+}
+
+/// A merge job still to be processed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMergeDto {
+    pub id: Uuid,
+    /// The ticket owning the worktree.
+    pub ticket: Option<String>,
+    pub phase: MergePhaseDto,
+    pub branch: String,
+    /// None: the branch the main checkout has checked out.
+    pub target: Option<String>,
+    /// Why it waits: a busy checkout or the files of a conflict.
+    pub note: Option<String>,
+    /// Unix milliseconds.
+    pub queued_at: i64,
+}
+
+/// An account the dispatcher keeps runs off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountPauseDto {
+    pub account_id: Uuid,
+    /// The account id people type, such as `max`.
+    pub account: String,
+    /// Unix milliseconds.
+    pub paused_until: i64,
+    pub reason: PauseReasonDto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PauseReasonDto {
+    UsageLimit,
+    AuthMissing,
+    Manual,
+}
+
+impl From<PauseReason> for PauseReasonDto {
+    fn from(reason: PauseReason) -> Self {
+        match reason {
+            PauseReason::UsageLimit => Self::UsageLimit,
+            PauseReason::AuthMissing => Self::AuthMissing,
+            PauseReason::Manual => Self::Manual,
+        }
+    }
+}
+
+/// The research runs and their automation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchStatusDto {
+    pub active: u32,
+    pub wip: i64,
+    /// Open questions are researched without being asked.
+    pub auto: bool,
+    /// Automatic research runs a day at most.
+    pub max_per_day: i64,
+    /// Automatic research runs started today.
+    pub today: u32,
+    /// The automation pauses after an environment fault until this Unix millisecond.
+    pub retry_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -118,6 +213,23 @@ pub struct DispatcherStatusDto {
     pub version: i64,
 }
 
+/// The status with what the overview dialog shows beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatcherOverviewDto {
+    pub status: DispatcherStatusDto,
+    /// The runs of the status with their account, title and what they unlock.
+    pub workers: Vec<WorkerDto>,
+    /// The planned tickets in steps by their dependencies.
+    pub steps: Vec<PlanStepDto>,
+    /// Merge jobs still to be processed, oldest first.
+    pub merges: Vec<QueuedMergeDto>,
+    pub account_pauses: Vec<AccountPauseDto>,
+    /// With `boardId`: whether the dispatcher takes tickets of this board.
+    pub board_dispatches: Option<bool>,
+    pub research: ResearchStatusDto,
+}
+
 fn run_line(run: &Run) -> Option<DispatcherRunDto> {
     let dispatch = run.dispatch()?;
     Some(DispatcherRunDto {
@@ -129,6 +241,36 @@ fn run_line(run: &Run) -> Option<DispatcherRunDto> {
         effort: dispatch.profile.effort.clone(),
         started_at: run.started_at().map(Timestamp::as_millis),
     })
+}
+
+fn worker_line(active: ActiveRun) -> Option<WorkerDto> {
+    Some(WorkerDto {
+        run: run_line(&active.run)?,
+        account: active.account,
+        title: active.title,
+        unlocks: count(active.unlocks),
+    })
+}
+
+fn merge_line(merge: QueuedMerge) -> QueuedMergeDto {
+    QueuedMergeDto {
+        id: merge.id.as_uuid(),
+        ticket: merge.ticket,
+        phase: merge.phase.into(),
+        branch: merge.branch,
+        target: merge.target,
+        note: merge.note,
+        queued_at: merge.since.as_millis(),
+    }
+}
+
+fn pause_line(pause: PausedAccount) -> AccountPauseDto {
+    AccountPauseDto {
+        account_id: pause.account.as_uuid(),
+        account: pause.slug,
+        paused_until: pause.until.as_millis(),
+        reason: pause.reason.into(),
+    }
 }
 
 fn count(value: usize) -> u32 {
@@ -167,6 +309,8 @@ impl From<DispatcherStatus> for DispatcherStatusDto {
                     key: row.key,
                     title: row.title,
                     reason: row.reason,
+                    waits_on: row.waits_on,
+                    ready: row.ready,
                 })
                 .collect(),
             last_pass_at: status.last_pass_at.map(Timestamp::as_millis),
@@ -175,6 +319,40 @@ impl From<DispatcherStatus> for DispatcherStatusDto {
             agent_prefix: status.agent_prefix,
             board_id: status.board.as_ref().map(Id::as_uuid),
             version: status.version.value(),
+        }
+    }
+}
+
+impl From<DispatcherOverview> for DispatcherOverviewDto {
+    fn from(overview: DispatcherOverview) -> Self {
+        let research = overview.research;
+        Self {
+            status: overview.status.into(),
+            workers: overview.runs.into_iter().filter_map(worker_line).collect(),
+            steps: overview
+                .steps
+                .into_iter()
+                .map(|step| PlanStepDto {
+                    number: step.number,
+                    next: step.next,
+                    keys: step.keys,
+                })
+                .collect(),
+            merges: overview.merges.into_iter().map(merge_line).collect(),
+            account_pauses: overview
+                .account_pauses
+                .into_iter()
+                .map(pause_line)
+                .collect(),
+            board_dispatches: overview.board_dispatches,
+            research: ResearchStatusDto {
+                active: count(research.active),
+                wip: research.wip,
+                auto: research.auto,
+                max_per_day: research.max_per_day,
+                today: research.automation.today,
+                retry_until: research.automation.retry_at.map(Timestamp::as_millis),
+            },
         }
     }
 }
@@ -221,6 +399,27 @@ pub(crate) async fn get_dispatcher(
 ) -> Result<Json<DispatcherStatusDto>, ApiError> {
     let board = query.board_id.map(Id::from_uuid);
     Ok(Json(state.dispatcher.status(board).await?.into()))
+}
+
+/// The status with what the overview dialog shows beside it.
+#[utoipa::path(
+    get,
+    path = "/dispatcher/overview",
+    tag = "dispatcher",
+    params(StatusQuery),
+    responses(
+        (status = 200, body = DispatcherOverviewDto),
+        (status = 401, body = Problem),
+        (status = 404, description = "Unknown board", body = Problem),
+        (status = 422, body = Problem),
+    )
+)]
+pub(crate) async fn get_dispatcher_overview(
+    State(state): State<ApiState>,
+    ApiQuery(query): ApiQuery<StatusQuery>,
+) -> Result<Json<DispatcherOverviewDto>, ApiError> {
+    let board = query.board_id.map(Id::from_uuid);
+    Ok(Json(state.dispatcher.overview(board).await?.into()))
 }
 
 #[utoipa::path(

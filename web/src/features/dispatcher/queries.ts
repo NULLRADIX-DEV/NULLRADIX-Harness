@@ -19,14 +19,22 @@ export const dispatcherKeys = {
   status: () => [...dispatcherKeys.all, 'status'] as const,
   prompts: () => [...dispatcherKeys.all, 'prompts'] as const,
   stats: () => [...dispatcherKeys.all, 'stats'] as const,
+  // under the status: whatever refreshes the indicator refreshes the overview too
+  overviews: () => [...dispatcherKeys.status(), 'overview'] as const,
+  overview: (boardId: string | null) => [...dispatcherKeys.overviews(), boardId] as const,
+  log: () => [...dispatcherKeys.all, 'log'] as const,
+  suggestions: () => [...dispatcherKeys.all, 'suggestions'] as const,
 };
 
 export const dispatcherLive: ChangeRegistry = {
   'dispatcher-config': [dispatcherKeys.all],
   account: [dispatcherKeys.all],
   'dispatcher-state': [dispatcherKeys.status(), dispatcherKeys.stats()],
-  run: [dispatcherKeys.status(), dispatcherKeys.stats()],
+  run: [dispatcherKeys.status(), dispatcherKeys.stats(), dispatcherKeys.suggestions()],
   ticket: [dispatcherKeys.status()],
+  // merge jobs change with their worktree; only the overview lists them
+  worktree: [dispatcherKeys.overviews()],
+  setting: [dispatcherKeys.suggestions()],
 };
 
 export function dispatcherConfigQuery() {

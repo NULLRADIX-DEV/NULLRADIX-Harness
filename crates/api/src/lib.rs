@@ -13,6 +13,7 @@ mod dispatch_runs;
 mod dispatch_stats;
 mod dispatcher_config;
 mod dispatcher_control;
+mod dispatcher_overview;
 mod dispatcher_prompts;
 mod events;
 mod extract;
@@ -125,8 +126,13 @@ pub use dispatcher_config::{
     UpdateDispatcherConfig, WorktreeSetupStepDto,
 };
 pub use dispatcher_control::{
-    DispatcherPhaseDto, DispatcherRunDto, DispatcherStatusDto, PassReportDto, PauseDispatcher,
-    TicketReadinessDto, UpdateDispatcher,
+    AccountPauseDto, DispatcherOverviewDto, DispatcherPhaseDto, DispatcherRunDto,
+    DispatcherStatusDto, PassReportDto, PauseDispatcher, PlanStepDto, QueuedMergeDto,
+    TicketReadinessDto, UpdateDispatcher, WorkerDto,
+};
+pub use dispatcher_overview::{
+    AppliedSuggestionDto, ApplySuggestion, EvidenceDto, InsufficientDto, LogLineDto, LogPageDto,
+    PatchOpDto, PatchValueDto, SuggestionDto, SuggestionKindDto, SuggestionListDto,
 };
 pub use dispatcher_prompts::{
     PlaceholderDto, PreviewPrompt, PromptDetail, PromptDto, PromptKindDto, PromptListDto,
@@ -252,6 +258,8 @@ pub struct ApiState {
     pub dispatcher_prompts: Arc<DispatcherPromptService>,
     pub dispatcher: Arc<DispatcherService>,
     pub dispatch_stats: Arc<DispatchStatsService>,
+    pub dispatcher_log: Arc<nullradix_app::dispatch::log::DispatchLog>,
+    pub suggestions: Arc<nullradix_app::dispatch::suggestions::SuggestionService>,
     pub account_pauses: Arc<AccountPauses>,
     pub usage: Arc<UsageService>,
     pub logins: Arc<LoginService>,
@@ -405,9 +413,17 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
             dispatcher_control::get_dispatcher,
             dispatcher_control::update_dispatcher
         ))
+        .routes(routes!(dispatcher_control::get_dispatcher_overview))
         .routes(routes!(dispatcher_control::pause_dispatcher))
         .routes(routes!(dispatcher_control::resume_dispatcher))
         .routes(routes!(dispatcher_control::run_pass))
+        .routes(routes!(dispatcher_overview::get_dispatcher_log))
+        .routes(routes!(dispatcher_overview::list_suggestions))
+        .routes(routes!(dispatcher_overview::apply_suggestion))
+        .routes(routes!(
+            dispatcher_overview::dismiss_suggestion,
+            dispatcher_overview::restore_suggestion
+        ))
         .routes(routes!(questions::submit_research))
         .routes(routes!(dispatch_runs::start_research_run))
         .routes(routes!(dispatch_runs::start_plan_run))
@@ -1026,6 +1042,7 @@ pub(crate) mod tests {
                 worktrees: worktrees.clone(),
                 worktree_repository: store.clone(),
                 merge_jobs: store.clone(),
+                titles: store.clone(),
                 merge_git: Arc::new(nullradix_runner::LocalMergeGit::new(None)),
                 reviews: reviews.clone(),
                 clock: Arc::new(SystemClock),
@@ -1051,6 +1068,15 @@ pub(crate) mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            dispatcher_log: assembled.log.clone(),
+            suggestions: Arc::new(
+                nullradix_app::dispatch::suggestions::SuggestionService::new(
+                    store.clone(),
+                    dispatcher_config.clone(),
+                    Arc::new(SystemClock),
+                    signal.clone(),
+                ),
+            ),
             account_pauses: pauses.clone(),
             usage,
             logins: logins.clone(),

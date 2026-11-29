@@ -286,8 +286,10 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "waits - no account free (default: paused until <CLOCK> UTC) - free again from <CLOCK> UTC",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           }
         ],
         "version": 4,

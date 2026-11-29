@@ -32,6 +32,14 @@ export function ticketRunsQuery(ticketKey: string) {
   });
 }
 
+export function questionRunsQuery(questionKey: string) {
+  return queryOptions({
+    queryKey: [...runKeys.all, 'question', questionKey] as const,
+    queryFn: async () =>
+      unwrap(await api.GET('/api/v1/runs', { params: { query: { questionKey } } })).items,
+  });
+}
+
 // The run starting a Claude Code session; null when none is recorded.
 export function sessionRunQuery(sessionId: string, runName: string | null | undefined) {
   return queryOptions({
