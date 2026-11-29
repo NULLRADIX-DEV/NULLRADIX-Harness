@@ -948,10 +948,6 @@ pub(crate) mod tests {
         (accounts, dir)
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "wires every service of the test daemon"
-    )]
     /// Backups copied from a file database, since an in-memory one cannot be copied to disk.
     async fn test_backups(
         store: &Arc<Store>,
@@ -973,6 +969,10 @@ pub(crate) mod tests {
         (backups, dir)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "wires every service of the test daemon"
+    )]
     pub(crate) async fn test_api_with(web_dir: Option<PathBuf>, limits: Limits) -> TestApi {
         let store = Arc::new(Store::in_memory().await.unwrap());
         let auth = Arc::new(AuthService::new(

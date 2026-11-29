@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use clap::Subcommand;
-use nullradix_api::{BackupDto, BackupReasonDto, BackupsDto, RestoreBackup, RestoreOutcomeDto};
+use nullradix_api::{BackupReasonDto, BackupsDto, RestoreBackup, RestoreOutcomeDto};
 use nullradix_client::{Client, ClientError};
 use nullradix_domain::backup::BackupName;
 
@@ -92,29 +92,27 @@ fn schedule_text(backups: &BackupsDto) -> String {
 }
 
 fn table(backups: &BackupsDto) -> String {
-    let mut text = format!("{} ({})\n", backups.folder, schedule_text(backups));
+    let mut lines = vec![format!("{} ({})", backups.folder, schedule_text(backups))];
     if backups.items.is_empty() {
-        text.push_str("no backups yet\n");
+        lines.push(String::from("no backups yet"));
     }
-    for BackupDto {
-        name, reason, size, ..
-    } in &backups.items
-    {
-        text.push_str(&format!(
-            "{name}  {:<13}  {}\n",
-            reason_text(*reason),
-            size_text(*size)
-        ));
-    }
+    lines.extend(backups.items.iter().map(|backup| {
+        format!(
+            "{}  {:<13}  {}",
+            backup.name,
+            reason_text(backup.reason),
+            size_text(backup.size)
+        )
+    }));
     if let Some(last) = &backups.last_restore {
-        text.push_str(&format!(
-            "last restore: {} {}, {}\n",
+        lines.push(format!(
+            "last restore: {} {}, {}",
             outcome_text(last.outcome),
             last.source,
             last.detail
         ));
     }
-    text
+    lines.join("\n") + "\n"
 }
 
 const fn outcome_text(outcome: RestoreOutcomeDto) -> &'static str {
@@ -208,7 +206,7 @@ fn restore(client: &Client, file: &str, yes: bool) -> anyhow::Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use nullradix_api::{BackupSettingsDto, LastRestoreDto};
+    use nullradix_api::{BackupDto, BackupSettingsDto, LastRestoreDto};
 
     use std::path::Path;
 

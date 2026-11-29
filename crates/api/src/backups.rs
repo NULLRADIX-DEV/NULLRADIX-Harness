@@ -12,6 +12,7 @@ use nullradix_app::backups::{
     settings_from,
 };
 use nullradix_domain::backup::BackupReason;
+use nullradix_domain::{Timestamp, Version};
 use serde::{Deserialize, Serialize};
 use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
@@ -133,11 +134,11 @@ impl From<BackupOverview> for BackupsDto {
                 interval_hours: overview.settings.interval_hours(),
                 keep: overview.settings.keep(),
                 folder: overview.settings.folder().map(str::to_owned),
-                version: overview.version.map(|version| version.value()),
+                version: overview.version.map(Version::value),
             },
             folder: overview.folder.to_string_lossy().into_owned(),
             items: overview.backups.into_iter().map(BackupDto::from).collect(),
-            next_due: overview.next_due.map(|due| due.as_millis()),
+            next_due: overview.next_due.map(Timestamp::as_millis),
             last_restore: overview.last_restore.map(LastRestoreDto::from),
             restoring: overview.restoring,
         }

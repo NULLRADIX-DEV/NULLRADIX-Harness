@@ -2031,9 +2031,22 @@ mod tests {
         );
         let themes = theme_service(&store, &signal);
         let catalog = catalog_service(&store, &themes, &signal);
+        let scratch = std::env::temp_dir().join("nullradix-client-tests");
         ApiState {
             auth,
             projects,
+            backups: Arc::new(nullradix_app::backups::BackupService::new(
+                nullradix_app::backups::BackupParts {
+                    files: store.clone(),
+                    settings: store.clone(),
+                    runs: runs.clone(),
+                    clock: Arc::new(SystemClock),
+                    signal: signal.clone(),
+                    default_folder: scratch.join("backups"),
+                    staging: scratch.join("restore"),
+                    shares: nullradix_domain::NetworkShares::default(),
+                },
+            )),
             accounts: accounts.clone(),
             dispatcher_prompts: prompts,
             dispatcher: assembled.service,

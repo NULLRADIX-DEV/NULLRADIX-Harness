@@ -121,7 +121,7 @@ pub(crate) async fn before_open(config: &Config) -> anyhow::Result<()> {
     match interrupted {
         Interrupted::Nothing => {}
         Interrupted::PutBack => {
-            tracing::warn!("a restore was cut short, the previous database is back")
+            tracing::warn!("a restore was cut short, the previous database is back");
         }
         Interrupted::Swapped => {
             tracing::warn!("a restore was cut short after the swap, opening the restored database");

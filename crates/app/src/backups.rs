@@ -874,7 +874,7 @@ mod tests {
         assert_eq!(overview.settings, BackupSettings::default());
         assert_eq!(overview.version, None);
         assert_eq!(overview.folder, fixture.folder);
-        assert!(overview.backups.is_empty());
+        assert_eq!(overview.backups, Vec::new());
         assert_eq!(overview.next_due, Some(Timestamp::from_millis(START)));
         assert!(!overview.restoring);
     }
@@ -920,7 +920,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code(), "backup-check-failed");
         assert_eq!(error.kind(), ErrorKind::Unavailable);
-        assert!(fixture.files.names(&fixture.folder).is_empty());
+        assert_eq!(fixture.files.names(&fixture.folder), Vec::<String>::new());
     }
 
     #[tokio::test]
@@ -994,7 +994,7 @@ mod tests {
         assert!(!fixture.service.folder_changes(Some("  ")).await.unwrap());
         let moved = BackupSettings::new(true, 24, 7, Some(&text)).unwrap();
         let overview = fixture.service.set_settings(moved, None).await.unwrap();
-        assert!(overview.backups.is_empty());
+        assert_eq!(overview.backups, Vec::new());
         fixture.service.create(BackupReason::Manual).await.unwrap();
         assert_eq!(fixture.files.names(&other).len(), 1);
         assert_eq!(fixture.files.names(&fixture.folder).len(), 1);

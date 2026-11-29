@@ -70,7 +70,7 @@ describe('BackupsSection', () => {
 
   it('restores only after the name is typed and waits for the restart', async () => {
     let restoring = false;
-    let lastRestore: Backups['lastRestore'] = null;
+    let lastRestore: NonNullable<Backups['lastRestore']> | null = null;
     const api = fakeApi({
       [LIST]: () => json(200, overview({ restoring, lastRestore })),
       'POST /api/v1/backups/restore': () => {

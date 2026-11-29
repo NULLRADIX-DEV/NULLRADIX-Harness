@@ -372,7 +372,7 @@ mod tests {
                 name(1, BackupReason::Scheduled)
             ]
         );
-        assert!(expired(&names, 4).is_empty());
+        assert_eq!(expired(&names, 4), Vec::new());
         assert_eq!(expired(&names, 1).len(), 3);
     }
 }

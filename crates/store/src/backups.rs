@@ -105,11 +105,11 @@ fn judge(applied: &[sqlx::sqlite::SqliteRow]) -> Verdict {
         }
         match known.iter().find(|migration| migration.version == version) {
             Some(migration) if *migration.checksum == *checksum => {}
-            Some(_) => return Verdict::Unusable(Unusable::Foreign),
             None if newest_known.is_some_and(|newest| version > newest) => {
                 return Verdict::Unusable(Unusable::Newer { version });
             }
-            None => return Verdict::Unusable(Unusable::Foreign),
+            // another checksum or a version this release never had
+            _ => return Verdict::Unusable(Unusable::Foreign),
         }
         schema = schema.max(version);
     }
@@ -688,7 +688,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::in_memory().await.unwrap();
         let folder = dir.path().join("backups");
-        assert!(store.list(&folder).await.unwrap().is_empty());
+        assert_eq!(store.list(&folder).await.unwrap(), Vec::new());
         fs::create_dir_all(folder.join(name(BackupReason::Scheduled))).unwrap();
         fs::write(folder.join("notes.txt"), b"x").unwrap();
         fs::write(
