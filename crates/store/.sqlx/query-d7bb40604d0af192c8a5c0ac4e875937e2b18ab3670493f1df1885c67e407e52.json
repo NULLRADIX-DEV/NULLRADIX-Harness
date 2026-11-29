@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT run_id AS \"run_id!: Uuid\", body FROM comments\n               WHERE system_marker = 'start' AND run_id IS NOT NULL AND created_at >= ?1\n               ORDER BY rid",
+  "describe": {
+    "columns": [
+      {
+        "name": "run_id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "name": "body",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "d7bb40604d0af192c8a5c0ac4e875937e2b18ab3670493f1df1885c67e407e52"
+}

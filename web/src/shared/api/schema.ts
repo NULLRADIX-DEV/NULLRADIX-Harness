@@ -373,6 +373,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dispatcher/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_dispatcher_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dispatcher/passes": {
         parameters: {
             query?: never;
@@ -480,6 +496,54 @@ export interface paths {
         put?: never;
         post: operations["start_dispatch_run"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dispatcher/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dispatcher/suggestions/{id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dispatcher/suggestions/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_suggestion"];
+        delete: operations["restore_suggestion"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1983,6 +2047,20 @@ export interface components {
             account: components["schemas"]["AccountDto"];
             login: components["schemas"]["LoginDto"];
         };
+        /** @description An account the dispatcher keeps runs off. */
+        AccountPauseDto: {
+            /** @description The account id people type, such as `max`. */
+            account: string;
+            /** Format: uuid */
+            accountId: string;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            pausedUntil: number;
+            /** @description `usage-limit`, `auth-missing` or `manual`. */
+            reason: string;
+        };
         /** @description What is known about an account's Claude login and limits. */
         AccountStatusDto: {
             /** Format: uuid */
@@ -2066,6 +2144,14 @@ export interface components {
              * @description Version the answer is based on.
              */
             version?: number | null;
+        };
+        AppliedSuggestionDto: {
+            config: components["schemas"]["DispatcherConfigView"];
+            list: components["schemas"]["SuggestionListDto"];
+        };
+        ApplySuggestion: {
+            /** @description The `configHash` of the list the suggestion came from. */
+            configHash: string;
         };
         /** @description No approvals, research answers questions, Claude resolves merge conflicts. */
         AutopilotSettingsDto: {
@@ -2638,6 +2724,8 @@ export interface components {
         DispatcherPhaseDto: "off" | "idle" | "running" | "paused" | "outside-window";
         /** @description A run of the dispatcher not yet ended. */
         DispatcherRunDto: {
+            /** @description Id of the account the run uses. */
+            account?: string | null;
             effort?: string | null;
             /** Format: uuid */
             id: string;
@@ -2651,8 +2739,14 @@ export interface components {
             startedAt?: number | null;
             /** @description Ticket or question key. */
             subject?: string | null;
+            /**
+             * Format: int32
+             * @description Planned tickets waiting for its ticket, also through others.
+             */
+            unlocks: number;
         };
         DispatcherStatusDto: {
+            accountPauses: components["schemas"]["AccountPauseDto"][];
             /** Format: int32 */
             active: number;
             agentPrefix: string;
@@ -2662,6 +2756,8 @@ export interface components {
             lastErrors: string[];
             /** Format: int64 */
             lastPassAt?: number | null;
+            /** @description Merge jobs still to be processed, oldest first. */
+            merges: components["schemas"]["QueuedMergeDto"][];
             message: string;
             /** Format: int64 */
             nextPassAt?: number | null;
@@ -2674,6 +2770,8 @@ export interface components {
             planning: number;
             runs: components["schemas"]["DispatcherRunDto"][];
             state: components["schemas"]["DispatcherPhaseDto"];
+            /** @description The planned tickets in steps by their dependencies. */
+            steps: components["schemas"]["PlanStepDto"][];
             tickets: components["schemas"]["TicketReadinessDto"][];
             /** Format: int64 */
             version: number;
@@ -2709,6 +2807,20 @@ export interface components {
         };
         /** @enum {string} */
         EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "dispatcher-config" | "dispatcher-state";
+        EvidenceDto: {
+            /** Format: int64 */
+            hits: number;
+            /**
+             * Format: double
+             * @description Hits per run, 0 to 1.
+             */
+            rate: number;
+            /**
+             * Format: int64
+             * @description Runs looked at.
+             */
+            runs: number;
+        };
         /** @enum {string} */
         ExtensionPointDto: "skill" | "output-style";
         /** @description A marked session; its state is the live one while the session still exists. */
@@ -2954,6 +3066,14 @@ export interface components {
             key: string;
             type: components["schemas"]["InboxItemTypeDto"];
         };
+        /** @description A profile in use with too few runs for a judgement. */
+        InsufficientDto: {
+            /** Format: int64 */
+            needed: number;
+            profile: string;
+            /** Format: int64 */
+            runs: number;
+        };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
         /**
@@ -2961,6 +3081,30 @@ export interface components {
          * @enum {string}
          */
         LineKindDto: "start" | "say" | "read" | "edit" | "search" | "test" | "run" | "todo" | "tool" | "ok" | "fail" | "done" | "abort" | "raw";
+        /** @description One decision of the dispatcher. */
+        LogLineDto: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            at: number;
+            /** Format: uuid */
+            id: string;
+            /** @description `debug`, `info`, `warn` or `error`. */
+            level: string;
+            /** @description At most 2000 characters. */
+            message: string;
+            /** Format: uuid */
+            runId?: string | null;
+            /** @description Ticket or question key. */
+            subject?: string | null;
+        };
+        LogPageDto: {
+            /** @description Newest first. */
+            items: components["schemas"]["LogLineDto"][];
+            /** @description Pass as `before` for the older lines; none on the last page. */
+            next?: string | null;
+        };
         /** @description The code the browser shows after logging in. */
         LoginCode: {
             /** Format: password */
@@ -3202,6 +3346,16 @@ export interface components {
             research?: string[];
             started: string[];
         };
+        /** @description One change of a suggestion. */
+        PatchOpDto: {
+            /** @description The value the suggestion was worked out on. */
+            from: components["schemas"]["PatchValueDto"];
+            /** @description `profiles.<name>.maxTurns|timeoutMinutes`, `defaultProfile` or `rules.<index>.profile`. */
+            path: string;
+            to: components["schemas"]["PatchValueDto"];
+        };
+        /** @description A number or a profile name. */
+        PatchValueDto: number | string;
         PauseDispatcher: {
             /**
              * Format: int32
@@ -3220,6 +3374,17 @@ export interface components {
             description: string;
             /** @description Used as `{{name}}`. */
             name: string;
+        };
+        /** @description Planned tickets whose prerequisites all lie in earlier steps. */
+        PlanStepDto: {
+            keys: string[];
+            /** @description At least one ticket of the step is ready. */
+            next: boolean;
+            /**
+             * Format: int32
+             * @description One-based.
+             */
+            number: number;
         };
         /** @description Planning runs on tickets. */
         PlanningSettingsDto: {
@@ -3464,6 +3629,22 @@ export interface components {
             key: string;
             status: components["schemas"]["TicketStatusDto"];
             title: string;
+        };
+        /** @description A merge job still to be processed. */
+        QueuedMergeDto: {
+            branch: string;
+            /** @description Why it waits: a busy checkout or the files of a conflict. */
+            note?: string | null;
+            phase: components["schemas"]["MergePhaseDto"];
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            queuedAt: number;
+            /** @description None: the branch the main checkout has checked out. */
+            target?: string | null;
+            /** @description The ticket owning the worktree. */
+            ticket?: string | null;
         };
         RebaseCustomization: {
             /** Format: int64 */
@@ -4166,6 +4347,45 @@ export interface components {
             /** @description Agent session of the caller. */
             session?: string | null;
         };
+        SuggestionDto: {
+            evidence?: components["schemas"]["EvidenceDto"] | null;
+            /** @description 16 hex characters. */
+            id: string;
+            kind: components["schemas"]["SuggestionKindDto"];
+            /** @description None for a hint. */
+            patch?: components["schemas"]["PatchOpDto"][] | null;
+            profile?: string | null;
+            reason: string;
+            /**
+             * Format: int32
+             * @description One-based place of the rule.
+             */
+            rule?: number | null;
+            title: string;
+            /** Format: double */
+            weight: number;
+        };
+        /** @enum {string} */
+        SuggestionKindDto: "turns-too-low" | "timeout-too-low" | "profile-overtaken" | "escalation-target-dominates" | "rule-fails" | "profile-oversized" | "context-full" | "profile-unused";
+        SuggestionListDto: {
+            /** @description Hash of the configuration the list rests on; applying sends it back. */
+            configHash: string;
+            dismissed: components["schemas"]["SuggestionDto"][];
+            insufficient: components["schemas"]["InsufficientDto"][];
+            items: components["schemas"]["SuggestionDto"][];
+            /** Format: int64 */
+            projects: number;
+            /**
+             * Format: int64
+             * @description Work runs looked at.
+             */
+            runs: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds the runs looked at start from.
+             */
+            windowStartsAt: number;
+        };
         /** @enum {string} */
         SystemLevelDto: "info" | "warning" | "error";
         /**
@@ -4349,8 +4569,12 @@ export interface components {
         /** @description A planned ticket and why the dispatcher does or does not take it. */
         TicketReadinessDto: {
             key: string;
+            /** @description The dispatcher takes it now or once a place is free. */
+            ready: boolean;
             reason: string;
             title: string;
+            /** @description Tickets it waits for, directly or for their merge. */
+            waitsOn: string[];
         };
         /** @enum {string} */
         TicketStatusDto: "backlog" | "in-planning" | "planned" | "in-progress" | "blocked" | "done" | "not-needed";
@@ -6159,6 +6383,53 @@ export interface operations {
             };
         };
     };
+    get_dispatcher_log: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the page before. */
+                before?: string;
+                /** @description Lowest level shown: `debug`, `info`, `warn` or `error`. */
+                level?: string;
+                /** @description Only lines about this ticket or question key. */
+                subject?: string;
+                /** @description Only lines of this run. */
+                runId?: string;
+                /** @description Lines per page, 1 to 200, 100 by default. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPageDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `dispatcher-log-query-invalid`, the field in `errors` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     run_pass: {
         parameters: {
             query?: never;
@@ -6534,6 +6805,199 @@ export interface operations {
             };
             /** @description The runner could not start it */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionListDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    apply_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 16 hex characters. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplySuggestion"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppliedSuggestionDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Refused like a configuration save: `command-change-needs-person` or `step-up-required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suggestion-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suggestion-config-changed` or `version-conflict`: reload the list */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suggestion-id-invalid`, `suggestion-is-hint` or `dispatcher-config-invalid` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dismiss_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 16 hex characters. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list with the suggestion hidden */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionListDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suggestion-id-invalid` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restore_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 16 hex characters. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list with the suggestion shown again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionListDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suggestion-id-invalid` */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

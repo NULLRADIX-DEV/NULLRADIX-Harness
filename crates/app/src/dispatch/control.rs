@@ -4,21 +4,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nullradix_domain::{
-    Board, DispatcherConfig, DispatcherPhase, Id, Run, Timestamp, Version, choose_profile,
-    idle_reason, phase,
+    Account, Board, DispatcherConfig, DispatcherPhase, Id, MergePhase, PlanStep, PlannedTicket,
+    Run, Timestamp, Version, choose_profile, idle_reason, phase, plan_steps, unlocks,
 };
 
-use super::accounts::{AccountPick, AccountPicker, AccountRequest, PickContext, PickMode};
+use super::accounts::{
+    AccountPick, AccountPicker, AccountRequest, PauseReason, PickContext, PickMode,
+};
 use super::candidates::{Candidate, Candidates};
 use super::local_time::LocalTime;
+use super::merge_jobs::MergeJobRepository;
 use super::pass::{DispatchPass, PassReport, counts_for_wip, idle_message};
 use super::planning::PlanningRuns;
 use super::research::ResearchRuns;
 use super::start::TicketStarter;
 use super::state::DispatcherStateService;
+use crate::accounts::AccountService;
 use crate::boards::{self, BoardRepository};
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::runs::RunService;
+use crate::worktrees::WorktreeRepository;
 use crate::{AppError, Clock};
 use nullradix_domain::RunKind;
 
@@ -29,6 +34,43 @@ pub struct TicketReadiness {
     pub title: String,
     /// `ready`, `ready - waits for a free place`, or what is missing.
     pub reason: String,
+    /// Planned or done tickets it waits for, directly or for their merge.
+    pub waits_on: Vec<String>,
+    /// The dispatcher takes it now or once a place is free.
+    pub ready: bool,
+}
+
+/// A run of the dispatcher not ended, with what the overview shows beside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveRun {
+    pub run: Run,
+    /// Slug of the account the run uses.
+    pub account: Option<String>,
+    /// Planned tickets waiting for its ticket, also through others.
+    pub unlocks: usize,
+}
+
+/// A merge job still to be processed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedMerge {
+    /// The ticket owning the worktree.
+    pub ticket: Option<String>,
+    pub phase: MergePhase,
+    pub branch: String,
+    /// None: the branch the main checkout has checked out.
+    pub target: Option<String>,
+    /// Why it waits: a busy checkout or the files of a conflict.
+    pub note: Option<String>,
+    pub since: Timestamp,
+}
+
+/// An account the dispatcher keeps runs off until a moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedAccount {
+    pub account: Id<Account>,
+    pub slug: String,
+    pub until: Timestamp,
+    pub reason: PauseReason,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,8 +85,12 @@ pub struct DispatcherStatus {
     /// Running planning runs; they do not count for the limit.
     pub planning: usize,
     /// Runs of the dispatcher not ended.
-    pub runs: Vec<Run>,
+    pub runs: Vec<ActiveRun>,
     pub tickets: Vec<TicketReadiness>,
+    /// The planned tickets in steps by their dependencies.
+    pub steps: Vec<PlanStep>,
+    pub merges: Vec<QueuedMerge>,
+    pub account_pauses: Vec<PausedAccount>,
     pub last_pass_at: Option<Timestamp>,
     pub last_errors: Vec<String>,
     /// When the scheduler passes next, if one runs.
@@ -61,6 +107,25 @@ pub enum PauseFor {
     Until(Timestamp),
 }
 
+/// A planned ticket with its reason and what the overview groups it by.
+fn readiness_row(candidate: &Candidate, reason: String) -> TicketReadiness {
+    let record = candidate.ticket().record();
+    let ready = candidate.not_ready.is_none() && reason.starts_with("ready");
+    let waits_on = candidate
+        .not_ready
+        .as_ref()
+        .map_or_else(Vec::new, |reason| {
+            reason.waits_on().iter().map(ToString::to_string).collect()
+        });
+    TicketReadiness {
+        key: record.key.to_string(),
+        title: record.title.as_str().to_owned(),
+        reason,
+        waits_on,
+        ready,
+    }
+}
+
 pub struct DispatcherService {
     research: Arc<ResearchRuns>,
     planning: Arc<PlanningRuns>,
@@ -72,6 +137,9 @@ pub struct DispatcherService {
     accounts: Arc<AccountPicker>,
     runs: Arc<RunService>,
     boards: Arc<dyn BoardRepository>,
+    account_list: Arc<AccountService>,
+    merge_jobs: Arc<dyn MergeJobRepository>,
+    worktrees: Arc<dyn WorktreeRepository>,
     clock: Arc<dyn Clock>,
     local: Arc<dyn LocalTime>,
     /// Time between passes of the scheduler; none when no scheduler runs.
@@ -96,6 +164,9 @@ pub struct ControlParts {
     pub accounts: Arc<AccountPicker>,
     pub runs: Arc<RunService>,
     pub boards: Arc<dyn BoardRepository>,
+    pub account_list: Arc<AccountService>,
+    pub merge_jobs: Arc<dyn MergeJobRepository>,
+    pub worktrees: Arc<dyn WorktreeRepository>,
     pub clock: Arc<dyn Clock>,
     pub local: Arc<dyn LocalTime>,
     pub interval: Option<Duration>,
@@ -115,6 +186,9 @@ impl DispatcherService {
             accounts: parts.accounts,
             runs: parts.runs,
             boards: parts.boards,
+            account_list: parts.account_list,
+            merge_jobs: parts.merge_jobs,
+            worktrees: parts.worktrees,
             clock: parts.clock,
             local: parts.local,
             interval: parts.interval,
@@ -197,7 +271,6 @@ impl DispatcherService {
         let mut tickets = Vec::new();
         let context = self.accounts.load(None, PickMode::Preview).await?;
         for candidate in self.candidates.scan(&config, board).await? {
-            let record = candidate.ticket().record();
             let reason = match &candidate.not_ready {
                 Some(reason) => reason.to_string(),
                 // with no account free the ticket waits without taking a place
@@ -213,12 +286,10 @@ impl DispatcherService {
                     None => String::from("ready - waits for a free place"),
                 },
             };
-            tickets.push(TicketReadiness {
-                key: record.key.to_string(),
-                title: record.title.as_str().to_owned(),
-                reason,
-            });
+            tickets.push(readiness_row(&candidate, reason));
         }
+        let (steps, runs, account_pauses) = self.around(&tickets, runs).await?;
+        let merges = self.queued_merges().await?;
         let last = self.pass.last_report().or_else(|| {
             state
                 .record()
@@ -251,6 +322,9 @@ impl DispatcherService {
             planning,
             runs,
             tickets,
+            steps,
+            merges,
+            account_pauses,
             last_pass_at,
             last_errors: last.map_or_else(Vec::new, |report| report.errors),
             next_pass_at,
@@ -258,6 +332,81 @@ impl DispatcherService {
             board,
             version: state.record().version,
         })
+    }
+
+    /// The steps of the planned tickets, the runs with account and unlocks, the account pauses.
+    async fn around(
+        &self,
+        tickets: &[TicketReadiness],
+        runs: Vec<Run>,
+    ) -> Result<(Vec<PlanStep>, Vec<ActiveRun>, Vec<PausedAccount>), AppError> {
+        let planned: Vec<PlannedTicket> = tickets
+            .iter()
+            .map(|ticket| PlannedTicket {
+                key: ticket.key.clone(),
+                waits_on: ticket.waits_on.clone(),
+                ready: ticket.ready,
+            })
+            .collect();
+        let steps = plan_steps(&planned);
+        let accounts = self.account_list.list().await?;
+        let slug_of = |id: Id<Account>| {
+            accounts
+                .iter()
+                .find(|account| account.id() == id)
+                .map(|account| account.slug().as_str().to_owned())
+        };
+        let runs: Vec<ActiveRun> = runs
+            .into_iter()
+            .map(|run| {
+                let dispatch = run.dispatch();
+                let account = dispatch
+                    .and_then(|dispatch| dispatch.account)
+                    .and_then(|id| slug_of(Id::from_uuid(id)));
+                let unlocks = dispatch
+                    .and_then(|dispatch| dispatch.subject_key.as_deref())
+                    .map_or(0, |key| unlocks(key, &planned));
+                ActiveRun {
+                    run,
+                    account,
+                    unlocks,
+                }
+            })
+            .collect();
+        let account_pauses = self
+            .accounts
+            .pauses()
+            .active()
+            .await?
+            .into_iter()
+            .map(|pause| PausedAccount {
+                account: pause.account,
+                slug: slug_of(pause.account).unwrap_or_else(|| pause.account.to_string()),
+                until: pause.until,
+                reason: pause.reason,
+            })
+            .collect();
+        Ok((steps, runs, account_pauses))
+    }
+
+    /// Open merge jobs with their branch, oldest first.
+    async fn queued_merges(&self) -> Result<Vec<QueuedMerge>, AppError> {
+        let mut out = Vec::new();
+        for job in self.merge_jobs.open().await? {
+            let record = job.record();
+            let Some(entry) = self.worktrees.get(record.worktree).await? else {
+                continue;
+            };
+            out.push(QueuedMerge {
+                ticket: entry.owner().map(|owner| owner.key.to_string()),
+                phase: record.phase,
+                branch: entry.worktree.record().branch.as_str().to_owned(),
+                target: record.target_branch.clone(),
+                note: record.held_by.clone().or_else(|| record.problem.clone()),
+                since: record.since,
+            });
+        }
+        Ok(out)
     }
 
     /// Turns starting new tickets on or off, whatever the configuration says.

@@ -1,0 +1,115 @@
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useId, useState } from 'react';
+import { problemMessage } from '../../shared/api/problemMessage';
+import { Button } from '../../shared/ui/Button';
+import { FormError } from '../../shared/ui/FormError';
+import { Modal } from '../board/Modal';
+import { logQuery, type LogFilter, type LogLevel } from './overviewQueries';
+
+const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
+
+function moment(at: number): string {
+  return new Date(at).toLocaleString(undefined, {
+    dateStyle: 'short',
+    timeStyle: 'medium',
+  });
+}
+
+// The dispatcher log, newest first, in pages; a run card opens it on the lines of its run.
+export function DispatcherLog({
+  runId = null,
+  onClose,
+}: {
+  runId?: string | null;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const [filter, setFilter] = useState<LogFilter>({ level: 'info', subject: '', runId });
+  const [subject, setSubject] = useState('');
+  const log = useInfiniteQuery(logQuery(filter));
+  const lines = log.data?.pages.flatMap((page) => page.items) ?? [];
+
+  return (
+    <Modal
+      labelledBy={titleId}
+      onEscape={onClose}
+      onSubmit={(event) => {
+        event.preventDefault();
+        setFilter({ ...filter, subject });
+      }}
+      className="panel dispatcher-dialog dispatcher-log"
+    >
+      <div className="dispatcher-dialog-head">
+        <h2 id={titleId}>{runId === null ? 'Dispatcher log' : 'Log of the run'}</h2>
+        <Button type="button" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+      <div className="dispatcher-log-filter">
+        <label>
+          Level
+          <select
+            value={filter.level}
+            onChange={(event) => {
+              setFilter({ ...filter, level: event.target.value as LogLevel });
+            }}
+          >
+            {LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {level} and above
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Ticket or question
+          <input
+            value={subject}
+            maxLength={100}
+            placeholder="ARC-0001"
+            onChange={(event) => {
+              setSubject(event.target.value);
+            }}
+          />
+        </label>
+        <Button type="submit">Filter</Button>
+        <Button
+          type="button"
+          onClick={() => {
+            void log.refetch();
+          }}
+        >
+          Refresh
+        </Button>
+      </div>
+      {log.isPending && <p className="muted">Loading the log...</p>}
+      <FormError message={problemMessage(log.error, {}, 'The log could not be loaded.')} />
+      {log.isSuccess && lines.length === 0 && <p className="muted">No lines.</p>}
+      {lines.length > 0 && (
+        <ol className="dispatcher-log-lines" aria-label="Log lines">
+          {lines.map((line) => (
+            <li key={line.id} className={`log-${line.level}`}>
+              <time dateTime={new Date(line.at).toISOString()}>{moment(line.at)}</time>
+              <span className="log-level">{line.level}</span>
+              {line.subject !== null && line.subject !== undefined && (
+                <span className="log-subject">{line.subject}</span>
+              )}
+              <span className="log-message">{line.message}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {log.hasNextPage && (
+        <Button
+          type="button"
+          disabled={log.isFetchingNextPage}
+          onClick={() => {
+            void log.fetchNextPage();
+          }}
+        >
+          {log.isFetchingNextPage ? 'Loading...' : 'Older lines'}
+        </Button>
+      )}
+    </Modal>
+  );
+}

@@ -1,14 +1,17 @@
 use axum::Json;
 use axum::extract::State;
 use nullradix_app::AppError;
-use nullradix_app::dispatch::control::{DispatcherStatus, PauseFor};
+use nullradix_app::dispatch::control::{
+    ActiveRun, DispatcherStatus, PauseFor, PausedAccount, QueuedMerge,
+};
 use nullradix_app::dispatch::pass::PassReport;
-use nullradix_domain::{DispatcherPhase, Id, Run, Timestamp};
+use nullradix_domain::{DispatcherPhase, Id, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::dispatch_runs::RunKindDto;
+use crate::merge::MergePhaseDto;
 use crate::{ApiError, ApiJson, ApiQuery, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -85,6 +88,10 @@ pub struct DispatcherRunDto {
     pub effort: Option<String>,
     /// Unix milliseconds.
     pub started_at: Option<i64>,
+    /// Id of the account the run uses.
+    pub account: Option<String>,
+    /// Planned tickets waiting for its ticket, also through others.
+    pub unlocks: u32,
 }
 
 /// A planned ticket and why the dispatcher does or does not take it.
@@ -93,6 +100,50 @@ pub struct DispatcherRunDto {
 pub struct TicketReadinessDto {
     pub key: String,
     pub title: String,
+    pub reason: String,
+    /// Tickets it waits for, directly or for their merge.
+    pub waits_on: Vec<String>,
+    /// The dispatcher takes it now or once a place is free.
+    pub ready: bool,
+}
+
+/// Planned tickets whose prerequisites all lie in earlier steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStepDto {
+    /// One-based.
+    pub number: u32,
+    /// At least one ticket of the step is ready.
+    pub next: bool,
+    pub keys: Vec<String>,
+}
+
+/// A merge job still to be processed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMergeDto {
+    /// The ticket owning the worktree.
+    pub ticket: Option<String>,
+    pub phase: MergePhaseDto,
+    pub branch: String,
+    /// None: the branch the main checkout has checked out.
+    pub target: Option<String>,
+    /// Why it waits: a busy checkout or the files of a conflict.
+    pub note: Option<String>,
+    /// Unix milliseconds.
+    pub queued_at: i64,
+}
+
+/// An account the dispatcher keeps runs off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountPauseDto {
+    pub account_id: Uuid,
+    /// The account id people type, such as `max`.
+    pub account: String,
+    /// Unix milliseconds.
+    pub paused_until: i64,
+    /// `usage-limit`, `auth-missing` or `manual`.
     pub reason: String,
 }
 
@@ -110,6 +161,11 @@ pub struct DispatcherStatusDto {
     pub planning: u32,
     pub runs: Vec<DispatcherRunDto>,
     pub tickets: Vec<TicketReadinessDto>,
+    /// The planned tickets in steps by their dependencies.
+    pub steps: Vec<PlanStepDto>,
+    /// Merge jobs still to be processed, oldest first.
+    pub merges: Vec<QueuedMergeDto>,
+    pub account_pauses: Vec<AccountPauseDto>,
     pub last_pass_at: Option<i64>,
     pub last_errors: Vec<String>,
     pub next_pass_at: Option<i64>,
@@ -118,7 +174,8 @@ pub struct DispatcherStatusDto {
     pub version: i64,
 }
 
-fn run_line(run: &Run) -> Option<DispatcherRunDto> {
+fn run_line(active: &ActiveRun) -> Option<DispatcherRunDto> {
+    let run = &active.run;
     let dispatch = run.dispatch()?;
     Some(DispatcherRunDto {
         id: run.id().as_uuid(),
@@ -128,7 +185,29 @@ fn run_line(run: &Run) -> Option<DispatcherRunDto> {
         model: dispatch.profile.model.clone(),
         effort: dispatch.profile.effort.clone(),
         started_at: run.started_at().map(Timestamp::as_millis),
+        account: active.account.clone(),
+        unlocks: count(active.unlocks),
     })
+}
+
+fn merge_line(merge: QueuedMerge) -> QueuedMergeDto {
+    QueuedMergeDto {
+        ticket: merge.ticket,
+        phase: merge.phase.into(),
+        branch: merge.branch,
+        target: merge.target,
+        note: merge.note,
+        queued_at: merge.since.as_millis(),
+    }
+}
+
+fn pause_line(pause: PausedAccount) -> AccountPauseDto {
+    AccountPauseDto {
+        account_id: pause.account.as_uuid(),
+        account: pause.slug,
+        paused_until: pause.until.as_millis(),
+        reason: pause.reason.as_str().to_owned(),
+    }
 }
 
 fn count(value: usize) -> u32 {
@@ -167,8 +246,21 @@ impl From<DispatcherStatus> for DispatcherStatusDto {
                     key: row.key,
                     title: row.title,
                     reason: row.reason,
+                    waits_on: row.waits_on,
+                    ready: row.ready,
                 })
                 .collect(),
+            steps: status
+                .steps
+                .into_iter()
+                .map(|step| PlanStepDto {
+                    number: step.number,
+                    next: step.next,
+                    keys: step.keys,
+                })
+                .collect(),
+            merges: status.merges.into_iter().map(merge_line).collect(),
+            account_pauses: status.account_pauses.into_iter().map(pause_line).collect(),
             last_pass_at: status.last_pass_at.map(Timestamp::as_millis),
             last_errors: status.last_errors,
             next_pass_at: status.next_pass_at.map(Timestamp::as_millis),

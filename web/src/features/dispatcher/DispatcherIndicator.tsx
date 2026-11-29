@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-q
 import { useEffect, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
+import { DispatcherOverview } from './DispatcherOverview';
 import { dispatcherConfigQuery, dispatcherKeys } from './queries';
 import { nextEdgeDelay } from './statusEdge';
 import {
@@ -64,6 +65,7 @@ export function DispatcherIndicator() {
   const resume = useResumeDispatcher();
   const runPass = useRunDispatcherPass();
   const [open, setOpen] = useState(false);
+  const [overview, setOverview] = useState(false);
   const data = status.data;
   if (!data) return null;
 
@@ -91,6 +93,17 @@ export function DispatcherIndicator() {
       </button>
       {open && (
         <div className="menu align-end" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="btn"
+            onClick={() => {
+              setOpen(false);
+              setOverview(true);
+            }}
+          >
+            Overview
+          </button>
           <button
             type="button"
             role="menuitem"
@@ -137,6 +150,13 @@ export function DispatcherIndicator() {
         </div>
       )}
       <FormError message={problemMessage(error, {}, 'The dispatcher request failed.')} />
+      {overview && (
+        <DispatcherOverview
+          onClose={() => {
+            setOverview(false);
+          }}
+        />
+      )}
     </div>
   );
 }

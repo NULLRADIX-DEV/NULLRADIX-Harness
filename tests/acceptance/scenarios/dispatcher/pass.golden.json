@@ -528,23 +528,36 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": "<TIME>",
+        "merges": [],
         "message": "Idle",
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "idle",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Write the docs"
+            "title": "Write the docs",
+            "waitsOn": []
           }
         ],
         "version": 3,

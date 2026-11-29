@@ -96,6 +96,7 @@ pub struct Dispatcher {
     pub merges: Arc<MergeQueue>,
     /// Retry of a merge, serialized with the pass.
     pub retries: Arc<MergeRetry>,
+    pub log: Arc<DispatchLog>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -193,7 +194,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         notifier: deps.notifier.clone(),
     });
     let merges = Arc::new(MergeQueue::new(
-        deps.merge_jobs,
+        deps.merge_jobs.clone(),
         deps.worktree_repository.clone(),
         deps.config.clone(),
         deps.clock.clone(),
@@ -361,6 +362,9 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         accounts: accounts.clone(),
         runs: deps.runs,
         boards: deps.boards,
+        account_list: deps.accounts.clone(),
+        merge_jobs: deps.merge_jobs.clone(),
+        worktrees: deps.worktree_repository.clone(),
         clock: deps.clock,
         local: deps.local_time,
         interval: deps.interval,
@@ -377,5 +381,6 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         decisions,
         merges,
         retries,
+        log,
     }
 }

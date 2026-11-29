@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use nullradix_app::dispatch::log::{DispatcherLogRepository, LogLevel, LogLine};
+use nullradix_app::dispatch::log::{DispatcherLogRepository, LogFilter, LogLevel, LogLine};
 use nullradix_app::dispatch::state::{DispatcherStateRepository, STATE_ENTITY_ID};
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{DispatcherState, DispatcherStateRecord, Id, Timestamp, Version};
@@ -107,6 +107,64 @@ impl DispatcherLogRepository for Store {
             .execute(&mut *tx)
             .await
             .map_err(database)?;
+        tx.commit().await.map_err(database)?;
+        Ok(removed.rows_affected())
+    }
+
+    async fn page(&self, filter: &LogFilter, limit: u32) -> Result<Vec<LogLine>, AppError> {
+        let before_at = filter.before.map(|cursor| cursor.at.as_millis());
+        let before_id = filter.before.map(|cursor| cursor.id);
+        let levels: Vec<&str> = filter.levels.iter().map(|level| level.as_str()).collect();
+        let levels = serde_json::to_string(&levels).map_err(|_| corrupt("log levels"))?;
+        let run = filter.run.as_ref().map(Id::as_uuid);
+        let limit = i64::from(limit);
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id: Uuid", at, level, message, run_id AS "run_id: Uuid", subject_key
+               FROM dispatcher_log
+               WHERE (?1 IS NULL OR at < ?1 OR (at = ?1 AND id < ?2))
+                 AND level IN (SELECT value FROM json_each(?3))
+                 AND (?4 IS NULL OR subject_key = ?4)
+                 AND (?5 IS NULL OR run_id = ?5)
+               ORDER BY at DESC, id DESC
+               LIMIT ?6"#,
+            before_at,
+            before_id,
+            levels,
+            filter.subject,
+            run,
+            limit,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(LogLine {
+                    id: row.id,
+                    at: Timestamp::from_millis(row.at),
+                    level: row
+                        .level
+                        .parse::<LogLevel>()
+                        .map_err(|_| corrupt("log level"))?,
+                    message: row.message,
+                    run: row.run_id.map(Id::from_uuid),
+                    subject: row.subject_key,
+                })
+            })
+            .collect()
+    }
+
+    async fn prune_beyond(&self, keep: u32) -> Result<u64, AppError> {
+        let keep = i64::from(keep);
+        let mut tx = self.begin().await?;
+        let removed = sqlx::query!(
+            "DELETE FROM dispatcher_log WHERE rowid IN (
+               SELECT rowid FROM dispatcher_log ORDER BY at DESC, id DESC LIMIT -1 OFFSET ?)",
+            keep
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
         tx.commit().await.map_err(database)?;
         Ok(removed.rows_affected())
     }

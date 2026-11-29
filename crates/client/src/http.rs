@@ -1989,6 +1989,14 @@ mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            dispatcher_log: assembled.log,
+            suggestions: Arc::new(
+                nullradix_app::dispatch::suggestions::SuggestionService::new(
+                    store.clone(),
+                    dispatcher_config.clone(),
+                    Arc::new(SystemClock),
+                ),
+            ),
             account_pauses: assembled.pauses,
             dispatcher_config,
             usage,

@@ -271,23 +271,36 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": "<TIME>",
+        "merges": [],
         "message": "Paused",
         "nextPassAt": "<TIME>",
         "pausedUntil": "<TIME>",
         "planning": 0,
         "runs": [],
         "state": "paused",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001"
+            ],
+            "next": true,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": true,
             "reason": "ready",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           }
         ],
         "version": 4,

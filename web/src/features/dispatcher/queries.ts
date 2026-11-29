@@ -19,14 +19,23 @@ export const dispatcherKeys = {
   status: () => [...dispatcherKeys.all, 'status'] as const,
   prompts: () => [...dispatcherKeys.all, 'prompts'] as const,
   stats: () => [...dispatcherKeys.all, 'stats'] as const,
+  log: () => [...dispatcherKeys.all, 'log'] as const,
+  suggestions: () => [...dispatcherKeys.all, 'suggestions'] as const,
 };
 
 export const dispatcherLive: ChangeRegistry = {
   'dispatcher-config': [dispatcherKeys.all],
   account: [dispatcherKeys.all],
-  'dispatcher-state': [dispatcherKeys.status(), dispatcherKeys.stats()],
-  run: [dispatcherKeys.status(), dispatcherKeys.stats()],
-  ticket: [dispatcherKeys.status()],
+  'dispatcher-state': [dispatcherKeys.status(), dispatcherKeys.stats(), dispatcherKeys.log()],
+  run: [
+    dispatcherKeys.status(),
+    dispatcherKeys.stats(),
+    dispatcherKeys.log(),
+    dispatcherKeys.suggestions(),
+  ],
+  ticket: [dispatcherKeys.status(), dispatcherKeys.log()],
+  worktree: [dispatcherKeys.status()],
+  comment: [dispatcherKeys.suggestions()],
 };
 
 export function dispatcherConfigQuery() {

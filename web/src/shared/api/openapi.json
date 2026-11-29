@@ -1917,6 +1917,94 @@
         }
       }
     },
+    "/api/v1/dispatcher/log": {
+      "get": {
+        "tags": [
+          "dispatcher"
+        ],
+        "operationId": "get_dispatcher_log",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Lowest level shown: `debug`, `info`, `warn` or `error`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "description": "Only lines about this ticket or question key.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "Only lines of this run.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Lines per page, 1 to 200, 100 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPageDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`dispatcher-log-query-invalid`, the field in `errors`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dispatcher/passes": {
       "post": {
         "tags": [
@@ -2383,6 +2471,239 @@
             "bearer": []
           }
         ]
+      }
+    },
+    "/api/v1/dispatcher/suggestions": {
+      "get": {
+        "tags": [
+          "dispatcher"
+        ],
+        "operationId": "list_suggestions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dispatcher/suggestions/{id}/apply": {
+      "post": {
+        "tags": [
+          "dispatcher"
+        ],
+        "operationId": "apply_suggestion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "16 hex characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplySuggestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedSuggestionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused like a configuration save: `command-change-needs-person` or `step-up-required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`suggestion-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`suggestion-config-changed` or `version-conflict`: reload the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`suggestion-id-invalid`, `suggestion-is-hint` or `dispatcher-config-invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dispatcher/suggestions/{id}/dismiss": {
+      "post": {
+        "tags": [
+          "dispatcher"
+        ],
+        "operationId": "dismiss_suggestion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "16 hex characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The list with the suggestion hidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`suggestion-id-invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "dispatcher"
+        ],
+        "operationId": "restore_suggestion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "16 hex characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The list with the suggestion shown again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`suggestion-id-invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/events": {
@@ -10878,6 +11199,35 @@
           }
         }
       },
+      "AccountPauseDto": {
+        "type": "object",
+        "description": "An account the dispatcher keeps runs off.",
+        "required": [
+          "accountId",
+          "account",
+          "pausedUntil",
+          "reason"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id people type, such as `max`."
+          },
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pausedUntil": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`usage-limit`, `auth-missing` or `manual`."
+          }
+        }
+      },
       "AccountStatusDto": {
         "type": "object",
         "description": "What is known about an account's Claude login and limits.",
@@ -11156,6 +11506,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "AppliedSuggestionDto": {
+        "type": "object",
+        "required": [
+          "config",
+          "list"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/DispatcherConfigView"
+          },
+          "list": {
+            "$ref": "#/components/schemas/SuggestionListDto"
+          }
+        }
+      },
+      "ApplySuggestion": {
+        "type": "object",
+        "required": [
+          "configHash"
+        ],
+        "properties": {
+          "configHash": {
+            "type": "string",
+            "description": "The `configHash` of the list the suggestion came from."
+          }
+        }
       },
       "AutopilotSettingsDto": {
         "type": "object",
@@ -13018,9 +13395,17 @@
         "required": [
           "id",
           "kind",
-          "profile"
+          "profile",
+          "unlocks"
         ],
         "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the account the run uses."
+          },
           "effort": {
             "type": [
               "string",
@@ -13057,6 +13442,12 @@
               "null"
             ],
             "description": "Ticket or question key."
+          },
+          "unlocks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Planned tickets waiting for its ticket, also through others.",
+            "minimum": 0
           }
         }
       },
@@ -13071,11 +13462,20 @@
           "planning",
           "runs",
           "tickets",
+          "steps",
+          "merges",
+          "accountPauses",
           "lastErrors",
           "agentPrefix",
           "version"
         ],
         "properties": {
+          "accountPauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountPauseDto"
+            }
+          },
           "active": {
             "type": "integer",
             "format": "int32",
@@ -13106,6 +13506,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "merges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueuedMergeDto"
+            },
+            "description": "Merge jobs still to be processed, oldest first."
           },
           "message": {
             "type": "string"
@@ -13138,6 +13545,13 @@
           },
           "state": {
             "$ref": "#/components/schemas/DispatcherPhaseDto"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanStepDto"
+            },
+            "description": "The planned tickets in steps by their dependencies."
           },
           "tickets": {
             "type": "array",
@@ -13239,6 +13653,30 @@
           "dispatcher-config",
           "dispatcher-state"
         ]
+      },
+      "EvidenceDto": {
+        "type": "object",
+        "required": [
+          "runs",
+          "hits",
+          "rate"
+        ],
+        "properties": {
+          "hits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rate": {
+            "type": "number",
+            "format": "double",
+            "description": "Hits per run, 0 to 1."
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs looked at."
+          }
+        }
       },
       "ExtensionPointDto": {
         "type": "string",
@@ -14007,6 +14445,28 @@
         },
         "additionalProperties": false
       },
+      "InsufficientDto": {
+        "type": "object",
+        "description": "A profile in use with too few runs for a judgement.",
+        "required": [
+          "profile",
+          "runs",
+          "needed"
+        ],
+        "properties": {
+          "needed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "JoinWorktreesDto": {
         "type": "string",
         "enum": [
@@ -14033,6 +14493,71 @@
           "abort",
           "raw"
         ]
+      },
+      "LogLineDto": {
+        "type": "object",
+        "description": "One decision of the dispatcher.",
+        "required": [
+          "id",
+          "at",
+          "level",
+          "message"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "level": {
+            "type": "string",
+            "description": "`debug`, `info`, `warn` or `error`."
+          },
+          "message": {
+            "type": "string",
+            "description": "At most 2000 characters."
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ticket or question key."
+          }
+        }
+      },
+      "LogPageDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogLineDto"
+            },
+            "description": "Newest first."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` for the older lines; none on the last page."
+          }
+        }
       },
       "LoginCode": {
         "type": "object",
@@ -14795,6 +15320,40 @@
           }
         }
       },
+      "PatchOpDto": {
+        "type": "object",
+        "description": "One change of a suggestion.",
+        "required": [
+          "path",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/PatchValueDto",
+            "description": "The value the suggestion was worked out on."
+          },
+          "path": {
+            "type": "string",
+            "description": "`profiles.<name>.maxTurns|timeoutMinutes`, `defaultProfile` or `rules.<index>.profile`."
+          },
+          "to": {
+            "$ref": "#/components/schemas/PatchValueDto"
+          }
+        }
+      },
+      "PatchValueDto": {
+        "oneOf": [
+          {
+            "type": "integer",
+            "format": "int64"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A number or a profile name."
+      },
       "PauseDispatcher": {
         "type": "object",
         "properties": {
@@ -14832,6 +15391,33 @@
           "name": {
             "type": "string",
             "description": "Used as `{{name}}`."
+          }
+        }
+      },
+      "PlanStepDto": {
+        "type": "object",
+        "description": "Planned tickets whose prerequisites all lie in earlier steps.",
+        "required": [
+          "number",
+          "next",
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "next": {
+            "type": "boolean",
+            "description": "At least one ticket of the step is ready."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "One-based.",
+            "minimum": 0
           }
         }
       },
@@ -15631,6 +16217,49 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "QueuedMergeDto": {
+        "type": "object",
+        "description": "A merge job still to be processed.",
+        "required": [
+          "phase",
+          "branch",
+          "queuedAt"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it waits: a busy checkout or the files of a conflict."
+          },
+          "phase": {
+            "$ref": "#/components/schemas/MergePhaseDto"
+          },
+          "queuedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None: the branch the main checkout has checked out."
+          },
+          "ticket": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ticket owning the worktree."
           }
         }
       },
@@ -17792,6 +18421,133 @@
         },
         "additionalProperties": false
       },
+      "SuggestionDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "reason",
+          "weight"
+        ],
+        "properties": {
+          "evidence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "16 hex characters."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SuggestionKindDto"
+          },
+          "patch": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PatchOpDto"
+            },
+            "description": "None for a hint."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rule": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "One-based place of the rule.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SuggestionKindDto": {
+        "type": "string",
+        "enum": [
+          "turns-too-low",
+          "timeout-too-low",
+          "profile-overtaken",
+          "escalation-target-dominates",
+          "rule-fails",
+          "profile-oversized",
+          "context-full",
+          "profile-unused"
+        ]
+      },
+      "SuggestionListDto": {
+        "type": "object",
+        "required": [
+          "configHash",
+          "runs",
+          "projects",
+          "windowStartsAt",
+          "items",
+          "dismissed",
+          "insufficient"
+        ],
+        "properties": {
+          "configHash": {
+            "type": "string",
+            "description": "Hash of the configuration the list rests on; applying sends it back."
+          },
+          "dismissed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestionDto"
+            }
+          },
+          "insufficient": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InsufficientDto"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestionDto"
+            }
+          },
+          "projects": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Work runs looked at."
+          },
+          "windowStartsAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds the runs looked at start from."
+          }
+        }
+      },
       "SystemLevelDto": {
         "type": "string",
         "enum": [
@@ -18429,17 +19185,30 @@
         "required": [
           "key",
           "title",
-          "reason"
+          "reason",
+          "waitsOn",
+          "ready"
         ],
         "properties": {
           "key": {
             "type": "string"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "The dispatcher takes it now or once a place is free."
           },
           "reason": {
             "type": "string"
           },
           "title": {
             "type": "string"
+          },
+          "waitsOn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tickets it waits for, directly or for their merge."
           }
         }
       },

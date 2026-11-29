@@ -1,0 +1,449 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Build the login",
+      "--board",
+      "<ID-2>",
+      "--label",
+      "auto",
+      "--acceptance",
+      "Login works",
+      "--planned"
+    ],
+    "exitCode": 0,
+    "name": "a planned ticket",
+    "stderr": "",
+    "stdout": "ARC-0001 created: Build the login\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Style the login",
+      "--board",
+      "<ID-2>",
+      "--label",
+      "auto",
+      "--depends-on",
+      "ARC-1",
+      "--acceptance",
+      "It looks right",
+      "--planned"
+    ],
+    "exitCode": 0,
+    "name": "a ticket waiting for it",
+    "stderr": "",
+    "stdout": "ARC-0002 created: Style the login\n"
+  },
+  {
+    "cli": [
+      "plan",
+      "write",
+      "ARC-1",
+      "--plan",
+      "Build it",
+      "--handbook",
+      "cargo test"
+    ],
+    "exitCode": 0,
+    "name": "plan the first",
+    "stderr": "",
+    "stdout": "ARC-0001 planned (planned)\n"
+  },
+  {
+    "cli": [
+      "plan",
+      "write",
+      "ARC-2",
+      "--plan",
+      "Style it",
+      "--handbook",
+      "cargo test"
+    ],
+    "exitCode": 0,
+    "name": "plan the second",
+    "stderr": "",
+    "stdout": "ARC-0002 planned (planned)\n"
+  },
+  {
+    "name": "the steps of the board",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher?boardId=<ID-2>"
+    },
+    "response": {
+      "json": {
+        "accountPauses": [],
+        "active": 0,
+        "agentPrefix": "worker-",
+        "boardId": "<ID-2>",
+        "enabled": false,
+        "lastErrors": [],
+        "lastPassAt": null,
+        "merges": [],
+        "message": "The dispatcher is off",
+        "nextPassAt": null,
+        "pausedUntil": null,
+        "planning": 0,
+        "runs": [],
+        "state": "off",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001"
+            ],
+            "next": false,
+            "number": 1
+          },
+          {
+            "keys": [
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 2
+          }
+        ],
+        "tickets": [
+          {
+            "key": "ARC-0001",
+            "ready": false,
+            "reason": "the board has no repository",
+            "title": "Build the login",
+            "waitsOn": []
+          },
+          {
+            "key": "ARC-0002",
+            "ready": false,
+            "reason": "waits for ARC-0001",
+            "title": "Style the login",
+            "waitsOn": [
+              "ARC-0001"
+            ]
+          }
+        ],
+        "version": 1,
+        "wip": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the log of a fresh dispatcher",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher/log?level=warn"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a page holds at most 200 lines",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher/log?limit=201"
+    },
+    "response": {
+      "json": {
+        "code": "dispatcher-log-query-invalid",
+        "detail": "the log query is invalid",
+        "errors": [
+          {
+            "field": "limit",
+            "message": "must lie between 1 and 200"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:dispatcher-log-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown level",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher/log?level=loud"
+    },
+    "response": {
+      "json": {
+        "code": "dispatcher-log-query-invalid",
+        "detail": "the log query is invalid",
+        "errors": [
+          {
+            "field": "level",
+            "message": "is not debug, info, warn or error"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:dispatcher-log-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a cursor of another kind",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher/log?before=yesterday"
+    },
+    "response": {
+      "json": {
+        "code": "dispatcher-log-query-invalid",
+        "detail": "the log query is invalid",
+        "errors": [
+          {
+            "field": "before",
+            "message": "is not a cursor of this log"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:dispatcher-log-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "no runs, no suggestions",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher/suggestions"
+    },
+    "response": {
+      "json": {
+        "configHash": "99addd3c3d25a566",
+        "dismissed": [],
+        "insufficient": [
+          {
+            "needed": 5,
+            "profile": "small",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "medium",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "large",
+            "runs": 0
+          }
+        ],
+        "items": [],
+        "projects": 0,
+        "runs": 0,
+        "windowStartsAt": "<TIME>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an id that is no suggestion id",
+    "request": {
+      "body": {
+        "configHash": "99addd3c3d25a566"
+      },
+      "method": "POST",
+      "path": "/api/v1/dispatcher/suggestions/nope/apply"
+    },
+    "response": {
+      "json": {
+        "code": "suggestion-id-invalid",
+        "detail": "nope is no suggestion id, which has 16 lower-case hex characters",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:suggestion-id-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a suggestion of an older configuration",
+    "request": {
+      "body": {
+        "configHash": "0000000000000000"
+      },
+      "method": "POST",
+      "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/apply"
+    },
+    "response": {
+      "json": {
+        "code": "suggestion-config-changed",
+        "detail": "the dispatcher configuration changed since the suggestions were worked out, reload them",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:suggestion-config-changed"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a suggestion that is gone",
+    "request": {
+      "body": {
+        "configHash": "99addd3c3d25a566"
+      },
+      "method": "POST",
+      "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/apply"
+    },
+    "response": {
+      "json": {
+        "code": "suggestion-not-found",
+        "detail": "there is no suggestion 0123456789abcdef any more",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:suggestion-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "hide a suggestion",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
+    },
+    "response": {
+      "json": {
+        "configHash": "99addd3c3d25a566",
+        "dismissed": [],
+        "insufficient": [
+          {
+            "needed": 5,
+            "profile": "small",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "medium",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "large",
+            "runs": 0
+          }
+        ],
+        "items": [],
+        "projects": 0,
+        "runs": 0,
+        "windowStartsAt": "<TIME>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "show it again",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
+    },
+    "response": {
+      "json": {
+        "configHash": "99addd3c3d25a566",
+        "dismissed": [],
+        "insufficient": [
+          {
+            "needed": 5,
+            "profile": "small",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "medium",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "large",
+            "runs": 0
+          }
+        ],
+        "items": [],
+        "projects": 0,
+        "runs": 0,
+        "windowStartsAt": "<TIME>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "hiding needs a suggestion id",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/dispatcher/suggestions/NOPE/dismiss"
+    },
+    "response": {
+      "json": {
+        "code": "suggestion-id-invalid",
+        "detail": "NOPE is no suggestion id, which has 16 lower-case hex characters",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:suggestion-id-invalid"
+      },
+      "status": 422
+    }
+  }
+]

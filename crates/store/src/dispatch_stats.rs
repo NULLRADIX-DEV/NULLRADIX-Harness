@@ -16,14 +16,14 @@ fn corrupt(what: &str) -> AppError {
 
 /// Aborts and successes of the subjects in range, oldest first.
 #[derive(Default)]
-struct Earlier {
+pub(crate) struct Earlier {
     aborts: HashMap<(String, RunKind), Vec<i64>>,
     successes: HashMap<String, Vec<i64>>,
 }
 
 impl Earlier {
     /// An abort of the same subject and kind lies after the last success before the run.
-    fn retried(&self, subject: &str, kind: RunKind, at: i64) -> bool {
+    pub(crate) fn retried(&self, subject: &str, kind: RunKind, at: i64) -> bool {
         let last_success = self.successes.get(subject).and_then(|times| {
             let before = times.partition_point(|time| *time < at);
             before
@@ -43,7 +43,11 @@ impl Earlier {
 
 impl Store {
     /// One read of the history of the subjects in range, by `ix_runs_subject`.
-    async fn earlier_runs(&self, subjects: &[&str], until: i64) -> Result<Earlier, AppError> {
+    pub(crate) async fn earlier_runs(
+        &self,
+        subjects: &[&str],
+        until: i64,
+    ) -> Result<Earlier, AppError> {
         let mut earlier = Earlier::default();
         if subjects.is_empty() {
             return Ok(earlier);

@@ -7,18 +7,21 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": false,
         "lastErrors": [],
         "lastPassAt": null,
+        "merges": [],
         "message": "The dispatcher is off",
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "off",
+        "steps": [],
         "tickets": [],
         "version": 1,
         "wip": 1
@@ -150,28 +153,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": false,
         "lastErrors": [],
         "lastPassAt": null,
+        "merges": [],
         "message": "The dispatcher is off",
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "off",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 1,
@@ -188,28 +207,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": "<ID-2>",
         "enabled": false,
         "lastErrors": [],
         "lastPassAt": null,
+        "merges": [],
         "message": "The dispatcher is off",
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "off",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 1,
@@ -229,28 +264,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": null,
+        "merges": [],
         "message": "Idle",
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "idle",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 2,
@@ -270,28 +321,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": null,
+        "merges": [],
         "message": "Paused",
         "nextPassAt": null,
         "pausedUntil": "<TIME>",
         "planning": 0,
         "runs": [],
         "state": "paused",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 3,
@@ -308,28 +375,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": null,
+        "merges": [],
         "message": "Idle",
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "idle",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 4,
@@ -365,28 +448,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": "<TIME>",
+        "merges": [],
         "message": "Idle",
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "idle",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 4,
@@ -556,28 +655,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": "<TIME>",
+        "merges": [],
         "message": "Idle",
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "idle",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 4,
@@ -626,28 +741,44 @@
     },
     "response": {
       "json": {
+        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
         "boardId": null,
         "enabled": false,
         "lastErrors": [],
         "lastPassAt": "<TIME>",
+        "merges": [],
         "message": "The dispatcher is off",
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
         "runs": [],
         "state": "off",
+        "steps": [
+          {
+            "keys": [
+              "ARC-0001",
+              "ARC-0002"
+            ],
+            "next": false,
+            "number": 1
+          }
+        ],
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": false,
             "reason": "the board has no repository",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           },
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Build the logout"
+            "title": "Build the logout",
+            "waitsOn": []
           }
         ],
         "version": 7,

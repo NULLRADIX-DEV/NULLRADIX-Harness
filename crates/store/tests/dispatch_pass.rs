@@ -8455,3 +8455,205 @@ async fn a_hold_is_forgotten_while_a_ticket_of_the_branch_is_open_again() {
     let report = f.dispatcher.pass.run().await;
     assert_eq!(report.merged.len(), 2, "{report:?}");
 }
+
+impl Fixture {
+    /// A ready ticket waiting for others.
+    async fn ready_after(&self, title: &str, depends_on: &[&str]) -> String {
+        let input = NewTicket {
+            title: title.to_owned(),
+            acceptance: Some(String::from("It works")),
+            labels: vec![String::from("auto")],
+            depends_on: depends_on.iter().map(|key| (*key).to_owned()).collect(),
+            ..NewTicket::default()
+        };
+        let created = self
+            .tickets
+            .create(
+                self.board.project(),
+                self.board.id(),
+                &input,
+                &self.person,
+                FORCE,
+            )
+            .await
+            .unwrap();
+        let key = created.ticket.key().to_string();
+        let patch = TicketPatch {
+            plan: Some(String::from("Do it.")),
+            handbook: Some(String::from("cargo test")),
+            status: Some(String::from("planned")),
+            needs_planning: Some(false),
+            ..TicketPatch::default()
+        };
+        let version = created.ticket.record().version;
+        self.tickets
+            .update(&key, &patch, &self.person, version, FORCE)
+            .await
+            .unwrap();
+        key
+    }
+}
+
+#[tokio::test]
+async fn the_status_groups_planned_tickets_into_steps_and_counts_what_a_run_unlocks() {
+    let f = fixture().await;
+    let accounts = f.with_accounts(&["Max", "Pro"]).await;
+    f.enable().await;
+    let first = f.ready("First", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [first.clone()]);
+    let second = f.ready_after("Second", &[&first]).await;
+    let third = f.ready_after("Third", &[&second]).await;
+    let fourth = f.ready("Fourth", &["auto"]).await;
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    let run = &status.runs[0];
+    assert_eq!(run.unlocks, 2);
+    let slugs: Vec<String> = accounts
+        .iter()
+        .map(|a| a.slug().as_str().to_owned())
+        .collect();
+    assert!(
+        run.account
+            .as_ref()
+            .is_some_and(|slug| slugs.contains(slug)),
+        "{run:?}"
+    );
+    let row = status.tickets.iter().find(|row| row.key == second).unwrap();
+    assert_eq!(
+        (row.waits_on.clone(), row.ready),
+        (vec![first.clone()], false)
+    );
+    let row = status.tickets.iter().find(|row| row.key == fourth).unwrap();
+    assert!(row.ready, "{row:?}");
+    let steps: Vec<(u32, bool, Vec<String>)> = status
+        .steps
+        .iter()
+        .map(|step| (step.number, step.next, step.keys.clone()))
+        .collect();
+    assert_eq!(
+        steps,
+        [(1, true, vec![second, fourth]), (2, false, vec![third])]
+    );
+    assert!(status.account_pauses.is_empty());
+    let until = Timestamp::from_millis(START + HOUR);
+    f.pause(&accounts[1], until).await;
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert_eq!(status.account_pauses.len(), 1);
+    let pause = &status.account_pauses[0];
+    assert_eq!(
+        (pause.slug.as_str(), pause.until, pause.reason),
+        (accounts[1].slug().as_str(), until, PauseReason::UsageLimit)
+    );
+}
+
+#[tokio::test]
+async fn the_status_lists_open_merge_jobs_with_their_branch() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    assert!(
+        f.dispatcher
+            .service
+            .status(None)
+            .await
+            .unwrap()
+            .merges
+            .is_empty()
+    );
+    let record = f.record(&key).await;
+    assert!(f.dispatcher.merges.queue(&record).await.unwrap());
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert_eq!(status.merges.len(), 1);
+    let merge = &status.merges[0];
+    assert_eq!(merge.ticket.as_deref(), Some(key.as_str()));
+    assert_eq!(merge.phase, nullradix_domain::MergePhase::Pending);
+    assert_eq!(Some(merge.branch.as_str()), record.branch.as_deref());
+}
+
+#[tokio::test]
+async fn log_pages_follow_their_cursor_and_filter_by_level_subject_and_run() {
+    use nullradix_app::dispatch::log::{DispatcherLogRepository, LogLevel, LogLine, LogRequest};
+    let f = fixture().await;
+    f.enable().await;
+    let key = f.start_tickets(1).await.remove(0);
+    let filter = RunFilter {
+        subject_key: Some(key.clone()),
+        ..RunFilter::default()
+    };
+    let found = nullradix_app::runs::RunRepository::find(f.store.as_ref(), &filter, 1);
+    let run = found.await.unwrap().remove(0).id();
+    let ids = UuidV7Generator;
+    for (at, level, subject, with_run) in [
+        (1, LogLevel::Info, Some(key.as_str()), true),
+        (2, LogLevel::Warn, None, false),
+        (2, LogLevel::Error, Some(key.as_str()), false),
+        (3, LogLevel::Debug, Some("ARC-0099"), false),
+    ] {
+        let line = LogLine {
+            id: nullradix_app::IdGenerator::next_uuid(&ids),
+            at: Timestamp::from_millis(START + 10 * HOUR + at),
+            level,
+            message: format!("line {at}"),
+            run: with_run.then_some(run),
+            subject: subject.map(str::to_owned),
+        };
+        f.store.append(&line).await.unwrap();
+    }
+    let log = &f.dispatcher.log;
+    let mut seen = Vec::new();
+    let mut before = None;
+    loop {
+        let page = log
+            .page(&LogRequest {
+                before: before.clone(),
+                limit: Some(2),
+                ..LogRequest::default()
+            })
+            .await
+            .unwrap();
+        assert!(page.lines.len() <= 2);
+        seen.extend(page.lines.iter().map(|line| line.id));
+        match page.next {
+            Some(next) => before = Some(next.text()),
+            None => break,
+        }
+    }
+    let all = f.store.recent(100).await.unwrap();
+    assert_eq!(seen, all.iter().map(|line| line.id).collect::<Vec<_>>());
+    let warn = log
+        .page(&LogRequest {
+            level: Some(String::from("warn")),
+            ..LogRequest::default()
+        })
+        .await
+        .unwrap();
+    assert!(warn.lines.iter().all(|line| line.level >= LogLevel::Warn));
+    assert!(warn.lines.iter().any(|line| line.message == "line 2"));
+    let about = log
+        .page(&LogRequest {
+            subject: Some(key.clone()),
+            ..LogRequest::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        about
+            .lines
+            .iter()
+            .all(|line| line.subject.as_deref() == Some(key.as_str()))
+    );
+    assert!(about.lines.len() >= 2);
+    let of_run = log
+        .page(&LogRequest {
+            run: Some(run.as_uuid()),
+            ..LogRequest::default()
+        })
+        .await
+        .unwrap();
+    assert!(of_run.lines.iter().all(|line| line.run == Some(run)));
+    assert!(of_run.lines.iter().any(|line| line.message == "line 1"));
+    assert_eq!(
+        f.store.prune_beyond(2).await.unwrap(),
+        (all.len() - 2) as u64
+    );
+    let kept = f.store.recent(100).await.unwrap();
+    assert_eq!(kept.iter().map(|l| l.id).collect::<Vec<_>>(), seen[..2]);
+}

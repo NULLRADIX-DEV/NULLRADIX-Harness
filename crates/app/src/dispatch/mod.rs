@@ -31,6 +31,7 @@ pub mod start_ready;
 pub mod state;
 pub mod stats;
 pub mod stream;
+pub mod suggestions;
 pub mod test_runs;
 pub mod tracking;
 pub mod transcript;

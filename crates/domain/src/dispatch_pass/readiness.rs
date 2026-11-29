@@ -62,6 +62,17 @@ pub enum NotReady {
     FolderGone(String),
 }
 
+impl NotReady {
+    /// Tickets it waits for, also for their merge; questions do not count.
+    #[must_use]
+    pub fn waits_on(&self) -> &[TicketKey] {
+        match self {
+            Self::WaitsFor(keys) | Self::WaitsForMerge(keys) => keys,
+            _ => &[],
+        }
+    }
+}
+
 fn keys(keys: &[TicketKey]) -> String {
     keys.iter()
         .map(ToString::to_string)

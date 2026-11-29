@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id: Uuid\", at, level, message, run_id AS \"run_id: Uuid\", subject_key\n               FROM dispatcher_log\n               WHERE (?1 IS NULL OR at < ?1 OR (at = ?1 AND id < ?2))\n                 AND level IN (SELECT value FROM json_each(?3))\n                 AND (?4 IS NULL OR subject_key = ?4)\n                 AND (?5 IS NULL OR run_id = ?5)\n               ORDER BY at DESC, id DESC\n               LIMIT ?6",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_log",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_log",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "name": "level",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_log",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "name": "message",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_log",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "name": "run_id: Uuid",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_log",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "name": "subject_key",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_log",
+            "name": "subject_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "3e02292cc5173c1c79b898a821d38c868d578f6ec58b1fb4c369a9a706d23d22"
+}
