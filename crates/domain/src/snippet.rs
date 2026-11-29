@@ -67,12 +67,12 @@ impl SnippetName {
     }
 }
 
-/// Style text that passed the checks; line ends are `\n`.
+/// Style text passing the checks; line ends are `\n`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnippetCss(String);
 
 impl SnippetCss {
-    /// Refuses malformed text and what a theme refuses, and every `url()` that is not `data:`.
+    /// Refuses malformed text and what a theme refuses, and every `url()` not being `data:`.
     pub fn parse(text: &str) -> Result<Self, SnippetError> {
         if text.len() > SNIPPET_CSS_MAX {
             return Err(SnippetError::CssTooLong);

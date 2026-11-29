@@ -214,7 +214,7 @@ impl Overlay {
     }
 }
 
-/// A reason an overlay does not apply, or a hint that leaves it applying.
+/// A reason an overlay does not apply, or a hint leaving it applying.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub code: &'static str,
@@ -236,13 +236,13 @@ impl Finding {
 pub struct FrontMatter {
     pub name: Option<String>,
     pub description: Option<String>,
-    /// Every top-level key of the head; a key that is not text shows as `?`.
+    /// Every top-level key of the head; a key not being text shows as `?`.
     pub keys: Vec<String>,
     /// First line of the reading error, when the head is there but unreadable.
     pub error: Option<String>,
 }
 
-/// Keys of the head that `point` does not allow, in file order.
+/// Keys of the head not allowed by `point`, in file order.
 #[must_use]
 pub fn refused_keys(point: ExtensionPoint, head: &FrontMatter) -> Vec<&str> {
     head.keys
@@ -252,7 +252,7 @@ pub fn refused_keys(point: ExtensionPoint, head: &FrontMatter) -> Vec<&str> {
         .collect()
 }
 
-/// Head readable, only allowed keys, `description` set, and a `name` that agrees with the overlay.
+/// Head readable, only allowed keys, `description` set, and a `name` agreeing with the overlay.
 #[must_use]
 pub fn check_front_matter(
     point: ExtensionPoint,
@@ -299,7 +299,7 @@ pub enum BaseState {
     None,
     Current,
     Outdated,
-    /// A replacement that never recorded its starting point.
+    /// A replacement never recording its starting point.
     Unknown,
 }
 

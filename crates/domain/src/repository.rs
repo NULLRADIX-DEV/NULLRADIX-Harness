@@ -38,7 +38,7 @@ impl RunnerOs {
         }
     }
 
-    /// Whether folder names that differ only by case are the same folder.
+    /// Whether folder names differing only by case are the same folder.
     #[must_use]
     pub const fn ignores_path_case(self) -> bool {
         matches!(self, Self::Windows | Self::Macos)
@@ -78,7 +78,7 @@ pub struct RunnerRecord {
     pub version: Version,
 }
 
-/// A machine that checks out repositories and runs processes in them.
+/// A machine checking out repositories and running processes in them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Runner(RunnerRecord);
 

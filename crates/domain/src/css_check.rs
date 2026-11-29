@@ -5,7 +5,7 @@ use cssparser::{ParseError, Parser, SourcePosition, Token};
 /// Deepest nesting of blocks and functions; deeper text is refused.
 const MAX_DEPTH: usize = 32;
 
-/// Functions that load a file by name or url besides `url()`.
+/// Functions loading a file by name or url besides `url()`.
 const LOADING_FUNCTIONS: [&str; 5] = ["image-set", "image", "src", "element", "cross-fade"];
 
 type Failure = ParseError<String>;
@@ -156,7 +156,7 @@ fn walk(
     }
 }
 
-/// Reads the block that was just opened and checks that it was closed.
+/// Reads the block just opened and checks it was closed.
 fn enter(
     parser: &mut Parser<'_>,
     depth: usize,

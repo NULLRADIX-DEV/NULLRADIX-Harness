@@ -234,11 +234,11 @@ pub struct StatusFacts {
     /// True when the acceptance criteria are empty after trimming.
     pub acceptance_blank: bool,
     pub open_dependencies: Vec<TicketKey>,
-    /// Human keys of open questions that name the ticket.
+    /// Human keys of open questions naming the ticket.
     pub open_questions: Vec<String>,
 }
 
-/// Who asks for a status change and whether the locks that allow it are lifted.
+/// Who asks for a status change and whether the locks allowing it are lifted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StatusRequest {
     pub by_person: bool,

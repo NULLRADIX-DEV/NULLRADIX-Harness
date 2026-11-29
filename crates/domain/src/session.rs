@@ -12,7 +12,7 @@ pub const SESSION_STALE: Duration = Duration::from_mins(30);
 /// Sessions whose last hook or end lies this far back are forgotten.
 pub const SESSION_RETENTION: Duration = Duration::from_hours(24 * 7);
 
-/// Notifications that mean Claude waits for the person.
+/// Notifications meaning Claude waits for the person.
 const WAITING_NOTIFICATIONS: [&str; 2] = ["permission_prompt", "idle_prompt"];
 /// Blocks Claude Code or the IDE put into a prompt, not typed by the person.
 const INJECTED_NAMES: [&str; 2] = ["system-reminder", "browser_instruction"];

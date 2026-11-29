@@ -215,7 +215,7 @@ pub struct Profile {
     pub accounts: Vec<String>,
 }
 
-/// Conditions of a rule; all that are set must hold.
+/// Conditions of a rule; all set ones must hold.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuleCondition {
     pub labels: Option<Vec<String>>,

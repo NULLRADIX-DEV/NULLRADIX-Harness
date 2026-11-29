@@ -4,7 +4,7 @@ use crate::{DispatcherConfig, Priority, Rule};
 
 use super::readiness::profile_label;
 
-/// Label prefix that forces a profile, such as `profile:large`.
+/// Label prefix forcing a profile, such as `profile:large`.
 pub const PROFILE_LABEL_PREFIX: &str = "profile:";
 
 /// Why a profile was picked for a run.
@@ -29,7 +29,7 @@ impl ProfileReason {
 pub struct ProfileChoice {
     pub profile: String,
     pub reason: ProfileReason,
-    /// One-based place of the rule that matched.
+    /// One-based place of the matching rule.
     pub rule: Option<usize>,
     pub why: String,
     /// The profile before the ladder lifted it after aborts.

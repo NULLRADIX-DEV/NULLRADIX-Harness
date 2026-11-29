@@ -158,7 +158,7 @@ fn claude(settings: &mut ClaudeSettings, allow_fable: bool, check: &mut Checker)
         .collect();
 }
 
-/// The slugs without blanks and repeats; a slug that is no account id is an error.
+/// The slugs without blanks and repeats; a slug being no account id is an error.
 fn accounts(slugs: &[String], field: &str, check: &mut Checker) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for (index, slug) in slugs.iter().enumerate() {

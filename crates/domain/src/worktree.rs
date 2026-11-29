@@ -284,9 +284,9 @@ pub fn ticket_worktree_path(root: &str, key: &TicketKey) -> Result<WorktreePath,
 pub struct JoinCandidate<'a> {
     pub worktree: &'a Worktree,
     pub folder_exists: bool,
-    /// Targets of the tickets in its list that still exist.
+    /// Targets of the tickets in its list still existing.
     pub targets: Vec<Option<TargetBranch>>,
-    /// Specs of the tickets in its list that still exist.
+    /// Specs of the tickets in its list still existing.
     pub specs: Vec<Option<String>>,
     /// An unfinished ticket of the list touches the same files.
     pub overlap: bool,

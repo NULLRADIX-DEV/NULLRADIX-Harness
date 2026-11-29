@@ -270,7 +270,7 @@ pub fn check_target_lock(before: &TicketRecord, after: &TicketRecord) -> Result<
     }
 }
 
-/// One field that differs between two versions of a ticket, as its history shows it.
+/// One field differing between two versions of a ticket, as its history shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldChange {
     pub field: &'static str,
@@ -450,7 +450,7 @@ pub fn planning_candidate(record: &TicketRecord, now: Timestamp) -> bool {
         && !planning_claim_alive(record, now)
 }
 
-/// Prefix of a block reason that waits for a person, such as a review before merge.
+/// Prefix of a block reason waiting for a person, such as a review before merge.
 pub const HUMAN_INTERACTION: &str = "Human Interaction:";
 
 /// Whether the block reason asks a person to accept the ticket.
@@ -477,7 +477,7 @@ pub enum AgentWriteRefusal {
     DropsDependency(String),
 }
 
-/// The one rule for every write an agent makes; `keep_label` is the label that keeps a person in.
+/// The one rule for every write an agent makes; `keep_label` is the label keeping a person in.
 pub fn check_agent_write(
     before: &TicketRecord,
     after: &TicketRecord,
@@ -553,7 +553,7 @@ impl Tombstone {
     }
 }
 
-/// One line of a ticket's history: a field that changed, or a note such as `created`.
+/// One line of a ticket's history: a field changed, or a note such as `created`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub id: Id<Self>,

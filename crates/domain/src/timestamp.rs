@@ -161,7 +161,7 @@ fn moment(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) 
         return None;
     }
     let days = days_from_civil(year, month, day);
-    // a date that civil_date reads back differently, such as February 30th, is no date
+    // a date civil_date reads back differently, such as February 30th, is no date
     if civil_date(days) != (year, month, day) {
         return None;
     }

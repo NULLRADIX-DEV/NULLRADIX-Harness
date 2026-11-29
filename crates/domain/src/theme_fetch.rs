@@ -82,7 +82,7 @@ pub fn parse_sha256(text: &str) -> Option<String> {
         .then(|| text.to_ascii_lowercase())
 }
 
-/// Type of a foreign resource by its extension; text that a page could run or apply is opaque.
+/// Type of a foreign resource by its extension; text a page could run or apply is opaque.
 #[must_use]
 pub fn foreign_content_type(path: &str) -> &'static str {
     let kind = content_type(path);

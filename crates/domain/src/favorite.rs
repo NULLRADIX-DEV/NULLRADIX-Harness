@@ -1,11 +1,11 @@
-//! Sessions kept to resume later, as a snapshot that outlives the pruned session.
+//! Sessions kept to resume later, as a snapshot outliving the pruned session.
 
 use crate::{Id, Repository, Session, SessionRef, SessionState, TicketKey, Timestamp, Version};
 
 /// Longer notes are cut, as legacy did.
 pub const FAVORITE_NOTE_MAX: usize = 2000;
 
-/// A later session that resumed the favorite.
+/// A later session resuming the favorite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resumption {
     pub session: SessionRef,
@@ -24,7 +24,7 @@ pub struct FavoriteRecord {
     pub last_state: SessionState,
     pub last_event_at: Timestamp,
     pub marked_at: Timestamp,
-    /// Sessions that resumed this one, oldest first.
+    /// Sessions resuming this one, oldest first.
     pub resumed_as: Vec<Resumption>,
     pub version: Version,
 }

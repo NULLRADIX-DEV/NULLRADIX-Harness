@@ -526,7 +526,7 @@ pub struct InstalledThemeRecord {
     pub version: Version,
 }
 
-/// A theme package that is installed.
+/// An installed theme package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledTheme(InstalledThemeRecord);
 

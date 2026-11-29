@@ -5,7 +5,7 @@ use thiserror::Error;
 /// Values of the placeholders, by name.
 pub type PromptValues = HashMap<String, String>;
 
-/// A template names placeholders that have no value.
+/// A template names placeholders without a value.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("unknown placeholders in the template: {}", .0.iter().map(|name| format!("{{{{{name}}}}}")).collect::<Vec<_>>().join(", "))]
 pub struct UnknownPlaceholders(pub Vec<String>);
@@ -94,7 +94,7 @@ fn block_name(line: &str) -> Option<&str> {
     }
 }
 
-/// Replaces `{{name}}`; a line that holds only an empty placeholder disappears.
+/// Replaces `{{name}}`; a line holding only an empty placeholder disappears.
 pub fn render_template(
     template: &str,
     values: &PromptValues,

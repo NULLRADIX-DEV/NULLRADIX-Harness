@@ -5,7 +5,7 @@ use crate::{Account, AccountSlug, AccountStrategy, DispatcherConfig, Id, Timesta
 
 use super::profile_choice::{ProfileChoice, ProfileReason};
 
-/// Label that pins a ticket to one account, such as `account:max`.
+/// Label pinning a ticket to one account, such as `account:max`.
 pub const ACCOUNT_LABEL_PREFIX: &str = "account:";
 
 const MINUTE: Duration = Duration::from_mins(1);
@@ -117,7 +117,7 @@ pub struct AccountChoiceInput<'a> {
     pub reserve: AccountReserve,
     /// Expected use still to come from runs under way, per account.
     pub pending: &'a HashMap<Id<Account>, AccountReserve>,
-    /// A five hour window that resets within this many minutes ignores the reserve.
+    /// A five hour window resetting within this many minutes ignores the reserve.
     pub reset_grace_minutes: i64,
 }
 
@@ -629,7 +629,7 @@ mod tests {
         assert!(why.starts_with(
             "all accounts -> d; skipped a: disabled; b: not logged in; c: paused until "
         ));
-        // a pause that ended no longer counts
+        // a pause ended no longer counts
         case.state(
             3,
             AccountState {

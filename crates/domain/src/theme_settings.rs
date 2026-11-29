@@ -51,7 +51,7 @@ impl ThemeSettingValues {
         }
     }
 
-    /// Keeps the stored entries that still fit the specs; the rest is dropped.
+    /// Keeps the stored entries still fitting the specs; the rest is dropped.
     #[must_use]
     pub fn fitting(self, specs: Option<&BTreeMap<String, SettingSpec>>) -> Self {
         let mut values = self.0;
