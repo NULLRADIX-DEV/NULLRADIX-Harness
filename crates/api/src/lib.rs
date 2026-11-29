@@ -1071,6 +1071,7 @@ pub(crate) mod tests {
                     store.clone(),
                     dispatcher_config.clone(),
                     Arc::new(SystemClock),
+                    signal.clone(),
                 ),
             ),
             account_pauses: pauses.clone(),

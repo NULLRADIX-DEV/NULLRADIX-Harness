@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nullradix_domain::{Id, Run, Timestamp};
+use nullradix_domain::{Id, QuestionKey, Run, TicketKey, Timestamp};
 use strum::{EnumString, IntoStaticStr};
 use uuid::Uuid;
 
@@ -113,6 +113,14 @@ pub struct LogPage {
     pub next: Option<LogCursor>,
 }
 
+/// A ticket or question key as the dispatcher writes it: `ARC-1` becomes `ARC-0001`.
+fn subject_key(text: &str) -> String {
+    if let Ok(key) = TicketKey::parse(text) {
+        return key.to_string();
+    }
+    QuestionKey::parse(text).map_or_else(|_| text.to_owned(), |key| key.to_string())
+}
+
 fn query_problem(field: &str, message: &str) -> AppError {
     AppError::invalid("dispatcher-log-query-invalid", "the log query is invalid").with_fields(vec![
         FieldProblem {
@@ -147,7 +155,7 @@ impl LogRequest {
                     &format!("has more than {SUBJECT_MAX} characters"),
                 ));
             }
-            Some(text) => Some(text.to_owned()),
+            Some(text) => Some(subject_key(text)),
         };
         let limit = match self.limit {
             None => PAGE_DEFAULT,
@@ -273,6 +281,62 @@ impl DispatchLog {
 mod tests {
     use super::*;
 
+    /// Records what the log asks of its store.
+    #[derive(Default)]
+    struct Recorded(parking_lot::Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl DispatcherLogRepository for Recorded {
+        async fn append(&self, _line: &LogLine) -> Result<(), AppError> {
+            Ok(())
+        }
+
+        async fn recent(&self, _limit: u32) -> Result<Vec<LogLine>, AppError> {
+            Ok(Vec::new())
+        }
+
+        async fn page(&self, _filter: &LogFilter, _limit: u32) -> Result<Vec<LogLine>, AppError> {
+            Ok(Vec::new())
+        }
+
+        async fn prune_before(&self, before: Timestamp) -> Result<u64, AppError> {
+            self.0.lock().push(format!("before {}", before.as_millis()));
+            Ok(0)
+        }
+
+        async fn prune_beyond(&self, keep: u32) -> Result<u64, AppError> {
+            self.0.lock().push(format!("beyond {keep}"));
+            Ok(0)
+        }
+    }
+
+    struct At(i64);
+
+    impl Clock for At {
+        fn now(&self) -> Timestamp {
+            Timestamp::from_millis(self.0)
+        }
+    }
+
+    #[tokio::test]
+    async fn pruning_drops_old_lines_and_caps_the_count() {
+        let recorded = Arc::new(Recorded::default());
+        let day = 86_400_000;
+        let log = DispatchLog::new(
+            recorded.clone(),
+            Arc::new(At(40 * day)),
+            Arc::new(crate::UuidV7Generator),
+        );
+        log.prune().await;
+        assert_eq!(
+            *recorded.0.lock(),
+            [
+                format!("before {}", 10 * day),
+                format!("beyond {LOG_MAX_LINES}")
+            ]
+        );
+    }
+
     fn field(error: &AppError) -> String {
         error
             .fields()
@@ -288,7 +352,7 @@ mod tests {
         assert_eq!(filter.subject, None);
         let request = LogRequest {
             level: Some(String::from("warn")),
-            subject: Some(String::from("  ARC-0001 ")),
+            subject: Some(String::from("  ARC-1 ")),
             limit: Some(PAGE_MAX),
             ..LogRequest::default()
         };
@@ -347,6 +411,17 @@ mod tests {
             ..LogRequest::default()
         };
         assert!(at_cap.checked().is_ok());
+    }
+
+    #[test]
+    fn subjects_are_keyed_as_the_dispatcher_writes_them() {
+        assert_eq!(subject_key("ARC-1"), "ARC-0001");
+        assert_eq!(
+            subject_key("arc-0042"),
+            TicketKey::parse("ARC-42").unwrap().to_string()
+        );
+        assert_eq!(subject_key("ARC-Q7"), "ARC-Q0007");
+        assert_eq!(subject_key("not a key"), "not a key");
     }
 
     #[test]

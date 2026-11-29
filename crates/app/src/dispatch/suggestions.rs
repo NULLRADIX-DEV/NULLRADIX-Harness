@@ -5,19 +5,22 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    FactsInput, InsufficientData, OPTIMIZER_DAYS, OPTIMIZER_MAX_RUNS, OptimizerBasis, OptimizerRun,
-    PatchError, Suggestion, Timestamp, advise, apply_patch, collect_facts, dismissed_with,
+    Advice, FactsInput, InsufficientData, OPTIMIZER_DAYS, OPTIMIZER_MAX_RUNS, OptimizerBasis,
+    OptimizerRun, PatchError, Suggestion, Timestamp, advise, apply_patch, collect_facts,
     is_suggestion_id, parse_start_note,
 };
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::auth::CommandRefusal;
 use crate::dispatcher_config::{ConfigView, DispatcherConfigService};
-use crate::{AppError, Clock};
+use crate::{AppError, Change, ChangeSignal, Clock};
 
 const DAY_MS: i64 = 86_400_000;
-/// Times a dismissal is tried again when another one wrote in between.
-const DISMISS_TRIES: usize = 3;
+
+/// Entity id of the hidden suggestions in the change feed: it takes only UUIDs.
+pub const DISMISSED_FEED_ID: uuid::Uuid =
+    uuid::Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6869_6465_0000);
 
 /// A work run with the start comment the dispatcher wrote for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,15 +30,19 @@ pub struct WorkRunRow {
     pub start_comment: Option<String>,
 }
 
-/// The hidden suggestion ids and the version they were read at; none before the first write.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StoredDismissals {
-    pub ids: Vec<String>,
-    pub version: Option<i64>,
+/// A cheap summary of the work runs in a range; a new mark means the facts may have changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunsMark {
+    pub count: i64,
+    pub newest: i64,
+    /// Sum of the row versions; every settle of a run bumps its version.
+    pub versions: i64,
 }
 
 #[async_trait]
 pub trait SuggestionRepository: Send + Sync {
+    /// Summary of the work runs created in the range.
+    async fn runs_mark(&self, from: Timestamp, until: Timestamp) -> Result<RunsMark, AppError>;
     /// The newest work runs created in the range, at most `limit`, oldest first.
     async fn work_runs(
         &self,
@@ -43,14 +50,15 @@ pub trait SuggestionRepository: Send + Sync {
         until: Timestamp,
         limit: u32,
     ) -> Result<Vec<WorkRunRow>, AppError>;
-    async fn dismissed(&self) -> Result<StoredDismissals, AppError>;
-    /// Writes the ids when they are still at `expected`; false when another write came first.
-    async fn save_dismissed(
+    /// The hidden suggestion ids, oldest first.
+    async fn dismissed(&self) -> Result<Vec<String>, AppError>;
+    /// Hides or shows the id in one write; none when the list stays as it was.
+    async fn set_dismissed(
         &self,
-        ids: &[String],
-        expected: Option<i64>,
+        id: &str,
+        hidden: bool,
         at: Timestamp,
-    ) -> Result<bool, AppError>;
+    ) -> Result<Option<Change>, AppError>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +75,15 @@ pub struct SuggestionList {
 pub struct Applied {
     pub config: ConfigView,
     pub list: SuggestionList,
+}
+
+/// Hiding is a setting of the person; tokens and agents get this.
+#[must_use]
+pub fn needs_person() -> AppError {
+    AppError::forbidden(
+        "suggestion-needs-person",
+        "only the person in the app can hide or show suggestions",
+    )
 }
 
 fn bad_id(id: &str) -> AppError {
@@ -90,24 +107,38 @@ fn config_changed() -> AppError {
     )
 }
 
-/// Per rule of the configuration: the versions holding the same rule at its place.
-fn same_rules(current: &str, versions: &[(String, String)]) -> Vec<HashSet<String>> {
-    let rules = |content: &str| -> Vec<Value> {
-        serde_json::from_str::<Value>(content)
-            .ok()
-            .and_then(|mut parsed| parsed.get_mut("rules").map(Value::take))
-            .and_then(|rules| match rules {
-                Value::Array(items) => Some(items),
-                _ => None,
-            })
-            .unwrap_or_default()
+/// A stored configuration without a readable list of rules.
+#[derive(Debug, thiserror::Error)]
+#[error("the stored dispatcher configuration {hash} has no readable rules")]
+struct CorruptVersion {
+    hash: String,
+}
+
+fn rules_of(hash: &str, content: &str) -> Result<Vec<Value>, AppError> {
+    let corrupt = || {
+        AppError::internal(CorruptVersion {
+            hash: hash.to_owned(),
+        })
     };
-    let now = rules(current);
-    let then: Vec<(&str, Vec<Value>)> = versions
+    let mut parsed: Value = serde_json::from_str(content).map_err(|_| corrupt())?;
+    match parsed.get_mut("rules").map(Value::take) {
+        Some(Value::Array(items)) => Ok(items),
+        _ => Err(corrupt()),
+    }
+}
+
+/// Per rule of the configuration: the versions holding the same rule at its place.
+fn same_rules(
+    current: &str,
+    versions: &[(String, String)],
+) -> Result<Vec<HashSet<String>>, AppError> {
+    let now = rules_of("in force", current)?;
+    let then = versions
         .iter()
-        .map(|(hash, content)| (hash.as_str(), rules(content)))
-        .collect();
-    now.iter()
+        .map(|(hash, content)| Ok((hash.as_str(), rules_of(hash, content)?)))
+        .collect::<Result<Vec<_>, AppError>>()?;
+    Ok(now
+        .iter()
         .enumerate()
         .map(|(at, rule)| {
             then.iter()
@@ -115,13 +146,31 @@ fn same_rules(current: &str, versions: &[(String, String)]) -> Vec<HashSet<Strin
                 .map(|(hash, _)| (*hash).to_owned())
                 .collect()
         })
-        .collect()
+        .collect())
+}
+
+/// What the advice was worked out from; the same key gives the same advice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AdviceKey {
+    config_hash: String,
+    /// The window and the unused check move with the day.
+    day: i64,
+    runs: RunsMark,
+}
+
+#[derive(Debug, Clone)]
+struct Worked {
+    basis: OptimizerBasis,
+    advice: Advice,
 }
 
 pub struct SuggestionService {
     repository: Arc<dyn SuggestionRepository>,
     config: Arc<DispatcherConfigService>,
     clock: Arc<dyn Clock>,
+    signal: ChangeSignal,
+    /// The last advice; reading the runs again only pays off once their mark moves.
+    worked: Mutex<Option<(AdviceKey, Arc<Worked>)>>,
 }
 
 impl std::fmt::Debug for SuggestionService {
@@ -136,11 +185,14 @@ impl SuggestionService {
         repository: Arc<dyn SuggestionRepository>,
         config: Arc<DispatcherConfigService>,
         clock: Arc<dyn Clock>,
+        signal: ChangeSignal,
     ) -> Self {
         Self {
             repository,
             config,
             clock,
+            signal,
+            worked: Mutex::new(None),
         }
     }
 
@@ -151,9 +203,39 @@ impl SuggestionService {
     }
 
     async fn list_for(&self, view: &ConfigView) -> Result<SuggestionList, AppError> {
+        let worked = self.worked(view).await?;
+        let hidden: HashSet<String> = self.repository.dismissed().await?.into_iter().collect();
+        let (dismissed, suggestions) = worked
+            .advice
+            .suggestions
+            .iter()
+            .cloned()
+            .partition(|suggestion| hidden.contains(&suggestion.id));
+        Ok(SuggestionList {
+            config_hash: view.hash.clone(),
+            basis: worked.basis.clone(),
+            suggestions,
+            dismissed,
+            insufficient: worked.advice.insufficient.clone(),
+        })
+    }
+
+    /// The advice for the configuration, worked out again only when the runs or the day moved.
+    async fn worked(&self, view: &ConfigView) -> Result<Arc<Worked>, AppError> {
         let now = self.clock.now();
-        let since = Timestamp::from_millis(now.as_millis().saturating_sub(OPTIMIZER_DAYS * DAY_MS));
-        let until = Timestamp::from_millis(now.as_millis().saturating_add(60_000));
+        let day = now.as_millis().div_euclid(DAY_MS);
+        let since = Timestamp::from_millis((day - OPTIMIZER_DAYS).saturating_mul(DAY_MS));
+        let until = Timestamp::from_millis((day + 1).saturating_mul(DAY_MS));
+        let key = AdviceKey {
+            config_hash: view.hash.clone(),
+            day,
+            runs: self.repository.runs_mark(since, until).await?,
+        };
+        if let Some((known, worked)) = self.worked.lock().as_ref()
+            && *known == key
+        {
+            return Ok(worked.clone());
+        }
         let runs: Vec<OptimizerRun> = self
             .repository
             .work_runs(since, until, OPTIMIZER_MAX_RUNS)
@@ -176,26 +258,19 @@ impl SuggestionService {
             .map(|version| (version.hash, version.content))
             .collect();
         let fingerprint = view.config.fingerprint();
-        let same_rule = same_rules(&fingerprint.content, &versions);
+        let same_rule = same_rules(&fingerprint.content, &versions)?;
         let facts = collect_facts(&FactsInput {
             runs: &runs,
             config: &view.config,
             same_rule: &same_rule,
             since,
         });
-        let advice = advise(&facts, &view.config, now);
-        let hidden: HashSet<String> = self.repository.dismissed().await?.ids.into_iter().collect();
-        let (dismissed, suggestions) = advice
-            .suggestions
-            .into_iter()
-            .partition(|suggestion| hidden.contains(&suggestion.id));
-        Ok(SuggestionList {
-            config_hash: view.hash.clone(),
+        let worked = Arc::new(Worked {
+            advice: advise(&facts, &view.config, now),
             basis: facts.basis,
-            suggestions,
-            dismissed,
-            insufficient: advice.insufficient,
-        })
+        });
+        *self.worked.lock() = Some((key, worked.clone()));
+        Ok(worked)
     }
 
     /// Saves the change of a suggestion like a configuration save with the same refusal.
@@ -240,22 +315,14 @@ impl SuggestionService {
         if !is_suggestion_id(id) {
             return Err(bad_id(id));
         }
-        for _ in 0..DISMISS_TRIES {
-            let stored = self.repository.dismissed().await?;
-            let ids = dismissed_with(stored.ids.clone(), id, hidden);
-            if ids == stored.ids
-                || self
-                    .repository
-                    .save_dismissed(&ids, stored.version, self.clock.now())
-                    .await?
-            {
-                return self.list().await;
-            }
+        if let Some(change) = self
+            .repository
+            .set_dismissed(id, hidden, self.clock.now())
+            .await?
+        {
+            self.signal.notify(&change);
         }
-        Err(AppError::conflict(
-            "version-conflict",
-            "the hidden suggestions kept changing, try again",
-        ))
+        self.list().await
     }
 }
 
@@ -276,11 +343,21 @@ mod tests {
                 String::from("h2"),
                 String::from(r#"{"rules":[{"profile":"large"},{"profile":"small"}]}"#),
             ),
-            (String::from("h3"), String::from("not json")),
         ];
-        let same = same_rules(current, &versions);
+        let same = same_rules(current, &versions).unwrap();
         assert_eq!(same.len(), 2);
         assert_eq!(same[0], HashSet::from([String::from("h1")]));
-        assert!(same[1].is_empty());
+        assert_eq!(same[1].len(), 0);
+    }
+
+    #[test]
+    fn a_stored_version_without_readable_rules_is_corrupt() {
+        let current = r#"{"rules":[]}"#;
+        for content in ["not json", r#"{"profiles":[]}"#, r#"{"rules":{}}"#] {
+            let versions = vec![(String::from("h9"), content.to_owned())];
+            let error = same_rules(current, &versions).unwrap_err();
+            assert_eq!(error.kind(), crate::ErrorKind::Internal, "{content}");
+            assert!(format!("{error:?}").contains("h9"), "{error:?}");
+        }
     }
 }

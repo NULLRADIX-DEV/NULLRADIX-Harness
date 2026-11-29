@@ -2627,7 +2627,8 @@
               }
             }
           },
-          "409": {
+          "403": {
+            "description": "`suggestion-needs-person`: tokens and agents may not hide",
             "content": {
               "application/json": {
                 "schema": {
@@ -2684,7 +2685,8 @@
               }
             }
           },
-          "409": {
+          "403": {
+            "description": "`suggestion-needs-person`: tokens and agents may not show",
             "content": {
               "application/json": {
                 "schema": {
@@ -11223,8 +11225,7 @@
             "description": "Unix milliseconds."
           },
           "reason": {
-            "type": "string",
-            "description": "`usage-limit`, `auth-missing` or `manual`."
+            "$ref": "#/components/schemas/PauseReasonDto"
           }
         }
       },
@@ -13443,6 +13444,13 @@
             ],
             "description": "Ticket or question key."
           },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Title of its ticket or question; none once the subject is gone."
+          },
           "unlocks": {
             "type": "integer",
             "format": "int32",
@@ -13467,6 +13475,7 @@
           "accountPauses",
           "lastErrors",
           "agentPrefix",
+          "research",
           "version"
         ],
         "properties": {
@@ -13483,6 +13492,13 @@
           },
           "agentPrefix": {
             "type": "string"
+          },
+          "boardDispatches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "With `boardId`: whether the dispatcher takes tickets of this board."
           },
           "boardId": {
             "type": [
@@ -13536,6 +13552,9 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "research": {
+            "$ref": "#/components/schemas/ResearchStatusDto"
           },
           "runs": {
             "type": "array",
@@ -14494,6 +14513,15 @@
           "raw"
         ]
       },
+      "LogLevelDto": {
+        "type": "string",
+        "enum": [
+          "debug",
+          "info",
+          "warn",
+          "error"
+        ]
+      },
       "LogLineDto": {
         "type": "object",
         "description": "One decision of the dispatcher.",
@@ -14514,8 +14542,7 @@
             "format": "uuid"
           },
           "level": {
-            "type": "string",
-            "description": "`debug`, `info`, `warn` or `error`."
+            "$ref": "#/components/schemas/LogLevelDto"
           },
           "message": {
             "type": "string",
@@ -15376,6 +15403,14 @@
           }
         }
       },
+      "PauseReasonDto": {
+        "type": "string",
+        "enum": [
+          "usage-limit",
+          "auth-missing",
+          "manual"
+        ]
+      },
       "PlaceholderDto": {
         "type": "object",
         "description": "A placeholder a template may use.",
@@ -16224,6 +16259,7 @@
         "type": "object",
         "description": "A merge job still to be processed.",
         "required": [
+          "id",
           "phase",
           "branch",
           "queuedAt"
@@ -16231,6 +16267,10 @@
         "properties": {
           "branch": {
             "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
           },
           "note": {
             "type": [
@@ -16466,6 +16506,51 @@
           }
         },
         "additionalProperties": false
+      },
+      "ResearchStatusDto": {
+        "type": "object",
+        "description": "The research runs and their automation.",
+        "required": [
+          "active",
+          "wip",
+          "auto",
+          "maxPerDay",
+          "today"
+        ],
+        "properties": {
+          "active": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "auto": {
+            "type": "boolean",
+            "description": "Open questions are researched without being asked."
+          },
+          "maxPerDay": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Automatic research runs a day at most."
+          },
+          "retryUntil": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The automation pauses after an environment fault until this Unix millisecond."
+          },
+          "today": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Automatic research runs started today.",
+            "minimum": 0
+          },
+          "wip": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "ResumeOutcome": {
         "type": "string",

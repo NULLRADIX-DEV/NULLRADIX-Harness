@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import type { components } from '../../shared/api/client';
 import { problemMessage } from '../../shared/api/problemMessage';
@@ -7,9 +7,12 @@ import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { Modal } from '../board/Modal';
 import { DispatcherLog } from './DispatcherLog';
+import { dispatcherKeys } from './queries';
+import { RunDialog } from './RunDialog';
+import { nextEdgeDelay } from './statusEdge';
 import { SuggestionsSection } from './SuggestionsSection';
 import {
-  dispatcherStatusQuery,
+  dispatcherOverviewQuery,
   usePauseDispatcher,
   useResumeDispatcher,
   useRunDispatcherPass,
@@ -22,6 +25,7 @@ type RunLine = components['schemas']['DispatcherRunDto'];
 type QueuedMerge = components['schemas']['QueuedMergeDto'];
 type Readiness = components['schemas']['TicketReadinessDto'];
 type PlanStep = components['schemas']['PlanStepDto'];
+type AccountPause = components['schemas']['AccountPauseDto'];
 
 const KIND_LABELS: Record<RunLine['kind'], string> = {
   work: 'Work',
@@ -35,6 +39,15 @@ const PHASE_LABELS: Partial<Record<QueuedMerge['phase'], string>> = {
   waiting: 'Waiting for the checkout',
   'conflict-session': 'Conflict session',
 };
+
+const PAUSE_LABELS: Record<AccountPause['reason'], string> = {
+  'usage-limit': 'usage limit',
+  'auth-missing': 'login missing',
+  manual: 'paused by hand',
+};
+
+const MAX_TIMER_MS = 2_147_483_647;
+const EDGE_MARGIN_MS = 1000;
 
 function clock(at: number): string {
   return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -56,16 +69,63 @@ function branchText(merge: QueuedMerge): string {
   return merge.target ? `${merge.branch} -> ${merge.target}` : merge.branch;
 }
 
-function RunCard({ run, onLog }: { run: RunLine; onLog: (runId: string) => void }) {
+// The same text may come twice; its place among equal texts keeps the key stable.
+function keyedErrors(errors: readonly string[]): { key: string; text: string }[] {
+  const seen = new Map<string, number>();
+  return errors.map((text) => {
+    const count = seen.get(text) ?? 0;
+    seen.set(text, count + 1);
+    return { key: `${text}#${String(count)}`, text };
+  });
+}
+
+// Pauses of accounts and of the research automation end by time alone: look again then.
+function useRefetchWhenPausesEnd(data: DispatcherStatus | undefined, boardId: string | null) {
+  const queryClient = useQueryClient();
+  const ends = [
+    ...(data?.accountPauses.map((pause) => pause.pausedUntil) ?? []),
+    data?.research.retryUntil ?? null,
+  ].filter((end): end is number => end !== null);
+  const first = ends.length > 0 ? Math.min(...ends) : null;
+  useEffect(() => {
+    const delay = nextEdgeDelay(new Date(), first, null);
+    if (delay === null) return undefined;
+    const timer = setTimeout(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: dispatcherKeys.overview(boardId) });
+      },
+      Math.min(delay + EDGE_MARGIN_MS, MAX_TIMER_MS),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [queryClient, first, boardId]);
+}
+
+function SubjectLink({ to, text, onLeave }: { to: string; text: string; onLeave: () => void }) {
+  return (
+    <Link className="overview-id" to={to} onClick={onLeave}>
+      {text}
+    </Link>
+  );
+}
+
+function RunCard({
+  run,
+  onShow,
+  onLeave,
+}: {
+  run: RunLine;
+  onShow: () => void;
+  onLeave: () => void;
+}) {
   const link = subjectLink(run);
   const account = run.account ?? null;
   return (
     <li className="overview-card">
       <div className="overview-card-top">
-        {link !== null ? (
-          <Link className="overview-id" to={link}>
-            {run.subject}
-          </Link>
+        {link !== null && run.subject ? (
+          <SubjectLink to={link} text={run.subject} onLeave={onLeave} />
         ) : (
           <span className="overview-id">-</span>
         )}
@@ -76,35 +136,34 @@ function RunCard({ run, onLog }: { run: RunLine; onLog: (runId: string) => void 
           </time>
         )}
       </div>
+      {run.title && <p className="overview-card-title">{run.title}</p>}
       <div className="overview-card-foot">
         <span title={`Profile ${run.profile}`}>
           {run.profile} - {run.model ?? 'default'}/{run.effort ?? 'default'}
           {account !== null ? ` - ${account}` : ''}
         </span>
         {run.unlocks > 0 && <span className="overview-frees">frees {String(run.unlocks)}</span>}
-        <button
-          type="button"
-          className="link-btn"
-          aria-label={`Log of ${run.subject ?? 'the run'}`}
-          onClick={() => {
-            onLog(run.id);
-          }}
-        >
-          Log
-        </button>
+        {run.subject && (
+          <button
+            type="button"
+            className="link-btn"
+            aria-label={`Output of ${run.subject}`}
+            onClick={onShow}
+          >
+            Output
+          </button>
+        )}
       </div>
     </li>
   );
 }
 
-function MergeCard({ merge }: { merge: QueuedMerge }) {
+function MergeCard({ merge, onLeave }: { merge: QueuedMerge; onLeave: () => void }) {
   return (
     <li className="overview-card">
       <div className="overview-card-top">
         {merge.ticket ? (
-          <Link className="overview-id" to={ticketLink(merge.ticket)}>
-            {merge.ticket}
-          </Link>
+          <SubjectLink to={ticketLink(merge.ticket)} text={merge.ticket} onLeave={onLeave} />
         ) : (
           <span className="overview-id">-</span>
         )}
@@ -118,17 +177,15 @@ function MergeCard({ merge }: { merge: QueuedMerge }) {
   );
 }
 
-function MergeQueue({ merges }: { merges: QueuedMerge[] }) {
+function MergeQueue({ merges, onLeave }: { merges: QueuedMerge[]; onLeave: () => void }) {
   return (
     <section className="overview-queue" aria-labelledby="overview-queue-title">
       <h3 id="overview-queue-title">Merge queue</h3>
       <ul>
         {merges.map((merge) => (
-          <li key={`${merge.branch}-${String(merge.queuedAt)}`}>
+          <li key={merge.id}>
             {merge.ticket ? (
-              <Link className="overview-id" to={ticketLink(merge.ticket)}>
-                {merge.ticket}
-              </Link>
+              <SubjectLink to={ticketLink(merge.ticket)} text={merge.ticket} onLeave={onLeave} />
             ) : (
               <span className="overview-id">-</span>
             )}
@@ -148,11 +205,13 @@ function StepItem({
   tickets,
   open,
   onToggle,
+  onLeave,
 }: {
   step: PlanStep;
   tickets: Map<string, Readiness>;
   open: boolean;
   onToggle: () => void;
+  onLeave: () => void;
 }) {
   const bodyId = useId();
   const rows = step.keys.flatMap((key) => {
@@ -174,9 +233,7 @@ function StepItem({
         <ul id={bodyId}>
           {rows.map((row) => (
             <li key={row.key}>
-              <Link className="overview-id" to={ticketLink(row.key)}>
-                {row.key}
-              </Link>
+              <SubjectLink to={ticketLink(row.key)} text={row.key} onLeave={onLeave} />
               <span className="overview-step-title">
                 {row.title}
                 <span className={`overview-reason${row.ready ? ' ready' : ''}`}>{row.reason}</span>
@@ -189,13 +246,16 @@ function StepItem({
   );
 }
 
-function Planned({ status }: { status: DispatcherStatus }) {
+function Planned({ status, onLeave }: { status: DispatcherStatus; onLeave: () => void }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set([1]));
   const tickets = new Map(status.tickets.map((row) => [row.key, row]));
   const steps = status.steps;
   return (
     <aside className="overview-planned" aria-labelledby="overview-planned-title">
       <h3 id="overview-planned-title">Planned</h3>
+      {status.boardDispatches === false && (
+        <p className="muted">The dispatcher does not take tickets of this board.</p>
+      )}
       {status.tickets.length === 0 ? (
         <p className="muted">No planned tickets.</p>
       ) : (
@@ -210,6 +270,7 @@ function Planned({ status }: { status: DispatcherStatus }) {
                 step={step}
                 tickets={tickets}
                 open={open.has(step.number)}
+                onLeave={onLeave}
                 onToggle={() => {
                   const next = new Set(open);
                   if (!next.delete(step.number)) next.add(step.number);
@@ -224,16 +285,43 @@ function Planned({ status }: { status: DispatcherStatus }) {
   );
 }
 
+function ResearchStats({ status }: { status: DispatcherStatus }) {
+  const research = status.research;
+  return (
+    <>
+      <span>
+        Research <strong>{`${String(research.active)}/${String(research.wip)}`}</strong>
+      </span>
+      <span>
+        Automatic <strong>{research.auto ? 'on' : 'off'}</strong>
+      </span>
+      {research.auto && (
+        <span>
+          Today <strong>{`${String(research.today)}/${String(research.maxPerDay)}`}</strong>
+        </span>
+      )}
+    </>
+  );
+}
+
 // The dispatcher at a glance: controls, workers, merges, planned steps, log and suggestions.
-export function DispatcherOverview({ onClose }: { onClose: () => void }) {
+export function DispatcherOverview({
+  boardId = null,
+  onClose,
+}: {
+  boardId?: string | null;
+  onClose: () => void;
+}) {
   const titleId = useId();
-  const status = useQuery(dispatcherStatusQuery());
+  const status = useQuery(dispatcherOverviewQuery(boardId));
   const setEnabled = useSetDispatcherEnabled();
   const pause = usePauseDispatcher();
   const resume = useResumeDispatcher();
   const runPass = useRunDispatcherPass();
-  const [log, setLog] = useState<{ runId: string | null } | null>(null);
+  const [showLog, setShowLog] = useState(false);
+  const [shown, setShown] = useState<{ run: RunLine; subject: string } | null>(null);
   const data = status.data;
+  useRefetchWhenPausesEnd(data, boardId);
   const actions = [setEnabled, pause, resume, runPass];
   const busy = actions.some((action) => action.isPending);
   const actionError = actions.find((action) => action.isError)?.error;
@@ -245,6 +333,7 @@ export function DispatcherOverview({ onClose }: { onClose: () => void }) {
       (merge) => merge.phase === 'conflict-session' && !mergeRuns.has(merge.ticket ?? null),
     ) ?? [];
   const queued = data?.merges.filter((merge) => merge.phase !== 'conflict-session') ?? [];
+  const retryUntil = data?.research.retryUntil ?? null;
 
   return (
     <>
@@ -259,13 +348,6 @@ export function DispatcherOverview({ onClose }: { onClose: () => void }) {
         <header className="dispatcher-dialog-head">
           <h2 id={titleId}>Dispatcher</h2>
           {data && <span className={`overview-state is-${data.state}`}>{data.message}</span>}
-          {data && data.accountPauses.length > 0 && (
-            <span className="muted" title="Accounts at their usage limit; the others keep working">
-              {data.accountPauses
-                .map((pause) => `${pause.account} paused until ${clock(pause.pausedUntil)}`)
-                .join(' - ')}
-            </span>
-          )}
           {data?.lastPassAt !== null && data?.lastPassAt !== undefined && (
             <span className="muted">checked {clock(data.lastPassAt)}</span>
           )}
@@ -335,16 +417,31 @@ export function DispatcherOverview({ onClose }: { onClose: () => void }) {
                     Planning <strong>{String(data.planning)}</strong>
                   </span>
                 )}
+                <ResearchStats status={data} />
                 <button
                   type="button"
                   className="link-btn"
                   onClick={() => {
-                    setLog({ runId: null });
+                    setShowLog(true);
                   }}
                 >
                   Show the log
                 </button>
               </div>
+              {retryUntil !== null && (
+                <p className="muted">
+                  {`Research automation paused until ${clock(retryUntil)} after an error; the log says why.`}
+                </p>
+              )}
+              {data.accountPauses.length > 0 && (
+                <ul className="overview-pauses" aria-label="Paused accounts">
+                  {data.accountPauses.map((pause) => (
+                    <li key={pause.accountId}>
+                      {`${pause.account}: ${PAUSE_LABELS[pause.reason]} until ${clock(pause.pausedUntil)}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
               {data.runs.length === 0 && sessionMerges.length === 0 ? (
                 <p className="muted">No workers running.</p>
               ) : (
@@ -353,38 +450,47 @@ export function DispatcherOverview({ onClose }: { onClose: () => void }) {
                     <RunCard
                       key={run.id}
                       run={run}
-                      onLog={(runId) => {
-                        setLog({ runId });
+                      onLeave={onClose}
+                      onShow={() => {
+                        if (run.subject) setShown({ run, subject: run.subject });
                       }}
                     />
                   ))}
                   {sessionMerges.map((merge) => (
-                    <MergeCard key={`${merge.branch}-${String(merge.queuedAt)}`} merge={merge} />
+                    <MergeCard key={merge.id} merge={merge} onLeave={onClose} />
                   ))}
                 </ul>
               )}
-              {queued.length > 0 && <MergeQueue merges={queued} />}
+              {queued.length > 0 && <MergeQueue merges={queued} onLeave={onClose} />}
               {data.lastErrors.length > 0 && (
                 <section className="overview-errors" aria-labelledby="overview-errors-title">
                   <h3 id="overview-errors-title">Errors of the last pass</h3>
                   <ul>
-                    {[...new Set(data.lastErrors)].map((error) => (
-                      <li key={error}>{error}</li>
+                    {keyedErrors(data.lastErrors).map((error) => (
+                      <li key={error.key}>{error.text}</li>
                     ))}
                   </ul>
                 </section>
               )}
               <SuggestionsSection />
             </div>
-            <Planned status={data} />
+            <Planned status={data} onLeave={onClose} />
           </div>
         )}
       </Modal>
-      {log && (
+      {showLog && (
         <DispatcherLog
-          runId={log.runId}
           onClose={() => {
-            setLog(null);
+            setShowLog(false);
+          }}
+        />
+      )}
+      {shown && (
+        <RunDialog
+          run={shown.run}
+          subject={shown.subject}
+          onClose={() => {
+            setShown(null);
           }}
         />
       )}

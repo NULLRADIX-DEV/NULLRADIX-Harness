@@ -17,6 +17,19 @@ export function dispatcherStatusQuery() {
   });
 }
 
+// The state with what the overview shows; with a board, the readiness of its tickets only.
+export function dispatcherOverviewQuery(boardId: string | null) {
+  return queryOptions({
+    queryKey: dispatcherKeys.overview(boardId),
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/v1/dispatcher', {
+          params: { query: boardId === null ? {} : { boardId } },
+        }),
+      ),
+  });
+}
+
 export function useSetDispatcherEnabled() {
   const invalidate = useInvalidate(dispatcherKeys.status());
   return useMutation({

@@ -7,6 +7,7 @@ import { createQueryClient } from '../../app/queryClient';
 import type { components } from '../../shared/api/client';
 import { statusDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
+import { dispatchRun, runDetail, transcriptLine } from '../../test/runFixtures';
 import { DispatcherOverview } from './DispatcherOverview';
 import { describeOp } from './SuggestionsSection';
 
@@ -64,6 +65,7 @@ const busyStatus = statusDto({
       startedAt: AT,
       account: 'max',
       unlocks: 2,
+      title: 'Build the login',
     },
   ],
   tickets: [
@@ -95,6 +97,7 @@ const busyStatus = statusDto({
   ],
   merges: [
     {
+      id: 'job-9',
       ticket: 'ARC-0009',
       phase: 'pending',
       branch: 'worker/arc-0009',
@@ -103,6 +106,7 @@ const busyStatus = statusDto({
       queuedAt: AT,
     },
     {
+      id: 'job-10',
       ticket: 'ARC-0010',
       phase: 'conflict-session',
       branch: 'worker/arc-0010',
@@ -111,10 +115,18 @@ const busyStatus = statusDto({
       queuedAt: AT,
     },
   ],
-  accountPauses: [{ accountId: 'acc-1', account: 'pro', pausedUntil: AT, reason: 'usage-limit' }],
+  accountPauses: [
+    { accountId: 'acc-1', account: 'pro', pausedUntil: AT, reason: 'usage-limit' },
+    { accountId: 'acc-2', account: 'team', pausedUntil: AT, reason: 'auth-missing' },
+  ],
+  research: { active: 1, wip: 2, auto: true, maxPerDay: 5, today: 3, retryUntil: AT },
+  lastErrors: ['git failed', 'git failed'],
 });
 
-function renderOverview(handlers: Parameters<typeof fakeApi>[0] = {}) {
+function renderOverview(
+  handlers: Parameters<typeof fakeApi>[0] = {},
+  boardId: string | null = null,
+) {
   const api = fakeApi({
     'GET /api/v1/dispatcher': () => json(200, busyStatus),
     'GET /api/v1/dispatcher/suggestions': () => json(200, list()),
@@ -124,7 +136,7 @@ function renderOverview(handlers: Parameters<typeof fakeApi>[0] = {}) {
   render(
     <AppProviders queryClient={createQueryClient({ retry: false })}>
       <MemoryRouter>
-        <DispatcherOverview onClose={onClose} />
+        <DispatcherOverview boardId={boardId} onClose={onClose} />
       </MemoryRouter>
     </AppProviders>,
   );
@@ -140,12 +152,23 @@ describe('DispatcherOverview', () => {
       '/board?ticket=ARC-0001',
     );
     expect(within(workers).getByText('frees 2')).toBeInTheDocument();
+    expect(within(workers).getByText('Build the login')).toBeInTheDocument();
     expect(within(workers).getByText(/small - sonnet\/high - max/)).toBeInTheDocument();
     expect(within(workers).getByText('Conflict session')).toBeInTheDocument();
     const queue = screen.getByRole('region', { name: 'Merge queue' });
     expect(within(queue).getByText('worker/arc-0009 -> main')).toBeInTheDocument();
     expect(within(queue).queryByText(/arc-0010/)).not.toBeInTheDocument();
-    expect(screen.getByText(/pro paused until/)).toBeInTheDocument();
+    const pauses = screen.getByRole('list', { name: 'Paused accounts' });
+    expect(within(pauses).getByText(/^pro: usage limit until/)).toBeInTheDocument();
+    expect(within(pauses).getByText(/^team: login missing until/)).toBeInTheDocument();
+    const stat = (text: string) =>
+      screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent === text);
+    expect(stat('Research 1/2')).toBeInTheDocument();
+    expect(stat('Automatic on')).toBeInTheDocument();
+    expect(stat('Today 3/5')).toBeInTheDocument();
+    expect(screen.getByText(/^Research automation paused until/)).toBeInTheDocument();
+    const errors = screen.getByRole('region', { name: 'Errors of the last pass' });
+    expect(within(errors).getAllByText('git failed')).toHaveLength(2);
     const planned = screen.getByRole('complementary', { name: 'Planned' });
     expect(within(planned).getByText('3 tickets in 2 steps')).toBeInTheDocument();
     const first = within(planned).getByRole('button', { name: /Step 01/ });
@@ -173,13 +196,95 @@ describe('DispatcherOverview', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('opens the log of a run and pages to older lines', async () => {
+  it('closes when a ticket is opened from it', async () => {
+    const { onClose } = renderOverview();
+    const planned = await screen.findByRole('complementary', { name: 'Planned' });
+    await userEvent.click(within(planned).getByRole('link', { name: 'ARC-0002' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const queue = screen.getByRole('region', { name: 'Merge queue' });
+    await userEvent.click(within(queue).getByRole('link', { name: 'ARC-0009' }));
+    const workers = screen.getByRole('list', { name: 'Running workers' });
+    await userEvent.click(within(workers).getByRole('link', { name: 'ARC-0001' }));
+    await userEvent.click(within(workers).getByRole('link', { name: 'ARC-0010' }));
+    expect(onClose).toHaveBeenCalledTimes(4);
+  });
+
+  it('asks for the readiness of the shown board and says when the dispatcher skips it', async () => {
+    const { api } = renderOverview(
+      {
+        'GET /api/v1/dispatcher': () =>
+          json(200, statusDto({ boardId: 'board-1', boardDispatches: false })),
+      },
+      'board-1',
+    );
+    expect(
+      await screen.findByText('The dispatcher does not take tickets of this board.'),
+    ).toBeInTheDocument();
+    expect(queryOf(api.requests('GET /api/v1/dispatcher'), 0).get('boardId')).toBe('board-1');
+  });
+
+  it('shows the output of a running worker in its run view', async () => {
+    renderOverview({
+      'GET /api/v1/runs': (request) => {
+        expect(new URL(request.url).searchParams.get('ticketKey')).toBe('ARC-0001');
+        return json(200, {
+          items: [
+            dispatchRun({ id: 'run-0' }),
+            dispatchRun({ id: 'run-1', label: 'work ARC-0001', status: 'running' }),
+          ],
+        });
+      },
+      'GET /api/v1/runs/run-1': () => json(200, runDetail({ id: 'run-1' })),
+      'GET /api/v1/runs/run-1/transcript': () =>
+        json(200, {
+          more: false,
+          lines: [transcriptLine(1, 'say', 'Reading the login code')],
+          lastSeq: 1,
+          finished: false,
+        }),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Output of ARC-0001' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Run of ARC-0001' });
+    const run = await within(dialog).findByRole('region', { name: 'Run work ARC-0001' });
+    expect(within(run).getByRole('button', { expanded: true })).toBeInTheDocument();
+    expect(await within(run).findByText('Reading the login code')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Run of ARC-0001' })).not.toBeInTheDocument();
+  });
+
+  it('looks again once a pause ends by time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const soon = Date.now() + 5000;
+      const { api } = renderOverview({
+        'GET /api/v1/dispatcher': () =>
+          json(
+            200,
+            statusDto({
+              accountPauses: [
+                { accountId: 'acc-1', account: 'pro', pausedUntil: soon, reason: 'manual' },
+              ],
+            }),
+          ),
+      });
+      expect(await screen.findByText(/^pro: paused by hand until/)).toBeInTheDocument();
+      expect(api.requests('GET /api/v1/dispatcher')).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(7000);
+      await waitFor(() => {
+        expect(api.requests('GET /api/v1/dispatcher')).toHaveLength(2);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pages the log to older lines and Refresh loads only the newest page', async () => {
     const line = (id: string, message: string) => ({
       id,
       at: AT,
       level: 'info',
       message,
-      runId: 'run-1',
+      runId: null,
       subject: 'ARC-0001',
     });
     const { api } = renderOverview({
@@ -190,19 +295,24 @@ describe('DispatcherOverview', () => {
           : json(200, { items: [line('l-1', 'claimed ARC-0001')], next: null });
       },
     });
-    await userEvent.click(await screen.findByRole('button', { name: 'Log of ARC-0001' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Log of the run' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Show the log' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dispatcher log' });
     expect(await within(dialog).findByText('started ARC-0001')).toBeInTheDocument();
-    const query = queryOf(api.requests('GET /api/v1/dispatcher/log'), 0);
-    expect(query.get('runId')).toBe('run-1');
-    expect(query.get('level')).toBe('info');
+    expect(queryOf(api.requests('GET /api/v1/dispatcher/log'), 0).get('level')).toBe('info');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Older lines' }));
     expect(await within(dialog).findByText('claimed ARC-0001')).toBeInTheDocument();
     expect(queryOf(api.requests('GET /api/v1/dispatcher/log'), 1).get('before')).toBe('cursor-1');
     expect(within(dialog).queryByRole('button', { name: 'Older lines' })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('list', { name: 'Log lines' })).toHaveFocus();
-    await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: 'Log of the run' })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => {
+      expect(within(dialog).queryByText('claimed ARC-0001')).not.toBeInTheDocument();
+    });
+    const requests = api.requests('GET /api/v1/dispatcher/log');
+    expect(requests).toHaveLength(3);
+    expect(queryOf(requests, 2).get('before')).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Dispatcher log' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Dispatcher' })).toBeInTheDocument();
   });
 
@@ -218,11 +328,7 @@ describe('DispatcherOverview', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Filter' }));
     await waitFor(() => {
       const query = queryOf(api.requests('GET /api/v1/dispatcher/log'), -1);
-      expect([query.get('level'), query.get('subject'), query.get('runId')]).toEqual([
-        'error',
-        'ARC-0007',
-        null,
-      ]);
+      expect([query.get('level'), query.get('subject')]).toEqual(['error', 'ARC-0007']);
     });
   });
 
@@ -282,6 +388,20 @@ describe('DispatcherOverview', () => {
     await waitFor(() => {
       expect(calls).toBeGreaterThan(1);
     });
+  });
+
+  it('says why the list reloads when another save came first', async () => {
+    renderOverview({
+      'GET /api/v1/dispatcher/suggestions': () => json(200, list({ items: [suggestion()] })),
+      'POST /api/v1/dispatcher/suggestions/0123456789abcdef/apply': () =>
+        problem(409, 'version-conflict', 'reload'),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    expect(
+      await screen.findByText(
+        'Someone saved the configuration meanwhile; the suggestions were worked out again.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('hides a suggestion and shows it again', async () => {

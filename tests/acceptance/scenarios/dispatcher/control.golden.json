@@ -10,6 +10,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": false,
         "lastErrors": [],
@@ -19,6 +20,14 @@
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "off",
         "steps": [],
@@ -156,6 +165,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": false,
         "lastErrors": [],
@@ -165,6 +175,14 @@
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "off",
         "steps": [
@@ -210,6 +228,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": true,
         "boardId": "<ID-2>",
         "enabled": false,
         "lastErrors": [],
@@ -219,6 +238,14 @@
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "off",
         "steps": [
@@ -267,6 +294,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
@@ -276,6 +304,14 @@
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "idle",
         "steps": [
@@ -324,6 +360,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
@@ -333,6 +370,14 @@
         "nextPassAt": null,
         "pausedUntil": "<TIME>",
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "paused",
         "steps": [
@@ -378,6 +423,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
@@ -387,6 +433,14 @@
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "idle",
         "steps": [
@@ -451,6 +505,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
@@ -460,6 +515,14 @@
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "idle",
         "steps": [
@@ -658,6 +721,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
@@ -667,6 +731,14 @@
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "idle",
         "steps": [
@@ -744,6 +816,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": false,
         "lastErrors": [],
@@ -753,6 +826,14 @@
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "off",
         "steps": [

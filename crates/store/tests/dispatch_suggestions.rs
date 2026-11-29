@@ -3,20 +3,28 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
+use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
-use nullradix_app::dispatch::suggestions::{SuggestionRepository, SuggestionService};
+use nullradix_app::dispatch::suggestions::{
+    RunsMark, SuggestionRepository, SuggestionService, WorkRunRow,
+};
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
-use nullradix_app::{ChangeSignal, Clock, UuidV7Generator};
-use nullradix_domain::{PatchTarget, PatchValue, SuggestionKind, Timestamp};
+use nullradix_app::{AppError, Change, ChangeSignal, Clock, Entity, UuidV7Generator};
+use nullradix_domain::{
+    PatchTarget, PatchValue, Priority, StartText, SuggestionKind, Timestamp, choose_profile,
+    start_comment,
+};
 use nullradix_store::Store;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 const NOW: i64 = 1_800_000_000_000;
 const HOUR: i64 = 3_600_000;
+const TICKETS: u32 = 12;
 
 struct ManualClock(AtomicI64);
 
@@ -26,12 +34,55 @@ impl Clock for ManualClock {
     }
 }
 
+/// The store with a count of the run reads and a gate a test may hold them at.
+struct Watched {
+    store: Arc<Store>,
+    reads: AtomicUsize,
+    gate: std::sync::Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
+}
+
+#[async_trait]
+impl SuggestionRepository for Watched {
+    async fn runs_mark(&self, from: Timestamp, until: Timestamp) -> Result<RunsMark, AppError> {
+        self.store.runs_mark(from, until).await
+    }
+
+    async fn work_runs(
+        &self,
+        from: Timestamp,
+        until: Timestamp,
+        limit: u32,
+    ) -> Result<Vec<WorkRunRow>, AppError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
+        self.store.work_runs(from, until, limit).await
+    }
+
+    async fn dismissed(&self) -> Result<Vec<String>, AppError> {
+        self.store.dismissed().await
+    }
+
+    async fn set_dismissed(
+        &self,
+        id: &str,
+        hidden: bool,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        self.store.set_dismissed(id, hidden, at).await
+    }
+}
+
 struct Fixture {
-    service: SuggestionService,
+    service: Arc<SuggestionService>,
+    watched: Arc<Watched>,
     config: Arc<DispatcherConfigService>,
     store: Arc<Store>,
+    signal: ChangeSignal,
     raw: sqlx::SqlitePool,
-    ticket: Uuid,
     author: Uuid,
     _dir: tempfile::TempDir,
 }
@@ -51,6 +102,15 @@ impl Fixture {
         let config = self.config.get().await.unwrap().config;
         let found = config.profiles.iter().find(|p| p.name == profile).unwrap();
         (found.max_turns, found.timeout_minutes)
+    }
+
+    async fn ticket_id(&self, subject: &str) -> Uuid {
+        let number: i64 = subject.rsplit_once('-').unwrap().1.parse().unwrap();
+        sqlx::query_scalar("SELECT id FROM tickets WHERE number = ?")
+            .bind(number)
+            .fetch_one(&self.raw)
+            .await
+            .unwrap()
     }
 
     async fn run(&self, seed: Seed<'_>) {
@@ -80,13 +140,14 @@ impl Fixture {
         .await
         .unwrap();
         if let Some(body) = seed.start_comment {
+            let ticket = self.ticket_id(seed.subject).await;
             sqlx::query(
                 "INSERT INTO comments (id, ticket_id, author_id, body, system_marker, run_id,
                                        created_at, updated_at)
                  VALUES (?, ?, ?, ?, 'start', ?, ?, ?)",
             )
             .bind(Uuid::now_v7())
-            .bind(self.ticket)
+            .bind(ticket)
             .bind(self.author)
             .bind(body)
             .bind(id)
@@ -150,42 +211,54 @@ async fn fixture() -> Fixture {
     .await
     .unwrap()
     .board;
-    let ticket = TicketService::new(
+    let tickets = TicketService::new(
         store.clone(),
         store.clone(),
         clock.clone(),
         ids.clone(),
         signal.clone(),
-    )
-    .create(
-        board.project(),
-        board.id(),
-        &NewTicket {
-            title: String::from("Work"),
+    );
+    for number in 1..=TICKETS {
+        let input = NewTicket {
+            title: format!("Work {number}"),
             ..NewTicket::default()
-        },
-        &person,
-        WriteOptions::default(),
-    )
-    .await
-    .unwrap()
-    .ticket
-    .id()
-    .as_uuid();
+        };
+        tickets
+            .create(
+                board.project(),
+                board.id(),
+                &input,
+                &person,
+                WriteOptions::default(),
+            )
+            .await
+            .unwrap();
+    }
     let config = Arc::new(DispatcherConfigService::new(
         store.clone(),
         store.clone(),
         clock.clone(),
         ids,
-        signal,
+        signal.clone(),
     ));
     config.sync_hash().await.unwrap();
+    let watched = Arc::new(Watched {
+        store: store.clone(),
+        reads: AtomicUsize::new(0),
+        gate: std::sync::Mutex::new(None),
+    });
     Fixture {
-        service: SuggestionService::new(store.clone(), config.clone(), clock),
+        service: Arc::new(SuggestionService::new(
+            watched.clone(),
+            config.clone(),
+            clock,
+            signal.clone(),
+        )),
+        watched,
         config,
         store,
+        signal,
         raw,
-        ticket,
         author: person.id().as_uuid(),
         _dir: dir,
     }
@@ -280,50 +353,71 @@ async fn ids_hints_and_unknown_suggestions_are_refused() {
 }
 
 #[tokio::test]
-async fn dismissing_hides_until_restored_and_a_stale_write_is_refused() {
+async fn hiding_writes_once_records_a_setting_change_and_keeps_the_list() {
     let f = fixture().await;
     f.tight_turns().await;
     let list = f.service.list().await.unwrap();
     let id = list.suggestions[0].id.clone();
+    let events = f.signal.subscribe();
+    let before = *events.borrow();
     let hidden = f.service.dismiss(&id, true).await.unwrap();
     assert!(hidden.suggestions.iter().all(|s| s.id != id));
     assert!(hidden.dismissed.iter().any(|s| s.id == id));
-    let twice = f.service.dismiss(&id, true).await.unwrap();
-    assert_eq!(twice.dismissed.len(), hidden.dismissed.len());
-    let shown = f.service.dismiss(&id, false).await.unwrap();
-    assert_eq!(shown.dismissed.len(), 0);
-    assert!(shown.suggestions.iter().any(|s| s.id == id));
-    let stored = f.store.dismissed().await.unwrap();
+    assert!(*events.borrow() > before, "a second tab hears of it");
     let at = Timestamp::from_millis(NOW);
-    assert!(
-        f.store
-            .save_dismissed(std::slice::from_ref(&id), stored.version, at)
-            .await
-            .unwrap()
+    let unchanged = f.store.set_dismissed(&id, true, at).await.unwrap();
+    assert_eq!(unchanged, None, "hiding twice changes nothing");
+    let shown = f
+        .store
+        .set_dismissed(&id, false, at)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.entity, Entity::Setting);
+    assert_eq!(f.store.dismissed().await.unwrap().len(), 0);
+    let list = f.service.dismiss(&id, false).await.unwrap();
+    assert!(list.suggestions.iter().any(|s| s.id == id));
+}
+
+#[tokio::test]
+async fn two_hides_at_once_both_land() {
+    let f = fixture().await;
+    let at = Timestamp::from_millis(NOW);
+    let (left, right) = tokio::join!(
+        f.store.set_dismissed("aaaaaaaaaaaaaaaa", true, at),
+        f.store.set_dismissed("bbbbbbbbbbbbbbbb", true, at),
     );
-    assert!(
-        !f.store
-            .save_dismissed(&[], stored.version, at)
-            .await
-            .unwrap()
-    );
-    assert!(!f.store.save_dismissed(&[], None, at).await.unwrap());
-    assert_eq!(f.store.dismissed().await.unwrap().ids, [id]);
+    assert!(left.unwrap().is_some() && right.unwrap().is_some());
+    let mut stored = f.store.dismissed().await.unwrap();
+    stored.sort();
+    assert_eq!(stored, ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]);
 }
 
 #[tokio::test]
 async fn a_rule_whose_starts_fail_points_it_to_the_next_step() {
     let f = fixture().await;
     let config = f.config.get().await.unwrap().config;
-    let rule = config.rules[0].profile.clone();
-    let note = format!(
-        "[dispatch] start: handed to w. Branch b, profile {rule} (model m, effort e, max 1 turns, 1 min). Reason: rule 1 -> {rule}.\nAccount: a (free)."
-    );
+    let labels = config.rules[0].when.labels.clone().unwrap();
+    let choice = choose_profile(&config, &labels, Priority::Normal, "");
+    assert_eq!(choice.rule, Some(1));
+    let note = start_comment(&StartText {
+        agent: "worker-ARC-0001",
+        branch: "worker/arc-0001",
+        profile: &choice.profile,
+        model: None,
+        effort: None,
+        max_turns: 1,
+        timeout_minutes: 1,
+        why: &choice.why,
+        account: "default",
+        account_why: "free",
+        notes: &[],
+    });
     for n in 0..5 {
         let subject = format!("ARC-{:04}", n + 1);
         f.run(Seed {
             subject: &subject,
-            profile: &rule,
+            profile: &choice.profile,
             hours_ago: 2,
             outcome: if n < 3 { "abort-final" } else { "done" },
             category: None,
@@ -374,4 +468,94 @@ async fn runs_older_than_the_window_do_not_count() {
     })
     .await;
     assert_eq!(f.service.list().await.unwrap().basis.runs, 1);
+}
+
+#[tokio::test]
+async fn the_newest_runs_are_read_up_to_the_limit_oldest_first() {
+    let f = fixture().await;
+    for n in 0..5 {
+        let subject = format!("ARC-{:04}", n + 1);
+        f.run(Seed {
+            subject: &subject,
+            profile: "small",
+            hours_ago: 10 - n,
+            outcome: "done",
+            category: None,
+            start_comment: None,
+        })
+        .await;
+    }
+    let (from, until) = (
+        Timestamp::from_millis(0),
+        Timestamp::from_millis(NOW + HOUR),
+    );
+    let rows = f.store.work_runs(from, until, 3).await.unwrap();
+    let subjects: Vec<&str> = rows.iter().map(|row| row.run.subject.as_str()).collect();
+    assert_eq!(subjects, ["ARC-0003", "ARC-0004", "ARC-0005"]);
+}
+
+#[tokio::test]
+async fn the_runs_are_read_again_only_once_they_change() {
+    let f = fixture().await;
+    f.tight_turns().await;
+    f.service.list().await.unwrap();
+    f.service.list().await.unwrap();
+    assert_eq!(f.watched.reads.load(Ordering::SeqCst), 1);
+    sqlx::query("UPDATE runs SET outcome = 'abort', version = version + 1 WHERE subject_key = ?")
+        .bind("ARC-0010")
+        .execute(&f.raw)
+        .await
+        .unwrap();
+    f.service.list().await.unwrap();
+    assert_eq!(f.watched.reads.load(Ordering::SeqCst), 2);
+    f.run(Seed {
+        subject: "ARC-0011",
+        profile: "small",
+        hours_ago: 1,
+        outcome: "done",
+        category: None,
+        start_comment: None,
+    })
+    .await;
+    assert_eq!(f.service.list().await.unwrap().basis.runs, 11);
+    assert_eq!(f.watched.reads.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_configuration_saved_while_applying_wins_and_the_apply_is_refused() {
+    let f = fixture().await;
+    f.tight_turns().await;
+    let list = f.service.list().await.unwrap();
+    let turns = list
+        .suggestions
+        .iter()
+        .find(|s| s.kind == SuggestionKind::TurnsTooLow)
+        .unwrap()
+        .clone();
+    // a fresh mark makes the apply read the runs, where the gate holds it
+    sqlx::query("UPDATE runs SET version = version + 1 WHERE subject_key = 'ARC-0001'")
+        .execute(&f.raw)
+        .await
+        .unwrap();
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    *f.watched.gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let service = f.service.clone();
+    let hash = list.config_hash.clone();
+    let id = turns.id.clone();
+    let applying = tokio::spawn(async move { service.apply(&id, &hash, None).await });
+    entered.notified().await;
+    let view = f.config.get().await.unwrap();
+    let mut other = view.config.clone();
+    other.wip += 1;
+    f.config.update(other, view.version, None).await.unwrap();
+    release.notify_one();
+    let refused = applying.await.unwrap().unwrap_err();
+    assert_eq!(refused.code(), "version-conflict");
+    let now = f.config.get().await.unwrap().config;
+    assert_eq!(now.wip, view.config.wip + 1);
+    let small = now.profiles.iter().find(|p| p.name == "small").unwrap();
+    assert_eq!(
+        PatchValue::Number(small.max_turns),
+        turns.patch.unwrap()[0].from
+    );
 }

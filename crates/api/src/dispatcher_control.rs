@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::extract::State;
 use nullradix_app::AppError;
+use nullradix_app::dispatch::accounts::PauseReason;
 use nullradix_app::dispatch::control::{
     ActiveRun, DispatcherStatus, PauseFor, PausedAccount, QueuedMerge,
 };
@@ -90,6 +91,8 @@ pub struct DispatcherRunDto {
     pub started_at: Option<i64>,
     /// Id of the account the run uses.
     pub account: Option<String>,
+    /// Title of its ticket or question; none once the subject is gone.
+    pub title: Option<String>,
     /// Planned tickets waiting for its ticket, also through others.
     pub unlocks: u32,
 }
@@ -122,6 +125,7 @@ pub struct PlanStepDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMergeDto {
+    pub id: Uuid,
     /// The ticket owning the worktree.
     pub ticket: Option<String>,
     pub phase: MergePhaseDto,
@@ -143,8 +147,41 @@ pub struct AccountPauseDto {
     pub account: String,
     /// Unix milliseconds.
     pub paused_until: i64,
-    /// `usage-limit`, `auth-missing` or `manual`.
-    pub reason: String,
+    pub reason: PauseReasonDto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PauseReasonDto {
+    UsageLimit,
+    AuthMissing,
+    Manual,
+}
+
+impl From<PauseReason> for PauseReasonDto {
+    fn from(reason: PauseReason) -> Self {
+        match reason {
+            PauseReason::UsageLimit => Self::UsageLimit,
+            PauseReason::AuthMissing => Self::AuthMissing,
+            PauseReason::Manual => Self::Manual,
+        }
+    }
+}
+
+/// The research runs and their automation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchStatusDto {
+    pub active: u32,
+    pub wip: i64,
+    /// Open questions are researched without being asked.
+    pub auto: bool,
+    /// Automatic research runs a day at most.
+    pub max_per_day: i64,
+    /// Automatic research runs started today.
+    pub today: u32,
+    /// The automation pauses after an environment fault until this Unix millisecond.
+    pub retry_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -171,6 +208,9 @@ pub struct DispatcherStatusDto {
     pub next_pass_at: Option<i64>,
     pub agent_prefix: String,
     pub board_id: Option<Uuid>,
+    /// With `boardId`: whether the dispatcher takes tickets of this board.
+    pub board_dispatches: Option<bool>,
+    pub research: ResearchStatusDto,
     pub version: i64,
 }
 
@@ -186,12 +226,14 @@ fn run_line(active: &ActiveRun) -> Option<DispatcherRunDto> {
         effort: dispatch.profile.effort.clone(),
         started_at: run.started_at().map(Timestamp::as_millis),
         account: active.account.clone(),
+        title: active.title.clone(),
         unlocks: count(active.unlocks),
     })
 }
 
 fn merge_line(merge: QueuedMerge) -> QueuedMergeDto {
     QueuedMergeDto {
+        id: merge.id.as_uuid(),
         ticket: merge.ticket,
         phase: merge.phase.into(),
         branch: merge.branch,
@@ -206,7 +248,7 @@ fn pause_line(pause: PausedAccount) -> AccountPauseDto {
         account_id: pause.account.as_uuid(),
         account: pause.slug,
         paused_until: pause.until.as_millis(),
-        reason: pause.reason.as_str().to_owned(),
+        reason: pause.reason.into(),
     }
 }
 
@@ -266,6 +308,19 @@ impl From<DispatcherStatus> for DispatcherStatusDto {
             next_pass_at: status.next_pass_at.map(Timestamp::as_millis),
             agent_prefix: status.agent_prefix,
             board_id: status.board.as_ref().map(Id::as_uuid),
+            board_dispatches: status.board_dispatches,
+            research: ResearchStatusDto {
+                active: count(status.research.active),
+                wip: status.research.wip,
+                auto: status.research.auto,
+                max_per_day: status.research.max_per_day,
+                today: status.research.automation.today,
+                retry_until: status
+                    .research
+                    .automation
+                    .retry_at
+                    .map(Timestamp::as_millis),
+            },
             version: status.version.value(),
         }
     }

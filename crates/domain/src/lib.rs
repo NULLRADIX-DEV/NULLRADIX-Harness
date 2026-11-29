@@ -60,11 +60,10 @@ pub use customization::{
     check_front_matter, overlay_content, overlay_state, refused_keys,
 };
 pub use dispatch_optimizer::{
-    Advice, DISMISSED_MAX, Evidence, FactsInput, InsufficientData, MIN_RUNS, OPTIMIZER_DAYS,
-    OPTIMIZER_MAX_RUNS, OptimizerBasis, OptimizerFacts, OptimizerRun, PatchError, PatchOp,
-    PatchTarget, PatchValue, ProfileFacts, ProfileField, RuleFacts, SUGGESTION_ID_LEN, StartNote,
-    StartSource, Suggestion, SuggestionKind, advise, apply_patch, collect_facts, dismissed_with,
-    is_suggestion_id, parse_start_note, suggestion_id,
+    Advice, FactsInput, InsufficientData, OPTIMIZER_DAYS, OPTIMIZER_MAX_RUNS, OptimizerBasis,
+    OptimizerRun, PatchError, PatchOp, PatchTarget, PatchValue, StartText, Suggestion,
+    SuggestionKind, advise, apply_patch, collect_facts, dismissed_with, is_suggestion_id,
+    parse_start_note, start_comment,
 };
 pub use dispatch_overview::{PlanStep, PlannedTicket, plan_steps, unlocks};
 pub use dispatch_pass::{

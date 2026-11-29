@@ -2,13 +2,17 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use async_trait::async_trait;
-use nullradix_app::AppError;
-use nullradix_app::dispatch::suggestions::{StoredDismissals, SuggestionRepository, WorkRunRow};
-use nullradix_domain::{AbortCategory, DispatchOutcome, OptimizerRun, Timestamp};
+use nullradix_app::dispatch::suggestions::{
+    DISMISSED_FEED_ID, RunsMark, SuggestionRepository, WorkRunRow,
+};
+use nullradix_app::{AppError, Change, ChangeOp, Entity};
+use nullradix_domain::{
+    AbortCategory, DispatchOutcome, OptimizerRun, TicketKey, Timestamp, dismissed_with,
+};
 use uuid::Uuid;
 
 use crate::error::database;
-use crate::{Store, StoreError};
+use crate::{Store, StoreError, change_feed};
 
 /// Key of the hidden suggestion ids in the settings table.
 const DISMISSED_KEY: &str = "dispatcher-suggestions.dismissed";
@@ -19,6 +23,27 @@ fn corrupt(what: &str) -> AppError {
 
 #[async_trait]
 impl SuggestionRepository for Store {
+    async fn runs_mark(&self, from: Timestamp, until: Timestamp) -> Result<RunsMark, AppError> {
+        let (from, until) = (from.as_millis(), until.as_millis());
+        let row = sqlx::query!(
+            r#"SELECT COUNT(*) AS "count!: i64", COALESCE(MAX(created_at), 0) AS "newest!: i64",
+                      COALESCE(SUM(version), 0) AS "versions!: i64"
+               FROM runs
+               WHERE kind = 'work' AND subject_key IS NOT NULL
+                 AND created_at >= ?1 AND created_at < ?2"#,
+            from,
+            until,
+        )
+        .fetch_one(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(RunsMark {
+            count: row.count,
+            newest: row.newest,
+            versions: row.versions,
+        })
+    }
+
     async fn work_runs(
         &self,
         from: Timestamp,
@@ -43,12 +68,25 @@ impl SuggestionRepository for Store {
         .await
         .map_err(database)?;
         let ids: HashSet<Uuid> = rows.iter().map(|row| row.id).collect();
-        // one scan of the start comments: comments have no index by run
+        let mut subjects: Vec<&str> = rows.iter().map(|row| row.subject_key.as_str()).collect();
+        subjects.sort_unstable();
+        subjects.dedup();
+        let tickets: Vec<serde_json::Value> = subjects
+            .iter()
+            .filter_map(|subject| TicketKey::parse(subject).ok())
+            .map(|key| serde_json::json!({ "p": key.project().as_str(), "n": key.number() }))
+            .collect();
+        let tickets = serde_json::to_string(&tickets).map_err(|_| corrupt("subject list"))?;
+        // through the project key, the ticket number and ix_comments_ticket: none by run
         let notes = sqlx::query!(
-            r#"SELECT run_id AS "run_id!: Uuid", body FROM comments
-               WHERE system_marker = 'start' AND run_id IS NOT NULL AND created_at >= ?1
-               ORDER BY rid"#,
-            from,
+            r#"SELECT c.run_id AS "run_id!: Uuid", c.body
+               FROM json_each(?1) j
+               JOIN projects p ON p.key = json_extract(j.value, '$.p')
+               JOIN tickets t ON t.project_id = p.id AND t.number = json_extract(j.value, '$.n')
+               JOIN comments c ON c.ticket_id = t.id
+               WHERE c.system_marker = 'start' AND c.run_id IS NOT NULL
+               ORDER BY c.rid"#,
+            tickets,
         )
         .fetch_all(&self.reader)
         .await
@@ -59,9 +97,6 @@ impl SuggestionRepository for Store {
                 start_comments.entry(note.run_id).or_insert(note.body);
             }
         }
-        let mut subjects: Vec<&str> = rows.iter().map(|row| row.subject_key.as_str()).collect();
-        subjects.sort_unstable();
-        subjects.dedup();
         let earlier = self.earlier_runs(&subjects, until).await?;
         let mut out = rows
             .iter()
@@ -103,58 +138,57 @@ impl SuggestionRepository for Store {
         Ok(out)
     }
 
-    async fn dismissed(&self) -> Result<StoredDismissals, AppError> {
-        let row = sqlx::query!(
-            "SELECT value, version FROM settings WHERE key = ?",
-            DISMISSED_KEY
-        )
-        .fetch_optional(&self.reader)
-        .await
-        .map_err(database)?;
-        let Some(row) = row else {
-            return Ok(StoredDismissals::default());
-        };
-        let ids: Vec<String> =
-            serde_json::from_str(&row.value).map_err(|_| corrupt("hidden suggestions"))?;
-        Ok(StoredDismissals {
-            ids,
-            version: Some(row.version),
-        })
+    async fn dismissed(&self) -> Result<Vec<String>, AppError> {
+        let value = sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", DISMISSED_KEY)
+            .fetch_optional(&self.reader)
+            .await
+            .map_err(database)?;
+        value.map_or_else(|| Ok(Vec::new()), |text| parse_ids(&text))
     }
 
-    async fn save_dismissed(
+    async fn set_dismissed(
         &self,
-        ids: &[String],
-        expected: Option<i64>,
+        id: &str,
+        hidden: bool,
         at: Timestamp,
-    ) -> Result<bool, AppError> {
-        let json = serde_json::to_string(ids).map_err(|_| corrupt("hidden suggestions"))?;
-        let millis = at.as_millis();
+    ) -> Result<Option<Change>, AppError> {
         let mut tx = self.begin().await?;
-        let written = match expected {
-            None => sqlx::query!(
-                "INSERT INTO settings (key, value, version, updated_at) VALUES (?, ?, 1, ?)
-                 ON CONFLICT (key) DO NOTHING",
-                DISMISSED_KEY,
-                json,
-                millis,
-            )
-            .execute(&mut *tx)
+        let stored = sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", DISMISSED_KEY)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(database)?,
-            Some(version) => sqlx::query!(
-                "UPDATE settings SET value = ?, version = version + 1, updated_at = ?
-                 WHERE key = ? AND version = ?",
-                json,
-                millis,
-                DISMISSED_KEY,
-                version,
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(database)?,
-        };
+            .map_err(database)?;
+        let before = stored.map_or_else(|| Ok(Vec::new()), |text| parse_ids(&text))?;
+        let after = dismissed_with(before.clone(), id, hidden);
+        if after == before {
+            return Ok(None);
+        }
+        let json = serde_json::to_string(&after).map_err(|_| corrupt("hidden suggestions"))?;
+        let millis = at.as_millis();
+        sqlx::query!(
+            "INSERT INTO settings (key, value, version, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT (key) DO UPDATE
+                 SET value = excluded.value, version = version + 1,
+                     updated_at = excluded.updated_at",
+            DISMISSED_KEY,
+            json,
+            millis,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        let change = change_feed::record(
+            &mut tx,
+            Entity::Setting,
+            DISMISSED_FEED_ID,
+            ChangeOp::Update,
+            at,
+        )
+        .await?;
         tx.commit().await.map_err(database)?;
-        Ok(written.rows_affected() == 1)
+        Ok(Some(change))
     }
+}
+
+fn parse_ids(text: &str) -> Result<Vec<String>, AppError> {
+    serde_json::from_str(text).map_err(|_| corrupt("hidden suggestions"))
 }

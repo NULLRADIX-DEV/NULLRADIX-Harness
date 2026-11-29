@@ -3,16 +3,36 @@
 use axum::Json;
 use axum::extract::{Extension, State};
 use nullradix_app::auth::Principal;
-use nullradix_app::dispatch::log::{LogLine, LogPage, LogRequest};
-use nullradix_app::dispatch::suggestions::SuggestionList;
+use nullradix_app::dispatch::log::{LogLevel, LogLine, LogPage, LogRequest};
+use nullradix_app::dispatch::suggestions::{SuggestionList, needs_person};
 use nullradix_domain::{PatchOp, PatchValue, Suggestion, SuggestionKind};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{AgentContext, command_writer};
+use crate::auth::{AgentContext, command_writer, require_person};
 use crate::dispatcher_config::DispatcherConfigView;
 use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogLevelDto {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl From<LogLevel> for LogLevelDto {
+    fn from(level: LogLevel) -> Self {
+        match level {
+            LogLevel::Debug => Self::Debug,
+            LogLevel::Info => Self::Info,
+            LogLevel::Warn => Self::Warn,
+            LogLevel::Error => Self::Error,
+        }
+    }
+}
 
 /// One decision of the dispatcher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -21,8 +41,7 @@ pub struct LogLineDto {
     pub id: Uuid,
     /// Unix milliseconds.
     pub at: i64,
-    /// `debug`, `info`, `warn` or `error`.
-    pub level: String,
+    pub level: LogLevelDto,
     /// At most 2000 characters.
     pub message: String,
     pub run_id: Option<Uuid>,
@@ -35,7 +54,7 @@ impl From<LogLine> for LogLineDto {
         Self {
             id: line.id,
             at: line.at.as_millis(),
-            level: line.level.as_str().to_owned(),
+            level: line.level.into(),
             message: line.message,
             run_id: line.run.map(|run| run.as_uuid()),
             subject: line.subject,
@@ -342,14 +361,17 @@ pub(crate) async fn apply_suggestion(
     responses(
         (status = 200, description = "The list with the suggestion hidden", body = SuggestionListDto),
         (status = 401, body = Problem),
-        (status = 409, body = Problem),
+        (status = 403, description = "`suggestion-needs-person`: tokens and agents may not hide", body = Problem),
         (status = 422, description = "`suggestion-id-invalid`", body = Problem),
     )
 )]
 pub(crate) async fn dismiss_suggestion(
     State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<SuggestionPath>,
 ) -> Result<Json<SuggestionListDto>, ApiError> {
+    require_person(&principal, context, needs_person)?;
     Ok(Json(
         state.suggestions.dismiss(&path.id, true).await?.into(),
     ))
@@ -363,14 +385,17 @@ pub(crate) async fn dismiss_suggestion(
     responses(
         (status = 200, description = "The list with the suggestion shown again", body = SuggestionListDto),
         (status = 401, body = Problem),
-        (status = 409, body = Problem),
+        (status = 403, description = "`suggestion-needs-person`: tokens and agents may not show", body = Problem),
         (status = 422, description = "`suggestion-id-invalid`", body = Problem),
     )
 )]
 pub(crate) async fn restore_suggestion(
     State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<SuggestionPath>,
 ) -> Result<Json<SuggestionListDto>, ApiError> {
+    require_person(&principal, context, needs_person)?;
     Ok(Json(
         state.suggestions.dismiss(&path.id, false).await?.into(),
     ))
@@ -382,7 +407,9 @@ mod tests {
     use axum::http::Request;
     use serde_json::json;
 
-    use crate::tests::{TestApi, bearer, local, send, test_api};
+    use crate::tests::{
+        TestApi, as_person, bearer, in_run, in_session, local, open_session, send, test_api,
+    };
 
     async fn call(
         api: &TestApi,
@@ -464,15 +491,47 @@ mod tests {
             (status, &body["code"]),
             (422, &json!("suggestion-id-invalid"))
         );
-        let dismiss = "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss";
-        let (status, _) = call(&api, local(Request::post(dismiss)), None).await;
-        assert_eq!(status, 200);
-        let (status, _) = call(&api, local(Request::delete(dismiss)), None).await;
-        assert_eq!(status, 200);
         let bad = "/api/v1/dispatcher/suggestions/NOPE/dismiss";
         let (status, body) = call(&api, local(Request::post(bad)), None).await;
         assert_eq!(
             (status, &body["code"]),
+            (403, &json!("suggestion-needs-person")),
+            "a token is refused before the id is looked at"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_person_in_the_app_hides_and_shows_suggestions() {
+        let api = test_api().await;
+        let dismiss = "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss";
+        for request in [Request::post(dismiss), Request::delete(dismiss)] {
+            let (status, body) = call(&api, local(request), None).await;
+            assert_eq!(
+                (status, &body["code"]),
+                (403, &json!("suggestion-needs-person"))
+            );
+        }
+        let cookie = open_session(&api).await;
+        for mark in [in_run, in_session] {
+            let request = mark(as_person(Request::post(dismiss), &cookie))
+                .body(Body::empty())
+                .unwrap();
+            let (status, _, body) = send(&api.router, request).await;
+            assert_eq!(status.as_u16(), 403);
+            assert_eq!(body["code"], "suggestion-needs-person");
+        }
+        for request in [Request::post(dismiss), Request::delete(dismiss)] {
+            let request = as_person(request, &cookie).body(Body::empty()).unwrap();
+            let (status, _, body) = send(&api.router, request).await;
+            assert_eq!(status.as_u16(), 200, "{body}");
+        }
+        let bad = "/api/v1/dispatcher/suggestions/NOPE/dismiss";
+        let request = as_person(Request::post(bad), &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, body) = send(&api.router, request).await;
+        assert_eq!(
+            (status.as_u16(), &body["code"]),
             (422, &json!("suggestion-id-invalid"))
         );
     }

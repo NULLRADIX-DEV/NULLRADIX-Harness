@@ -1,23 +1,32 @@
 {
-  "title": "The dispatcher overview shows planned tickets in steps, pages its log and lists suggestions",
+  "title": "The dispatcher overview shows planned tickets in steps, pages its log and lists suggestions; hiding is for the person in the app",
   "steps": [
     {
       "name": "project",
       "http": {
         "method": "POST",
         "path": "/api/v1/projects",
-        "body": { "key": "ARC", "name": "Arches" }
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
       },
-      "save": { "project": "json.id" }
+      "save": {
+        "project": "json.id"
+      }
     },
     {
       "name": "board",
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards",
-        "body": { "name": "Main" }
+        "body": {
+          "name": "Main"
+        }
       },
-      "save": { "board": "json.id" }
+      "save": {
+        "board": "json.id"
+      }
     },
     {
       "name": "a planned ticket",
@@ -69,35 +78,57 @@
     },
     {
       "name": "the steps of the board",
-      "http": { "method": "GET", "path": "/api/v1/dispatcher?boardId={{board}}" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/dispatcher?boardId={{board}}"
+      }
     },
     {
       "name": "the log of a fresh dispatcher",
-      "http": { "method": "GET", "path": "/api/v1/dispatcher/log?level=warn" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/dispatcher/log?level=warn"
+      }
     },
     {
       "name": "a page holds at most 200 lines",
-      "http": { "method": "GET", "path": "/api/v1/dispatcher/log?limit=201" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/dispatcher/log?limit=201"
+      }
     },
     {
       "name": "an unknown level",
-      "http": { "method": "GET", "path": "/api/v1/dispatcher/log?level=loud" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/dispatcher/log?level=loud"
+      }
     },
     {
       "name": "a cursor of another kind",
-      "http": { "method": "GET", "path": "/api/v1/dispatcher/log?before=yesterday" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/dispatcher/log?before=yesterday"
+      }
     },
     {
       "name": "no runs, no suggestions",
-      "http": { "method": "GET", "path": "/api/v1/dispatcher/suggestions" },
-      "save": { "hash": "json.configHash" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/dispatcher/suggestions"
+      },
+      "save": {
+        "hash": "json.configHash"
+      }
     },
     {
       "name": "an id that is no suggestion id",
       "http": {
         "method": "POST",
         "path": "/api/v1/dispatcher/suggestions/nope/apply",
-        "body": { "configHash": "{{hash}}" }
+        "body": {
+          "configHash": "{{hash}}"
+        }
       }
     },
     {
@@ -105,7 +136,9 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/apply",
-        "body": { "configHash": "0000000000000000" }
+        "body": {
+          "configHash": "0000000000000000"
+        }
       }
     },
     {
@@ -113,26 +146,24 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/apply",
-        "body": { "configHash": "{{hash}}" }
+        "body": {
+          "configHash": "{{hash}}"
+        }
       }
     },
     {
-      "name": "hide a suggestion",
+      "name": "a token may not hide a suggestion",
       "http": {
         "method": "POST",
         "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
       }
     },
     {
-      "name": "show it again",
+      "name": "nor show one again",
       "http": {
         "method": "DELETE",
         "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
       }
-    },
-    {
-      "name": "hiding needs a suggestion id",
-      "http": { "method": "POST", "path": "/api/v1/dispatcher/suggestions/NOPE/dismiss" }
     }
   ]
 }

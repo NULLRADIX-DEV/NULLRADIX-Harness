@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
@@ -15,17 +15,12 @@ function moment(at: number): string {
   });
 }
 
-// The dispatcher log, newest first, in pages; a run card opens it on the lines of its run.
-export function DispatcherLog({
-  runId = null,
-  onClose,
-}: {
-  runId?: string | null;
-  onClose: () => void;
-}) {
+// The dispatcher log, newest first, in pages; it loads when opened and on Refresh.
+export function DispatcherLog({ onClose }: { onClose: () => void }) {
   const titleId = useId();
+  const queryClient = useQueryClient();
   const linesRef = useRef<HTMLOListElement>(null);
-  const [filter, setFilter] = useState<LogFilter>({ level: 'info', subject: '', runId });
+  const [filter, setFilter] = useState<LogFilter>({ level: 'info', subject: '' });
   const [subject, setSubject] = useState('');
   const log = useInfiniteQuery(logQuery(filter));
   const lines = log.data?.pages.flatMap((page) => page.items) ?? [];
@@ -41,7 +36,7 @@ export function DispatcherLog({
       className="panel dispatcher-dialog dispatcher-log"
     >
       <div className="dispatcher-dialog-head">
-        <h2 id={titleId}>{runId === null ? 'Dispatcher log' : 'Log of the run'}</h2>
+        <h2 id={titleId}>Dispatcher log</h2>
         <Button type="button" onClick={onClose}>
           Close
         </Button>
@@ -77,7 +72,8 @@ export function DispatcherLog({
         <Button
           type="button"
           onClick={() => {
-            void log.refetch();
+            // a reset loads the newest page only, not every older one shown
+            void queryClient.resetQueries({ queryKey: logQuery(filter).queryKey });
           }}
         >
           Refresh

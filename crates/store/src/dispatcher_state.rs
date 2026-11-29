@@ -157,10 +157,18 @@ impl DispatcherLogRepository for Store {
     async fn prune_beyond(&self, keep: u32) -> Result<u64, AppError> {
         let keep = i64::from(keep);
         let mut tx = self.begin().await?;
+        // counting needs no sort; most passes find the log below the cap
+        let lines = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "lines!: i64" FROM dispatcher_log"#)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database)?;
+        if lines <= keep {
+            return Ok(0);
+        }
         let removed = sqlx::query!(
             "DELETE FROM dispatcher_log WHERE rowid IN (
-               SELECT rowid FROM dispatcher_log ORDER BY at DESC, id DESC LIMIT -1 OFFSET ?)",
-            keep
+               SELECT rowid FROM dispatcher_log ORDER BY at, id LIMIT ?)",
+            lines - keep
         )
         .execute(&mut *tx)
         .await

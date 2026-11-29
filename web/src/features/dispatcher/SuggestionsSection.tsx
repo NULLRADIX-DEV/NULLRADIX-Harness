@@ -31,15 +31,33 @@ export function describeOp(op: PatchOp): string {
 
 const count = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
 
-// Codes after which the list is stale; the fresh one comes with the notice.
-const STALE = new Set(['suggestion-config-changed', 'suggestion-not-found', 'version-conflict']);
+const STALE_CODES = [
+  'suggestion-config-changed',
+  'suggestion-not-found',
+  'version-conflict',
+] as const;
+type StaleCode = (typeof STALE_CODES)[number];
 
-const MESSAGES = {
+// Codes after which the list is stale; the fresh one comes with the notice.
+const STALE_MESSAGES: Readonly<Record<StaleCode, string>> = {
   'suggestion-config-changed':
     'The configuration changed meanwhile; the suggestions were worked out again.',
   'suggestion-not-found': 'This suggestion is gone; the list was worked out again.',
+  'version-conflict':
+    'Someone saved the configuration meanwhile; the suggestions were worked out again.',
+};
+
+function staleMessage(error: unknown): string | null {
+  if (!(error instanceof ApiProblemError)) return null;
+  const code = STALE_CODES.find((stale) => stale === error.code);
+  return code === undefined ? null : STALE_MESSAGES[code];
+}
+
+const MESSAGES = {
+  ...STALE_MESSAGES,
   'step-up-required': 'Confirm the change first: run `nullradix confirm` and open the link.',
   'command-change-needs-person': 'Only a person may apply this change.',
+  'suggestion-needs-person': 'Only the person in the app may hide or show suggestions.',
 };
 
 function SuggestionCard({
@@ -113,7 +131,7 @@ export function SuggestionsSection() {
   const [notice, setNotice] = useState<string | null>(null);
   const busy = apply.isPending || dismiss.isPending;
   const failure = apply.error ?? dismiss.error;
-  const stale = failure instanceof ApiProblemError && STALE.has(failure.code);
+  const stale = staleMessage(failure);
   const data = list.data;
   const changes = data?.items.filter((s) => s.patch !== null && s.patch !== undefined) ?? [];
   const hints = data?.items.filter((s) => s.patch === null || s.patch === undefined) ?? [];
@@ -160,9 +178,9 @@ export function SuggestionsSection() {
       )}
       {list.isPending && <p className="muted">Working out the suggestions...</p>}
       <FormError message={problemMessage(list.error, {}, 'The suggestions could not be loaded.')} />
-      {stale ? (
+      {stale !== null ? (
         <p className="suggestion-notice" role="status">
-          {MESSAGES[failure.code as keyof typeof MESSAGES]}
+          {stale}
         </p>
       ) : (
         <FormError message={problemMessage(failure, MESSAGES, 'The suggestion failed.')} />

@@ -130,6 +130,7 @@
         "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": true,
         "boardId": "<ID-2>",
         "enabled": false,
         "lastErrors": [],
@@ -139,6 +140,14 @@
         "nextPassAt": null,
         "pausedUntil": null,
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "off",
         "steps": [
@@ -360,90 +369,37 @@
     }
   },
   {
-    "name": "hide a suggestion",
+    "name": "a token may not hide a suggestion",
     "request": {
       "method": "POST",
       "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
     },
     "response": {
       "json": {
-        "configHash": "99addd3c3d25a566",
-        "dismissed": [],
-        "insufficient": [
-          {
-            "needed": 5,
-            "profile": "small",
-            "runs": 0
-          },
-          {
-            "needed": 5,
-            "profile": "medium",
-            "runs": 0
-          },
-          {
-            "needed": 5,
-            "profile": "large",
-            "runs": 0
-          }
-        ],
-        "items": [],
-        "projects": 0,
-        "runs": 0,
-        "windowStartsAt": "<TIME>"
+        "code": "suggestion-needs-person",
+        "detail": "only the person in the app can hide or show suggestions",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:suggestion-needs-person"
       },
-      "status": 200
+      "status": 403
     }
   },
   {
-    "name": "show it again",
+    "name": "nor show one again",
     "request": {
       "method": "DELETE",
       "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
     },
     "response": {
       "json": {
-        "configHash": "99addd3c3d25a566",
-        "dismissed": [],
-        "insufficient": [
-          {
-            "needed": 5,
-            "profile": "small",
-            "runs": 0
-          },
-          {
-            "needed": 5,
-            "profile": "medium",
-            "runs": 0
-          },
-          {
-            "needed": 5,
-            "profile": "large",
-            "runs": 0
-          }
-        ],
-        "items": [],
-        "projects": 0,
-        "runs": 0,
-        "windowStartsAt": "<TIME>"
+        "code": "suggestion-needs-person",
+        "detail": "only the person in the app can hide or show suggestions",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:suggestion-needs-person"
       },
-      "status": 200
-    }
-  },
-  {
-    "name": "hiding needs a suggestion id",
-    "request": {
-      "method": "POST",
-      "path": "/api/v1/dispatcher/suggestions/NOPE/dismiss"
-    },
-    "response": {
-      "json": {
-        "code": "suggestion-id-invalid",
-        "detail": "NOPE is no suggestion id, which has 16 lower-case hex characters",
-        "status": 422,
-        "title": "Unprocessable Entity",
-        "type": "urn:nullradix:problem:suggestion-id-invalid"
-      },
-      "status": 422
+      "status": 403
     }
   }
 ]

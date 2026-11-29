@@ -2058,8 +2058,7 @@ export interface components {
              * @description Unix milliseconds.
              */
             pausedUntil: number;
-            /** @description `usage-limit`, `auth-missing` or `manual`. */
-            reason: string;
+            reason: components["schemas"]["PauseReasonDto"];
         };
         /** @description What is known about an account's Claude login and limits. */
         AccountStatusDto: {
@@ -2739,6 +2738,8 @@ export interface components {
             startedAt?: number | null;
             /** @description Ticket or question key. */
             subject?: string | null;
+            /** @description Title of its ticket or question; none once the subject is gone. */
+            title?: string | null;
             /**
              * Format: int32
              * @description Planned tickets waiting for its ticket, also through others.
@@ -2750,6 +2751,8 @@ export interface components {
             /** Format: int32 */
             active: number;
             agentPrefix: string;
+            /** @description With `boardId`: whether the dispatcher takes tickets of this board. */
+            boardDispatches?: boolean | null;
             /** Format: uuid */
             boardId?: string | null;
             enabled: boolean;
@@ -2768,6 +2771,7 @@ export interface components {
             pausedUntil?: number | null;
             /** Format: int32 */
             planning: number;
+            research: components["schemas"]["ResearchStatusDto"];
             runs: components["schemas"]["DispatcherRunDto"][];
             state: components["schemas"]["DispatcherPhaseDto"];
             /** @description The planned tickets in steps by their dependencies. */
@@ -3081,6 +3085,8 @@ export interface components {
          * @enum {string}
          */
         LineKindDto: "start" | "say" | "read" | "edit" | "search" | "test" | "run" | "todo" | "tool" | "ok" | "fail" | "done" | "abort" | "raw";
+        /** @enum {string} */
+        LogLevelDto: "debug" | "info" | "warn" | "error";
         /** @description One decision of the dispatcher. */
         LogLineDto: {
             /**
@@ -3090,8 +3096,7 @@ export interface components {
             at: number;
             /** Format: uuid */
             id: string;
-            /** @description `debug`, `info`, `warn` or `error`. */
-            level: string;
+            level: components["schemas"]["LogLevelDto"];
             /** @description At most 2000 characters. */
             message: string;
             /** Format: uuid */
@@ -3368,6 +3373,8 @@ export interface components {
              */
             until?: number | null;
         };
+        /** @enum {string} */
+        PauseReasonDto: "usage-limit" | "auth-missing" | "manual";
         /** @description A placeholder a template may use. */
         PlaceholderDto: {
             /** @description What goes there. */
@@ -3633,6 +3640,8 @@ export interface components {
         /** @description A merge job still to be processed. */
         QueuedMergeDto: {
             branch: string;
+            /** Format: uuid */
+            id: string;
             /** @description Why it waits: a busy checkout or the files of a conflict. */
             note?: string | null;
             phase: components["schemas"]["MergePhaseDto"];
@@ -3709,6 +3718,30 @@ export interface components {
              * Format: int64
              * @description Parallel research runs from 1 to 5.
              */
+            wip: number;
+        };
+        /** @description The research runs and their automation. */
+        ResearchStatusDto: {
+            /** Format: int32 */
+            active: number;
+            /** @description Open questions are researched without being asked. */
+            auto: boolean;
+            /**
+             * Format: int64
+             * @description Automatic research runs a day at most.
+             */
+            maxPerDay: number;
+            /**
+             * Format: int64
+             * @description The automation pauses after an environment fault until this Unix millisecond.
+             */
+            retryUntil?: number | null;
+            /**
+             * Format: int32
+             * @description Automatic research runs started today.
+             */
+            today: number;
+            /** Format: int64 */
             wip: number;
         };
         /**
@@ -6940,7 +6973,8 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            409: {
+            /** @description `suggestion-needs-person`: tokens and agents may not hide */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6988,7 +7022,8 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            409: {
+            /** @description `suggestion-needs-person`: tokens and agents may not show */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

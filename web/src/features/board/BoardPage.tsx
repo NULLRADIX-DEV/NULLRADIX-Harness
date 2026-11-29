@@ -132,7 +132,7 @@ export function BoardPage() {
           }}
         />
         <div className="db-board-dispatcher">
-          <DispatcherIndicator />
+          <DispatcherIndicator boardId={board?.id ?? null} />
         </div>
         <Button
           type="button"

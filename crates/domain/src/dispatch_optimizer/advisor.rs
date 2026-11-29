@@ -28,7 +28,7 @@ const DAY_MS: i64 = 86_400_000;
 
 /// Short stable id of a suggestion from its fingerprint.
 #[must_use]
-pub fn suggestion_id(fingerprint: &str) -> String {
+pub(super) fn suggestion_id(fingerprint: &str) -> String {
     let digest = Sha256::digest(fingerprint.as_bytes());
     let mut hex = String::with_capacity(SUGGESTION_ID_LEN);
     for byte in digest.iter().take(SUGGESTION_ID_LEN / 2) {

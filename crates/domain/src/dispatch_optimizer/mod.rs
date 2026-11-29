@@ -11,21 +11,21 @@ use strum::IntoStaticStr;
 
 use crate::{AbortCategory, ProfileReason, Timestamp};
 
-pub use advisor::{advise, suggestion_id};
+pub use advisor::advise;
 pub use facts::{FactsInput, OptimizerRun, collect_facts};
 pub use patch::{PatchError, apply_patch};
-pub use start_note::{StartNote, parse_start_note};
+pub use start_note::{StartNote, StartText, parse_start_note, start_comment};
 
 /// Runs a rule needs before it judges.
-pub const MIN_RUNS: i64 = 5;
+pub(crate) const MIN_RUNS: i64 = 5;
 /// Runs started this many days back count.
 pub const OPTIMIZER_DAYS: i64 = 180;
 /// Most work runs read for one evaluation; the oldest are left out beyond it.
 pub const OPTIMIZER_MAX_RUNS: u32 = 20_000;
 /// Most suggestions kept hidden; the oldest go first.
-pub const DISMISSED_MAX: usize = 500;
+pub(crate) const DISMISSED_MAX: usize = 500;
 /// Length of a suggestion id in hex characters.
-pub const SUGGESTION_ID_LEN: usize = 16;
+pub(crate) const SUGGESTION_ID_LEN: usize = 16;
 
 /// The check a suggestion comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]

@@ -20,13 +20,12 @@ export const LOG_PAGE = 100;
 export interface LogFilter {
   level: LogLevel;
   subject: string;
-  runId: string | null;
 }
 
 export function logQuery(filter: LogFilter) {
   const subject = filter.subject.trim();
   return infiniteQueryOptions({
-    queryKey: [...dispatcherKeys.log(), filter.level, subject, filter.runId] as const,
+    queryKey: [...dispatcherKeys.log(), filter.level, subject] as const,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) =>
       unwrap(
@@ -37,7 +36,6 @@ export function logQuery(filter: LogFilter) {
               limit: LOG_PAGE,
               ...(pageParam !== null && { before: pageParam }),
               ...(subject !== '' && { subject }),
-              ...(filter.runId !== null && { runId: filter.runId }),
             },
           },
         }),

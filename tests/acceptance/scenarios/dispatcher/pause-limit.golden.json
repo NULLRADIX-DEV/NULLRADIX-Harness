@@ -281,6 +281,7 @@
         ],
         "active": 0,
         "agentPrefix": "worker-",
+        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
@@ -290,6 +291,14 @@
         "nextPassAt": "<TIME>",
         "pausedUntil": "<TIME>",
         "planning": 0,
+        "research": {
+          "active": 0,
+          "auto": false,
+          "maxPerDay": 10,
+          "retryUntil": null,
+          "today": 0,
+          "wip": 1
+        },
         "runs": [],
         "state": "paused",
         "steps": [

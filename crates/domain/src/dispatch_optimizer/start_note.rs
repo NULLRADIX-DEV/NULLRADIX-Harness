@@ -12,6 +12,46 @@ pub struct StartNote {
     pub attempt: usize,
 }
 
+/// What the start comment of a run says about it.
+#[derive(Debug, Clone, Copy)]
+pub struct StartText<'a> {
+    pub agent: &'a str,
+    pub branch: &'a str,
+    pub profile: &'a str,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    pub max_turns: u32,
+    pub timeout_minutes: u32,
+    /// Why the profile was chosen, as `choose_profile` and `escalate` word it.
+    pub why: &'a str,
+    pub account: &'a str,
+    pub account_why: &'a str,
+    pub notes: &'a [String],
+}
+
+/// The start comment the dispatcher writes; [`parse_start_note`] reads it back.
+#[must_use]
+pub fn start_comment(text: &StartText<'_>) -> String {
+    let mut body = format!(
+        "[dispatch] start: handed to {}. Branch {}, profile {} (model {}, effort {}, max {} turns, {} min{REASON}{}.\nAccount: {} ({}).",
+        text.agent,
+        text.branch,
+        text.profile,
+        text.model.unwrap_or("default"),
+        text.effort.unwrap_or("default"),
+        text.max_turns,
+        text.timeout_minutes,
+        text.why,
+        text.account,
+        text.account_why,
+    );
+    if !text.notes.is_empty() {
+        body.push_str("\nNote: ");
+        body.push_str(&text.notes.join(" "));
+    }
+    body
+}
+
 const REASON: &str = "). Reason: ";
 const ATTEMPT: &str = ", attempt ";
 const ESCALATED: &str = ": escalated to ";
@@ -84,9 +124,19 @@ mod tests {
     use crate::{DispatcherConfig, Priority, choose_profile, escalate, label_overrides};
 
     fn note(why: &str) -> String {
-        format!(
-            "[dispatch] start: handed to w-1. Branch b, profile p (model m, effort e, max 3 turns, 4 min). Reason: {why}.\nAccount: a (free)."
-        )
+        start_comment(&StartText {
+            agent: "w-1",
+            branch: "b",
+            profile: "p",
+            model: Some("m"),
+            effort: None,
+            max_turns: 3,
+            timeout_minutes: 4,
+            why,
+            account: "a",
+            account_why: "free",
+            notes: &[String::from("Joined a. Worktree x.")],
+        })
     }
 
     /// The comment the start writes, from the real choice.
@@ -136,6 +186,15 @@ mod tests {
         assert_eq!(read.reason, ProfileReason::Default);
         assert_eq!(read.escalated_from.as_deref(), Some("medium"));
         assert_eq!(read.attempt, 3);
+    }
+
+    #[test]
+    fn the_comment_says_what_the_run_got() {
+        let body = note("rule 1 -> small");
+        assert!(body.starts_with(
+            "[dispatch] start: handed to w-1. Branch b, profile p (model m, effort default, max 3 turns, 4 min). Reason: rule 1 -> small.\nAccount: a (free)."
+        ));
+        assert!(body.ends_with("\nNote: Joined a. Worktree x."));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT run_id AS \"run_id!: Uuid\", body FROM comments\n               WHERE system_marker = 'start' AND run_id IS NOT NULL AND created_at >= ?1\n               ORDER BY rid",
+  "query": "SELECT c.run_id AS \"run_id!: Uuid\", c.body\n               FROM json_each(?1) j\n               JOIN projects p ON p.key = json_extract(j.value, '$.p')\n               JOIN tickets t ON t.project_id = p.id AND t.number = json_extract(j.value, '$.n')\n               JOIN comments c ON c.ticket_id = t.id\n               WHERE c.system_marker = 'start' AND c.run_id IS NOT NULL\n               ORDER BY c.rid",
   "describe": {
     "columns": [
       {
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "d7bb40604d0af192c8a5c0ac4e875937e2b18ab3670493f1df1885c67e407e52"
+  "hash": "50afec111297de26bda3633938bb69886a6ce15b9dddc214619f04e8549e44ec"
 }

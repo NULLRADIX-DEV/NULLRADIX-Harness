@@ -105,6 +105,8 @@ export function statusDto(overrides: Partial<DispatcherStatus> = {}): Dispatcher
     nextPassAt: null,
     agentPrefix: 'worker-',
     boardId: null,
+    boardDispatches: null,
+    research: { active: 0, wip: 1, auto: false, maxPerDay: 10, today: 0, retryUntil: null },
     version: 1,
     ...overrides,
   };

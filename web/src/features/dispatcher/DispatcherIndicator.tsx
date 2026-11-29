@@ -57,7 +57,8 @@ function useRefetchAtEdge(status: UseQueryResult<DispatcherStatus>) {
   }, [queryClient, pausedUntil, from, to, status.dataUpdatedAt]);
 }
 
-export function DispatcherIndicator() {
+// With a board, the overview shows the readiness of the board's tickets only.
+export function DispatcherIndicator({ boardId = null }: { boardId?: string | null }) {
   const status = useQuery(dispatcherStatusQuery());
   useRefetchAtEdge(status);
   const setEnabled = useSetDispatcherEnabled();
@@ -152,6 +153,7 @@ export function DispatcherIndicator() {
       <FormError message={problemMessage(error, {}, 'The dispatcher request failed.')} />
       {overview && (
         <DispatcherOverview
+          boardId={boardId}
           onClose={() => {
             setOverview(false);
           }}

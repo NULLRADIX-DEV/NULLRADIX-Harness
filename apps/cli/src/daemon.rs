@@ -249,6 +249,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
                 Arc::new(store.clone()),
                 dispatcher_config.clone(),
                 Arc::new(SystemClock),
+                signal.clone(),
             ),
         ),
         account_pauses,

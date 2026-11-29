@@ -8507,6 +8507,20 @@ async fn the_status_groups_planned_tickets_into_steps_and_counts_what_a_run_unlo
     let status = f.dispatcher.service.status(None).await.unwrap();
     let run = &status.runs[0];
     assert_eq!(run.unlocks, 2);
+    assert_eq!(run.title.as_deref(), Some("First"));
+    assert_eq!(status.board_dispatches, None);
+    assert_eq!(
+        (status.research.active, status.research.automation.today),
+        (0, 0)
+    );
+    assert_eq!(status.research.automation.retry_at, None);
+    let scoped = f
+        .dispatcher
+        .service
+        .status(Some(f.board.id()))
+        .await
+        .unwrap();
+    assert_eq!(scoped.board_dispatches, Some(true));
     let slugs: Vec<String> = accounts
         .iter()
         .map(|a| a.slug().as_str().to_owned())

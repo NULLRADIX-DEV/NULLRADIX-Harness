@@ -173,7 +173,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         log.clone(),
     );
     let research = ResearchRuns::new(ResearchParts {
-        questions: deps.questions,
+        questions: deps.questions.clone(),
         tickets: deps.tickets.clone(),
         comments: deps.comments.clone(),
         boards: deps.boards.clone(),
@@ -363,6 +363,8 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         runs: deps.runs,
         boards: deps.boards,
         account_list: deps.accounts.clone(),
+        tickets: deps.tickets.clone(),
+        questions: deps.questions.clone(),
         merge_jobs: deps.merge_jobs.clone(),
         worktrees: deps.worktree_repository.clone(),
         clock: deps.clock,
