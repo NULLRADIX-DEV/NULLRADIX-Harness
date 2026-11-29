@@ -3065,6 +3065,16 @@
               }
             }
           },
+          "400": {
+            "description": "`request-body-unreadable`: the client stopped sending the image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -3074,8 +3084,18 @@
               }
             }
           },
+          "403": {
+            "description": "`image-upload-needs-person`: tokens and agents cannot paste images",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "`image-invalid` (empty or not a PNG, JPEG or WebP) or `image-too-large` above 5 MiB",
+            "description": "`image-invalid` (empty, not a PNG, JPEG or WebP, or no size in its header), `image-too-large` above 5 MiB or `image-too-many-pixels` above 32 million pixels or 16384 on a side",
             "content": {
               "application/json": {
                 "schema": {

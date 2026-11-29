@@ -3,40 +3,71 @@ import createDOMPurify, { type Config } from 'dompurify';
 // Pasted images live on this origin; data images stay possible as the CSP allows them.
 const IMAGE_SRC =
   /^(\/api\/v1\/images\/[0-9a-f]{64}\.(png|jpg|webp)|data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]+)$/i;
-const SAFE_HREF = /^(https?:|mailto:|#|\/(?!\/))/i;
-const EXTERNAL = /^(https?:|mailto:)/i;
+const LINK_PROTOCOLS: readonly string[] = ['http:', 'https:', 'mailto:'];
+const CODE_LANGUAGE = /^language-[\w+#.-]{1,40}$/;
 
-const html = createDOMPurify(window);
+// Elements the renderer made carry the nonce of the render in this attribute.
+export const OWN_ATTRIBUTE = 'data-md';
+const OWN_ONLY = ['data-task', 'data-ticket'];
 
-html.addHook('afterSanitizeAttributes', (node) => {
-  if (node instanceof HTMLAnchorElement) {
-    const href = node.getAttribute('href');
-    if (href !== null && !SAFE_HREF.test(href.trim())) node.removeAttribute('href');
-    if (href !== null && EXTERNAL.test(href.trim())) {
-      node.setAttribute('target', '_blank');
-      node.setAttribute('rel', 'noopener noreferrer');
-    }
-  } else if (node instanceof HTMLImageElement) {
-    const src = node.getAttribute('src');
-    if (src !== null && !IMAGE_SRC.test(src.trim())) node.removeAttribute('src');
-  } else if (node instanceof HTMLInputElement) {
-    // only task boxes stay; any other input becomes a locked box
-    if (node.type !== 'checkbox') node.setAttribute('type', 'checkbox');
-    node.setAttribute('disabled', '');
+// Where a link really goes, as the browser resolves it; null for anything but web and mail.
+function linkTarget(href: string): URL | null {
+  try {
+    const url = new URL(href, window.location.origin);
+    return LINK_PROTOCOLS.includes(url.protocol) ? url : null;
+  } catch {
+    return null;
   }
-});
+}
+
+function checkHref(node: Element) {
+  const href = node.getAttribute('href');
+  if (href === null) return;
+  const url = linkTarget(href);
+  if (url === null) {
+    node.removeAttribute('href');
+    return;
+  }
+  // a same-origin address keeps its own form, such as `#plan`
+  if (url.origin !== window.location.origin) {
+    node.setAttribute('href', url.href);
+    node.setAttribute('target', '_blank');
+    node.setAttribute('rel', 'noopener noreferrer');
+  }
+}
 
 const HTML_CONFIG: Config = {
   USE_PROFILES: { html: true },
   FORBID_TAGS: ['style', 'form', 'button', 'select', 'textarea', 'option', 'dialog', 'template'],
   FORBID_ATTR: ['style', 'srcset', 'action', 'formaction', 'ping', 'target'],
   ALLOW_DATA_ATTR: false,
-  ADD_ATTR: ['data-task', 'data-ticket'],
+  ADD_ATTR: [...OWN_ONLY, OWN_ATTRIBUTE],
 };
 
-// HTML from Markdown with scripts, handlers, foreign links and styles removed.
-export function sanitizeHtml(dirty: string): string {
-  return html.sanitize(dirty, HTML_CONFIG);
+// HTML from Markdown with scripts, handlers, foreign links, styles and fake app parts removed.
+export function sanitizeHtml(dirty: string, nonce: string): string {
+  const purify = createDOMPurify(window);
+  purify.addHook('afterSanitizeAttributes', (node) => {
+    const own = node.getAttribute(OWN_ATTRIBUTE) === nonce;
+    node.removeAttribute(OWN_ATTRIBUTE);
+    node.removeAttribute('id');
+    const kind = node.getAttribute('class');
+    const language = node.localName === 'code' && kind !== null && CODE_LANGUAGE.test(kind);
+    if (!own) {
+      for (const name of OWN_ONLY) node.removeAttribute(name);
+      if (!language) node.removeAttribute('class');
+    }
+    checkHref(node);
+    if (node instanceof HTMLImageElement) {
+      const src = node.getAttribute('src');
+      if (src !== null && !IMAGE_SRC.test(src.trim())) node.removeAttribute('src');
+    } else if (node instanceof HTMLInputElement) {
+      // only task boxes stay; any other input becomes a locked box
+      if (node.type !== 'checkbox') node.setAttribute('type', 'checkbox');
+      node.setAttribute('disabled', '');
+    }
+  });
+  return purify.sanitize(dirty, HTML_CONFIG);
 }
 
 const svg = createDOMPurify(window);

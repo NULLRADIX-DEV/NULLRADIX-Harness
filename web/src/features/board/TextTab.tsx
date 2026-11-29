@@ -2,11 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent } from 'react';
 import { ticketsQuery, type Ticket } from '../tickets/queries';
 import type { TicketActions } from './useTicketActions';
+import { MarkdownEditor, MarkdownView, MermaidBlock } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
-import { MarkdownEditor } from '../markdown/MarkdownEditor';
-import { MarkdownView } from '../markdown/MarkdownView';
-import { MermaidBlock } from '../markdown/MermaidBlock';
-import { toggleTask } from '../markdown/tasks';
 
 export type TextField = 'description' | 'acceptance' | 'plan' | 'handbook' | 'diagram';
 
@@ -31,6 +28,7 @@ export function TextTab({
   actions: TicketActions;
 }) {
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [uploads, setUploads] = useState(0);
   const text = ticket[field];
   const diagram = field === 'diagram';
   const title = `${ticket.key} ${label}`;
@@ -41,7 +39,7 @@ export function TextTab({
   });
 
   async function save() {
-    if (edit === null || actions.busy) return;
+    if (edit === null || actions.busy || uploads > 0) return;
     if (edit.draft !== text && text !== edit.from) {
       setEdit({ ...edit, from: text });
       actions.conflict(label);
@@ -52,10 +50,8 @@ export function TextTab({
     if (await actions.save(change)) setEdit(null);
   }
 
-  function tick(index: number) {
+  function tick(next: string) {
     if (actions.busy) return;
-    const next = toggleTask(text, index);
-    if (next === null) return;
     const change: Partial<Record<TextField, string>> = {};
     change[field] = next;
     void actions.save(change);
@@ -87,12 +83,13 @@ export function TextTab({
             setEdit((before) => (before === null ? null : { ...before, draft }));
           }}
           onKeyDown={onKeyDown}
+          onUploadsChange={setUploads}
         />
         <div className="actions">
           <Button
             type="button"
             variant="primary"
-            disabled={actions.busy || edit.draft === text}
+            disabled={actions.busy || uploads > 0 || edit.draft === text}
             onClick={() => void save()}
           >
             Save (Ctrl+Enter)
@@ -126,7 +123,7 @@ export function TextTab({
       ) : diagram ? (
         <MermaidBlock source={text} title={title} />
       ) : (
-        <MarkdownView source={text} diagramTitle={title} onToggleTask={tick} />
+        <MarkdownView source={text} diagramTitle={title} onChange={tick} />
       )}
     </>
   );

@@ -7678,6 +7678,15 @@ export interface operations {
                     "application/json": components["schemas"]["ImageDto"];
                 };
             };
+            /** @description `request-body-unreadable`: the client stopped sending the image */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -7686,7 +7695,16 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `image-invalid` (empty or not a PNG, JPEG or WebP) or `image-too-large` above 5 MiB */
+            /** @description `image-upload-needs-person`: tokens and agents cannot paste images */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `image-invalid` (empty, not a PNG, JPEG or WebP, or no size in its header), `image-too-large` above 5 MiB or `image-too-many-pixels` above 32 million pixels or 16384 on a side */
             422: {
                 headers: {
                     [name: string]: unknown;

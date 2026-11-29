@@ -1,11 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent } from 'react';
 import { ticketsQuery, type Comment } from '../tickets/queries';
-import { MarkdownEditor } from '../markdown/MarkdownEditor';
-import { MarkdownView } from '../markdown/MarkdownView';
 import { dayLabel } from './TicketHistory';
 import type { TicketActions } from './useTicketActions';
 import { useNow } from '../../shared/lib/useNow';
+import { MarkdownEditor, MarkdownView } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -26,6 +25,7 @@ export function initials(name: string): string {
 // Markdown box with the send button below; Ctrl+Enter or Cmd+Enter sends, blank text never.
 function Composer({ actions, boardId }: { actions: TicketActions; boardId?: string | undefined }) {
   const [body, setBody] = useState('');
+  const [uploads, setUploads] = useState(0);
   const { data: tickets = [] } = useQuery({
     ...ticketsQuery(boardId ?? ''),
     enabled: boardId !== undefined && body !== '',
@@ -33,7 +33,7 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
   const empty = body.trim() === '';
 
   function send() {
-    if (empty || actions.busy) return;
+    if (empty || actions.busy || uploads > 0) return;
     void actions.comment(body).then((saved) => {
       if (saved) setBody('');
     });
@@ -57,6 +57,7 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
           showPreview={body.trim() !== ''}
           onChange={setBody}
           onKeyDown={onKeyDown}
+          onUploadsChange={setUploads}
         />
         <div className="db-composer-actions">
           <span className="muted">Ctrl+Enter</span>
@@ -64,7 +65,7 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
             type="button"
             variant="primary"
             className="small"
-            disabled={empty || actions.busy}
+            disabled={empty || actions.busy || uploads > 0}
             onClick={send}
           >
             Comment

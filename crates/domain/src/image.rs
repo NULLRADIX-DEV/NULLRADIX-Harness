@@ -11,6 +11,9 @@ pub const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// What all stored images may take together; a full store refuses new ones.
 pub const IMAGE_STORE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 pub const IMAGE_STORE_MAX_FILES: usize = 20_000;
+/// Pixels a browser decodes for one image; a small file may unpack far beyond its bytes.
+const IMAGE_MAX_PIXELS: u64 = 32_000_000;
+const IMAGE_MAX_SIDE: u32 = 16_384;
 
 const DIGEST_CHARS: usize = 64;
 
@@ -23,6 +26,8 @@ pub enum ImageError {
     TooLarge,
     #[error("the image is not a PNG, JPEG or WebP")]
     NotAnImage,
+    #[error("the image has more than {IMAGE_MAX_PIXELS} pixels or a side above {IMAGE_MAX_SIDE}")]
+    TooManyPixels,
     #[error("the image name is not a checksum with a png, jpg or webp ending")]
     InvalidName,
 }
@@ -34,6 +39,87 @@ pub struct ImageName {
     kind: PreviewImage,
 }
 
+fn u16_be(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from(u16::from_be_bytes(
+        bytes.get(at..at + 2)?.try_into().ok()?,
+    )))
+}
+
+fn u16_le(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from(u16::from_le_bytes(
+        bytes.get(at..at + 2)?.try_into().ok()?,
+    )))
+}
+
+fn u24_le(bytes: &[u8], at: usize) -> Option<u32> {
+    let part = bytes.get(at..at + 3)?;
+    Some(u32::from(part[0]) | u32::from(part[1]) << 8 | u32::from(part[2]) << 16)
+}
+
+fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let side = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    Some((side(16)?, side(20)?))
+}
+
+/// The frame header of the first SOF segment; one pass over the segment lengths.
+fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut at = 2;
+    loop {
+        if *bytes.get(at)? != 0xff {
+            return None;
+        }
+        while *bytes.get(at)? == 0xff {
+            at += 1;
+        }
+        let marker = *bytes.get(at)?;
+        match marker {
+            0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => {
+                return Some((u16_be(bytes, at + 6)?, u16_be(bytes, at + 4)?));
+            }
+            0x01 | 0xd0..=0xd7 => at += 1,
+            0xd8..=0xda => return None,
+            _ => at += 1 + usize::try_from(u16_be(bytes, at + 1)?).ok()?,
+        }
+    }
+}
+
+fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    match bytes.get(12..16)? {
+        b"VP8 " if bytes.get(23..26)? == [0x9d, 0x01, 0x2a] => {
+            Some((u16_le(bytes, 26)? & 0x3fff, u16_le(bytes, 28)? & 0x3fff))
+        }
+        b"VP8L" if *bytes.get(20)? == 0x2f => {
+            let bits = u32::from_le_bytes(bytes.get(21..25)?.try_into().ok()?);
+            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+        }
+        b"VP8X" => Some((u24_le(bytes, 24)? + 1, u24_le(bytes, 27)? + 1)),
+        _ => None,
+    }
+}
+
+/// The size from the header; an image without a readable header is no image.
+fn check_pixels(kind: PreviewImage, bytes: &[u8]) -> Result<(), ImageError> {
+    let size = match kind {
+        PreviewImage::Png => png_size(bytes),
+        PreviewImage::Jpeg => jpeg_size(bytes),
+        PreviewImage::Webp => webp_size(bytes),
+    };
+    let (width, height) = size.ok_or(ImageError::NotAnImage)?;
+    if width == 0 || height == 0 {
+        return Err(ImageError::NotAnImage);
+    }
+    if width > IMAGE_MAX_SIDE
+        || height > IMAGE_MAX_SIDE
+        || u64::from(width) * u64::from(height) > IMAGE_MAX_PIXELS
+    {
+        return Err(ImageError::TooManyPixels);
+    }
+    Ok(())
+}
+
 const fn extension(kind: PreviewImage) -> &'static str {
     match kind {
         PreviewImage::Png => "png",
@@ -43,7 +129,7 @@ const fn extension(kind: PreviewImage) -> &'static str {
 }
 
 impl ImageName {
-    /// The name of `bytes`, checked by size and by their first bytes.
+    /// The name of `bytes`, checked by size, by their first bytes and by the pixels they hold.
     pub fn of(bytes: &[u8]) -> Result<Self, ImageError> {
         if bytes.is_empty() {
             return Err(ImageError::Empty);
@@ -52,6 +138,7 @@ impl ImageName {
             return Err(ImageError::TooLarge);
         }
         let kind = PreviewImage::sniff(bytes).ok_or(ImageError::NotAnImage)?;
+        check_pixels(kind, bytes)?;
         let digest = Sha256::digest(bytes)
             .iter()
             .fold(String::new(), |mut text, byte| {
@@ -102,7 +189,67 @@ impl std::fmt::Display for ImageName {
 mod tests {
     use super::*;
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10";
+    const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x04JF\xff\xc0\0\x11\x08\0\x10\0\x20\x03";
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes
+    }
+
+    fn webp(chunk: &[u8]) -> Vec<u8> {
+        let mut bytes = b"RIFF\0\0\0\0WEBP".to_vec();
+        bytes.extend_from_slice(chunk);
+        bytes
+    }
+
+    #[test]
+    fn the_size_comes_from_the_header_of_each_kind() {
+        assert!(ImageName::of(PNG).is_ok());
+        assert!(ImageName::of(JPEG).is_ok());
+        let lossy = webp(b"VP8 \0\0\0\0\0\0\0\x9d\x01\x2a\x10\0\x10\0");
+        let lossless = webp(b"VP8L\0\0\0\0\x2f\x0f\xc0\x03\0");
+        let extended = webp(b"VP8X\0\0\0\0\0\0\0\0\x0f\0\0\x0f\0\0");
+        for bytes in [lossy, lossless, extended] {
+            assert!(ImageName::of(&bytes).is_ok(), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_small_file_with_a_huge_canvas_is_refused() {
+        assert_eq!(
+            ImageName::of(&png(16_385, 1)),
+            Err(ImageError::TooManyPixels)
+        );
+        assert_eq!(
+            ImageName::of(&png(8_000, 8_000)),
+            Err(ImageError::TooManyPixels)
+        );
+        assert!(ImageName::of(&png(8_000, 4_000)).is_ok());
+        let wide = webp(b"VP8X\0\0\0\0\0\0\0\0\xff\x3f\0\xff\x3f\0");
+        assert_eq!(ImageName::of(&wide), Err(ImageError::TooManyPixels));
+        let jpeg = b"\xff\xd8\xff\xc0\0\x11\x08\xff\xff\xff\xff\x03";
+        assert_eq!(ImageName::of(jpeg), Err(ImageError::TooManyPixels));
+    }
+
+    #[test]
+    fn a_header_without_a_size_is_no_image() {
+        for bytes in [
+            &b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..],
+            &png(0, 10),
+            b"\xff\xd8\xff\xda\0\x02",
+            b"\xff\xd8\xff\xe0\xff\xff",
+            b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0",
+        ] {
+            assert_eq!(
+                ImageName::of(bytes),
+                Err(ImageError::NotAnImage),
+                "{bytes:?}"
+            );
+        }
+    }
 
     #[test]
     fn an_image_is_named_by_its_checksum_and_kind() {
@@ -118,7 +265,7 @@ mod tests {
         );
         assert_eq!(ImageName::parse(&text), Ok(name.clone()));
         assert_eq!(name.kind(), PreviewImage::Png);
-        let jpeg = ImageName::of(b"\xff\xd8\xff\xe0\0\x10JFIF").unwrap();
+        let jpeg = ImageName::of(JPEG).unwrap();
         assert_eq!(
             jpeg.file_name().split_once('.').map(|(_, ending)| ending),
             Some("jpg")

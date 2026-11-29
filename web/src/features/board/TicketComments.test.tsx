@@ -44,7 +44,7 @@ describe('TicketComments', () => {
       'claude',
       'Ben',
     ]);
-    const body = within(items[0] ?? document.body).getByText(/Step 1 done/);
+    const body = await within(items[0] ?? document.body).findByText(/Step 1 done/);
     expect(body.textContent).toBe('Step 1 done\n  tests pass');
     expect(within(items[0] ?? document.body).getByText('agent')).toBeInTheDocument();
     expect(within(items[1] ?? document.body).queryByText('agent')).not.toBeInTheDocument();
@@ -54,7 +54,7 @@ describe('TicketComments', () => {
     const { api } = server();
     renderApp('/board');
     const panel = await openComments();
-    const box = panel.getByRole('textbox', { name: 'New comment' });
+    const box = await panel.findByRole('textbox', { name: 'New comment' });
 
     await userEvent.type(box, 'Looks good{Control>}{Enter}{/Control}');
 
@@ -70,7 +70,7 @@ describe('TicketComments', () => {
     const { api } = server();
     renderApp('/board');
     const panel = await openComments();
-    const box = panel.getByRole('textbox', { name: 'New comment' });
+    const box = await panel.findByRole('textbox', { name: 'New comment' });
 
     await userEvent.type(box, '   {Control>}{Enter}{/Control}');
 
@@ -83,7 +83,7 @@ describe('TicketComments', () => {
     renderApp('/board');
     const panel = await openComments();
     api.set(`POST ${BASE}/comments`, () => problem(422, 'comment-empty', 'the comment is empty'));
-    const box = panel.getByRole('textbox', { name: 'New comment' });
+    const box = await panel.findByRole('textbox', { name: 'New comment' });
 
     await userEvent.type(box, 'Only spaces to the daemon');
     await userEvent.click(panel.getByRole('button', { name: 'Comment' }));

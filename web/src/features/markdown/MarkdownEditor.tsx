@@ -35,14 +35,23 @@ interface Suggesting extends RefQuery {
   active: number;
 }
 
-let uploads = 0;
+// Where a drop lands in the text; browsers without the call use the caret.
+function dropOffset(box: HTMLTextAreaElement, x: number, y: number): number {
+  const finder = (document as { caretPositionFromPoint?: Document['caretPositionFromPoint'] })
+    .caretPositionFromPoint;
+  const position = finder?.call(document, x, y);
+  return position?.offsetNode === box ? position.offset : box.selectionStart;
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 // A Markdown text box with a live preview, ticket suggestions after `#` and pasted images.
 export function MarkdownEditor({
   value,
   onChange,
   label,
-  id,
   rows = 12,
   placeholder,
   autoFocus = false,
@@ -51,11 +60,11 @@ export function MarkdownEditor({
   kind = 'markdown',
   diagramTitle,
   showPreview = true,
+  onUploadsChange,
 }: {
   value: string;
   onChange: (value: string) => void;
   label: string;
-  id?: string;
   rows?: number;
   placeholder?: string;
   autoFocus?: boolean;
@@ -65,18 +74,25 @@ export function MarkdownEditor({
   kind?: 'markdown' | 'diagram';
   diagramTitle?: string | undefined;
   showPreview?: boolean;
+  // the number of images still uploading; their placeholders must not be saved
+  onUploadsChange?: (pending: number) => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const latest = useRef(value);
   const caret = useRef<number | null>(null);
   const [suggesting, setSuggesting] = useState<Suggesting | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [pending, setPending] = useState(0);
   const listId = useId();
   const preview = useSettled(value);
 
   useLayoutEffect(() => {
     latest.current = value;
   }, [value]);
+
+  useEffect(() => {
+    onUploadsChange?.(pending);
+  }, [pending, onUploadsChange]);
 
   const choices = suggesting === null ? [] : suggestTickets(tickets, suggesting.query);
   const open = choices.length > 0;
@@ -150,34 +166,39 @@ export function MarkdownEditor({
     onKeyDown?.(event);
   }
 
-  async function addImages(files: File[], at: number) {
-    setProblem(null);
-    let insertAt = at;
-    for (const file of files) {
-      if (!IMAGE_TYPES.includes(file.type)) {
-        setProblem(`${file.name || 'The image'} is no PNG, JPEG or WebP image.`);
-        continue;
-      }
-      if (file.size > IMAGE_MAX_BYTES) {
-        setProblem(`${file.name || 'The image'} is larger than 5 MiB.`);
-        continue;
-      }
-      uploads += 1;
-      const token = `![Uploading image ${String(uploads)}...]()`;
-      const text = latest.current;
-      change(text.slice(0, insertAt) + token + text.slice(insertAt), insertAt + token.length);
-      insertAt += token.length;
-      try {
-        const url = await uploadImage(file);
-        const link = `![${file.name.replace(/[[\]]/g, '') || 'image'}](${url})`;
-        change(latest.current.replace(token, link));
-      } catch (error) {
-        change(latest.current.replace(token, ''));
-        setProblem(
-          `The image could not be stored: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+  async function upload(file: File, marker: string) {
+    try {
+      const url = await uploadImage(file);
+      const link = `![${file.name.replace(/[[]]/g, '') || 'image'}](${url})`;
+      change(latest.current.replace(marker, link));
+    } catch (error) {
+      change(latest.current.replace(marker, ''));
+      setProblem(`The image could not be stored: ${message(error)}`);
+    } finally {
+      setPending((before) => before - 1);
     }
+  }
+
+  // Each image gets a placeholder of its own; typing or another upload never moves it.
+  function insert(files: File[], text: string, from: number, to: number) {
+    setProblem(null);
+    const accepted = files.filter((file) => {
+      const name = file.name || 'The image';
+      if (!IMAGE_TYPES.includes(file.type)) setProblem(`${name} is no PNG, JPEG or WebP image.`);
+      else if (file.size > IMAGE_MAX_BYTES) setProblem(`${name} is larger than 5 MiB.`);
+      else return true;
+      return false;
+    });
+    const markers = accepted.map(
+      (file) => `![Uploading ${file.name.replace(/[[]]/g, '')}...](upload:${crypto.randomUUID()})`,
+    );
+    const added = text + markers.join('');
+    const current = latest.current;
+    change(current.slice(0, from) + added + current.slice(to), from + added.length);
+    setPending((before) => before + accepted.length);
+    accepted.forEach((file, index) => {
+      void upload(file, markers[index] ?? '');
+    });
   }
 
   function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -186,12 +207,13 @@ export function MarkdownEditor({
     if (files.length === 0) return;
     event.preventDefault();
     const target = event.currentTarget;
-    const text = target.value;
-    const start = target.selectionStart;
-    // the pasted image replaces the selected text
-    if (target.selectionEnd > start)
-      change(text.slice(0, start) + text.slice(target.selectionEnd), start);
-    void addImages(files, start);
+    // text copied together with the image stays
+    insert(
+      files,
+      event.clipboardData.getData('text/plain'),
+      target.selectionStart,
+      target.selectionEnd,
+    );
   }
 
   function onDrop(event: DragEvent<HTMLTextAreaElement>) {
@@ -199,7 +221,8 @@ export function MarkdownEditor({
     const files = imageFiles(event.dataTransfer);
     if (files.length === 0) return;
     event.preventDefault();
-    void addImages(files, event.currentTarget.selectionStart);
+    const at = dropOffset(event.currentTarget, event.clientX, event.clientY);
+    insert(files, '', at, at);
   }
 
   const optionId = (index: number) => `${listId}-${String(index)}`;
@@ -209,7 +232,6 @@ export function MarkdownEditor({
       <div className="md-editor-write">
         <textarea
           ref={box}
-          id={id}
           aria-label={label}
           rows={rows}
           spellCheck={false}

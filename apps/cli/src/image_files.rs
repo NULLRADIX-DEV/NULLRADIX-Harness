@@ -13,11 +13,15 @@ struct Budget {
     files: usize,
 }
 
+type Gate = Arc<dyn Fn() + Send + Sync>;
+
 pub(crate) struct FolderImages {
     dir: PathBuf,
     budget: Budget,
     // one writer at a time: two uploads must not both pass the budget check
     writing: Arc<Mutex<()>>,
+    // runs between the budget check and the write; tests hold a write there
+    checked: Gate,
 }
 
 impl FolderImages {
@@ -30,13 +34,14 @@ impl FolderImages {
             dir,
             budget: Budget { bytes, files },
             writing: Arc::new(Mutex::new(())),
+            checked: Arc::new(|| {}),
         }
     }
 }
 
 const PART: &str = ".part";
 
-/// Bytes and count of the finished images; parts of a broken write do not count.
+/// Bytes and count of the finished images; parts of a broken write are removed.
 fn usage(dir: &Path) -> std::io::Result<(u64, usize)> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -47,8 +52,13 @@ fn usage(dir: &Path) -> std::io::Result<(u64, usize)> {
     for entry in entries {
         let entry = entry?;
         let meta = entry.metadata()?;
-        let part = entry.file_name().to_string_lossy().ends_with(PART);
-        if meta.is_file() && !part {
+        if !meta.is_file() {
+            continue;
+        }
+        // the caller holds the write lock: a part left now is from a write that broke off
+        if entry.file_name().to_string_lossy().ends_with(PART) {
+            std::fs::remove_file(entry.path())?;
+        } else {
             bytes += meta.len();
             files += 1;
         }
@@ -56,7 +66,13 @@ fn usage(dir: &Path) -> std::io::Result<(u64, usize)> {
     Ok((bytes, files))
 }
 
-fn put_file(dir: &Path, name: &str, bytes: &[u8], budget: Budget) -> Result<(), PutError> {
+fn put_file(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    budget: Budget,
+    checked: &Gate,
+) -> Result<(), PutError> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(name);
     if path.is_file() {
@@ -67,11 +83,14 @@ fn put_file(dir: &Path, name: &str, bytes: &[u8], budget: Budget) -> Result<(), 
     if files >= budget.files || used.saturating_add(size) > budget.bytes {
         return Err(PutError::Full);
     }
+    checked();
     // a reader never sees half an image: the name appears only once the bytes are written
     let part = dir.join(format!("{name}{PART}"));
     std::fs::write(&part, bytes)?;
     if let Err(error) = std::fs::rename(&part, &path) {
-        let _ = std::fs::remove_file(&part);
+        if let Err(cleanup) = std::fs::remove_file(&part) {
+            tracing::warn!(error = %cleanup, part = %part.display(), "cannot remove the part of an image; the next write removes it");
+        }
         return Err(error.into());
     }
     Ok(())
@@ -93,17 +112,18 @@ fn read_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 #[async_trait]
 impl ImageStore for FolderImages {
     async fn put(&self, name: &ImageName, bytes: Vec<u8>) -> Result<(), PutError> {
-        let (dir, name, budget, writing) = (
+        let (dir, name, budget, writing, checked) = (
             self.dir.clone(),
             name.file_name(),
             self.budget,
             self.writing.clone(),
+            self.checked.clone(),
         );
         tokio::task::spawn_blocking(move || {
             let _guard = writing
                 .lock()
                 .map_err(|_| std::io::Error::other("an image write panicked"))?;
-            put_file(&dir, &name, &bytes, budget)
+            put_file(&dir, &name, &bytes, budget, &checked)
         })
         .await
         .map_err(|error| PutError::Failed(std::io::Error::other(error)))?
@@ -121,8 +141,8 @@ impl ImageStore for FolderImages {
 mod tests {
     use super::*;
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
-    const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10";
+    const JPEG: &[u8] = b"\xff\xd8\xff\xc0\0\x11\x08\0\x10\0\x20\x03";
 
     fn name(bytes: &[u8]) -> ImageName {
         ImageName::of(bytes).unwrap()
@@ -163,15 +183,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_part_left_by_a_broken_write_is_no_image_and_takes_no_room() {
+    async fn a_part_left_by_a_broken_write_is_no_image_and_goes_with_the_next_write() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("images");
         std::fs::create_dir_all(&folder).unwrap();
         let png = name(PNG);
-        std::fs::write(folder.join(format!("{png}{PART}")), b"half").unwrap();
+        let stale = folder.join(format!("{}{PART}", name(JPEG)));
+        std::fs::write(&stale, b"half").unwrap();
         let images = FolderImages::with_budget(folder, 1024, 1);
-        assert_eq!(images.get(&png).await.unwrap(), None);
+        assert_eq!(images.get(&name(JPEG)).await.unwrap(), None);
         images.put(&png, PNG.to_vec()).await.unwrap();
         assert_eq!(images.get(&png).await.unwrap().as_deref(), Some(PNG));
+        assert!(!stale.exists());
+    }
+
+    #[tokio::test]
+    async fn a_file_larger_than_an_image_may_be_is_never_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("images");
+        std::fs::create_dir_all(&folder).unwrap();
+        let png = name(PNG);
+        let mut big = PNG.to_vec();
+        big.resize(IMAGE_MAX_BYTES + 1, 0);
+        std::fs::write(folder.join(png.file_name()), &big).unwrap();
+        let images = FolderImages::new(folder);
+        assert_eq!(images.get(&png).await.unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_uploads_never_both_pass_the_budget_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (checked_tx, checked) = std::sync::mpsc::channel::<()>();
+        let (release, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let mut images = FolderImages::with_budget(dir.path().join("images"), 1024, 1);
+        images.checked = Arc::new(move || {
+            checked_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+        });
+        let images = Arc::new(images);
+        let put = |bytes: &'static [u8]| {
+            let images = images.clone();
+            tokio::spawn(async move { images.put(&name(bytes), bytes.to_vec()).await })
+        };
+        let first = put(PNG);
+        checked.recv().unwrap();
+        let second = put(JPEG);
+        // proving a wait needs a deadline; without the lock the second check arrives at once
+        let raced = checked.recv_timeout(std::time::Duration::from_millis(300));
+        assert!(
+            raced.is_err(),
+            "the second upload passed the check while the first wrote"
+        );
+        release.send(()).unwrap();
+        first.await.unwrap().unwrap();
+        let refused = second.await.unwrap();
+        assert!(matches!(refused, Err(PutError::Full)), "{refused:?}");
     }
 }

@@ -2,11 +2,41 @@ import type { MermaidLook } from '@nullradix/theme-sdk';
 import { sanitizeSvg, type CleanSvg } from './sanitize';
 
 // The font Mermaid measures with and the image shows; a theme may name its own.
-export const DIAGRAM_FONT = '"trebuchet ms", verdana, arial, sans-serif';
+const DIAGRAM_FONT = '"trebuchet ms", verdana, arial, sans-serif';
 // Longest diagram source drawn; legacy had the same Mermaid default.
-export const DIAGRAM_MAX_CHARS = 50_000;
+const DIAGRAM_MAX_CHARS = 50_000;
 
-export interface DrawOptions {
+// An %%{init}%% line in a diagram may not change these; Mermaid's own list comes first.
+export const LOCKED_SETTINGS = [
+  'secure',
+  'securityLevel',
+  'startOnLoad',
+  'maxTextSize',
+  'suppressErrorRendering',
+  'maxEdges',
+  'htmlLabels',
+  'flowchart',
+  'layout',
+  'fontFamily',
+  'themeCSS',
+];
+
+function family(name: string): string {
+  return name.trim().replace(/["']/g, '').toLowerCase();
+}
+
+// An image cannot load web fonts: a theme font counts only when the system has it.
+export function systemFonts(families: string | undefined): string {
+  const fonts = (document as { fonts?: Iterable<FontFace> }).fonts ?? [];
+  const loaded = new Set(Array.from(fonts, (face) => family(face.family)));
+  const own = (families ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '' && !loaded.has(family(name)));
+  return [...own, DIAGRAM_FONT].join(', ');
+}
+
+interface DrawOptions {
   dark: boolean;
   look: MermaidLook | undefined;
 }
@@ -20,7 +50,7 @@ const nodes = Node.prototype as unknown as { insertBefore: InsertBefore; appendC
 
 const isStyle = (node: Node) => node instanceof Element && node.localName === 'style';
 
-export interface Drawn<T> {
+interface Drawn<T> {
   result: T;
   // CSS of the style blocks Mermaid tried to put into the page
   styles: string[];
@@ -62,19 +92,19 @@ async function cspSafe<T>(work: () => Promise<T>): Promise<Drawn<T>> {
 }
 
 let queue: Promise<unknown> = Promise.resolve();
-let drawn = 0;
 
 async function drawNow(source: string, options: DrawOptions): Promise<CleanSvg> {
   const { default: mermaid } = await import('mermaid');
-  const font = options.look?.fontFamily ?? DIAGRAM_FONT;
+  const font = systemFonts(options.look?.fontFamily);
   mermaid.initialize({
+    theme: options.dark ? 'dark' : 'default',
+    ...options.look,
     startOnLoad: false,
     securityLevel: 'strict',
+    secure: LOCKED_SETTINGS,
     maxTextSize: DIAGRAM_MAX_CHARS,
     htmlLabels: false,
     layout: 'dagre',
-    theme: options.dark ? 'dark' : 'default',
-    ...options.look,
     fontFamily: font,
   });
   const box = document.createElement('div');
@@ -83,9 +113,8 @@ async function drawNow(source: string, options: DrawOptions): Promise<CleanSvg> 
   box.style.fontFamily = font;
   document.body.append(box);
   try {
-    drawn += 1;
     const { result, styles } = await cspSafe(() =>
-      mermaid.render(`diagram-${String(drawn)}`, source, box),
+      mermaid.render(`diagram-${crypto.randomUUID()}`, source, box),
     );
     const clean = sanitizeSvg(result.svg, styles);
     if (!clean) throw new Error('Mermaid returned no SVG');

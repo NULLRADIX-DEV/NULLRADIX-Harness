@@ -3,9 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nullradix_domain::{
-    IMAGE_MAX_BYTES, IMAGE_STORE_MAX_BYTES, IMAGE_STORE_MAX_FILES, ImageError, ImageName,
-};
+use nullradix_domain::{IMAGE_STORE_MAX_BYTES, IMAGE_STORE_MAX_FILES, ImageError, ImageName};
 
 use crate::AppError;
 
@@ -23,7 +21,7 @@ pub enum PutError {
 pub trait ImageStore: Send + Sync {
     /// Keeps the image unless it is there already or the store is full.
     async fn put(&self, name: &ImageName, bytes: Vec<u8>) -> Result<(), PutError>;
-    /// `None` when no image has this name.
+    /// `None` when no image has this name or the file is larger than an image may be.
     async fn get(&self, name: &ImageName) -> std::io::Result<Option<Vec<u8>>>;
 }
 
@@ -38,9 +36,25 @@ fn refused(error: ImageError) -> AppError {
     let code = match error {
         ImageError::Empty | ImageError::NotAnImage => "image-invalid",
         ImageError::TooLarge => "image-too-large",
+        ImageError::TooManyPixels => "image-too-many-pixels",
         ImageError::InvalidName => "image-name-invalid",
     };
     AppError::invalid(code, error.to_string())
+}
+
+/// A body cut off above the limit, before the bytes could be checked.
+#[must_use]
+pub fn too_large() -> AppError {
+    refused(ImageError::TooLarge)
+}
+
+/// Agents link images by address; pasting is for the person in the app.
+#[must_use]
+pub fn upload_needs_person() -> AppError {
+    AppError::forbidden(
+        "image-upload-needs-person",
+        "only the person in the app can paste images; tokens and agents cannot",
+    )
 }
 
 fn full() -> AppError {
@@ -80,7 +94,6 @@ impl ImageService {
             .get(&name)
             .await
             .map_err(AppError::internal)?
-            .filter(|data| data.len() <= IMAGE_MAX_BYTES)
             .ok_or_else(|| AppError::not_found("image-not-found", "no image has this name"))?;
         Ok(Image { name, data })
     }
@@ -125,10 +138,13 @@ impl ImageStore for MemoryImages {
 
 #[cfg(test)]
 mod tests {
+    use nullradix_domain::IMAGE_MAX_BYTES;
+
     use super::*;
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
-    const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10";
+    const JPEG: &[u8] = b"\xff\xd8\xff\xc0\0\x11\x08\0\x10\0\x20\x03";
+    const HUGE_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x40\0\0\0\x40\0";
 
     fn service(store: MemoryImages) -> ImageService {
         ImageService::new(Arc::new(store))
@@ -169,6 +185,10 @@ mod tests {
         assert_eq!(
             code(images.upload(big).await.unwrap_err()),
             "image-too-large"
+        );
+        assert_eq!(
+            code(images.upload(HUGE_PNG.to_vec()).await.unwrap_err()),
+            "image-too-many-pixels"
         );
         assert_eq!(
             code(images.get("../secret.png").await.unwrap_err()),

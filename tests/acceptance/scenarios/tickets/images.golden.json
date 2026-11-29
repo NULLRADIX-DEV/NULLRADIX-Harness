@@ -2,7 +2,7 @@
   {
     "file": "<WORK>/pasted.webp",
     "lines": 0,
-    "name": "the start of a WebP image"
+    "name": "the header of a 16 by 8 WebP image"
   },
   {
     "file": "<WORK>/pasted.svg",
@@ -29,6 +29,7 @@
   {
     "name": "the same bytes again keep the name",
     "request": {
+      "auth": "session",
       "bodyFile": "<WORK>/pasted.webp",
       "method": "POST",
       "path": "/api/v1/images"
@@ -43,6 +44,24 @@
     }
   },
   {
+    "name": "a token cannot paste images",
+    "request": {
+      "bodyFile": "<WORK>/pasted.webp",
+      "method": "POST",
+      "path": "/api/v1/images"
+    },
+    "response": {
+      "json": {
+        "code": "image-upload-needs-person",
+        "detail": "only the person in the app can paste images; tokens and agents cannot",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:image-upload-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
     "name": "an img tag loads it with the cookie alone",
     "request": {
       "auth": "sessionNoKey",
@@ -51,12 +70,13 @@
     },
     "response": {
       "status": 200,
-      "text": "RIFF\u0004\u0000\u0000\u0000WEBPVP8 "
+      "text": "RIFF\u0004\u0000\u0000\u0000WEBPVP8X\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u000f\u0000\u0000\u0007\u0000\u0000"
     }
   },
   {
     "name": "an SVG is no image here",
     "request": {
+      "auth": "session",
       "bodyFile": "<WORK>/pasted.svg",
       "method": "POST",
       "path": "/api/v1/images"

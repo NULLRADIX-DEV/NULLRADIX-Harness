@@ -2,33 +2,31 @@ import { useLayoutEffect, useMemo, useRef, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import './markdown.css';
 import { MermaidBlock } from './MermaidBlock';
-import { renderMarkdown } from './render';
-import { taskMarks } from './tasks';
+import { renderMarkdown, toggleMark } from './render';
 
-// Rendered Markdown; task boxes tick through `onToggleTask` and ticket links open in place.
+// Rendered Markdown; a ticked box hands the changed text to `onChange`, ticket links open in place.
 export function MarkdownView({
   source,
-  onToggleTask,
+  onChange,
   diagramTitle,
 }: {
   source: string;
   // left out, the boxes stay read-only
-  onToggleTask?: (index: number) => void;
+  onChange?: (next: string) => void;
   diagramTitle?: string | undefined;
 }) {
-  const parts = useMemo(() => renderMarkdown(source), [source]);
-  // a box is only tickable when every rendered box matches a box in the source
-  const tickable = useMemo(() => {
-    const rendered = parts.reduce((sum, part) => sum + (part.kind === 'html' ? part.tasks : 0), 0);
-    return rendered > 0 && rendered === taskMarks(source).length;
-  }, [parts, source]);
-  const live = tickable && onToggleTask !== undefined;
+  const { parts, marks } = useMemo(() => renderMarkdown(source), [source]);
+  const live = marks !== null && onChange !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
   useLayoutEffect(() => {
     const boxes = root.current?.querySelectorAll<HTMLInputElement>('input[data-task]') ?? [];
-    for (const box of boxes) box.disabled = !live;
+    for (const box of boxes) {
+      box.disabled = !live;
+      const item = box.closest('li')?.textContent.trim() ?? '';
+      box.setAttribute('aria-label', item === '' ? 'Task' : item);
+    }
   }, [parts, live]);
 
   function onClick(event: MouseEvent<HTMLDivElement>) {
@@ -37,7 +35,8 @@ export function MarkdownView({
     if (box instanceof HTMLInputElement) {
       // the saved text decides the tick, not the click
       event.preventDefault();
-      if (live) onToggleTask(Number(box.dataset['task']));
+      const mark = marks?.[Number(box.dataset['task'])];
+      if (live && mark !== undefined) onChange(toggleMark(source, mark));
       return;
     }
     const link = event.target.closest('a[data-ticket]');

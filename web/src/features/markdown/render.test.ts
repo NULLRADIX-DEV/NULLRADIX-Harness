@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { renderMarkdown } from './render';
-import { taskMarks, toggleTask } from './tasks';
+import { renderMarkdown, toggleMark } from './render';
 import { refBefore, suggestTickets, ticketKey } from './ticketRefs';
 
 function dom(source: string): HTMLElement {
   const root = document.createElement('div');
   root.innerHTML = renderMarkdown(source)
-    .map((part) => (part.kind === 'html' ? part.html : `<figure>${part.source}</figure>`))
+    .parts.map((part) => (part.kind === 'html' ? part.html : `<figure>${part.source}</figure>`))
     .join('');
   return root;
+}
+
+function boxes(source: string): HTMLInputElement[] {
+  return Array.from(dom(source).querySelectorAll<HTMLInputElement>('input[data-task]'));
+}
+
+// Every box ticked through its mark, then the text compared with the expected one.
+function tickAll(source: string): string {
+  const { marks } = renderMarkdown(source);
+  return (marks ?? []).reduce((text, mark) => toggleMark(text, mark), source);
 }
 
 describe('renderMarkdown', () => {
@@ -21,67 +30,81 @@ describe('renderMarkdown', () => {
     expect(root.querySelectorAll('li')).toHaveLength(2);
     expect(root.querySelectorAll('td')).toHaveLength(2);
     expect(root.querySelector('pre code')?.textContent).toBe('const x = 1;\n');
+    expect(root.querySelector('pre code')?.getAttribute('class')).toBe('language-ts');
   });
 
   it('splits mermaid blocks out as diagrams of their own', () => {
-    const parts = renderMarkdown('Before\n\n```mermaid\ngraph TD; A-->B\n```\n\nAfter');
+    const { parts } = renderMarkdown('Before\n\n```mermaid\ngraph TD; A-->B\n```\n\nAfter');
     expect(parts.map((part) => part.kind)).toEqual(['html', 'mermaid', 'html']);
     expect(parts[1]).toEqual({ kind: 'mermaid', source: 'graph TD; A-->B' });
   });
 
-  it('links ticket keys to the board but not inside code or link text', () => {
+  it('links ticket keys that start a word, but not inside code or link text', () => {
     const root = dom(
-      'See #ARC-12 and #OPS1-0007.\n\n`#ARC-3` [about #ARC-4](https://x.example) #arc-5 #A-1 #ARC-6x',
+      'See #ARC-12 and (#OPS1-0007).\n\n`#ARC-3` [about #ARC-4](https://x.example) #arc-5 #A-1 #ARC-6x word#ARC-7 é#ARC-8',
     );
     const links = Array.from(root.querySelectorAll('a[data-ticket]'));
     expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['#ARC-12', '/board?ticket=ARC-0012'],
       ['#OPS1-0007', '/board?ticket=OPS1-0007'],
     ]);
+    expect(links.every((link) => link.classList.contains('md-ticket'))).toBe(true);
     expect(root.querySelector('code')?.textContent).toBe('#ARC-3');
-  });
-
-  it('numbers task boxes across the whole text, also around a diagram', () => {
-    const parts = renderMarkdown(
-      '- [ ] one\n- [x] two\n\n```mermaid\ngraph TD\n```\n\n- [ ] three',
-    );
-    const tasks = parts.map((part) => (part.kind === 'html' ? part.tasks : 0));
-    expect(tasks).toEqual([2, 0, 1]);
-    const root = dom('- [ ] one\n- [x] two');
-    const boxes = Array.from(root.querySelectorAll<HTMLInputElement>('input[data-task]'));
-    expect(boxes.map((box) => [box.dataset['task'], box.checked, box.disabled])).toEqual([
-      ['0', false, true],
-      ['1', true, true],
-    ]);
   });
 });
 
-describe('tasks', () => {
-  const text =
-    '- [ ] write\n  - [x] nested\n1. [X] number\n> - [ ] quoted\n\n```\n- [ ] fenced\n```\n- [ ]\n- [ ] last';
-
-  it('finds every box marked renders, in order, outside fences', () => {
-    const marks = taskMarks(text);
-    expect(marks.map((mark) => text[mark])).toEqual([' ', 'x', 'X', ' ', ' ']);
-    const rendered = renderMarkdown(text).reduce(
-      (sum, part) => sum + (part.kind === 'html' ? part.tasks : 0),
-      0,
+describe('task boxes', () => {
+  it('maps every box to its line, nested, quoted, numbered and after CR LF', () => {
+    const text =
+      'intro\r\n\r\n- [ ] write\r\n  - [x] nested\r\n> - [ ] quoted\r\n\r\n1. [X] number\r\n-\r\n  - [ ] late';
+    const { marks } = renderMarkdown(text);
+    expect(marks?.map((mark) => text[mark])).toEqual([' ', 'x', ' ', 'X', ' ']);
+    expect(tickAll(text)).toBe(
+      'intro\r\n\r\n- [x] write\r\n  - [ ] nested\r\n> - [x] quoted\r\n\r\n1. [ ] number\r\n-\r\n  - [x] late',
     );
-    expect(rendered).toBe(marks.length);
+    expect(boxes(text).map((box) => box.dataset['task'])).toEqual(['0', '1', '2', '3', '4']);
   });
 
-  it('ticks and clears a box and leaves the rest of the text alone', () => {
-    const ticked = toggleTask(text, 0);
-    expect(ticked).toBe(text.replace('- [ ] write', '- [x] write'));
-    expect(toggleTask(ticked ?? '', 0)).toBe(text);
-    expect(toggleTask(text, 2)).toBe(text.replace('1. [X] number', '1. [ ] number'));
-    expect(toggleTask(text, 4)).toBe(text.replace('- [ ] last', '- [x] last'));
-    expect(toggleTask(text, 5)).toBeNull();
+  it('skips lines that only look like tasks in code, fences and HTML', () => {
+    const text = '    - [ ] indented code\n\n```\n- [ ] fenced\n```\n\n- [ ]\n- [ ] real';
+    const { marks } = renderMarkdown(text);
+    expect(marks).toEqual([text.indexOf('[ ] real') + 1]);
   });
 
-  it('closes a fence only with the same marker', () => {
-    const fenced = '~~~\n```\n- [ ] inside\n~~~\n- [ ] outside';
-    expect(taskMarks(fenced)).toEqual([fenced.indexOf('[ ] outside') + 1]);
+  it('never ticks another line when a fence info string holds a backtick', () => {
+    // a backtick fence with a backtick in its info string is no fence for marked
+    const text = '    - [ ] code\n\n``` a`b\n- [ ] first\n```\n\n- [ ] second';
+    // the closing fence opens a block instead: only `first` is a box
+    expect(boxes(text)).toHaveLength(1);
+    expect(tickAll(text)).toBe(text.replace('- [ ] first', '- [x] first'));
+  });
+
+  it('gives raw HTML boxes no task number and keeps them locked', () => {
+    const text = '<input type="checkbox" data-task="0">\n\n- [ ] real';
+    const all = Array.from(dom(text).querySelectorAll<HTMLInputElement>('input'));
+    expect(all.map((box) => box.dataset['task'] ?? null)).toEqual([null, '0']);
+    expect(all.every((box) => box.disabled)).toBe(true);
+    expect(tickAll(text)).toBe('<input type="checkbox" data-task="0">\n\n- [x] real');
+  });
+
+  it('reads a deep quote line in linear time', () => {
+    const quote = `${'> '.repeat(40)}x`;
+    const task = `${'> '.repeat(40)}- [ ] y`;
+    const started = performance.now();
+    const { marks } = renderMarkdown(`${quote}\n\n${task}`);
+    // the backtracking pattern took seconds already at 28 levels
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(marks).toHaveLength(1);
+  });
+
+  it('shows text nested too deep for marked as plain text', () => {
+    const text = `${'> '.repeat(5000)}<b>deep</b>`;
+    const { parts, marks } = renderMarkdown(text);
+    expect(marks).toBeNull();
+    expect(parts).toHaveLength(1);
+    const root = dom(text);
+    expect(root.querySelector('b')).toBeNull();
+    expect(root.textContent).toBe(text);
   });
 });
 

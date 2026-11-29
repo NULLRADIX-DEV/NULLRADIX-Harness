@@ -21,11 +21,14 @@ const URL_OF_IMAGE = `/api/v1/images/${'b'.repeat(64)}.png`;
 function Harness({
   start = '',
   onKey,
+  kind = 'markdown',
 }: {
   start?: string;
   onKey?: ((key: string) => void) | undefined;
+  kind?: 'markdown' | 'diagram';
 }) {
   const [value, setValue] = useState(start);
+  const [uploads, setUploads] = useState(0);
   return (
     <>
       <MarkdownEditor
@@ -33,14 +36,21 @@ function Harness({
         value={value}
         onChange={setValue}
         tickets={TICKETS}
+        kind={kind}
         onKeyDown={(event) => onKey?.(event.key)}
+        onUploadsChange={setUploads}
       />
       <output aria-label="Saved text">{value}</output>
+      <output aria-label="Uploads">{uploads}</output>
     </>
   );
 }
 
-function setup(start = '', onKey?: (key: string) => void) {
+function setup(
+  start = '',
+  onKey?: (key: string) => void,
+  kind: 'markdown' | 'diagram' = 'markdown',
+) {
   const api = fakeApi({
     'POST /api/v1/images': () => json(201, { name: `${'b'.repeat(64)}.png`, url: URL_OF_IMAGE }),
   });
@@ -48,7 +58,7 @@ function setup(start = '', onKey?: (key: string) => void) {
     <QueryClientProvider client={createQueryClient({ retry: false })}>
       <ThemeProvider>
         <MemoryRouter>
-          <Harness start={start} onKey={onKey} />
+          <Harness start={start} onKey={onKey} kind={kind} />
         </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
@@ -57,9 +67,21 @@ function setup(start = '', onKey?: (key: string) => void) {
 }
 
 const text = () => screen.getByLabelText('Saved text').textContent;
+const uploads = () => screen.getByLabelText('Uploads').textContent;
 
-function paste(box: HTMLElement, files: File[]) {
-  fireEvent.paste(box, { clipboardData: { files, items: [], types: ['Files'] } });
+function png(name: string, byte: number): File {
+  return new File([new Uint8Array([byte])], name, { type: 'image/png' });
+}
+
+function paste(box: HTMLElement, files: File[], text = '') {
+  fireEvent.paste(box, {
+    clipboardData: {
+      files,
+      items: [],
+      types: ['Files'],
+      getData: (kind: string) => (kind === 'text/plain' ? text : ''),
+    },
+  });
 }
 
 describe('MarkdownEditor', () => {
@@ -141,5 +163,58 @@ describe('MarkdownEditor', () => {
     paste(box, [new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' })]);
     expect(await screen.findByRole('alert')).toHaveTextContent('the image store is full');
     expect(text()).toBe('x');
+  });
+
+  it('keeps several images apart while they upload, fail or the user types', async () => {
+    const { api, box } = setup('Start ');
+    const answers = new Map<number, (response: Response) => void>();
+    api.set('POST /api/v1/images', async (request) => {
+      const [byte = 0] = new Uint8Array(await request.arrayBuffer());
+      return new Promise<Response>((resolve) => answers.set(byte, resolve));
+    });
+    await userEvent.click(box);
+    paste(box, [png('a.png', 1), png('b.png', 2), png('c.png', 3)]);
+    expect(uploads()).toBe('3');
+    expect(text()).toMatch(
+      /^Start !\[Uploading a\.png\.\.\.\]\(upload:[\w-]+\)!\[Uploading b\.png\.\.\.\]\(upload:[\w-]+\)!\[Uploading c\.png\.\.\.\]\(upload:[\w-]+\)$/,
+    );
+    await userEvent.type(box, ' typed');
+    await waitFor(() => {
+      expect(answers.size).toBe(3);
+    });
+    const url = (byte: number) => `/api/v1/images/${String(byte).repeat(64)}.png`;
+    answers.get(3)?.(json(201, { name: '', url: url(3) }));
+    answers.get(1)?.(problem(503, 'image-store-full', 'the image store is full'));
+    answers.get(2)?.(json(201, { name: '', url: url(2) }));
+    await waitFor(() => {
+      expect(uploads()).toBe('0');
+    });
+    expect(text()).toBe(`Start ![b.png](${url(2)})![c.png](${url(3)}) typed`);
+    expect(screen.getByRole('alert')).toHaveTextContent('the image store is full');
+  });
+
+  it('keeps text pasted together with an image', async () => {
+    const { box } = setup();
+    await userEvent.click(box);
+    paste(box, [png('shot.png', 1)], 'Caption ');
+    await waitFor(() => {
+      expect(text()).toBe(`Caption ![shot.png](${URL_OF_IMAGE})`);
+    });
+  });
+
+  it('takes no images into a diagram', async () => {
+    const { api, box } = setup('graph TD', undefined, 'diagram');
+    paste(box, [png('shot.png', 1)]);
+    await userEvent.type(box, ';');
+    expect(text()).toBe('graph TD;');
+    expect(api.requests('POST /api/v1/images')).toHaveLength(0);
+  });
+
+  it('renders the preview only after a pause in typing', async () => {
+    const { box } = setup();
+    await userEvent.type(box, '## Plan');
+    const preview = screen.getByRole('region', { name: 'Preview' });
+    expect(within(preview).queryByRole('heading')).not.toBeInTheDocument();
+    expect(await within(preview).findByRole('heading', { name: 'Plan' })).toBeInTheDocument();
   });
 });

@@ -10,14 +10,14 @@ export interface Size {
   h: number;
 }
 
-export const MIN_SCALE = 0.1;
-export const MAX_SCALE = 8;
+const MIN_SCALE = 0.1;
+const MAX_SCALE = 8;
 // Room to the stage edge when fitting, in pixels.
-export const FIT_PADDING = 24;
+const FIT_PADDING = 24;
 // One step of a button or key.
 export const ZOOM_STEP = 1.25;
 
-export function clampScale(scale: number): number {
+function clampScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 }

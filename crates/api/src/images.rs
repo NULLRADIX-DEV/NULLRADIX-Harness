@@ -1,15 +1,18 @@
-use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use nullradix_app::AppError;
+use axum::{Extension, Json};
+use http_body_util::LengthLimitError;
+use nullradix_app::auth::Principal;
+use nullradix_app::images::{too_large, upload_needs_person};
 use nullradix_domain::IMAGE_MAX_BYTES;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::auth::{AgentContext, require_person};
 use crate::themes::ASSET_CSP;
-use crate::{API_PREFIX, ApiError, ApiPath, ApiState, Problem};
+use crate::{API_PREFIX, ApiError, ApiPath, ApiState, Problem, problem};
 
 /// A stored image and the address to link it with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -40,19 +43,34 @@ pub(crate) struct ImagePath {
     responses(
         (status = 201, description = "Stored, or already there with the same bytes", body = ImageDto,
             headers(("Location" = String, description = "URL of the image"))),
+        (status = 400, description = "`request-body-unreadable`: the client stopped sending the image", body = Problem),
         (status = 401, body = Problem),
-        (status = 422, description = "`image-invalid` (empty or not a PNG, JPEG or WebP) or `image-too-large` above 5 MiB", body = Problem),
+        (status = 403, description = "`image-upload-needs-person`: tokens and agents cannot paste images", body = Problem),
+        (status = 422, description = "`image-invalid` (empty, not a PNG, JPEG or WebP, or no size in its header), `image-too-large` above 5 MiB or `image-too-many-pixels` above 32 million pixels or 16384 on a side", body = Problem),
         (status = 503, description = "`image-store-full`: the store holds 20000 files or 1 GiB", body = Problem),
     )
 )]
 pub(crate) async fn upload_image(
     State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     body: Body,
-) -> Result<(StatusCode, HeaderMap, Json<ImageDto>), ApiError> {
+) -> Result<Response, ApiError> {
+    require_person(&principal, context, upload_needs_person)?;
     // one byte above the limit tells an image at the limit from a larger one
-    let bytes = to_bytes(body, IMAGE_MAX_BYTES + 1)
-        .await
-        .map_err(|_| too_large())?;
+    let bytes = match to_bytes(body, IMAGE_MAX_BYTES + 1).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            if error.into_inner().is::<LengthLimitError>() {
+                return Err(too_large().into());
+            }
+            return Ok(problem::response(
+                StatusCode::BAD_REQUEST,
+                "request-body-unreadable",
+                "the request body could not be read",
+            ));
+        }
+    };
     let name = state.images.upload(bytes.to_vec()).await?;
     let dto = ImageDto {
         url: format!("{API_PREFIX}/images/{name}"),
@@ -62,14 +80,7 @@ pub(crate) async fn upload_image(
     if let Ok(value) = HeaderValue::from_str(&dto.url) {
         headers.insert(header::LOCATION, value);
     }
-    Ok((StatusCode::CREATED, headers, Json(dto)))
-}
-
-fn too_large() -> AppError {
-    AppError::invalid(
-        "image-too-large",
-        format!("the image is larger than {IMAGE_MAX_BYTES} bytes"),
-    )
+    Ok((StatusCode::CREATED, headers, Json(dto)).into_response())
 }
 
 #[utoipa::path(
@@ -107,13 +118,54 @@ pub(crate) async fn image(
 
 #[cfg(test)]
 mod tests {
-    use axum::body::{Body, to_bytes};
+    use axum::body::{Body, Bytes, to_bytes};
     use axum::http::{Request, StatusCode, header};
+    use futures_util::stream;
     use tower::ServiceExt;
 
-    use crate::tests::{as_person, bearer, open_session, send, test_api, without_key};
+    use crate::tests::{
+        TestApi, as_person, bearer, in_session, open_session, send, test_api, without_key,
+    };
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10";
+
+    async fn post_as_person(api: &TestApi, body: Body) -> (StatusCode, serde_json::Value) {
+        let cookie = open_session(api).await;
+        let request = as_person(Request::post("/api/v1/images"), &cookie)
+            .body(body)
+            .unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        (status, json)
+    }
+
+    #[tokio::test]
+    async fn tokens_and_agents_cannot_paste_images() {
+        let api = test_api().await;
+        let token = bearer(Request::post("/api/v1/images"), &api.token)
+            .body(Body::from(PNG))
+            .unwrap();
+        let cookie = open_session(&api).await;
+        let agent = in_session(as_person(Request::post("/api/v1/images"), &cookie))
+            .body(Body::from(PNG))
+            .unwrap();
+        for request in [token, agent] {
+            let (status, _, json) = send(&api.router, request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(json["code"], "image-upload-needs-person");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_the_client_breaks_off_is_unreadable_not_too_large() {
+        let api = test_api().await;
+        let chunks: Vec<Result<Bytes, std::io::Error>> = vec![
+            Ok(Bytes::from_static(PNG)),
+            Err(std::io::Error::other("the client went away")),
+        ];
+        let (status, json) = post_as_person(&api, Body::from_stream(stream::iter(chunks))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], "request-body-unreadable");
+    }
 
     #[tokio::test]
     async fn a_pasted_image_is_stored_once_and_served_by_its_name() {
@@ -163,11 +215,6 @@ mod tests {
     #[tokio::test]
     async fn svg_html_and_oversized_uploads_are_refused() {
         let api = test_api().await;
-        let post = |body: Vec<u8>| {
-            bearer(Request::post("/api/v1/images"), &api.token)
-                .body(Body::from(body))
-                .unwrap()
-        };
         for (body, code) in [
             (
                 b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>".to_vec(),
@@ -178,14 +225,18 @@ mod tests {
                 "image-invalid",
             ),
             (Vec::new(), "image-invalid"),
+            (
+                b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x40\0\0\0\x40\0".to_vec(),
+                "image-too-many-pixels",
+            ),
         ] {
-            let (status, _, json) = send(&api.router, post(body)).await;
+            let (status, json) = post_as_person(&api, Body::from(body)).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
             assert_eq!(json["code"], code);
         }
         let mut big = PNG.to_vec();
         big.resize(nullradix_domain::IMAGE_MAX_BYTES + 1, 0);
-        let (status, _, json) = send(&api.router, post(big)).await;
+        let (status, json) = post_as_person(&api, Body::from(big)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(json["code"], "image-too-large");
     }

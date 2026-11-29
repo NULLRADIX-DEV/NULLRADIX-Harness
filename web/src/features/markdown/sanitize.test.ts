@@ -4,9 +4,11 @@ import { sanitizeHtml, sanitizeSvg } from './sanitize';
 
 function html(source: string): string {
   return renderMarkdown(source)
-    .map((part) => (part.kind === 'html' ? part.html : ''))
+    .parts.map((part) => (part.kind === 'html' ? part.html : ''))
     .join('');
 }
+
+const ORIGIN = window.location.origin;
 
 function dom(markup: string): HTMLElement {
   const root = document.createElement('div');
@@ -43,7 +45,7 @@ describe('sanitizeHtml', () => {
     }
   });
 
-  it('keeps only web, mail, anchor and same-origin links', () => {
+  it('keeps only web and mail links and judges them where the browser goes', () => {
     const root = dom(
       html(
         [
@@ -51,12 +53,12 @@ describe('sanitizeHtml', () => {
           '[js upper](JaVaScRiPt:alert(1))',
           '[data](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)',
           '[vb](vbscript:msgbox)',
-          '[proto](//evil.example/path)',
           '[web](https://example.com/a)',
           '[mail](mailto:a@example.com)',
           '[local](/board?ticket=ARC-0001)',
           '[anchor](#plan)',
           '<a href="javascript:alert(1)">raw</a>',
+          '<map><area href="javascript:alert(2)" alt="area"></map>',
         ].join('\n\n'),
       ),
     );
@@ -64,21 +66,78 @@ describe('sanitizeHtml', () => {
       Array.from(root.querySelectorAll('a'))
         .find((link) => link.textContent === text)
         ?.getAttribute('href') ?? null;
-    for (const text of ['js', 'js upper', 'data', 'vb', 'proto', 'raw']) {
+    for (const text of ['js', 'js upper', 'data', 'vb', 'raw']) {
       expect(href(text), text).toBeNull();
     }
+    expect(root.querySelector('area')?.hasAttribute('href')).toBe(false);
     expect(href('web')).toBe('https://example.com/a');
     expect(href('mail')).toBe('mailto:a@example.com');
     expect(href('local')).toBe('/board?ticket=ARC-0001');
     expect(href('anchor')).toBe('#plan');
   });
 
-  it('opens outside links in a new tab without the opener', () => {
-    const root = dom(html('[web](https://example.com) and [local](/board)'));
-    const [web, local] = Array.from(root.querySelectorAll('a'));
+  it('treats paths the browser reads as another host as outside links', () => {
+    const root = dom(
+      html(
+        [
+          '<a href="/\\evil.example/a">slash</a>',
+          '<a href="/&#9;/evil.example/b">tab</a>',
+          '[proto](//evil.example/c)',
+          '<map><area href="//evil.example/d" alt="area"></map>',
+        ].join('\n\n'),
+      ),
+    );
+    for (const element of Array.from(root.querySelectorAll('a, area'))) {
+      const href = element.getAttribute('href') ?? '';
+      expect(new URL(href, ORIGIN).host, href).toBe('evil.example');
+      expect(href.startsWith('http'), href).toBe(true);
+      expect(element.getAttribute('target')).toBe('_blank');
+      expect(element.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+  });
+
+  it('opens outside links in a new tab and drops a target the text sets', () => {
+    const root = dom(
+      html('[web](https://example.com) [local](/board) <a href="/board" target="_top">raw</a>'),
+    );
+    const [web, local, raw] = Array.from(root.querySelectorAll('a'));
     expect(web?.getAttribute('target')).toBe('_blank');
     expect(web?.getAttribute('rel')).toBe('noopener noreferrer');
     expect(local?.hasAttribute('target')).toBe(false);
+    expect(raw?.hasAttribute('target')).toBe(false);
+  });
+
+  it('strips classes, ids and data from raw HTML but keeps the own ones', () => {
+    const root = dom(
+      html(
+        [
+          '<div class="db-modal-backdrop" id="main">fake</div>',
+          '<p class="step-up-notice" data-foo="1" data-ticket="ARC-0001">notice</p>',
+          '<a href="/board?ticket=ARC-0009" data-ticket="ARC-0009" class="md-ticket">spoof</a>',
+          '<code class="language-ts">x</code> #ARC-1',
+        ].join('\n\n'),
+      ),
+    );
+    expect(root.querySelector('[class="db-modal-backdrop"], [class="step-up-notice"]')).toBeNull();
+    expect(root.querySelector('[id]')).toBeNull();
+    expect(root.querySelector('[data-foo]')).toBeNull();
+    expect(root.querySelector('[data-md]')).toBeNull();
+    const tickets = Array.from(root.querySelectorAll('[data-ticket]'));
+    expect(tickets.map((link) => link.textContent)).toEqual(['#ARC-1']);
+    expect(root.querySelector('a.md-ticket')?.textContent).toBe('#ARC-1');
+    expect(root.querySelector('code')?.getAttribute('class')).toBe('language-ts');
+  });
+
+  it('drops source sets, pings, dialogs and templates', () => {
+    const out = html(
+      [
+        '<img src="x" srcset="https://tracker.example/a.png 2x">',
+        '<a href="https://example.com" ping="https://tracker.example/p">p</a>',
+        '<dialog open>fake dialog</dialog>',
+        '<template><p>hidden</p></template>',
+      ].join('\n\n'),
+    );
+    expect(out).not.toMatch(/srcset|ping=|<dialog|<template|tracker/i);
   });
 
   it('shows pasted images and data images but no foreign or script addresses', () => {
@@ -114,7 +173,7 @@ describe('sanitizeHtml', () => {
   });
 
   it('turns any other input into a box that cannot change', () => {
-    const root = dom(sanitizeHtml('<input type="text" value="x"><input type="checkbox">'));
+    const root = dom(sanitizeHtml('<input type="text" value="x"><input type="checkbox">', 'n'));
     const inputs = Array.from(root.querySelectorAll('input'));
     expect(inputs.map((input) => input.type)).toEqual(['checkbox', 'checkbox']);
     expect(inputs.every((input) => input.disabled)).toBe(true);
@@ -156,12 +215,13 @@ describe('sanitizeSvg', () => {
           '<image href="https://tracker.example/x.png"/>',
           '<use href="https://evil.example/sprite.svg#a"/>',
           '<animate attributeName="href" to="javascript:alert(6)"/>',
+          '<set attributeName="href" to="javascript:alert(8)"/>',
         ].join(''),
         'viewBox="0 0 10 10" onload="alert(7)"',
       ),
     );
     expect(clean?.xml).not.toMatch(
-      /script|onclick|onmouseover|onload|javascript:|foreignObject|<image|<use|<animate|tracker/i,
+      /script|onclick|onmouseover|onload|javascript:|foreignObject|<image|<use|<animate|<set|tracker/i,
     );
     expect(clean?.xml).toContain('<rect');
   });

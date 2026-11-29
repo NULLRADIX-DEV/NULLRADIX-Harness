@@ -1,11 +1,11 @@
 {
-  "title": "A pasted image is stored once by its checksum and served to a page with the cookie alone; SVG, odd names and callers without credentials are refused",
+  "title": "A pasted image is stored once by its checksum and served to a page with the cookie alone; tokens, SVG, odd names and callers without credentials are refused",
   "steps": [
     {
-      "name": "the start of a WebP image",
+      "name": "the header of a 16 by 8 WebP image",
       "file": {
         "path": "{{WORK}}/pasted.webp",
-        "text": "RIFF\u0004\u0000\u0000\u0000WEBPVP8 "
+        "text": "RIFF\u0004\u0000\u0000\u0000WEBPVP8X\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u000f\u0000\u0000\u0007\u0000\u0000"
       }
     },
     {
@@ -23,10 +23,21 @@
         "bodyFile": "{{WORK}}/pasted.webp",
         "auth": "session"
       },
-      "save": { "name": "json.name" }
+      "save": {
+        "name": "json.name"
+      }
     },
     {
       "name": "the same bytes again keep the name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/images",
+        "bodyFile": "{{WORK}}/pasted.webp",
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a token cannot paste images",
       "http": {
         "method": "POST",
         "path": "/api/v1/images",
@@ -46,7 +57,8 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/images",
-        "bodyFile": "{{WORK}}/pasted.svg"
+        "bodyFile": "{{WORK}}/pasted.svg",
+        "auth": "session"
       }
     },
     {
