@@ -48,7 +48,7 @@ pub trait AccountFolders: Send + Sync {
     fn key(&self, dir: &ConfigDir) -> String;
     /// Comparable spelling of the folder a new account with this slug would get.
     fn slug_key(&self, slug: &AccountSlug) -> String;
-    /// Whether the folder lies below [`root`](Self::root); deleting it is allowed.
+    /// Whether the folder lies below [`root`](Self::root); only then may it be deleted.
     fn owns(&self, dir: &ConfigDir) -> bool;
     /// Deletes the folder with everything in it.
     async fn remove(&self, dir: &ConfigDir) -> Result<(), AppError>;

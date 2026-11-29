@@ -1110,11 +1110,6 @@ async fn checks_run_in_the_legacy_order_and_skip_blank_dependencies() {
         .await
         .unwrap_err();
     assert_eq!(error.code(), "board-not-found");
-    let other_column = NewTicket {
-        status: Some(String::from("planned")),
-        ..titled("Planned")
-    };
-    fx.create(&board, other_column, AGENT).await.unwrap();
 }
 
 #[tokio::test]

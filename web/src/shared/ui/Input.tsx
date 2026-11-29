@@ -1,7 +1,7 @@
 import type { InputProps } from '@nullradix/theme-sdk';
 import { useSlotted } from './useSlotted';
 
-// A text field, a textarea if multiline, giving its text to onChange; the slot may replace it.
+// A text field, a textarea if multiline, calling onChange; the `Input` slot may replace it.
 export function Input(props: InputProps) {
   const { onChange, multiline, rows, type, ...rest } = props;
   const standard = multiline ? (

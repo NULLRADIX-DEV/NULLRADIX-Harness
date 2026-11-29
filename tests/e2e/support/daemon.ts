@@ -108,7 +108,7 @@ export class Daemon {
     };
   }
 
-  // Starts the process; a restart keeps the port and an open page reconnects.
+  // Starts the process; a restart keeps the port and an open page reconnects to the same origin.
   private async launch(): Promise<void> {
     const log = openSync(join(this.home, 'daemon.stderr'), 'a');
     const child = spawn(

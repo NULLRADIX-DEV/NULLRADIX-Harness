@@ -74,7 +74,7 @@ impl From<HookKind> for HookKindDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HookEventDto {
-    /// Chosen by the reporter; a resend is recognised.
+    /// Chosen by the reporter: a resend carries the same id and is recognised.
     pub id: Uuid,
     pub session_id: String,
     /// Absolute working directory of the session.

@@ -703,7 +703,7 @@ fn read_summary(
     if dacl.is_null() {
         return Err(io::Error::other("no access list"));
     }
-    // SAFETY: dacl points into the descriptor; it is still allocated.
+    // SAFETY: dacl points into the descriptor and the descriptor is still allocated.
     let entries = unsafe { (*dacl).AceCount };
     let mut allowed = Vec::new();
     for index in 0..u32::from(entries) {

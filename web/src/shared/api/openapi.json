@@ -7199,7 +7199,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "`work` by default, `merge` or `research`.",
+            "description": "Run kind: `work` when left out, `merge` or `research`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -13276,7 +13276,7 @@
           },
           "cwdExists": {
             "type": "boolean",
-            "description": "Whether the folder still exists; the command can work."
+            "description": "Whether the folder still exists: the command needs it."
           },
           "displayState": {
             "$ref": "#/components/schemas/DisplayStateDto"
@@ -13616,7 +13616,7 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "Chosen by the reporter; a resend is recognised."
+            "description": "Chosen by the reporter: a resend carries the same id and is recognised."
           },
           "message": {
             "type": [

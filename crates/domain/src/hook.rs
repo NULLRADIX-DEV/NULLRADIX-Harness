@@ -115,7 +115,7 @@ fn clip(text: Option<String>, chars: usize) -> Option<String> {
     })
 }
 
-/// One report of a Claude Code hook with the id of its reporter; a resend is no new event.
+/// One report of a Claude Code hook; the reporter chooses its id: a resend is no new event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookEvent {
     id: Id<Self>,

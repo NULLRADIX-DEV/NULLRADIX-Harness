@@ -2716,7 +2716,7 @@ export interface components {
             /** @description Shell command that resumes the session in its folder. */
             command: string;
             cwd: string;
-            /** @description Whether the folder still exists; the command can work. */
+            /** @description Whether the folder still exists: the command needs it. */
             cwdExists: boolean;
             displayState: components["schemas"]["DisplayStateDto"];
             /** @description Name to show, such as `SE-001: Fix the login`; may be empty. */
@@ -2822,7 +2822,7 @@ export interface components {
             entrypoint?: string | null;
             /**
              * Format: uuid
-             * @description Chosen by the reporter; a resend is recognised.
+             * @description Chosen by the reporter: a resend carries the same id and is recognised.
              */
             id: string;
             message?: string | null;
@@ -10176,7 +10176,7 @@ export interface operations {
                 from?: string;
                 /** @description Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days. */
                 to?: string;
-                /** @description `work` by default, `merge` or `research`. */
+                /** @description Run kind: `work` when left out, `merge` or `research`. */
                 kind?: string;
                 /** @description Count the runs of this board's tickets only. */
                 boardId?: string;

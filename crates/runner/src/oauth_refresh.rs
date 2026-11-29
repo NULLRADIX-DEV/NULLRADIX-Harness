@@ -45,7 +45,7 @@ impl std::fmt::Debug for TokenReply {
 /// The token endpoint; tests stand in for it.
 #[async_trait]
 pub trait TokenEndpoint: Send + Sync {
-    /// The error text never holds the request body; it carries the refresh token.
+    /// The error text never holds the request body: the body carries the refresh token.
     async fn post(&self, body: &Value) -> Result<TokenReply, String>;
 }
 
@@ -214,7 +214,7 @@ impl LocalLoginRenewal {
         self.store(file, grant, refresh_token).await
     }
 
-    /// The old refresh token is used up; the new one must reach the file: on its latest state.
+    /// The old refresh token is used up: the new one must reach the file, against its latest state.
     async fn store(&self, file: &Path, grant: Grant, sent: &str) -> Renewal {
         let expires = grant.expires_at;
         let mut latest = match read_document(file).await {

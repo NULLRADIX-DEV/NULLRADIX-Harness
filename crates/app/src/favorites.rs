@@ -22,7 +22,7 @@ pub struct StoredFavorite {
 pub struct FavoriteLine {
     pub favorite: Favorite,
     pub live: Option<SessionLine>,
-    /// Whether the folder still exists on the runner; the resume command can work.
+    /// Whether the folder still exists on the runner: the resume command needs it.
     pub cwd_exists: bool,
 }
 

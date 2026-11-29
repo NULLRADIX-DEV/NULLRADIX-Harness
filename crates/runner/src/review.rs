@@ -448,7 +448,7 @@ mod tests {
         git_in(dir, &["commit", "-q", "-m", message]);
     }
 
-    /// A base commit, a ticket branch of changed, new, binary, deleted, renamed files, and main.
+    /// A base commit, a branch with change, new, binary, deleted, renamed files, a commit on main.
     fn repository() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
