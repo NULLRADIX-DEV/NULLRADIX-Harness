@@ -10,6 +10,18 @@ import { ThemeProvider } from '../../shared/ui/ThemeProvider';
 import { MarkdownEditor } from './MarkdownEditor';
 import { IMAGE_MAX_BYTES } from './images';
 
+// the diagram preview draws through Mermaid; jsdom cannot lay out a real one
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn(() =>
+      Promise.resolve({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>',
+      }),
+    ),
+  },
+}));
+
 const TICKETS = [
   { key: 'ARC-0012', title: 'Login page' },
   { key: 'ARC-0013', title: 'Logout button' },
