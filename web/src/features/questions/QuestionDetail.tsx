@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState, type KeyboardEvent, type SubmitEvent } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
 import { useNow } from '../../shared/lib/useNow';
 import { dayLabel } from '../board/TicketHistory';
 import { initials } from '../board/TicketComments';
@@ -12,15 +12,14 @@ import {
   useDiscardQuestion,
   useReopenQuestion,
   useStartResearch,
-  useUpdateQuestion,
   type QuestionDetail as Detail,
   type QuestionOption,
 } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
-import { splitList } from '../tickets/labels';
 import { questionProblem } from './messages';
+import { QuestionEditForm } from './QuestionEditForm';
 import { QuestionRail } from './QuestionRail';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -320,75 +319,6 @@ function Comments({ detail }: { detail: Detail }) {
   );
 }
 
-// Title, description, occasion and tags of the question; saving sends them all at its version.
-function EditForm({ detail, onDone }: { detail: Detail; onDone: () => void }) {
-  const question = detail.question;
-  const [title, setTitle] = useState(question.title);
-  const [description, setDescription] = useState(question.description);
-  const [occasion, setOccasion] = useState(question.occasion ?? '');
-  const [tags, setTags] = useState(question.tags.join(', '));
-  const update = useUpdateQuestion();
-  const error = questionProblem(update.error, 'Could not save the question.');
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (title.trim() === '' || update.isPending) return;
-    const trimmed = occasion.trim();
-    update.mutate(
-      {
-        key: question.key,
-        version: question.version,
-        patch: {
-          title: title.trim(),
-          description,
-          occasion: trimmed === '' ? null : trimmed,
-          tags: splitList(tags),
-        },
-      },
-      { onSuccess: onDone },
-    );
-  }
-
-  return (
-    <form className="qx-edit" aria-label="Edit the question" onSubmit={submit}>
-      <label className="field">
-        <span>Title</span>
-        <Input value={title} onChange={setTitle} />
-      </label>
-      <label className="field">
-        <span>Description</span>
-        <Input multiline rows={4} value={description} onChange={setDescription} />
-      </label>
-      <label className="field">
-        <span>Occasion</span>
-        <Input value={occasion} onChange={setOccasion} />
-      </label>
-      <label className="field">
-        <span>Tags</span>
-        <Input value={tags} placeholder="comma separated" onChange={setTags} />
-      </label>
-      {error !== null && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="qx-actions">
-        <Button type="button" className="small" disabled={update.isPending} onClick={onDone}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          className="small"
-          disabled={update.isPending || title.trim() === ''}
-        >
-          Save
-        </Button>
-      </div>
-    </form>
-  );
-}
-
 // One question with what it is about, its options, the decision and the comments.
 export function QuestionDetail({
   questionKey,
@@ -430,7 +360,7 @@ export function QuestionDetail({
           {question.state === 'open' && <ResearchButton questionKey={question.key} />}
         </header>
         {editing ? (
-          <EditForm
+          <QuestionEditForm
             detail={data}
             onDone={() => {
               setEditing(false);

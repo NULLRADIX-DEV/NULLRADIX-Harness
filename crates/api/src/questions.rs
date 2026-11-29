@@ -614,15 +614,18 @@ pub(crate) async fn get_question(
         (status = 200, body = QuestionDetailDto),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 409, description = "Stale version", body = Problem),
         (status = 422, description = "No field, an empty title or a value too long", body = Problem),
     )
 )]
 pub(crate) async fn update_question(
     State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<QuestionPath>,
     ApiJson(input): ApiJson<UpdateQuestion>,
 ) -> Result<Json<QuestionDetailDto>, ApiError> {
+    refuse_agent(context, || decision_needs_person("editing a question"))?;
     let expected = AppError::client_version(input.version)?;
     let changes = QuestionChanges {
         title: input.title,
@@ -1262,6 +1265,31 @@ mod tests {
             (status, problem["code"].as_str()),
             (404, Some("question-not-found"))
         );
+    }
+
+    #[tokio::test]
+    async fn only_the_person_edits_the_text_of_a_question() {
+        let (api, questions) = with_ticket().await;
+        let asked = json!({ "title": "Which store?" });
+        assert_eq!(call(&api, "POST", &questions, Some(asked)).await.0, 201);
+        let edit = json!({ "version": 1, "title": "Which database?" });
+        for mark in [in_run, in_session] {
+            let request = mark(bearer(
+                Request::patch("/api/v1/questions/ARC-Q1"),
+                &api.token,
+            ))
+            .header("content-type", "application/json")
+            .body(Body::from(edit.to_string()))
+            .unwrap();
+            let (status, _, problem) = send(&api.router, request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+            assert_eq!(problem["code"], "decision-needs-person");
+        }
+        let (_, unchanged) = call(&api, "GET", "/api/v1/questions/ARC-Q1", None).await;
+        assert_eq!(unchanged["question"]["title"], "Which store?");
+        let (status, edited) = call(&api, "PATCH", "/api/v1/questions/ARC-Q1", Some(edit)).await;
+        assert_eq!(status, 200);
+        assert_eq!(edited["question"]["title"], "Which database?");
     }
 
     #[tokio::test]

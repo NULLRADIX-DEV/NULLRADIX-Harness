@@ -823,6 +823,70 @@ async fn linking_a_ticket_holds_it_back_and_unlinking_lets_it_go() {
 }
 
 #[tokio::test]
+async fn dependencies_may_cross_projects_and_circles_are_refused_across_them() {
+    let f = fixture().await;
+    let ours = f.ask(&titled("Ours")).await.unwrap();
+    let theirs = f
+        .questions
+        .create(
+            f.other.project(),
+            &titled("Theirs"),
+            agent("claude"),
+            &f.person,
+        )
+        .await
+        .unwrap();
+    let theirs_key = theirs.view.row.question.key().to_string();
+    assert_eq!(theirs_key, "ZED-Q0001");
+    let ours_detail = f.questions.get(&ours).await.unwrap();
+    let waiting = f
+        .questions
+        .set_dependencies(
+            &ours,
+            std::slice::from_ref(&theirs_key),
+            version(&ours_detail),
+        )
+        .await
+        .unwrap();
+    assert_eq!(waiting.view.waiting_on.len(), 1);
+    let circle = f
+        .questions
+        .set_dependencies(&theirs_key, std::slice::from_ref(&ours), version(&theirs))
+        .await
+        .unwrap_err();
+    assert_eq!(circle.code(), "dependency-cycle");
+    assert!(
+        circle
+            .to_string()
+            .contains("ZED-Q0001 -> ARC-Q0001 -> ZED-Q0001")
+    );
+}
+
+#[tokio::test]
+async fn too_many_tickets_or_dependencies_are_refused() {
+    let f = fixture().await;
+    let key = f.ask(&titled("Which store?")).await.unwrap();
+    let detail = f.questions.get(&key).await.unwrap();
+    let tickets: Vec<String> = (1..=101).map(|number| format!("ARC-{number}")).collect();
+    let refused = f
+        .questions
+        .set_tickets(&key, &tickets, version(&detail), false)
+        .await;
+    assert_eq!(code(refused), "value-too-long");
+    let targets: Vec<String> = (2..=102).map(|number| format!("ARC-Q{number}")).collect();
+    let refused = f
+        .questions
+        .set_dependencies(&key, &targets, version(&detail))
+        .await;
+    assert_eq!(code(refused), "value-too-long");
+    let asked = NewQuestion {
+        tickets,
+        ..titled("Too wide")
+    };
+    assert_eq!(f.ask(&asked).await, Err(String::from("value-too-long")));
+}
+
+#[tokio::test]
 async fn dependencies_are_set_in_order_and_refuse_unknown_targets_and_circles() {
     let f = fixture().await;
     let ticket = f.ticket(&f.board, "Login").await;

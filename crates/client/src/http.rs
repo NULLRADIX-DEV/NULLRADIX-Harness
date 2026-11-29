@@ -1674,14 +1674,15 @@ fn refusal(status: u16, problem: Problem) -> ClientError {
     }
 }
 
-/// The detail, followed by the refused fields when there are some.
+/// The detail, followed by the refused fields whose message adds to it.
 fn describe(problem: &Problem) -> String {
-    if problem.errors.is_empty() {
-        return problem.detail.clone();
-    }
+    let adding = problem
+        .errors
+        .iter()
+        .filter(|error| error.message != problem.detail);
     // fields with the same message are listed once
     let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
-    for error in &problem.errors {
+    for error in adding {
         match groups
             .iter_mut()
             .find(|(message, _)| *message == error.message)
@@ -1689,6 +1690,9 @@ fn describe(problem: &Problem) -> String {
             Some((_, fields)) => fields.push(&error.field),
             None => groups.push((&error.message, vec![&error.field])),
         }
+    }
+    if groups.is_empty() {
+        return problem.detail.clone();
     }
     let fields: Vec<String> = groups
         .iter()
@@ -2224,6 +2228,16 @@ mod tests {
             confirmation: None,
         };
         assert_eq!(describe(&problem), "no: a, c: m; b: n");
+        let repeated = Problem {
+            errors: vec![field("title", "no"), field("b", "n")],
+            ..problem.clone()
+        };
+        assert_eq!(describe(&repeated), "no: b: n");
+        let only = Problem {
+            errors: vec![field("title", "no")],
+            ..problem
+        };
+        assert_eq!(describe(&only), "no");
     }
 
     #[test]

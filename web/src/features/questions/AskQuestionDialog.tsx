@@ -1,24 +1,14 @@
 import { useId, useState, type SubmitEvent } from 'react';
-import { ApiProblemError } from '../../shared/api/errors';
 import { Button } from '../../shared/ui/Button';
+import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
 import { Modal } from '../board/Modal';
 import { splitList } from '../tickets/labels';
-import { questionProblem } from './messages';
+import { problemField, questionProblem } from './messages';
 import { useCreateQuestion, type QuestionDetail } from './queries';
 
-type Field = 'title' | 'tickets' | 'other';
-
-// Which field a refusal of the daemon belongs to.
-function fieldOf(error: unknown): Field {
-  if (!(error instanceof ApiProblemError)) return 'other';
-  if (error.code === 'title-empty') return 'title';
-  if (error.code.startsWith('question-ticket') || error.code === 'ticket-id-invalid') {
-    return 'tickets';
-  }
-  return 'other';
-}
+const FIELDS: readonly string[] = ['title', 'tickets', 'occasion', 'tags'];
 
 // Asks a question in a project; asked from a ticket, the ticket waits until it is decided.
 export function AskQuestionDialog({
@@ -51,7 +41,11 @@ export function AskQuestionDialog({
     tickets !== initialTickets ||
     occasion !== initialOccasion;
   const error = questionProblem(create.error, 'Could not ask the question.');
-  const field = fieldOf(create.error);
+  const field = problemField(create.error);
+  const elsewhere = field === null || !FIELDS.includes(field);
+  function at(name: string) {
+    return field === name ? <FormError message={error} /> : null;
+  }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,13 +90,13 @@ export function AskQuestionDialog({
         <input
           value={title}
           autoComplete="off"
-          aria-invalid={field === 'title' && error !== null}
+          aria-invalid={field === 'title'}
           onChange={(event) => {
             setTitle(event.target.value);
           }}
         />
       </label>
-      {field === 'title' && <FormError message={error} />}
+      {at('title')}
       <label className="field">
         <span>Description</span>
         <Input multiline rows={4} value={description} onChange={setDescription} />
@@ -115,51 +109,46 @@ export function AskQuestionDialog({
           placeholder={`${projectKey}-0007, ...`}
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={field === 'tickets' && error !== null}
+          aria-invalid={field === 'tickets'}
           onChange={(event) => {
             setTickets(event.target.value);
           }}
         />
       </label>
-      {field === 'tickets' && <FormError message={error} />}
+      {at('tickets')}
       <label className="field">
         <span>Occasion</span>
         <input
           value={occasion}
           autoComplete="off"
+          aria-invalid={field === 'occasion'}
           onChange={(event) => {
             setOccasion(event.target.value);
           }}
         />
       </label>
+      {at('occasion')}
       <label className="field">
         <span>Tags</span>
         <input
           value={tags}
           placeholder="comma separated"
           autoComplete="off"
+          aria-invalid={field === 'tags'}
           onChange={(event) => {
             setTags(event.target.value);
           }}
         />
       </label>
-      {field === 'other' && <FormError message={error} />}
+      {at('tags')}
+      {elsewhere && <FormError message={error} />}
       {asking ? (
-        <div role="alertdialog" aria-label="Discard input" className="actions">
-          <span>Discard the input?</span>
-          <Button type="button" variant="danger" onClick={onClose}>
-            Discard
-          </Button>
-          <Button
-            type="button"
-            autoFocus
-            onClick={() => {
-              setAsking(false);
-            }}
-          >
-            Keep editing
-          </Button>
-        </div>
+        <DiscardPrompt
+          onDiscard={onClose}
+          onKeep={() => {
+            setAsking(false);
+          }}
+        />
       ) : (
         <div className="actions">
           <Button

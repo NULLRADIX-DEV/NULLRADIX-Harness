@@ -1,13 +1,40 @@
-import { useState, type SubmitEvent } from 'react';
+import { useState, type ReactNode, type SubmitEvent } from 'react';
 import { Link } from 'react-router';
 import { Button } from '../../shared/ui/Button';
+import { CopyCommand } from '../../shared/ui/CopyCommand';
 import { FormError } from '../../shared/ui/FormError';
 import { TICKET_PARAM } from '../board/BoardPage';
 import { COLUMN_LABELS } from '../tickets/labels';
-import { questionProblem } from './messages';
+import { ConflictChoice } from './ConflictChoice';
+import type { OriginKind } from './filter';
+import { isConflict, questionProblem } from './messages';
 import { useSetQuestionDependencies, useSetQuestionTickets, type QuestionDetail } from './queries';
 
-export const QUESTION_KEY = /^[A-Za-z][A-Za-z0-9]*-Q\d+$/;
+const QUESTION_KEY = /^[A-Za-z][A-Za-z0-9]*-Q\d+$/;
+
+const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+const ORIGIN_LABELS: Readonly<Record<OriginKind, string>> = {
+  human: 'person',
+  session: 'session',
+  subagent: 'subagent',
+  dispatcher: 'dispatcher',
+  system: 'system',
+};
+
+type Target = 'tickets' | 'dependsOn';
+
+// A list change on its way: which list and how it turns the list it meets.
+interface Pending {
+  target: Target;
+  change: (keys: readonly string[]) => string[];
+  done?: () => void;
+}
+
+const PENDING_LABELS: Readonly<Record<Target, string>> = {
+  tickets: 'Your change to the tickets',
+  dependsOn: 'Your change to the dependencies',
+};
 
 function AddField({
   label,
@@ -72,7 +99,15 @@ function RemoveButton({
   );
 }
 
-// Tickets and dependencies of the question beside it, folded to a narrow strip when closed.
+function added(key: string) {
+  return (keys: readonly string[]) => (keys.includes(key) ? [...keys] : [...keys, key]);
+}
+
+function removed(key: string) {
+  return (keys: readonly string[]) => keys.filter((each) => each !== key);
+}
+
+// Tickets, dependencies and facts of the question beside it, folded to a narrow strip when closed.
 export function QuestionRail({
   detail,
   open,
@@ -86,21 +121,48 @@ export function QuestionRail({
   const isOpen = question.state === 'open';
   const tickets = useSetQuestionTickets();
   const depends = useSetQuestionDependencies();
+  const [pending, setPending] = useState<Pending | null>(null);
   const busy = tickets.isPending || depends.isPending;
   const waiting = new Set(question.waitingOn.map((entry) => entry.key));
   const ticketKeys = question.tickets.map((ticket) => ticket.key);
-  const error = questionProblem(tickets.error ?? depends.error, 'Could not change the question.');
-  const base = { key: question.key, version: question.version };
   const held = isOpen ? question.tickets.length : 0;
+  const decision = question.decision;
 
-  function setTickets(keys: string[], done?: () => void) {
-    depends.reset();
-    tickets.mutate({ ...base, keys }, done === undefined ? undefined : { onSuccess: done });
+  function send(change: Pending, version: number) {
+    const mutation = change.target === 'tickets' ? tickets : depends;
+    (change.target === 'tickets' ? depends : tickets).reset();
+    setPending(change);
+    const current = change.target === 'tickets' ? ticketKeys : question.dependsOn;
+    mutation.mutate(
+      { key: question.key, version, keys: change.change(current) },
+      {
+        onSuccess: () => {
+          setPending(null);
+          change.done?.();
+        },
+      },
+    );
   }
 
-  function setDepends(keys: string[], done?: () => void) {
-    tickets.reset();
-    depends.mutate({ ...base, keys }, done === undefined ? undefined : { onSuccess: done });
+  // the error of one list, or the choice when a newer version met it
+  function outcome(target: Target, error: unknown, reset: () => void): ReactNode {
+    if (pending?.target === target && isConflict(error)) {
+      return (
+        <ConflictChoice
+          questionKey={question.key}
+          pending={PENDING_LABELS[target]}
+          busy={busy}
+          onReload={() => {
+            setPending(null);
+            reset();
+          }}
+          onKeep={() => {
+            send(pending, question.version);
+          }}
+        />
+      );
+    }
+    return <FormError message={questionProblem(error, 'Could not change the question.')} />;
   }
 
   if (!open) {
@@ -130,9 +192,13 @@ export function QuestionRail({
       </button>
       <section className="qx-rail-section" aria-label="Tickets">
         <h3>{isOpen ? 'Waiting tickets' : 'Tickets'}</h3>
-        {question.tickets.length === 0 ? (
+        {question.tickets.length === 0 && (
           <p className="muted">{isOpen ? 'None; no ticket waits for this question.' : 'None.'}</p>
-        ) : (
+        )}
+        {!isOpen && question.tickets.length > 0 && (
+          <p className="muted">Released; they no longer wait.</p>
+        )}
+        {question.tickets.length > 0 && (
           <ul className="qx-rel">
             {question.tickets.map((ticket) => (
               <li key={ticket.key}>
@@ -144,7 +210,7 @@ export function QuestionRail({
                   target={ticket.key}
                   busy={busy}
                   onClick={() => {
-                    setTickets(ticketKeys.filter((key) => key !== ticket.key));
+                    send({ target: 'tickets', change: removed(ticket.key) }, question.version);
                   }}
                 />
               </li>
@@ -156,10 +222,10 @@ export function QuestionRail({
           placeholder={`${question.key.split('-')[0] ?? ''}-0007`}
           busy={busy}
           onAdd={(key, done) => {
-            if (!ticketKeys.includes(key)) setTickets([...ticketKeys, key], done);
-            else done();
+            send({ target: 'tickets', change: added(key), done }, question.version);
           }}
         />
+        {outcome('tickets', tickets.error, tickets.reset)}
       </section>
       <section className="qx-rail-section" aria-label="Depends on">
         <h3>Depends on</h3>
@@ -169,21 +235,22 @@ export function QuestionRail({
           <ul className="qx-rel">
             {question.dependsOn.map((target) => (
               <li key={target}>
-                {QUESTION_KEY.test(target) ? (
-                  <Link to={`/questions?question=${target}`} className="card-id">
-                    {target}
-                  </Link>
-                ) : (
-                  <Link to={`/board?${TICKET_PARAM}=${target}`} className="card-id">
-                    {target}
-                  </Link>
-                )}
+                <Link
+                  to={
+                    QUESTION_KEY.test(target)
+                      ? `/questions?question=${target}`
+                      : `/board?${TICKET_PARAM}=${target}`
+                  }
+                  className="card-id"
+                >
+                  {target}
+                </Link>
                 {waiting.has(target) && <span className="muted">still open</span>}
                 <RemoveButton
                   target={target}
                   busy={busy}
                   onClick={() => {
-                    setDepends(question.dependsOn.filter((key) => key !== target));
+                    send({ target: 'dependsOn', change: removed(target) }, question.version);
                   }}
                 />
               </li>
@@ -195,12 +262,33 @@ export function QuestionRail({
           placeholder="Question or ticket"
           busy={busy}
           onAdd={(key, done) => {
-            if (!question.dependsOn.includes(key)) setDepends([...question.dependsOn, key], done);
-            else done();
+            send({ target: 'dependsOn', change: added(key), done }, question.version);
           }}
         />
+        {outcome('dependsOn', depends.error, depends.reset)}
       </section>
-      <FormError message={error} />
+      {isOpen && (
+        <section className="qx-rail-section" aria-label="Research">
+          <h3>Research</h3>
+          <p className="muted">Or research it in an own Claude session:</p>
+          <CopyCommand command={`/nullradix:question ${question.key}`} />
+        </section>
+      )}
+      <dl className="qx-facts">
+        <dt>Origin</dt>
+        <dd>
+          {question.originName} ({ORIGIN_LABELS[question.originKind]})
+          {question.originSession == null ? '' : `, session ${question.originSession}`}
+        </dd>
+        <dt>Asked</dt>
+        <dd>{WHEN.format(question.createdAt)}</dd>
+        {decision != null && (
+          <>
+            <dt>{question.state === 'discarded' ? 'Discarded' : 'Decided'}</dt>
+            <dd>{WHEN.format(decision.at)}</dd>
+          </>
+        )}
+      </dl>
     </aside>
   );
 }

@@ -9,8 +9,8 @@ use nullradix_domain::{
     Id, OptionDraft, Project, Question, QuestionDraft, QuestionEdit, QuestionError, QuestionKey,
     QuestionOption, QuestionRef, QuestionState, QuestionTitle, Research, ResearchError, RuleError,
     Run, SystemMarker, Ticket, TicketKey, TicketStatus, Timestamp, Version, describe,
-    normalize_labels, number_options, occasion, reopen_note, research_context, session,
-    ticket_note, validate_question_dependencies,
+    normalize_labels, number_options, occasion, question_dependencies, question_tickets,
+    reopen_note, research_context, session, ticket_note, validate_question_dependencies,
 };
 
 use crate::authors::{self, Author};
@@ -18,7 +18,7 @@ use crate::boards::ActorRepository;
 use crate::comments;
 use crate::projects::{self, ProjectRepository};
 use crate::tickets::{self, TicketRepository, TicketWrite};
-use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
+use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 /// An open question as the tickets it holds back show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,6 +368,38 @@ impl Step<'_> {
 
 #[must_use]
 pub fn invalid(error: &QuestionError) -> AppError {
+    let refusal = refusal(error);
+    match field_of(error) {
+        Some(field) => at(field, refusal),
+        None => refusal,
+    }
+}
+
+/// The input field of a question a refusal is about, named as the API body names it.
+const fn field_of(error: &QuestionError) -> Option<&'static str> {
+    match error {
+        QuestionError::Title(_) => Some("title"),
+        QuestionError::Occasion(_) => Some("occasion"),
+        QuestionError::Session(_) => Some("session"),
+        QuestionError::TooManyTickets => Some("tickets"),
+        QuestionError::InvalidReference(_)
+        | QuestionError::TooManyDependencies
+        | QuestionError::SelfDependency(_)
+        | QuestionError::DependencyCycle(_) => Some("dependsOn"),
+        QuestionError::InvalidKey(_) | QuestionError::InvalidState(_) => None,
+    }
+}
+
+/// The refusal with the field it is about, so a form shows it there.
+fn at(field: &str, error: AppError) -> AppError {
+    let message = error.message().to_owned();
+    error.with_fields(vec![FieldProblem {
+        field: field.to_owned(),
+        message,
+    }])
+}
+
+fn refusal(error: &QuestionError) -> AppError {
     let message = error.to_string();
     match error {
         QuestionError::InvalidKey(_) => AppError::invalid("question-id-invalid", message),
@@ -376,6 +408,9 @@ pub fn invalid(error: &QuestionError) -> AppError {
         QuestionError::Title(text) => AppError::text(*text, "title-empty", message),
         QuestionError::Occasion(text) | QuestionError::Session(text) => {
             AppError::text(*text, "value-too-long", message)
+        }
+        QuestionError::TooManyTickets | QuestionError::TooManyDependencies => {
+            AppError::invalid("value-too-long", message)
         }
         QuestionError::SelfDependency(_) => AppError::invalid("dependency-self", message),
         QuestionError::DependencyCycle(_) => AppError::invalid("dependency-cycle", message),
@@ -418,52 +453,61 @@ pub fn not_found(key: &QuestionKey) -> AppError {
 }
 
 fn ticket_unknown(key: &TicketKey) -> AppError {
-    AppError::invalid(
-        "question-ticket-unknown",
-        format!("ticket {key} does not exist"),
+    at(
+        "tickets",
+        AppError::invalid(
+            "question-ticket-unknown",
+            format!("ticket {key} does not exist"),
+        ),
     )
 }
 
 fn ticket_other_project(key: &TicketKey) -> AppError {
-    AppError::invalid(
-        "question-ticket-other-project",
-        format!("ticket {key} belongs to another project; a question is about its own tickets"),
+    at(
+        "tickets",
+        AppError::invalid(
+            "question-ticket-other-project",
+            format!("ticket {key} belongs to another project; a question is about its own tickets"),
+        ),
     )
 }
 
 fn dependency_unknown(reference: &QuestionRef) -> AppError {
-    AppError::invalid(
-        "dependency-unknown",
-        format!("dependency {reference} does not exist"),
+    at(
+        "dependsOn",
+        AppError::invalid(
+            "dependency-unknown",
+            format!("dependency {reference} does not exist"),
+        ),
     )
 }
 
 fn tags_invalid(error: &RuleError) -> AppError {
-    AppError::invalid("value-too-long", error.to_string())
+    at(
+        "tags",
+        AppError::invalid("value-too-long", error.to_string()),
+    )
 }
 
 /// Keys as typed without blanks and repeats; ticket keys sorted, references in the order given.
 fn ticket_keys(texts: &[String]) -> Result<Vec<TicketKey>, AppError> {
-    let mut keys = texts
+    let keys = texts
         .iter()
         .filter(|text| !text.trim().is_empty())
         .map(|text| TicketKey::parse(text))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| tickets::invalid(&error))?;
-    keys.sort();
-    keys.dedup();
-    Ok(keys)
+        .map_err(|error| at("tickets", tickets::invalid(&error)))?;
+    question_tickets(keys).map_err(|error| invalid(&error))
 }
 
 fn references(texts: &[String]) -> Result<Vec<QuestionRef>, AppError> {
-    let mut found: Vec<QuestionRef> = Vec::new();
-    for text in texts.iter().filter(|text| !text.trim().is_empty()) {
-        let reference = QuestionRef::parse(text).map_err(|error| invalid(&error))?;
-        if !found.contains(&reference) {
-            found.push(reference);
-        }
-    }
-    Ok(found)
+    let parsed = texts
+        .iter()
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| QuestionRef::parse(text))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| invalid(&error))?;
+    question_dependencies(parsed).map_err(|error| invalid(&error))
 }
 
 pub struct QuestionService {
@@ -611,7 +655,9 @@ impl QuestionService {
             )));
         }
         check_tickets(write.as_mut(), before.record().project, &keys).await?;
-        let after = before.linked(keys, self.clock.now());
+        let after = before
+            .linked(keys, self.clock.now())
+            .map_err(|error| invalid(&error))?;
         self.store(write, &before, after, true).await?;
         self.read(&key).await
     }
@@ -628,9 +674,18 @@ impl QuestionService {
         let mut write = self.tickets.begin().await?;
         let before = load(write.as_mut(), &key, Some(expected)).await?;
         check_dependencies(write.as_mut(), &targets).await?;
-        let edges = write.question_edges().await?;
-        validate_question_dependencies(&key, &targets, &edges).map_err(|error| invalid(&error))?;
-        let after = before.depending(targets, self.clock.now());
+        // only a question target can close a circle; tickets alone need no graph
+        if targets
+            .iter()
+            .any(|target| matches!(target, QuestionRef::Question(_)))
+        {
+            let edges = write.question_edges().await?;
+            validate_question_dependencies(&key, &targets, &edges)
+                .map_err(|error| invalid(&error))?;
+        }
+        let after = before
+            .depending(targets, self.clock.now())
+            .map_err(|error| invalid(&error))?;
         self.store(write, &before, after, true).await?;
         self.read(&key).await
     }
@@ -1132,6 +1187,42 @@ mod tests {
         for (error, code) in cases {
             assert_eq!(error.code(), code);
         }
+    }
+
+    #[test]
+    fn refusals_of_an_input_name_its_field() {
+        let field = |error: &AppError| error.fields().first().map(|issue| issue.field.clone());
+        let title = invalid(&QuestionError::Title(TextError::Empty));
+        assert_eq!(field(&title).as_deref(), Some("title"));
+        assert_eq!(title.fields()[0].message, title.message());
+        let cases = [
+            (
+                invalid(&QuestionError::Occasion(TextError::TooLong(400))),
+                "occasion",
+            ),
+            (invalid(&QuestionError::TooManyTickets), "tickets"),
+            (invalid(&QuestionError::TooManyDependencies), "dependsOn"),
+            (ticket_keys(&[String::from("nope")]).unwrap_err(), "tickets"),
+            (
+                references(&[String::from("nope")]).unwrap_err(),
+                "dependsOn",
+            ),
+            (
+                tags_invalid(&RuleError::LabelTooLong {
+                    label: String::from("x"),
+                    length: 101,
+                }),
+                "tags",
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(field(&error).as_deref(), Some(expected), "{error:?}");
+        }
+        assert!(
+            invalid(&QuestionError::InvalidKey(String::new()))
+                .fields()
+                .is_empty()
+        );
     }
 
     #[test]

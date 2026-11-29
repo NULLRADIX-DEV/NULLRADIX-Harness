@@ -398,8 +398,7 @@
 
 .fav-head,
 .fav-meta,
-.fav-note,
-.fav-command {
+.fav-note {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -419,11 +418,4 @@
 
 .fav-note input {
   flex: 1;
-}
-
-.fav-command code {
-  padding: 4px 8px;
-  border: 1px solid var(--line-soft);
-  background: var(--surface-alt);
-  font-size: 12px;
 }

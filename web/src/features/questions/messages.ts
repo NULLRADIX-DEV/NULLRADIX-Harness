@@ -1,3 +1,4 @@
+import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 
 const MESSAGES: ProblemMessages = {
@@ -30,4 +31,13 @@ const MESSAGES: ProblemMessages = {
 
 export function questionProblem(error: unknown, fallback: string): string | null {
   return problemMessage(error, MESSAGES, fallback);
+}
+
+// The input field the daemon named for a refusal, such as `title` or `dependsOn`.
+export function problemField(error: unknown): string | null {
+  return error instanceof ApiProblemError ? (error.fields[0]?.field ?? null) : null;
+}
+
+export function isConflict(error: unknown): boolean {
+  return error instanceof ApiProblemError && error.code === 'version-conflict';
 }

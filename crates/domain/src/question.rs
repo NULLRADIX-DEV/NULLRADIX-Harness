@@ -24,6 +24,10 @@ pub const OPTION_TEXT_MAX: usize = 4_000;
 pub const OPTION_POINTS_MAX: usize = 10;
 pub const OPTION_POINT_MAX: usize = 400;
 pub const SESSION_MAX: usize = 100;
+/// Tickets one question may be about; legacy set no limit.
+pub const QUESTION_TICKETS_MAX: usize = 100;
+/// Questions and tickets one question may wait for; legacy set no limit.
+pub const QUESTION_DEPENDS_MAX: usize = 100;
 /// The only answer no person gives: the dispatcher's autopilot takes a recommended option.
 pub const AUTOPILOT_PREFIX: &str = "Autopilot:";
 /// Room of a note in a ticket's history, as legacy `History.Note`.
@@ -43,6 +47,10 @@ pub enum QuestionError {
     Occasion(TextError),
     #[error("the session id {0}")]
     Session(TextError),
+    #[error("a question is about at most {QUESTION_TICKETS_MAX} tickets")]
+    TooManyTickets,
+    #[error("a question waits for at most {QUESTION_DEPENDS_MAX} questions or tickets")]
+    TooManyDependencies,
     #[error("{0} cannot depend on itself")]
     SelfDependency(QuestionKey),
     #[error("dependencies would run in a circle: {}", path(.0))]
@@ -200,6 +208,31 @@ impl QuestionTitle {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The tickets of a question: sorted, without repeats and capped.
+pub fn question_tickets(mut keys: Vec<TicketKey>) -> Result<Vec<TicketKey>, QuestionError> {
+    keys.sort();
+    keys.dedup();
+    if keys.len() > QUESTION_TICKETS_MAX {
+        return Err(QuestionError::TooManyTickets);
+    }
+    Ok(keys)
+}
+
+/// What a question waits for: in the order given, the first of repeats kept, capped.
+pub fn question_dependencies(
+    targets: impl IntoIterator<Item = QuestionRef>,
+) -> Result<Vec<QuestionRef>, QuestionError> {
+    let mut seen = HashSet::new();
+    let kept: Vec<QuestionRef> = targets
+        .into_iter()
+        .filter(|target| seen.insert(target.clone()))
+        .collect();
+    if kept.len() > QUESTION_DEPENDS_MAX {
+        return Err(QuestionError::TooManyDependencies);
+    }
+    Ok(kept)
 }
 
 /// Why the question came up, such as `planning ARC-0007`; blank is none.
@@ -522,18 +555,20 @@ impl Question {
         self.changed(next, now)
     }
 
-    /// The question about these tickets, sorted; `None` when they are the ones it has.
-    #[must_use]
-    pub fn linked(&self, mut tickets: Vec<TicketKey>, now: Timestamp) -> Option<Self> {
-        tickets.sort();
-        tickets.dedup();
-        self.changed(
+    /// The question about these tickets; `None` when they are the ones it has.
+    pub fn linked(
+        &self,
+        tickets: Vec<TicketKey>,
+        now: Timestamp,
+    ) -> Result<Option<Self>, QuestionError> {
+        let tickets = question_tickets(tickets)?;
+        Ok(self.changed(
             QuestionRecord {
                 tickets,
                 ..self.0.clone()
             },
             now,
-        )
+        ))
     }
 
     /// Tickets this open question holds back and `tickets` leaves out; a decided one holds none.
@@ -542,24 +577,29 @@ impl Question {
         if self.0.state != QuestionState::Open {
             return Vec::new();
         }
+        let kept: HashSet<&TicketKey> = tickets.iter().collect();
         self.0
             .tickets
             .iter()
-            .filter(|key| !tickets.contains(key))
+            .filter(|key| !kept.contains(key))
             .cloned()
             .collect()
     }
 
     /// The question waiting for these, in the order given; `None` when nothing changes.
-    #[must_use]
-    pub fn depending(&self, depends_on: Vec<QuestionRef>, now: Timestamp) -> Option<Self> {
-        self.changed(
+    pub fn depending(
+        &self,
+        depends_on: Vec<QuestionRef>,
+        now: Timestamp,
+    ) -> Result<Option<Self>, QuestionError> {
+        let depends_on = question_dependencies(depends_on)?;
+        Ok(self.changed(
             QuestionRecord {
                 depends_on,
                 ..self.0.clone()
             },
             now,
-        )
+        ))
     }
 
     fn changed(&self, next: QuestionRecord, now: Timestamp) -> Option<Self> {
@@ -674,7 +714,7 @@ pub fn validate_question_dependencies<S: BuildHasher>(
     if targets.contains(&question) {
         return Err(QuestionError::SelfDependency(question.clone()));
     }
-    // tickets never wait for questions; only question edges close a circle
+    // a person may decide a question that waits, so only question edges count as a circle
     let mut visited = HashSet::new();
     for target in targets {
         if let Some(path) = path_back(target, question, edges, &mut visited) {
@@ -1185,18 +1225,55 @@ mod tests {
         let key = |text| TicketKey::parse(text).unwrap();
         let linked = question()
             .linked(vec![key("ARC-2"), key("ARC-1"), key("ARC-2")], now)
+            .unwrap()
             .unwrap();
         assert_eq!(linked.record().tickets, [key("ARC-1"), key("ARC-2")]);
         assert_eq!(linked.record().version.value(), 2);
-        assert_eq!(linked.linked(vec![key("ARC-2"), key("ARC-1")], now), None);
+        assert_eq!(
+            linked.linked(vec![key("ARC-2"), key("ARC-1")], now),
+            Ok(None)
+        );
         let depends = vec![
             QuestionRef::parse("ARC-Q2").unwrap(),
             QuestionRef::parse("ARC-1").unwrap(),
         ];
-        let depending = question().depending(depends.clone(), now).unwrap();
+        let mut repeated = depends.clone();
+        repeated.push(QuestionRef::parse("arc-q0002").unwrap());
+        let depending = question().depending(repeated, now).unwrap().unwrap();
         assert_eq!(depending.record().depends_on, depends);
-        assert_eq!(depending.depending(depends, now), None);
-        assert!(question().depending(Vec::new(), now).is_none());
+        assert_eq!(depending.depending(depends, now), Ok(None));
+        assert_eq!(question().depending(Vec::new(), now), Ok(None));
+    }
+
+    #[test]
+    fn tickets_and_dependencies_are_capped_after_repeats_are_dropped() {
+        let now = Timestamp::from_millis(9);
+        let project = ProjectKey::parse("ARC").unwrap();
+        let tickets = |count: u32| -> Vec<TicketKey> {
+            (1..=count)
+                .map(|number| TicketKey::new(project.clone(), number))
+                .collect()
+        };
+        let cap = u32::try_from(QUESTION_TICKETS_MAX).unwrap();
+        assert!(question().linked(tickets(cap), now).is_ok());
+        let mut repeats = tickets(cap);
+        repeats.extend(tickets(cap));
+        assert!(question().linked(repeats, now).is_ok());
+        assert_eq!(
+            question().linked(tickets(cap + 1), now),
+            Err(QuestionError::TooManyTickets)
+        );
+        let targets = |count: u32| -> Vec<QuestionRef> {
+            (2..count + 2)
+                .map(|number| QuestionRef::Question(QuestionKey::new(project.clone(), number)))
+                .collect()
+        };
+        let cap = u32::try_from(QUESTION_DEPENDS_MAX).unwrap();
+        assert!(question().depending(targets(cap), now).is_ok());
+        assert_eq!(
+            question().depending(targets(cap + 1), now),
+            Err(QuestionError::TooManyDependencies)
+        );
     }
 
     #[test]
@@ -1205,6 +1282,7 @@ mod tests {
         let key = |text| TicketKey::parse(text).unwrap();
         let open = question()
             .linked(vec![key("ARC-1"), key("ARC-2")], now)
+            .unwrap()
             .unwrap();
         assert_eq!(open.released(&[key("ARC-2"), key("ARC-3")]), [key("ARC-1")]);
         assert_eq!(open.released(&[key("ARC-1"), key("ARC-2")]), Vec::new());

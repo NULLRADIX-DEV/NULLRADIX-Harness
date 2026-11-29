@@ -305,6 +305,12 @@
       "json": {
         "code": "question-ticket-unknown",
         "detail": "ticket ARC-0009 does not exist",
+        "errors": [
+          {
+            "field": "tickets",
+            "message": "ticket ARC-0009 does not exist"
+          }
+        ],
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:question-ticket-unknown"
@@ -357,6 +363,12 @@
       "json": {
         "code": "dependency-self",
         "detail": "ARC-Q0001 cannot depend on itself",
+        "errors": [
+          {
+            "field": "dependsOn",
+            "message": "ARC-Q0001 cannot depend on itself"
+          }
+        ],
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:dependency-self"
@@ -381,6 +393,12 @@
       "json": {
         "code": "dependency-unknown",
         "detail": "dependency ARC-Q0009 does not exist",
+        "errors": [
+          {
+            "field": "dependsOn",
+            "message": "dependency ARC-Q0009 does not exist"
+          }
+        ],
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:dependency-unknown"

@@ -17,6 +17,7 @@ import {
 } from './queries';
 import './notes.css';
 import { Button } from '../../shared/ui/Button';
+import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { Input } from '../../shared/ui/Input';
 
 const FILTERS: readonly { key: NoteFilter; label: string }[] = [
@@ -217,29 +218,16 @@ export function NotesDialog({
         </button>
       </div>
       {leaving && (
-        <div role="alertdialog" aria-label="Discard input" className="actions">
-          <span>Discard the input?</span>
-          <Button
-            type="button"
-            variant="danger"
-            onClick={() => {
-              const action = leaving;
-              setLeaving(null);
-              action();
-            }}
-          >
-            Discard
-          </Button>
-          <Button
-            type="button"
-            autoFocus
-            onClick={() => {
-              setLeaving(null);
-            }}
-          >
-            Keep editing
-          </Button>
-        </div>
+        <DiscardPrompt
+          onDiscard={() => {
+            const action = leaving;
+            setLeaving(null);
+            action();
+          }}
+          onKeep={() => {
+            setLeaving(null);
+          }}
+        />
       )}
       <div className="chips" role="group" aria-label="Filter">
         {FILTERS.map((each) => (

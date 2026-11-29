@@ -1,0 +1,164 @@
+import { useState, type SubmitEvent } from 'react';
+import { Button } from '../../shared/ui/Button';
+import { FormError } from '../../shared/ui/FormError';
+import { Input } from '../../shared/ui/Input';
+import { splitList } from '../tickets/labels';
+import { ConflictChoice } from './ConflictChoice';
+import { isConflict, problemField, questionProblem } from './messages';
+import { useUpdateQuestion, type Question, type QuestionDetail } from './queries';
+
+const FIELDS: readonly string[] = ['title', 'occasion', 'tags'];
+
+interface Fields {
+  title: string;
+  description: string;
+  occasion: string;
+  tags: string;
+}
+
+function fieldsOf(question: Question): Fields {
+  return {
+    title: question.title,
+    description: question.description,
+    occasion: question.occasion ?? '',
+    tags: question.tags.join(', '),
+  };
+}
+
+// Only what the person changed since opening; the rest stays as another tab may have saved it.
+function patchOf(opened: Fields, now: Fields) {
+  const occasion = now.occasion.trim();
+  return {
+    ...(now.title.trim() === opened.title.trim() ? {} : { title: now.title.trim() }),
+    ...(now.description === opened.description ? {} : { description: now.description }),
+    ...(occasion === opened.occasion.trim() ? {} : { occasion: occasion === '' ? null : occasion }),
+    ...(now.tags === opened.tags ? {} : { tags: splitList(now.tags) }),
+  };
+}
+
+// Edits title, description, occasion and tags at the version the form was opened on.
+export function QuestionEditForm({
+  detail,
+  onDone,
+}: {
+  detail: QuestionDetail;
+  onDone: () => void;
+}) {
+  const question = detail.question;
+  const [opened, setOpened] = useState(() => ({
+    version: question.version,
+    fields: fieldsOf(question),
+  }));
+  const [fields, setFields] = useState(opened.fields);
+  const update = useUpdateQuestion();
+  const conflict = isConflict(update.error);
+  const error = conflict ? null : questionProblem(update.error, 'Could not save the question.');
+  const field = problemField(update.error);
+
+  function edit(change: Partial<Fields>) {
+    setFields((previous) => ({ ...previous, ...change }));
+  }
+
+  function save(version: number) {
+    const patch = patchOf(opened.fields, fields);
+    if (Object.keys(patch).length === 0) {
+      onDone();
+      return;
+    }
+    update.mutate({ key: question.key, version, patch }, { onSuccess: onDone });
+  }
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (fields.title.trim() === '' || update.isPending) return;
+    save(opened.version);
+  }
+
+  function reload() {
+    const newest = { version: question.version, fields: fieldsOf(question) };
+    setOpened(newest);
+    setFields(newest.fields);
+    update.reset();
+  }
+
+  function at(name: string) {
+    return field === name ? <FormError message={error} /> : null;
+  }
+  const elsewhere = field === null || !FIELDS.includes(field);
+
+  return (
+    <form className="qx-edit" aria-label="Edit the question" onSubmit={submit}>
+      <label className="field">
+        <span>Title</span>
+        <Input
+          value={fields.title}
+          aria-invalid={field === 'title'}
+          onChange={(title) => {
+            edit({ title });
+          }}
+        />
+      </label>
+      {at('title')}
+      <label className="field">
+        <span>Description</span>
+        <Input
+          multiline
+          rows={4}
+          value={fields.description}
+          onChange={(description) => {
+            edit({ description });
+          }}
+        />
+      </label>
+      <label className="field">
+        <span>Occasion</span>
+        <Input
+          value={fields.occasion}
+          aria-invalid={field === 'occasion'}
+          onChange={(occasion) => {
+            edit({ occasion });
+          }}
+        />
+      </label>
+      {at('occasion')}
+      <label className="field">
+        <span>Tags</span>
+        <Input
+          value={fields.tags}
+          placeholder="comma separated"
+          aria-invalid={field === 'tags'}
+          onChange={(tags) => {
+            edit({ tags });
+          }}
+        />
+      </label>
+      {at('tags')}
+      {elsewhere && <FormError message={error} />}
+      {conflict ? (
+        <ConflictChoice
+          questionKey={question.key}
+          pending="Your edit"
+          busy={update.isPending}
+          onReload={reload}
+          onKeep={() => {
+            save(question.version);
+          }}
+        />
+      ) : (
+        <div className="qx-actions">
+          <Button type="button" className="small" disabled={update.isPending} onClick={onDone}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            className="small"
+            disabled={update.isPending || fields.title.trim() === ''}
+          >
+            Save
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}

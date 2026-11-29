@@ -12,7 +12,7 @@ use nullradix_app::Change;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::CommentWrite;
 use nullradix_app::projects::ProjectService;
-use nullradix_app::questions::{OpenQuestion, QuestionWrite};
+use nullradix_app::questions::{NewQuestion, OpenQuestion, QuestionService, QuestionWrite};
 use nullradix_app::tickets::{
     NewTicket, PlanInput, StepGuard, StepPatch, TicketDetail, TicketFilter, TicketPatch,
     TicketRead, TicketRepository, TicketScope, TicketService, TicketSnapshot, TicketWrite,
@@ -2174,6 +2174,7 @@ impl QuestionWrite for Counting {
     async fn question_edges(
         &mut self,
     ) -> Result<std::collections::HashMap<QuestionKey, Vec<QuestionKey>>, AppError> {
+        self.reads.lock().unwrap().push("question_edges");
         self.inner.question_edges().await
     }
     async fn insert_research(&mut self, research: &Research) -> Result<(), AppError> {
@@ -2262,6 +2263,51 @@ impl TicketWrite for Counting {
     async fn commit(self: Box<Self>) -> Result<(), AppError> {
         self.inner.commit().await
     }
+}
+
+#[tokio::test]
+async fn question_dependencies_load_the_graph_only_for_question_targets() {
+    let fx = fixture().await;
+    let (project, board) = fx.board("ARC").await;
+    fx.create(&board, titled("Login"), AGENT).await.unwrap();
+    let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let questions = QuestionService::new(
+        Arc::new(Reading {
+            store: fx.store.clone(),
+            reads: reads.clone(),
+        }),
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    );
+    let author = nullradix_app::comments::Author::default();
+    for title in ["First", "Second"] {
+        let input = NewQuestion {
+            title: title.to_owned(),
+            ..NewQuestion::default()
+        };
+        questions
+            .create(project.id(), &input, author, &fx.person)
+            .await
+            .unwrap();
+    }
+    let on_ticket = questions
+        .set_dependencies("ARC-Q2", &[String::from("ARC-1")], Version::INITIAL)
+        .await
+        .unwrap();
+    assert!(!reads.lock().unwrap().contains(&"question_edges"));
+    questions
+        .set_dependencies(
+            "ARC-Q2",
+            &[String::from("ARC-Q1")],
+            on_ticket.view.row.question.record().version,
+        )
+        .await
+        .unwrap();
+    assert!(reads.lock().unwrap().contains(&"question_edges"));
 }
 
 #[tokio::test]

@@ -386,6 +386,24 @@ fn review_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(review::return_review))
 }
 
+fn question_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            questions::list_questions,
+            questions::create_question
+        ))
+        .routes(routes!(questions::get_question, questions::update_question))
+        .routes(routes!(questions::set_question_tickets))
+        .routes(routes!(questions::set_question_dependencies))
+        .routes(routes!(questions::answer_question))
+        .routes(routes!(questions::discard_question))
+        .routes(routes!(questions::reopen_question))
+        .routes(routes!(
+            questions::list_question_comments,
+            questions::add_question_comment
+        ))
+}
+
 fn dispatcher_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(
@@ -409,8 +427,6 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(dispatcher_control::resume_dispatcher))
         .routes(routes!(dispatcher_control::run_pass))
         .routes(routes!(questions::submit_research))
-        .routes(routes!(questions::set_question_tickets))
-        .routes(routes!(questions::set_question_dependencies))
         .routes(routes!(dispatch_runs::start_research_run))
         .routes(routes!(dispatch_runs::start_plan_run))
 }
@@ -456,18 +472,6 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(comments::list_comments, comments::add_comment))
         .routes(routes!(tickets::change_step, tickets::remove_step))
         .routes(routes!(tickets::move_step))
-        .routes(routes!(
-            questions::list_questions,
-            questions::create_question
-        ))
-        .routes(routes!(questions::get_question, questions::update_question))
-        .routes(routes!(questions::answer_question))
-        .routes(routes!(questions::discard_question))
-        .routes(routes!(questions::reopen_question))
-        .routes(routes!(
-            questions::list_question_comments,
-            questions::add_question_comment
-        ))
         .routes(routes!(tickets::claim_ticket))
         .routes(routes!(worktrees::start_ticket))
         .routes(routes!(worktrees::finish_ticket))
@@ -503,6 +507,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(account_routes())
         .merge(step_up_routes())
         .merge(run_routes())
+        .merge(question_routes())
         .merge(review_routes());
     let v1 = extension_routes(v1).merge(dispatcher_routes());
     let mut doc = ApiDoc::openapi();

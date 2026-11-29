@@ -640,30 +640,23 @@ impl QuestionWrite for Write {
             .execute(&mut *self.0)
             .await
             .map_err(database)?;
-        sqlx::query!(
-            "DELETE FROM question_dependencies WHERE question_id = ?",
-            id
-        )
-        .execute(&mut *self.0)
-        .await
-        .map_err(database)?;
+        // each delete names its column so it searches the partial index of that target
+        sqlx::query_file!("queries/delete_question_on_questions.sql", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
+        sqlx::query_file!("queries/delete_question_on_tickets.sql", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
         insert_lists(&mut self.0, record).await
     }
 
     async fn question_edges(&mut self) -> Result<HashMap<QuestionKey, Vec<QuestionKey>>, AppError> {
-        let rows = sqlx::query!(
-            r#"SELECT p.key AS "project_key!", q.number AS "number!",
-                      dp.key AS "target_project?", dq.number AS "target_number?"
-               FROM questions q
-               JOIN projects p ON p.id = q.project_id
-               LEFT JOIN question_dependencies d ON d.question_id = q.id
-               LEFT JOIN questions dq ON dq.id = d.depends_on_question_id
-               LEFT JOIN projects dp ON dp.id = dq.project_id
-               ORDER BY q.rid, d.position"#,
-        )
-        .fetch_all(&mut *self.0)
-        .await
-        .map_err(database)?;
+        let rows = sqlx::query_file!("queries/question_edges.sql")
+            .fetch_all(&mut *self.0)
+            .await
+            .map_err(database)?;
         let mut edges: HashMap<QuestionKey, Vec<QuestionKey>> = HashMap::with_capacity(rows.len());
         for row in rows {
             let targets = edges
@@ -836,5 +829,58 @@ impl QuestionRepository for Store {
         .await
         .map_err(database)?;
         Ok(found.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use crate::Store;
+
+    /// The plan lines of `sql`, each `= ?` parameter bound to a nil id.
+    async fn plan(sql: &str) -> Vec<String> {
+        let store = Store::in_memory().await.unwrap();
+        let explain = format!("EXPLAIN QUERY PLAN {sql}");
+        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(explain));
+        for _ in 0..sql.matches("= ?").count() {
+            query = query.bind(Uuid::nil());
+        }
+        query
+            .fetch_all(&store.writer)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, _, _, detail)| detail)
+            .collect()
+    }
+
+    fn reads_dependencies_by_index(lines: &[String]) {
+        let touching: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains(" d ") || line.contains("question_dependencies"))
+            .collect();
+        assert!(!touching.is_empty(), "{lines:?}");
+        for line in touching {
+            assert!(
+                line.starts_with("SEARCH") && line.contains("USING"),
+                "{line} in {lines:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_circle_check_searches_the_dependencies_of_each_question_by_index() {
+        reads_dependencies_by_index(&plan(include_str!("../queries/question_edges.sql")).await);
+    }
+
+    #[tokio::test]
+    async fn replacing_the_dependencies_searches_both_partial_indexes() {
+        for sql in [
+            include_str!("../queries/delete_question_on_questions.sql"),
+            include_str!("../queries/delete_question_on_tickets.sql"),
+        ] {
+            reads_dependencies_by_index(&plan(sql).await);
+        }
     }
 }

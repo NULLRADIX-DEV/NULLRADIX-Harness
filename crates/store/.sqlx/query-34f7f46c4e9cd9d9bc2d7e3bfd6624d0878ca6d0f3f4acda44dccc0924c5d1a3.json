@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM question_dependencies WHERE question_id = ? AND depends_on_ticket_id IS NOT NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "34f7f46c4e9cd9d9bc2d7e3bfd6624d0878ca6d0f3f4acda44dccc0924c5d1a3"
+}

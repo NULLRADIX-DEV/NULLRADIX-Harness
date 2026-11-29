@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT p.key AS \"project_key!\", q.number AS \"number!\",\n                      dp.key AS \"target_project?\", dq.number AS \"target_number?\"\n               FROM questions q\n               JOIN projects p ON p.id = q.project_id\n               LEFT JOIN question_dependencies d ON d.question_id = q.id\n               LEFT JOIN questions dq ON dq.id = d.depends_on_question_id\n               LEFT JOIN projects dp ON dp.id = dq.project_id\n               ORDER BY q.rid, d.position",
+  "query": "SELECT p.key AS \"project_key!\", q.number AS \"number!\",\n       dp.key AS \"target_project?\", dq.number AS \"target_number?\"\nFROM questions q\nJOIN projects p ON p.id = q.project_id\nLEFT JOIN question_dependencies d\n  ON d.question_id = q.id AND d.depends_on_question_id IS NOT NULL\nLEFT JOIN questions dq ON dq.id = d.depends_on_question_id\nLEFT JOIN projects dp ON dp.id = dq.project_id\nORDER BY q.rid, d.position\n",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       true
     ]
   },
-  "hash": "8f68c967d963a92eabf10d8744072ed4233bfbd079cb5fbc1029ccc10a031d4e"
+  "hash": "2812724de8845b55086426e8323ac6df9c8e8523a5315d533f85749f0b97926c"
 }

@@ -1,7 +1,8 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PROJECT_ID } from '../../test/boardServer';
+import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import type { Run } from '../runs/queries';
@@ -345,7 +346,9 @@ describe('QuestionsPage editing and links', () => {
   it('shows a refused ticket at the tickets field and keeps the dialog', async () => {
     const api = server();
     api.set(`POST ${LIST}`, () =>
-      problem(422, 'question-ticket-other-project', 'ticket ZED-1 belongs to another project'),
+      problem(422, 'question-ticket-other-project', 'ticket ZED-1 belongs to another project', [
+        { field: 'tickets', message: 'ticket ZED-1 belongs to another project' },
+      ]),
     );
     renderApp('/questions');
 
@@ -364,7 +367,7 @@ describe('QuestionsPage editing and links', () => {
     );
   });
 
-  it('edits title, description, occasion and tags at the version it read', async () => {
+  it('edits only the changed fields at the version the form opened on', async () => {
     let current = detail({ occasion: 'planning' });
     const api = server(current);
     api.set(`GET ${DETAIL}`, () => json(200, current));
@@ -390,7 +393,6 @@ describe('QuestionsPage editing and links', () => {
     expect(await sent?.json()).toEqual({
       version: 1,
       title: 'Which database?',
-      description: 'Files or a database',
       occasion: null,
       tags: ['data'],
     });
@@ -524,5 +526,201 @@ describe('QuestionsPage editing and links', () => {
     expect(await list.findByRole('button', { name: /ARC-Q0001/ })).toBeInTheDocument();
     expect(list.queryByRole('button', { name: /ARC-Q0002/ })).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Ticket' })).toHaveValue('ARC-0001');
+  });
+});
+
+describe('QuestionsPage after review', () => {
+  it('keeps the version the edit opened on and lets the person keep their edit', async () => {
+    let current = detail();
+    const api = server(current);
+    api.set(`GET ${DETAIL}`, () => json(200, current));
+    const sent: unknown[] = [];
+    api.set(`PATCH ${DETAIL}`, async (request) => {
+      const body = (await request.json()) as { version: number; title?: string };
+      sent.push(body);
+      if (body.version !== current.question.version) {
+        return problem(409, 'version-conflict', 'changed by someone else');
+      }
+      current = detail({ ...current.question, title: body.title ?? '', version: 3 });
+      return json(200, current);
+    });
+    renderApp('/questions?question=ARC-Q0001');
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    // another tab saves a description meanwhile and this page hears of it
+    current = detail({ description: 'From the other tab', version: 2 });
+    act(() => {
+      FakeEventSource.latest().emit('change', { seq: 1, entity: 'question' });
+    });
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${DETAIL}`).length).toBeGreaterThan(1);
+    });
+    const form = within(panel.getByRole('form', { name: 'Edit the question' }));
+    const title = form.getByRole('textbox', { name: 'Title' });
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+
+    const choice = within(await form.findByRole('alertdialog', { name: 'Save conflict' }));
+    expect(sent[0]).toEqual({ version: 1, title: 'Mine' });
+    await userEvent.click(choice.getByRole('button', { name: 'Keep mine' }));
+
+    await vi.waitFor(() => {
+      expect(sent[1]).toEqual({ version: 2, title: 'Mine' });
+    });
+    expect(await panel.findByRole('heading', { name: 'Mine' })).toBeInTheDocument();
+    expect(panel.getByText('From the other tab')).toBeInTheDocument();
+  });
+
+  it('reloads the newest version into the form when the person chooses it', async () => {
+    let current = detail();
+    const api = server(current);
+    api.set(`GET ${DETAIL}`, () => json(200, current));
+    api.set(`PATCH ${DETAIL}`, () => problem(409, 'version-conflict', 'changed by someone else'));
+    renderApp('/questions?question=ARC-Q0001');
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    current = detail({ title: 'Renamed elsewhere', version: 2 });
+    const form = within(panel.getByRole('form', { name: 'Edit the question' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Tags' }), ', mine');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    const choice = within(await form.findByRole('alertdialog', { name: 'Save conflict' }));
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${DETAIL}`).length).toBeGreaterThan(1);
+    });
+    await userEvent.click(choice.getByRole('button', { name: 'Reload' }));
+
+    expect(form.getByRole('textbox', { name: 'Title' })).toHaveValue('Renamed elsewhere');
+    expect(form.getByRole('textbox', { name: 'Tags' })).toHaveValue('storage');
+    expect(form.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('shows a refused edit at the field the daemon names', async () => {
+    const api = server();
+    api.set(`PATCH ${DETAIL}`, () =>
+      problem(422, 'value-too-long', 'the occasion has more than 400 characters', [
+        { field: 'occasion', message: 'the occasion has more than 400 characters' },
+      ]),
+    );
+    renderApp('/questions?question=ARC-Q0001');
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    const form = within(panel.getByRole('form', { name: 'Edit the question' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Occasion' }), 'long');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+
+    const alert = await form.findByRole('alert');
+    expect(alert).toHaveTextContent('the occasion has more than 400 characters');
+    expect(form.getByRole('textbox', { name: 'Occasion' })).toHaveAttribute('aria-invalid', 'true');
+    expect(alert.previousElementSibling).toContainElement(
+      form.getByRole('textbox', { name: 'Occasion' }),
+    );
+  });
+
+  it('shows a refused new question at the field the daemon names', async () => {
+    const api = server();
+    api.set(`POST ${LIST}`, () =>
+      problem(422, 'value-too-long', 'label x is too long', [
+        { field: 'tags', message: 'label x is too long' },
+      ]),
+    );
+    renderApp('/questions');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'New question' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
+    expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveFocus();
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Why?');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Tags' }), 'x');
+    await userEvent.click(dialog.getByRole('button', { name: 'Ask' }));
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('label x is too long');
+    expect(dialog.getByRole('textbox', { name: 'Tags' })).toHaveAttribute('aria-invalid', 'true');
+    expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it('keeps a rail change on top of a newer version when the person chooses it', async () => {
+    let current = detail();
+    const api = server(current);
+    api.set(`GET ${DETAIL}`, () => json(200, current));
+    const sent: unknown[] = [];
+    api.set(`PUT ${DETAIL}/tickets`, async (request) => {
+      const body = (await request.json()) as { version: number };
+      sent.push(body);
+      if (body.version !== current.question.version) {
+        return problem(409, 'version-conflict', 'changed by someone else');
+      }
+      return json(200, current);
+    });
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    current = detail({
+      version: 2,
+      tickets: [
+        { key: 'ARC-0001', title: 'Login page', status: 'backlog' },
+        { key: 'ARC-0003', title: 'Linked elsewhere', status: 'backlog' },
+      ],
+    });
+    await userEvent.type(rail.getByRole('textbox', { name: 'Add a ticket' }), 'ARC-0002');
+    const tickets = within(rail.getByRole('region', { name: 'Tickets' }));
+    await userEvent.click(tickets.getByRole('button', { name: 'Add' }));
+    const choice = within(await tickets.findByRole('alertdialog', { name: 'Save conflict' }));
+    await vi.waitFor(() => {
+      expect(rail.getByText('Linked elsewhere')).toBeInTheDocument();
+    });
+    await userEvent.click(choice.getByRole('button', { name: 'Keep mine' }));
+
+    await vi.waitFor(() => {
+      expect(sent[1]).toEqual({ version: 2, tickets: ['ARC-0001', 'ARC-0003', 'ARC-0002'] });
+    });
+    expect(sent[0]).toEqual({ version: 1, tickets: ['ARC-0001', 'ARC-0002'] });
+  });
+
+  it('shows where the question came from, when it was decided and that its tickets are free', async () => {
+    server(
+      detail({
+        state: 'answered',
+        ready: false,
+        originSession: 's-1',
+        decision: { text: 'Db', byName: 'Ben', at: 2, autopilot: false },
+      }),
+    );
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    expect(rail.getByText('claude (session), session s-1')).toBeInTheDocument();
+    expect(rail.getByText('Decided')).toBeInTheDocument();
+    expect(rail.getByText('Released; they no longer wait.')).toBeInTheDocument();
+    expect(rail.queryByRole('region', { name: 'Research' })).not.toBeInTheDocument();
+  });
+
+  it('offers the research command of an open question', async () => {
+    server();
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    const research = within(rail.getByRole('region', { name: 'Research' }));
+    expect(research.getByText('/nullradix:question ARC-Q0001')).toBeInTheDocument();
+  });
+
+  it('refetches the question when one of its tickets changes', async () => {
+    let current = detail();
+    const api = server(current);
+    api.set(`GET ${DETAIL}`, () => json(200, current));
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    expect(rail.getByText('waits')).toBeInTheDocument();
+    current = detail({
+      tickets: [{ key: 'ARC-0001', title: 'Login page renamed', status: 'done' }],
+    });
+    act(() => {
+      FakeEventSource.latest().emit('change', { seq: 1, entity: 'ticket' });
+    });
+
+    expect(await rail.findByText('Login page renamed')).toBeInTheDocument();
   });
 });

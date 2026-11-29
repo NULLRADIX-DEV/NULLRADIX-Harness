@@ -23,9 +23,10 @@ export const questionKeys = {
   detail: (key: string) => [...questionKeys.all, 'detail', key] as const,
 };
 
-// A decision frees or holds tickets; their cards and panels refetch with the question.
+// A decision frees or holds tickets, and a ticket's state makes a question ready or waiting.
 export const questionsLive: ChangeRegistry = {
   question: [questionKeys.all, ticketKeys.all],
+  ticket: [questionKeys.all],
   comment: [questionKeys.all],
 };
 
@@ -121,7 +122,7 @@ export function useReopenQuestion() {
   );
 }
 
-export type CreateQuestionInput = components['schemas']['CreateQuestion'];
+type CreateQuestionInput = components['schemas']['CreateQuestion'];
 
 export function useCreateQuestion() {
   const queryClient = useQueryClient();
@@ -141,7 +142,7 @@ export function useCreateQuestion() {
   });
 }
 
-export type QuestionPatch = Omit<components['schemas']['UpdateQuestion'], 'version'>;
+type QuestionPatch = Omit<components['schemas']['UpdateQuestion'], 'version'>;
 
 export function useUpdateQuestion() {
   return useDecision(
@@ -155,7 +156,7 @@ export function useUpdateQuestion() {
   );
 }
 
-export interface ListVars {
+interface ListVars {
   key: string;
   version: number;
   keys: string[];
