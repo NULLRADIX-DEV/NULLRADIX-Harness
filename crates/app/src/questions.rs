@@ -1218,10 +1218,9 @@ mod tests {
         for (error, expected) in cases {
             assert_eq!(field(&error).as_deref(), Some(expected), "{error:?}");
         }
-        assert!(
-            invalid(&QuestionError::InvalidKey(String::new()))
-                .fields()
-                .is_empty()
+        assert_eq!(
+            invalid(&QuestionError::InvalidKey(String::new())).fields(),
+            []
         );
     }
 

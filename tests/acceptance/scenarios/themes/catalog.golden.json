@@ -314,7 +314,7 @@
     ],
     "exitCode": 1,
     "name": "a bad key is refused over the cli",
-    "stderr": "error: the daemon refused the request: the public key must be the base64 line of a minisign key, starting with RW: publicKey: the public key must be the base64 line of a minisign key, starting with RW (catalog-key-invalid)\n",
+    "stderr": "error: the daemon refused the request: the public key must be the base64 line of a minisign key, starting with RW (catalog-key-invalid)\n",
     "stdout": ""
   },
   {
