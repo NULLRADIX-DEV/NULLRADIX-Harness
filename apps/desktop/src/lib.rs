@@ -1,11 +1,13 @@
 //! The desktop shell: starts or finds the daemon, signs its window in and stays in the tray.
 
+mod bridge;
 mod launch;
 mod nav;
 mod pages;
 mod picker;
 mod tray;
 mod update;
+mod worktree;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +35,7 @@ struct Shell {
     /// The daemon the window is signed in to; the only remote origin it may show.
     daemon: Mutex<Option<Url>>,
     signing_in: AtomicBool,
-    /// Capabilities of the folder dialog already granted, by origin.
+    /// Capabilities of the page commands already granted, by origin.
     granted: Mutex<HashSet<String>>,
     has_tray: AtomicBool,
     pages: pages::Pages,
@@ -85,7 +87,10 @@ pub fn run() -> Result<(), tauri::Error> {
     let window_shell = Arc::clone(&shell);
     let (live, woken) = tray::Live::new();
     builder
-        .invoke_handler(tauri::generate_handler![picker::pick_folder])
+        .invoke_handler(tauri::generate_handler![
+            picker::pick_folder,
+            worktree::open_worktree
+        ])
         .manage(Arc::clone(&shell))
         .manage(Arc::new(update::Updates::new(INSTALLED)))
         .manage(live)
@@ -230,7 +235,7 @@ fn sign_in(app: &AppHandle, shell: &Shell) {
             let origin = Url::parse(&url.origin().ascii_serialization()).ok();
             // the grant comes first: the page may ask as soon as it loads
             if let Some(origin) = &origin {
-                picker::grant(app, shell, origin);
+                bridge::grant(app, shell, origin);
             }
             shell.set_daemon(origin);
             Some(url)
