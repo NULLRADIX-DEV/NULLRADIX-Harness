@@ -328,6 +328,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-please.outputs.tag }}
         run: gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${RUNNER_TEMP}/dist" --pattern '*.exe' --pattern '*.msi' --pattern '*.AppImage' --pattern '*.deb' --pattern '*.sig' --pattern 'latest.json'
+      - name: Check the updater manifest
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          manifest="${RUNNER_TEMP}/dist/latest.json"
+          version="$(jq -r .version "${manifest}")"
+          if [ "${version#v}" != "${TAG#v}" ]; then
+            echo "::error::latest.json names ${version}, the release is ${TAG}"
+            exit 1
+          fi
+          for platform in windows-x86_64 linux-x86_64; do
+            if [ "$(jq -r --arg p "${platform}" '.platforms[$p].signature // empty' "${manifest}")" = "" ]; then
+              echo "::error::latest.json has no signed entry for ${platform}"
+              exit 1
+            fi
+          done
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
