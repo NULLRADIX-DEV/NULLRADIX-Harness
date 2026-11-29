@@ -21,6 +21,9 @@ static MOMENT: LazyLock<Option<Regex>> =
 static CLOCK: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(until|from) (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}").ok());
 static PID: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\bpid \d+").ok());
+/// The moment in a backup name, such as `nullradix-20261129-101500-123-manual.db`.
+static BACKUP: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\bnullradix-\d{8}-\d{6}-\d{3}-").ok());
 /// The rest of a path behind a placeholder; Windows and Unix record the same separators.
 static PATH_TAIL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"(<[A-Z]+>)((?:[\\/][^\s"'<>]*)+)"#).ok());
@@ -122,6 +125,9 @@ impl Normalizer {
         }
         if let Some(pid) = PID.as_ref() {
             text = pid.replace_all(&text, "pid <PID>").into_owned();
+        }
+        if let Some(backup) = BACKUP.as_ref() {
+            text = backup.replace_all(&text, "nullradix-<STAMP>-").into_owned();
         }
         text
     }

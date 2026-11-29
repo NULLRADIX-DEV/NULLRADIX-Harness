@@ -4,25 +4,25 @@ use std::time::Duration;
 use nullradix_api::{
     API_PREFIX, API_VERSION, AcceptTicket, AccountDto, AccountList, AccountLoginDto,
     AccountStatusList, AddCatalogSource, AddComment, AddQuestionComment, AddStep, AnswerQuestion,
-    BoardDeleted, BoardDto, BoardList, CatalogDto, CatalogSourceDto, CatalogSourceListDto,
-    ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession, ClaimTicket, CommentDto, CommentList,
-    ConfirmationDto, CreateAccount, CreateAccountLogin, CreateBoard, CreateCustomization,
-    CreateNote, CreateProject, CreateQuestion, CreateTicket, CustomizationDto, CustomizationList,
-    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DropNote, EffectiveDto,
-    ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket,
-    Handoff, Health, HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode,
-    LoginDto, MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim,
-    NoteDto, NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto,
-    ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
-    PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
-    RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject, RepositoryList, RetryMerge,
-    ReturnReview, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings,
-    SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository,
-    SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun,
-    StartTicket, StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto,
-    ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode,
-    UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket,
-    WritePlan,
+    BackupDto, BackupsDto, BoardDeleted, BoardDto, BoardList, CatalogDto, CatalogSourceDto,
+    CatalogSourceListDto, ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession, ClaimTicket,
+    CommentDto, CommentList, ConfirmationDto, CreateAccount, CreateAccountLogin, CreateBoard,
+    CreateCustomization, CreateNote, CreateProject, CreateQuestion, CreateTicket, CustomizationDto,
+    CustomizationList, DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DropNote,
+    EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto, FinishTicket,
+    FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto, HookReplyDto,
+    InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep, MoveTicket,
+    NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
+    PreviewPrompt, Problem, ProjectDto, ProjectList, PromoteNote, PromotedNote, PromptDetail,
+    PromptKindDto, PromptListDto, PromptPreviewDto, QuestionCommentDto, QuestionDetailDto,
+    QuestionList, RUN_HEADER, RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject,
+    RepositoryList, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
+    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SeenNote, SessionChangesDto,
+    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
+    SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
+    StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
+    TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
+    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket, WritePlan,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1525,6 +1525,25 @@ impl Client {
         }
         let mut response = request.call().map_err(|source| self.unreachable(source))?;
         decode(&mut response, 200)
+    }
+
+    pub fn list_backups(&self) -> Result<BackupsDto, ClientError> {
+        self.get_json("/backups")
+    }
+
+    pub fn create_backup(&self) -> Result<BackupDto, ClientError> {
+        let mut response = self
+            .agent
+            .post(&self.url("/backups"))
+            .header("Authorization", &self.authorization()?)
+            .send_empty()
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 201)
+    }
+
+    /// Stages the restore; the daemon then restarts with the restored database.
+    pub fn restore_backup(&self, input: &RestoreBackup) -> Result<RestoreStarted, ClientError> {
+        self.post_json("/backups/restore", input, 202)
     }
 
     fn post_json<I: serde::Serialize, T: DeserializeOwned>(

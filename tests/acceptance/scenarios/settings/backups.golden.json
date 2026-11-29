@@ -1,0 +1,206 @@
+[
+  {
+    "name": "a project before the backup",
+    "request": {
+      "body": {
+        "key": "BEF",
+        "name": "Before"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "key": "BEF"
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "back up now",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/backups"
+    },
+    "response": {
+      "json": {
+        "name": "nullradix-<STAMP>-manual.db",
+        "reason": "manual"
+      },
+      "location": "/api/v1/backups/nullradix-<STAMP>-manual.db/file",
+      "status": 201
+    }
+  },
+  {
+    "name": "a project after the backup",
+    "request": {
+      "body": {
+        "key": "AFT",
+        "name": "After"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "key": "AFT"
+      },
+      "location": "/api/v1/projects/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a run may not restore",
+    "request": {
+      "body": {
+        "confirm": "nullradix-<STAMP>-manual.db",
+        "file": "nullradix-<STAMP>-manual.db"
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/backups/restore"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "a restore stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the name must be typed",
+    "request": {
+      "body": {
+        "confirm": "yes",
+        "file": "nullradix-<STAMP>-manual.db"
+      },
+      "method": "POST",
+      "path": "/api/v1/backups/restore"
+    },
+    "response": {
+      "json": {
+        "code": "backup-confirm-mismatch",
+        "detail": "type nullradix-<STAMP>-manual.db to confirm the restore",
+        "errors": [
+          {
+            "field": "confirm",
+            "message": "type nullradix-<STAMP>-manual.db to confirm the restore"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:backup-confirm-mismatch"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a file that is no backup name needs a path",
+    "request": {
+      "body": {
+        "confirm": "nullradix.db",
+        "file": "nullradix.db"
+      },
+      "method": "POST",
+      "path": "/api/v1/backups/restore"
+    },
+    "response": {
+      "json": {
+        "code": "backup-name-invalid",
+        "detail": "nullradix.db is no backup name; name a backup of the list or give an absolute path",
+        "errors": [
+          {
+            "field": "file",
+            "message": "nullradix.db is no backup name; name a backup of the list or give an absolute path"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:backup-name-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "cli": [
+      "backup",
+      "restore",
+      "nullradix-<STAMP>-manual.db",
+      "--yes"
+    ],
+    "exitCode": 0,
+    "name": "restore from the terminal",
+    "stderr": "",
+    "stdout": "nullradix-<STAMP>-manual.db is checked; the daemon restarts with it\nrestored: restored; the dispatcher stays off until you turn it on\nthe replaced database is kept as nullradix-<STAMP>-pre-restore.db\n"
+  },
+  {
+    "name": "only the project of the backup is back",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "createdAt": "<TIME>",
+            "id": "<ID-1>",
+            "key": "BEF",
+            "name": "Before",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the restore is recorded with its safety copy",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/backups"
+    },
+    "response": {
+      "json": {
+        "lastRestore": {
+          "detail": "restored; the dispatcher stays off until you turn it on",
+          "outcome": "restored",
+          "safety": "nullradix-<STAMP>-pre-restore.db",
+          "source": "nullradix-<STAMP>-manual.db"
+        },
+        "restoring": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the dispatcher stays off",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher"
+    },
+    "response": {
+      "json": {
+        "enabled": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "status"
+    ],
+    "exitCode": 0,
+    "name": "the daemon still runs",
+    "stderr": "",
+    "stdout": "daemon <VERSION> is running at <ADDRESS> (pid <PID>)\n"
+  }
+]

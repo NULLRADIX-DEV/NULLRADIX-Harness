@@ -1,6 +1,7 @@
 //! The `nullradix` command line and daemon.
 
 mod account;
+mod backup;
 mod board;
 mod claude;
 mod claude_slots;
@@ -129,6 +130,9 @@ enum Command {
     /// Run commands on the daemon's machine
     #[command(subcommand)]
     Run(run::RunCommand),
+    /// Back up the database, list the backups or restore one
+    #[command(subcommand)]
+    Backup(backup::BackupCommand),
     /// Supervise one run; the daemon starts this, not people
     #[command(hide = true)]
     RunSupervisor { dir: PathBuf },
@@ -266,6 +270,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Run(command) => {
             let client = connect::connect(profile, cli.home.as_deref())?;
             run::run(command, &client)
+        }
+        Command::Backup(command) => {
+            let client = connect::connect(profile, cli.home.as_deref())?;
+            backup::run(command, &client)
         }
         Command::RunSupervisor { dir } => {
             nullradix_runner::supervise(&dir)
