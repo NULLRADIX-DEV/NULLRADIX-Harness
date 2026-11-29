@@ -9,7 +9,7 @@ import { renderApp } from '../../test/renderApp';
 import { boardKeys, type Board } from '../boards/queries';
 import { ticketKeys } from '../tickets/queries';
 import { BOARD_STORAGE_KEY } from './boardChoice';
-import { NO_BOARD_NOTICE } from './BoardPage';
+import { NEW_WITHOUT_BOARDS_NOTICE, NO_BOARD_NOTICE } from './BoardPage';
 import { chooseBoardId } from './useBoardChoice';
 
 const OTHER_BOARD = '0190a0b0-0000-7000-8000-0000000000b2';
@@ -231,6 +231,17 @@ describe('BoardPage', () => {
     api.set('GET /api/v1/boards', () => json(200, { items: [board()] }));
     await act(() => queryClient.invalidateQueries({ queryKey: boardKeys.all }));
     expect(await screen.findByRole('combobox', { name: 'Board' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says why no new ticket started when the boards cannot be loaded', async () => {
+    const { api } = boardServer({ entries: [] });
+    api.set('GET /api/v1/boards', () => json(500, { title: 'broken' }));
+    renderApp('/board?new=1', { history: 'browser' });
+    expect(await screen.findByText(NEW_WITHOUT_BOARDS_NOTICE)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

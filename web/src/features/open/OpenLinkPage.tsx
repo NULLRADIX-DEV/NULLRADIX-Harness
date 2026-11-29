@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useParams } from 'react-router';
+import type { BoardVisit } from '../board/BoardPage';
 import { loadProblem } from '../board/messages';
 import { ticketQuery } from '../tickets/queries';
 
@@ -39,8 +40,10 @@ function OpenTicket({ ticketKey }: { ticketKey: string }) {
       </div>
     );
   }
-  const query = new URLSearchParams({ board: data.ticket.boardId, ticket: ticketKey });
-  return <Navigate to={`/board?${query.toString()}`} replace />;
+  // the board is only visited; the board chosen on the board page stays
+  const visit: BoardVisit = { visitBoard: data.ticket.boardId };
+  const query = new URLSearchParams({ ticket: ticketKey });
+  return <Navigate to={`/board?${query.toString()}`} state={visit} replace />;
 }
 
 // Where `nullradix://ticket/KEY` and `nullradix://question/KEY` links of the desktop app lead.

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { NotesDialog } from '../notes/NotesDialog';
@@ -25,6 +25,18 @@ export const NOTES_PARAM = 'notes';
 // Opens the new ticket dialog, also on a page already shown; read once, then dropped.
 export const NEW_PARAM = 'new';
 export const NO_BOARD_NOTICE = 'A ticket needs a board; create a board first.';
+export const NEW_WITHOUT_BOARDS_NOTICE =
+  'The boards could not be loaded, so no new ticket was started. Try again.';
+
+// A link from outside shows its board without changing the board chosen here.
+export interface BoardVisit {
+  visitBoard: string;
+}
+
+function visitedBoard(state: unknown): string | null {
+  if (typeof state !== 'object' || state === null || !('visitBoard' in state)) return null;
+  return typeof state.visitBoard === 'string' ? state.visitBoard : null;
+}
 
 function NoBoard({ onCreate }: { onCreate: () => void }) {
   return (
@@ -42,9 +54,17 @@ export function BoardPage() {
   const boards = useQuery(boardsQuery());
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedBoard = searchParams.get(BOARD_PARAM);
+  const location = useLocation();
   // the choice is shared with the board switcher of a theme shell
   const stored = useBoardChoice();
-  const choice = linkedBoard ?? stored;
+  const [visiting, setVisiting] = useState(() => visitedBoard(location.state));
+  // a board chosen anywhere ends the visit
+  const [seenStored, setSeenStored] = useState(stored);
+  if (stored !== seenStored) {
+    setSeenStored(stored);
+    setVisiting(null);
+  }
+  const choice = linkedBoard ?? visiting ?? stored;
   const [creating, setCreating] = useState(false);
   const [dialog, setDialog] = useState<BoardDialogState | null>(null);
   const [managing, setManaging] = useState(false);
@@ -61,6 +81,8 @@ export function BoardPage() {
   const linkedNew = searchParams.has(NEW_PARAM) && (askedNew || boards.status !== 'pending');
   if (askedNew && board && !creating) setCreating(true);
   if (askedNew && !board && notice !== NO_BOARD_NOTICE) setNotice(NO_BOARD_NOTICE);
+  const newFailed = searchParams.get(NEW_PARAM) === '1' && boards.status === 'error';
+  if (newFailed && notice !== NEW_WITHOUT_BOARDS_NOTICE) setNotice(NEW_WITHOUT_BOARDS_NOTICE);
 
   // A link chose the board or a dialog; keep the choice and clear the address.
   useEffect(() => {
@@ -112,6 +134,11 @@ export function BoardPage() {
     setSearchParams({});
   }
 
+  function choose(id: string) {
+    setVisiting(null);
+    chooseBoardId(id);
+  }
+
   return (
     <div className="page db-board">
       <div className="db-board-head">
@@ -119,7 +146,7 @@ export function BoardPage() {
           Board
         </h1>
         {board && boards.data && (
-          <BoardPicker boards={boards.data} value={board.id} onChange={chooseBoardId} />
+          <BoardPicker boards={boards.data} value={board.id} onChange={choose} />
         )}
         <BoardMenu
           hasBoard={board !== undefined}
