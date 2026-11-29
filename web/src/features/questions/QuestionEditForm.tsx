@@ -7,7 +7,7 @@ import { ConflictChoice } from './ConflictChoice';
 import { isConflict, problemField, questionProblem } from './messages';
 import { useUpdateQuestion, type Question, type QuestionDetail } from './queries';
 
-const FIELDS: readonly string[] = ['title', 'occasion', 'tags'];
+const FIELDS: readonly string[] = ['title', 'description', 'occasion', 'tags'];
 
 interface Fields {
   title: string;
@@ -105,11 +105,13 @@ export function QuestionEditForm({
           multiline
           rows={4}
           value={fields.description}
+          aria-invalid={field === 'description'}
           onChange={(description) => {
             edit({ description });
           }}
         />
       </label>
+      {at('description')}
       <label className="field">
         <span>Occasion</span>
         <Input
@@ -139,6 +141,7 @@ export function QuestionEditForm({
           questionKey={question.key}
           pending="Your edit"
           busy={update.isPending}
+          loaded={question.version !== opened.version}
           onReload={reload}
           onKeep={() => {
             save(question.version);

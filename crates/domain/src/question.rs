@@ -13,6 +13,8 @@ use crate::{
 };
 
 pub const QUESTION_TITLE_MAX: usize = 400;
+/// Longest description of a question, in UTF-16 units; legacy set no limit.
+pub const QUESTION_DESCRIPTION_MAX: usize = 20_000;
 pub const OCCASION_MAX: usize = 400;
 pub const OPTION_TITLE_MAX: usize = 400;
 /// Options one round may propose, as legacy `MAX_OPTIONS`.
@@ -43,6 +45,8 @@ pub enum QuestionError {
     InvalidState(String),
     #[error("the title {0}")]
     Title(TextError),
+    #[error("the description {0}")]
+    Description(TextError),
     #[error("the occasion {0}")]
     Occasion(TextError),
     #[error("the session id {0}")]
@@ -233,6 +237,16 @@ pub fn question_dependencies(
         return Err(QuestionError::TooManyDependencies);
     }
     Ok(kept)
+}
+
+/// The description as typed, kept as it is and capped.
+pub fn question_description(text: &str) -> Result<String, QuestionError> {
+    if utf16_len(text) > QUESTION_DESCRIPTION_MAX {
+        return Err(QuestionError::Description(TextError::TooLong(
+            QUESTION_DESCRIPTION_MAX,
+        )));
+    }
+    Ok(text.to_owned())
 }
 
 /// Why the question came up, such as `planning ARC-0007`; blank is none.
@@ -714,7 +728,7 @@ pub fn validate_question_dependencies<S: BuildHasher>(
     if targets.contains(&question) {
         return Err(QuestionError::SelfDependency(question.clone()));
     }
-    // a person may decide a question that waits, so only question edges count as a circle
+    // a person may decide a waiting question; only question edges count as a circle
     let mut visited = HashSet::new();
     for target in targets {
         if let Some(path) = path_back(target, question, edges, &mut visited) {
@@ -1243,6 +1257,22 @@ mod tests {
         assert_eq!(depending.record().depends_on, depends);
         assert_eq!(depending.depending(depends, now), Ok(None));
         assert_eq!(question().depending(Vec::new(), now), Ok(None));
+    }
+
+    #[test]
+    fn descriptions_are_kept_as_typed_up_to_the_cap() {
+        assert_eq!(question_description(" a \n").unwrap(), " a \n");
+        let longest = "\u{e9}".repeat(QUESTION_DESCRIPTION_MAX);
+        assert_eq!(question_description(&longest).unwrap(), longest);
+        assert_eq!(
+            question_description(&format!("{longest}x")),
+            Err(QuestionError::Description(TextError::TooLong(
+                QUESTION_DESCRIPTION_MAX
+            )))
+        );
+        // a character outside the basic plane counts twice, as legacy counted
+        let wide = "\u{1f600}".repeat(QUESTION_DESCRIPTION_MAX / 2 + 1);
+        assert!(question_description(&wide).is_err());
     }
 
     #[test]

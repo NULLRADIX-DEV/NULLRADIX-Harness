@@ -9,8 +9,9 @@ use nullradix_domain::{
     Id, OptionDraft, Project, Question, QuestionDraft, QuestionEdit, QuestionError, QuestionKey,
     QuestionOption, QuestionRef, QuestionState, QuestionTitle, Research, ResearchError, RuleError,
     Run, SystemMarker, Ticket, TicketKey, TicketStatus, Timestamp, Version, describe,
-    normalize_labels, number_options, occasion, question_dependencies, question_tickets,
-    reopen_note, research_context, session, ticket_note, validate_question_dependencies,
+    normalize_labels, number_options, occasion, question_dependencies, question_description,
+    question_tickets, reopen_note, research_context, session, ticket_note,
+    validate_question_dependencies,
 };
 
 use crate::authors::{self, Author};
@@ -250,9 +251,15 @@ impl QuestionChanges {
             .map(normalize_labels)
             .transpose()
             .map_err(|error| tags_invalid(&error))?;
+        let description = self
+            .description
+            .as_deref()
+            .map(question_description)
+            .transpose()
+            .map_err(|error| invalid(&error))?;
         let edit = QuestionEdit {
             title,
-            description: self.description.clone(),
+            description,
             occasion,
             tags,
         };
@@ -379,6 +386,7 @@ pub fn invalid(error: &QuestionError) -> AppError {
 const fn field_of(error: &QuestionError) -> Option<&'static str> {
     match error {
         QuestionError::Title(_) => Some("title"),
+        QuestionError::Description(_) => Some("description"),
         QuestionError::Occasion(_) => Some("occasion"),
         QuestionError::Session(_) => Some("session"),
         QuestionError::TooManyTickets => Some("tickets"),
@@ -390,7 +398,7 @@ const fn field_of(error: &QuestionError) -> Option<&'static str> {
     }
 }
 
-/// The refusal with the field it is about, so a form shows it there.
+/// The refusal with the field it is about; a form shows it at the field.
 fn at(field: &str, error: AppError) -> AppError {
     let message = error.message().to_owned();
     error.with_fields(vec![FieldProblem {
@@ -406,9 +414,9 @@ fn refusal(error: &QuestionError) -> AppError {
         QuestionError::InvalidReference(_) => AppError::invalid("reference-invalid", message),
         QuestionError::InvalidState(_) => AppError::invalid("question-state-invalid", message),
         QuestionError::Title(text) => AppError::text(*text, "title-empty", message),
-        QuestionError::Occasion(text) | QuestionError::Session(text) => {
-            AppError::text(*text, "value-too-long", message)
-        }
+        QuestionError::Description(text)
+        | QuestionError::Occasion(text)
+        | QuestionError::Session(text) => AppError::text(*text, "value-too-long", message),
         QuestionError::TooManyTickets | QuestionError::TooManyDependencies => {
             AppError::invalid("value-too-long", message)
         }
@@ -566,6 +574,8 @@ impl QuestionService {
             .await?
             .ok_or_else(|| projects::not_found(project))?;
         let title = QuestionTitle::parse(&input.title).map_err(|error| invalid(&error))?;
+        let description = question_description(input.description.as_deref().unwrap_or_default())
+            .map_err(|error| invalid(&error))?;
         let tags = normalize_labels(&input.tags).map_err(|error| tags_invalid(&error))?;
         let occasion = match input.occasion.as_deref() {
             Some(text) => occasion(text).map_err(|error| invalid(&error))?,
@@ -584,7 +594,7 @@ impl QuestionService {
         let now = self.clock.now();
         let draft = QuestionDraft {
             title,
-            description: input.description.clone().unwrap_or_default(),
+            description,
             occasion,
             tags,
             tickets: ticket_keys,
@@ -1199,6 +1209,10 @@ mod tests {
             (
                 invalid(&QuestionError::Occasion(TextError::TooLong(400))),
                 "occasion",
+            ),
+            (
+                invalid(&QuestionError::Description(TextError::TooLong(20_000))),
+                "description",
             ),
             (invalid(&QuestionError::TooManyTickets), "tickets"),
             (invalid(&QuestionError::TooManyDependencies), "dependsOn"),

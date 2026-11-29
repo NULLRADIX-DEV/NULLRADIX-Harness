@@ -1,16 +1,18 @@
 import { Button } from '../../shared/ui/Button';
 
-// A save met a newer version: the person reloads it or keeps their change on top of it.
+// A save met a newer version: reload it, or keep the change once the newer version is here.
 export function ConflictChoice({
   questionKey,
   pending,
   busy,
+  loaded,
   onReload,
   onKeep,
 }: {
   questionKey: string;
   pending: string;
   busy: boolean;
+  loaded: boolean;
   onReload: () => void;
   onKeep: () => void;
 }) {
@@ -20,6 +22,11 @@ export function ConflictChoice({
         {questionKey} changed in the meantime, for example by a new research. {pending} is not saved
         yet.
       </p>
+      {!loaded && (
+        <p className="muted" role="status">
+          Waiting for the newer version...
+        </p>
+      )}
       <div className="qx-actions">
         <Button
           type="button"
@@ -30,7 +37,7 @@ export function ConflictChoice({
         >
           Reload
         </Button>
-        <Button type="button" className="small" disabled={busy} onClick={onKeep}>
+        <Button type="button" className="small" disabled={busy || !loaded} onClick={onKeep}>
           Keep mine
         </Button>
       </div>

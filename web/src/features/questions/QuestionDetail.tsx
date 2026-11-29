@@ -332,13 +332,17 @@ export function QuestionDetail({
   const [editing, setEditing] = useState(false);
   const detail = useQuery(questionQuery(questionKey));
   if (detail.status === 'pending') return <p className="muted">Loading the question...</p>;
-  if (detail.status === 'error') {
+  // a failed refetch keeps the question shown, with an open draft and its conflict choice
+  if (detail.data === undefined) {
     return (
       <p className="form-error">{questionProblem(detail.error, 'Could not load the question.')}</p>
     );
   }
   const data = detail.data;
   const question = data.question;
+  const stale = detail.isRefetchError
+    ? questionProblem(detail.error, 'Could not load the newest version.')
+    : null;
   return (
     <div className="qx-main">
       <Panel as="article" className="panel qx-detail" aria-label={`Question ${question.key}`}>
@@ -359,6 +363,11 @@ export function QuestionDetail({
           )}
           {question.state === 'open' && <ResearchButton questionKey={question.key} />}
         </header>
+        {stale !== null && (
+          <p className="muted" role="status">
+            {stale}
+          </p>
+        )}
         {editing ? (
           <QuestionEditForm
             detail={data}

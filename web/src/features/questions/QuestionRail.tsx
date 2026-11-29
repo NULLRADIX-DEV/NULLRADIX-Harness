@@ -31,6 +31,11 @@ interface Pending {
   done?: () => void;
 }
 
+// what went out, with the version it was based on
+interface Sent extends Pending {
+  version: number;
+}
+
 const PENDING_LABELS: Readonly<Record<Target, string>> = {
   tickets: 'Your change to the tickets',
   dependsOn: 'Your change to the dependencies',
@@ -121,7 +126,7 @@ export function QuestionRail({
   const isOpen = question.state === 'open';
   const tickets = useSetQuestionTickets();
   const depends = useSetQuestionDependencies();
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [pending, setPending] = useState<Sent | null>(null);
   const busy = tickets.isPending || depends.isPending;
   const waiting = new Set(question.waitingOn.map((entry) => entry.key));
   const ticketKeys = question.tickets.map((ticket) => ticket.key);
@@ -131,7 +136,7 @@ export function QuestionRail({
   function send(change: Pending, version: number) {
     const mutation = change.target === 'tickets' ? tickets : depends;
     (change.target === 'tickets' ? depends : tickets).reset();
-    setPending(change);
+    setPending({ ...change, version });
     const current = change.target === 'tickets' ? ticketKeys : question.dependsOn;
     mutation.mutate(
       { key: question.key, version, keys: change.change(current) },
@@ -152,6 +157,7 @@ export function QuestionRail({
           questionKey={question.key}
           pending={PENDING_LABELS[target]}
           busy={busy}
+          loaded={question.version !== pending.version}
           onReload={() => {
             setPending(null);
             reset();

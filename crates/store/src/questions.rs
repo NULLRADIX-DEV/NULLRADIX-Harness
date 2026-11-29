@@ -640,7 +640,7 @@ impl QuestionWrite for Write {
             .execute(&mut *self.0)
             .await
             .map_err(database)?;
-        // each delete names its column so it searches the partial index of that target
+        // each delete names its column to search the partial index of its target
         sqlx::query_file!("queries/delete_question_on_questions.sql", id)
             .execute(&mut *self.0)
             .await
@@ -855,6 +855,14 @@ mod tests {
             .collect()
     }
 
+    /// A search through one of the indexes the migrations declare, never one built per query.
+    fn searches_a_declared_index(line: &str) -> bool {
+        line.starts_with("SEARCH")
+            && !line.contains("AUTOMATIC")
+            && (line.contains("USING INDEX ux_question_dependencies_")
+                || line.contains("USING COVERING INDEX ux_question_dependencies_"))
+    }
+
     fn reads_dependencies_by_index(lines: &[String]) {
         let touching: Vec<&String> = lines
             .iter()
@@ -862,10 +870,26 @@ mod tests {
             .collect();
         assert!(!touching.is_empty(), "{lines:?}");
         for line in touching {
-            assert!(
-                line.starts_with("SEARCH") && line.contains("USING"),
-                "{line} in {lines:?}"
-            );
+            assert!(searches_a_declared_index(line), "{line} in {lines:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_declared_index_counts_as_a_search() {
+        for line in [
+            "SEARCH d USING INDEX ux_question_dependencies_question (question_id=?) LEFT-JOIN",
+            "SEARCH question_dependencies USING COVERING INDEX ux_question_dependencies_ticket (question_id=? AND depends_on_ticket_id>?)",
+        ] {
+            assert!(searches_a_declared_index(line), "{line}");
+        }
+        for line in [
+            "SCAN d LEFT-JOIN",
+            "SCAN question_dependencies",
+            "SEARCH d USING AUTOMATIC COVERING INDEX (question_id=?) LEFT-JOIN",
+            "SEARCH d USING AUTOMATIC PARTIAL COVERING INDEX (question_id=?) LEFT-JOIN",
+            "SEARCH d USING INDEX ix_question_dependencies_ticket (depends_on_ticket_id=?)",
+        ] {
+            assert!(!searches_a_declared_index(line), "{line}");
         }
     }
 

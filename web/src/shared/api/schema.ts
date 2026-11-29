@@ -2538,6 +2538,7 @@ export interface components {
             author?: string | null;
             /** @description Questions or tickets the answer waits for. */
             dependsOn?: string[];
+            /** @description Markdown, at most 20 000 characters. */
             description?: string | null;
             /** @description Why it came up, such as `planning ARC-0007`. */
             occasion?: string | null;
@@ -4830,6 +4831,7 @@ export interface components {
         };
         /** @description A change of fields; left out fields stay, `null` clears the occasion. */
         UpdateQuestion: {
+            /** @description Markdown, at most 20 000 characters. */
             description?: string | null;
             occasion?: string | null;
             /** @description Replaces the tags. */

@@ -8,7 +8,7 @@ import { splitList } from '../tickets/labels';
 import { problemField, questionProblem } from './messages';
 import { useCreateQuestion, type QuestionDetail } from './queries';
 
-const FIELDS: readonly string[] = ['title', 'tickets', 'occasion', 'tags'];
+const FIELDS: readonly string[] = ['title', 'description', 'tickets', 'occasion', 'tags'];
 
 // Asks a question in a project; asked from a ticket, the ticket waits until it is decided.
 export function AskQuestionDialog({
@@ -99,8 +99,15 @@ export function AskQuestionDialog({
       {at('title')}
       <label className="field">
         <span>Description</span>
-        <Input multiline rows={4} value={description} onChange={setDescription} />
+        <Input
+          multiline
+          rows={4}
+          value={description}
+          aria-invalid={field === 'description'}
+          onChange={setDescription}
+        />
       </label>
+      {at('description')}
       <label className="field">
         <span>Tickets</span>
         <input

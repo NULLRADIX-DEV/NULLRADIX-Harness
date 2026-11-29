@@ -529,7 +529,74 @@ describe('QuestionsPage editing and links', () => {
   });
 });
 
-describe('QuestionsPage after review', () => {
+describe('QuestionsPage conflicts, field errors, rail facts and live updates', () => {
+  it('offers keeping an edit only once the newer version is loaded', async () => {
+    let current = detail();
+    let failing = false;
+    const api = server(current);
+    api.set(`GET ${DETAIL}`, () =>
+      failing ? problem(503, 'store-busy', 'try again') : json(200, current),
+    );
+    api.set(`PATCH ${DETAIL}`, () => problem(409, 'version-conflict', 'changed by someone else'));
+    renderApp('/questions?question=ARC-Q0001');
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    // another tab saves, and the refetch after the refused save fails
+    current = detail({ title: 'Renamed elsewhere', version: 2 });
+    failing = true;
+    const form = within(panel.getByRole('form', { name: 'Edit the question' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Tags' }), ', mine');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+
+    const choice = within(await form.findByRole('alertdialog', { name: 'Save conflict' }));
+    expect(choice.getByRole('status')).toHaveTextContent('Waiting for the newer version...');
+    expect(choice.getByRole('button', { name: 'Keep mine' })).toBeDisabled();
+    expect(choice.getByRole('button', { name: 'Reload' })).toBeEnabled();
+    expect(form.getByRole('textbox', { name: 'Tags' })).toHaveValue('storage, mine');
+    expect(panel.getByText('Could not load the newest version.')).toBeInTheDocument();
+    failing = false;
+    act(() => {
+      FakeEventSource.latest().emit('change', { seq: 1, entity: 'question' });
+    });
+
+    await vi.waitFor(() => {
+      expect(choice.getByRole('button', { name: 'Keep mine' })).toBeEnabled();
+    });
+    expect(choice.queryByRole('status')).not.toBeInTheDocument();
+    expect(panel.queryByText('Could not load the newest version.')).not.toBeInTheDocument();
+  });
+
+  it('offers keeping a rail change only once the newer version is loaded', async () => {
+    let current = detail();
+    let failing = false;
+    const api = server(current);
+    api.set(`GET ${DETAIL}`, () =>
+      failing ? problem(503, 'store-busy', 'try again') : json(200, current),
+    );
+    api.set(`PUT ${DETAIL}/tickets`, () =>
+      problem(409, 'version-conflict', 'changed by someone else'),
+    );
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    current = detail({ version: 2 });
+    failing = true;
+    await userEvent.type(rail.getByRole('textbox', { name: 'Add a ticket' }), 'ARC-0002');
+    const tickets = within(rail.getByRole('region', { name: 'Tickets' }));
+    await userEvent.click(tickets.getByRole('button', { name: 'Add' }));
+
+    const choice = within(await tickets.findByRole('alertdialog', { name: 'Save conflict' }));
+    expect(choice.getByRole('button', { name: 'Keep mine' })).toBeDisabled();
+    failing = false;
+    act(() => {
+      FakeEventSource.latest().emit('change', { seq: 1, entity: 'question' });
+    });
+    await vi.waitFor(() => {
+      expect(choice.getByRole('button', { name: 'Keep mine' })).toBeEnabled();
+    });
+  });
+
   it('keeps the version the edit opened on and lets the person keep their edit', async () => {
     let current = detail();
     const api = server(current);

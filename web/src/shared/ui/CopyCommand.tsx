@@ -10,7 +10,7 @@ const LABELS: Readonly<Record<Copy, string>> = {
   failed: 'Copy failed',
 };
 
-// A command to paste into a terminal, with a button that copies it.
+// A command to paste into a terminal, with a copy button.
 export function CopyCommand({ command }: { command: string }) {
   const [copy, setCopy] = useState<Copy>('idle');
   return (

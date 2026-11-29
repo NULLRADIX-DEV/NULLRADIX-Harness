@@ -12925,7 +12925,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Markdown, at most 20 000 characters."
           },
           "occasion": {
             "type": [
@@ -20178,7 +20179,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Markdown, at most 20 000 characters."
           },
           "occasion": {
             "type": [

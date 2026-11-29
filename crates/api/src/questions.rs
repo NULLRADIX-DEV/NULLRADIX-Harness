@@ -309,6 +309,7 @@ pub struct NewOption {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateQuestion {
     pub title: String,
+    /// Markdown, at most 20 000 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Why it came up, such as `planning ARC-0007`.
@@ -396,6 +397,7 @@ pub struct UpdateQuestion {
     pub version: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Markdown, at most 20 000 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(

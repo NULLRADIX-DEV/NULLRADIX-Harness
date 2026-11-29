@@ -863,6 +863,44 @@ async fn dependencies_may_cross_projects_and_circles_are_refused_across_them() {
 }
 
 #[tokio::test]
+async fn descriptions_are_capped_on_asking_and_on_editing() {
+    let f = fixture().await;
+    let longest = "d".repeat(nullradix_domain::QUESTION_DESCRIPTION_MAX);
+    let asked = NewQuestion {
+        description: Some(longest.clone()),
+        ..titled("Long")
+    };
+    let key = f.ask(&asked).await.unwrap();
+    let over = NewQuestion {
+        description: Some(format!("{longest}d")),
+        ..titled("Too long")
+    };
+    let refused = f
+        .questions
+        .create(f.board.project(), &over, agent("claude"), &f.person)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "value-too-long");
+    assert_eq!(refused.fields()[0].field, "description");
+    let detail = f.questions.get(&key).await.unwrap();
+    let changes = |text: String| QuestionChanges {
+        description: Some(text),
+        ..QuestionChanges::default()
+    };
+    let refused = f
+        .questions
+        .update(&key, &changes(format!("{longest}d")), version(&detail))
+        .await;
+    assert_eq!(code(refused), "value-too-long");
+    let edited = f
+        .questions
+        .update(&key, &changes(String::from("short")), version(&detail))
+        .await
+        .unwrap();
+    assert_eq!(edited.view.row.question.record().description, "short");
+}
+
+#[tokio::test]
 async fn too_many_tickets_or_dependencies_are_refused() {
     let f = fixture().await;
     let key = f.ask(&titled("Which store?")).await.unwrap();
