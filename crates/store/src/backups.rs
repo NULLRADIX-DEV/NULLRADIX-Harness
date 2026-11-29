@@ -153,10 +153,12 @@ async fn settle_copy(path: &Path) -> Result<(), StoreError> {
         .filename(path)
         .busy_timeout(BUSY_TIMEOUT);
     let mut connection = SqliteConnection::connect_with(&options).await?;
-    sqlx::query("PRAGMA journal_mode = DELETE")
+    let settled = sqlx::query("PRAGMA journal_mode = DELETE")
         .execute(&mut connection)
-        .await?;
+        .await;
+    // a dropped connection closes later; Windows refuses to remove a file still open
     connection.close().await?;
+    settled?;
     Ok(())
 }
 
