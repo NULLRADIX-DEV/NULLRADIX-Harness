@@ -10,6 +10,7 @@ use nullradix_api::{API_VERSION, AccountDto, AllowedHosts, ApiState, Customizati
 use nullradix_app::accounts::AccountService;
 use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::{Autostart, AutostartService, NoAutostart};
+use nullradix_app::backups::{LastRestore, RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::comments::CommentService;
@@ -62,6 +63,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::claude_slots::{FolderSlots, default_claude_dir};
 use crate::config::{Config, Profile};
+use crate::database_backups::{self, Prepared};
 use crate::desktop::{LoginEntry, ToastNotifier};
 use crate::intake;
 use crate::logging;
@@ -78,6 +80,8 @@ const RUN_POLL: Duration = Duration::from_millis(500);
 fn private_roots(paths: &Paths) -> anyhow::Result<()> {
     let runs = paths.data.join("runs");
     let accounts = paths.data.join("accounts");
+    let backups = paths.data.join(database_backups::BACKUPS_DIR);
+    let restore = paths.data.join(database_backups::RESTORE_DIR);
     for dir in [
         &paths.data,
         &paths.config,
@@ -85,6 +89,8 @@ fn private_roots(paths: &Paths) -> anyhow::Result<()> {
         &paths.logs,
         &runs,
         &accounts,
+        &backups,
+        &restore,
     ] {
         nullradix_os::create_data_dir(dir)
             .with_context(|| format!("cannot create {}", dir.display()))?;
@@ -111,25 +117,77 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
     let discovery = DiscoveryFile::in_dir(data);
     // whatever is left belongs to a dead daemon, we hold the lock now
     discovery.remove()?;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("nullradix")
-        .build()
-        .context("cannot start the async runtime")?;
-    runtime.block_on(serve(config, discovery))
+    let mut held = None;
+    let mut restored = None;
+    let served = loop {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("nullradix")
+            .build()
+            .context("cannot start the async runtime")?;
+        let served = runtime.block_on(async {
+            let restored = match restored.take() {
+                Some(Swap { request, safety }) => {
+                    Some(database_backups::swap(config, request, safety).await)
+                }
+                None => None,
+            };
+            serve(config, &discovery, &mut held, restored).await
+        });
+        // ends every task of this round, so the next one starts on a clean slate
+        runtime.shutdown_timeout(SHUTDOWN_GRACE);
+        match served {
+            Ok(Served::Restore(swap)) => restored = Some(swap),
+            Ok(Served::Again) => {}
+            other => break other,
+        }
+    };
+    if let Err(error) = discovery.remove() {
+        tracing::warn!(%error, "cannot remove the discovery file");
+    }
+    served?;
+    tracing::info!("daemon stopped");
+    Ok(())
 }
 
-/// Binds the loopback address and announces it in the discovery file.
-async fn listen(config: &Config, discovery: &DiscoveryFile) -> anyhow::Result<TcpListener> {
+/// A restore waiting for the stopped daemon to swap the database.
+struct Swap {
+    request: RestoreRequest,
+    safety: String,
+}
+
+/// How a round of serving ended.
+enum Served {
+    Stopped,
+    /// A restore stopped the daemon; swap the database, then serve again.
+    Restore(Swap),
+    /// The restore was refused after the stop; serve again as before.
+    Again,
+}
+
+/// Binds the loopback address once and announces it in the discovery file.
+async fn listen(
+    config: &Config,
+    discovery: &DiscoveryFile,
+    held: &mut Option<std::net::TcpListener>,
+) -> anyhow::Result<TcpListener> {
     if !config.address.ip().is_loopback() {
         bail!(
             "refusing to listen on {}: credentials would travel unencrypted, use a loopback address",
             config.address
         );
     }
-    let listener = TcpListener::bind(config.address)
-        .await
-        .with_context(|| format!("cannot listen on {}", config.address))?;
+    // after a restore the same socket serves on, so clients keep the address
+    let listener = if let Some(socket) = held {
+        TcpListener::from_std(socket.try_clone()?)?
+    } else {
+        let bound = TcpListener::bind(config.address)
+            .await
+            .with_context(|| format!("cannot listen on {}", config.address))?;
+        let socket = bound.into_std()?;
+        *held = Some(socket.try_clone()?);
+        TcpListener::from_std(socket)?
+    };
     let address = listener.local_addr()?;
     let record = Discovery {
         pid: std::process::id(),
@@ -150,8 +208,16 @@ async fn listen(config: &Config, discovery: &DiscoveryFile) -> anyhow::Result<Tc
 }
 
 #[allow(clippy::too_many_lines, reason = "wires every service of the daemon")]
-async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> {
-    let database = config.paths.data.join("nullradix.db");
+async fn serve(
+    config: &Config,
+    discovery: &DiscoveryFile,
+    held: &mut Option<std::net::TcpListener>,
+    restored: Option<LastRestore>,
+) -> anyhow::Result<Served> {
+    let database = database_backups::database_path(config);
+    if restored.is_none() {
+        database_backups::before_open(config).await?;
+    }
     private_database(&database).context("cannot secure the database file")?;
     let store = Store::open(&database)
         .await
@@ -164,7 +230,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
     ensure_local_token(config, &auth).await?;
     let pruned = auth.prune_expired_sessions().await?;
     tracing::debug!(pruned, "expired sessions removed");
-    let listener = listen(config, &discovery).await?;
+    let listener = listen(config, discovery, held).await?;
     let signal = ChangeSignal::new();
     let shutdown = CancellationToken::new();
     let projects = Arc::new(ProjectService::new(
@@ -228,6 +294,13 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
             shares: network_shares(config),
         },
     );
+    let backups = database_backups::service(config, &store, runs.clone(), &signal);
+    if let Some(restore) = &restored
+        && let Err(error) = backups.record_restore(restore).await
+    {
+        tracing::warn!(%error, "cannot record the outcome of the restore");
+    }
+    let schedule = spawn_schedule(backups.clone(), shutdown.clone());
     let limits = Limits::default();
     let state = ApiState {
         auth,
@@ -268,7 +341,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         inbox: board.inbox,
         runners,
         person: board.person,
-        runs,
+        runs: runs.clone(),
         dispatch_runs,
         hooks,
         sessions,
@@ -281,6 +354,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         autostart,
         customizations,
         snippets,
+        backups: backups.clone(),
         changes: Arc::new(store.clone()),
         signal,
         shutdown: shutdown.clone(),
@@ -311,16 +385,28 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         }
     };
     dispatching.stop().await;
+    if schedule.await.is_err() {
+        tracing::warn!("the backup schedule ended badly");
+    }
+    let next = match backups.take_restore() {
+        None => Served::Stopped,
+        Some(request) => {
+            match database_backups::prepare(&backups, runs.as_ref(), &store, request).await {
+                Prepared::Swap { request, safety } => Served::Restore(Swap { request, safety }),
+                Prepared::Refused(refusal) => {
+                    tracing::warn!(detail = %refusal.detail, "restore refused");
+                    if let Err(error) = backups.record_restore(&refusal).await {
+                        tracing::warn!(%error, "cannot record the refused restore");
+                    }
+                    Served::Again
+                }
+            }
+        }
+    };
     account_services.logins.close();
     store.close().await;
-    match task::spawn_blocking(move || discovery.remove()).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(error = %error, "cannot remove the discovery file"),
-        Err(error) => tracing::warn!(%error, "cannot remove the discovery file"),
-    }
     served?;
-    tracing::info!("daemon stopped");
-    Ok(())
+    Ok(next)
 }
 
 /// Local time as the machine tells it, per moment because daylight saving moves it.

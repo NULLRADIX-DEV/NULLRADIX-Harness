@@ -61,7 +61,9 @@ async fn inspect(connection: &mut SqliteConnection) -> Result<Verdict, StoreErro
     {
         Ok(findings) => findings,
         Err(sqlx::Error::Database(error)) => {
-            return Ok(Verdict::Unusable(Unusable::Damaged(error.message().to_owned())));
+            return Ok(Verdict::Unusable(Unusable::Damaged(
+                error.message().to_owned(),
+            )));
         }
         Err(error) => return Err(error.into()),
     };
@@ -689,16 +691,36 @@ mod tests {
         assert!(store.list(&folder).await.unwrap().is_empty());
         fs::create_dir_all(folder.join(name(BackupReason::Scheduled))).unwrap();
         fs::write(folder.join("notes.txt"), b"x").unwrap();
-        fs::write(folder.join(format!("{}.partial", name(BackupReason::Manual))), b"x").unwrap();
+        fs::write(
+            folder.join(format!("{}.partial", name(BackupReason::Manual))),
+            b"x",
+        )
+        .unwrap();
         fs::write(folder.join(name(BackupReason::Manual)), b"12345").unwrap();
         let found = store.list(&folder).await.unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].size, 5);
         assert_eq!(found[0].name.reason(), BackupReason::Manual);
-        assert!(store.exists(&folder.join(name(BackupReason::Manual))).await.unwrap());
-        store.remove(&folder.join(name(BackupReason::Manual))).await.unwrap();
-        store.remove(&folder.join(name(BackupReason::Manual))).await.unwrap();
-        assert!(!store.exists(&folder.join(name(BackupReason::Manual))).await.unwrap());
+        assert!(
+            store
+                .exists(&folder.join(name(BackupReason::Manual)))
+                .await
+                .unwrap()
+        );
+        store
+            .remove(&folder.join(name(BackupReason::Manual)))
+            .await
+            .unwrap();
+        store
+            .remove(&folder.join(name(BackupReason::Manual)))
+            .await
+            .unwrap();
+        assert!(
+            !store
+                .exists(&folder.join(name(BackupReason::Manual)))
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -722,7 +744,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next, version.next());
-        let stale = store.put_backup_settings(&settings, Some(version), at).await;
+        let stale = store
+            .put_backup_settings(&settings, Some(version), at)
+            .await;
         assert_eq!(stale.unwrap_err().code(), "version-conflict");
         assert_eq!(
             store.backup_settings().await.unwrap(),
@@ -810,13 +834,19 @@ mod tests {
 
         swap_in(&path, &staged).unwrap();
         assert!(!staged.exists());
-        assert_eq!(settle_interrupted_swap(&path).unwrap(), Interrupted::Swapped);
+        assert_eq!(
+            settle_interrupted_swap(&path).unwrap(),
+            Interrupted::Swapped
+        );
         let restored = Store::open(&path).await.unwrap();
         assert_eq!(project_keys(&restored.reader).await, ["OLD"]);
         assert!(!restored.migrations_pending().await.unwrap());
         restored.close().await;
         finish_swap(&path).unwrap();
-        assert_eq!(settle_interrupted_swap(&path).unwrap(), Interrupted::Nothing);
+        assert_eq!(
+            settle_interrupted_swap(&path).unwrap(),
+            Interrupted::Nothing
+        );
         assert!(matches!(
             check_file(&path).await.unwrap(),
             Verdict::Usable { behind: false, .. }
@@ -838,7 +868,10 @@ mod tests {
         let back = Store::open(&path).await.unwrap();
         assert_eq!(project_keys(&back.reader).await, ["KEEP"]);
         back.close().await;
-        assert_eq!(settle_interrupted_swap(&path).unwrap(), Interrupted::Nothing);
+        assert_eq!(
+            settle_interrupted_swap(&path).unwrap(),
+            Interrupted::Nothing
+        );
     }
 
     #[tokio::test]
@@ -849,7 +882,10 @@ mod tests {
         store.checkpoint().await.unwrap();
         store.close().await;
         fs::rename(&path, aside_of(&path)).unwrap();
-        assert_eq!(settle_interrupted_swap(&path).unwrap(), Interrupted::PutBack);
+        assert_eq!(
+            settle_interrupted_swap(&path).unwrap(),
+            Interrupted::PutBack
+        );
         let back = Store::open(&path).await.unwrap();
         assert_eq!(project_keys(&back.reader).await, ["KEEP"]);
         back.close().await;

@@ -10,6 +10,7 @@ mod confirm;
 mod connect;
 mod customize;
 mod daemon;
+mod database_backups;
 mod desktop;
 mod dispatcher;
 mod dispatcher_prompt;

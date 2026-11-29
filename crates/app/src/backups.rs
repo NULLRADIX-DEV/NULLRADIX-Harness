@@ -38,7 +38,10 @@ pub enum Unusable {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     /// `schema` is the newest applied migration; `behind` when this release has newer ones.
-    Usable { schema: i64, behind: bool },
+    Usable {
+        schema: i64,
+        behind: bool,
+    },
     Unusable(Unusable),
 }
 
@@ -248,6 +251,24 @@ pub struct RestoreRequest {
     pub schema: i64,
 }
 
+/// Longest restore source accepted, a name or a path.
+pub const SOURCE_MAX: usize = 4096;
+
+/// Settings from a request; a refusal names the field.
+pub fn settings_from(
+    enabled: bool,
+    interval_hours: u32,
+    keep: u32,
+    folder: Option<&str>,
+) -> Result<BackupSettings, AppError> {
+    BackupSettings::new(enabled, interval_hours, keep, folder).map_err(|error| {
+        field(
+            AppError::invalid("backup-settings-invalid", error.to_string()),
+            error.field(),
+        )
+    })
+}
+
 /// The backup does not exist.
 #[must_use]
 pub fn backup_not_found(name: &str) -> AppError {
@@ -451,11 +472,7 @@ impl BackupService {
     }
 
     /// A name no backup in `folder` has, a millisecond later when the clock repeats itself.
-    async fn free_name(
-        &self,
-        folder: &Path,
-        reason: BackupReason,
-    ) -> Result<BackupName, AppError> {
+    async fn free_name(&self, folder: &Path, reason: BackupReason) -> Result<BackupName, AppError> {
         let mut at = self.parts.clock.now();
         loop {
             let name = BackupName::new(at, reason);
@@ -495,6 +512,15 @@ impl BackupService {
 
     /// Reads what to restore: a backup name, or an absolute local path from a terminal.
     pub fn source(text: &str, asker: RestoreAsker) -> Result<RestoreSource, AppError> {
+        if text.chars().count() > SOURCE_MAX {
+            return Err(field(
+                AppError::invalid(
+                    "backup-name-invalid",
+                    format!("the file is longer than {SOURCE_MAX} characters"),
+                ),
+                "file",
+            ));
+        }
         if let Some(name) = BackupName::parse(text) {
             return Ok(RestoreSource::Name(name));
         }
@@ -776,7 +802,9 @@ mod tests {
         let settings = Arc::new(MemorySettings::default());
         let runs = Arc::new(Runs::default());
         let clock = Arc::new(TestClock(AtomicI64::new(START)));
-        let folder = std::env::temp_dir().join("nullradix-backup-tests").join("backups");
+        let folder = std::env::temp_dir()
+            .join("nullradix-backup-tests")
+            .join("backups");
         let service = BackupService::new(BackupParts {
             files: files.clone(),
             settings: settings.clone(),
@@ -827,9 +855,16 @@ mod tests {
         let first = fixture.service.create(BackupReason::Manual).await.unwrap();
         // the clock stands still: the second backup moves on by a millisecond
         let second = fixture.service.create(BackupReason::Manual).await.unwrap();
-        assert_eq!(second.name.at().as_millis(), first.name.at().as_millis() + 1);
+        assert_eq!(
+            second.name.at().as_millis(),
+            first.name.at().as_millis() + 1
+        );
         fixture.advance(HOUR);
-        let third = fixture.service.create(BackupReason::Scheduled).await.unwrap();
+        let third = fixture
+            .service
+            .create(BackupReason::Scheduled)
+            .await
+            .unwrap();
         let mut names = fixture.files.names(&fixture.folder);
         names.sort();
         assert_eq!(names, vec![second.name.to_string(), third.name.to_string()]);
@@ -846,7 +881,11 @@ mod tests {
             .verdicts
             .lock()
             .push(Verdict::Unusable(Unusable::Damaged(String::from("page 3"))));
-        let error = fixture.service.create(BackupReason::Manual).await.unwrap_err();
+        let error = fixture
+            .service
+            .create(BackupReason::Manual)
+            .await
+            .unwrap_err();
         assert_eq!(error.code(), "backup-check-failed");
         assert_eq!(error.kind(), ErrorKind::Unavailable);
         assert!(fixture.files.names(&fixture.folder).is_empty());
@@ -888,7 +927,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stored.version, Some(Version::INITIAL));
-        let stale = fixture.service.set_settings(settings, None).await.unwrap_err();
+        let stale = fixture
+            .service
+            .set_settings(settings, None)
+            .await
+            .unwrap_err();
         assert_eq!(stale.code(), "version-conflict");
     }
 
@@ -965,6 +1008,14 @@ mod tests {
         assert_eq!(refused.fields()[0].field, "file");
         let relative = BackupService::source("old.db", RestoreAsker::Terminal).unwrap_err();
         assert_eq!(relative.code(), "backup-name-invalid");
+        let long = format!("{path}{}", "x".repeat(SOURCE_MAX));
+        let error = BackupService::source(&long, RestoreAsker::Terminal).unwrap_err();
+        assert!(error.message().contains("longer"));
+        let just = &long[..SOURCE_MAX];
+        assert!(BackupService::source(just, RestoreAsker::Terminal).is_ok());
+        let refused = settings_from(true, 0, 7, None).unwrap_err();
+        assert_eq!(refused.code(), "backup-settings-invalid");
+        assert_eq!(refused.fields()[0].field, "intervalHours");
         let name = "nullradix-20251129-101500-123-manual.db";
         assert!(matches!(
             BackupService::source(name, RestoreAsker::Person),
@@ -1040,12 +1091,19 @@ mod tests {
         let name = made(&fixture).await;
         let text = name.to_string();
         for (unusable, code) in [
-            (Unusable::Damaged(String::from("bad page")), "backup-damaged"),
+            (
+                Unusable::Damaged(String::from("bad page")),
+                "backup-damaged",
+            ),
             (Unusable::Foreign, "backup-foreign"),
             (Unusable::Unfinished, "backup-unfinished"),
             (Unusable::Newer { version: 99 }, "backup-newer"),
         ] {
-            fixture.files.verdicts.lock().push(Verdict::Unusable(unusable));
+            fixture
+                .files
+                .verdicts
+                .lock()
+                .push(Verdict::Unusable(unusable));
             let error = fixture
                 .service
                 .request_restore(RestoreSource::Name(name.clone()), &text)
@@ -1114,7 +1172,13 @@ mod tests {
 
     #[test]
     fn stored_settings_round_trip_and_bad_ones_are_refused() {
-        let settings = BackupSettings::new(false, 12, 3, Some(&std::env::temp_dir().join("srv").to_string_lossy())).unwrap();
+        let settings = BackupSettings::new(
+            false,
+            12,
+            3,
+            Some(&std::env::temp_dir().join("srv").to_string_lossy()),
+        )
+        .unwrap();
         assert_eq!(
             parse_settings(&settings_json(&settings).to_string()),
             Some(settings)
