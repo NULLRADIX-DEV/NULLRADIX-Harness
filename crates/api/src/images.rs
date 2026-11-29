@@ -12,7 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::auth::{AgentContext, require_person};
 use crate::themes::ASSET_CSP;
-use crate::{API_PREFIX, ApiError, ApiPath, ApiState, Problem, problem};
+use crate::{API_PREFIX, ApiError, ApiPath, ApiState, Problem, body_guard};
 
 /// A stored image and the address to link it with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -64,11 +64,7 @@ pub(crate) async fn upload_image(
             if error.into_inner().is::<LengthLimitError>() {
                 return Err(too_large().into());
             }
-            return Ok(problem::response(
-                StatusCode::BAD_REQUEST,
-                "request-body-unreadable",
-                "the request body could not be read",
-            ));
+            return Ok(body_guard::unreadable());
         }
     };
     let name = state.images.upload(bytes.to_vec()).await?;

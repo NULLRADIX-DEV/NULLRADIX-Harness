@@ -205,6 +205,32 @@ describe('MarkdownEditor', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('the image store is full');
   });
 
+  it('keeps dollar patterns of a file name as text and drops its brackets', async () => {
+    const { box } = setup('Start ');
+    await userEvent.click(box);
+    paste(box, [png("a$&b$'c$`d]e[.png", 1)]);
+    await waitFor(() => {
+      expect(text()).toBe(`Start ![a$&b$'c$\`de.png](${URL_OF_IMAGE})`);
+    });
+  });
+
+  it('shows every refusal when several pasted files are refused', async () => {
+    const { box } = setup();
+    paste(box, [
+      new File([new Uint8Array(IMAGE_MAX_BYTES + 1)], 'big.png', { type: 'image/png' }),
+      new File(['<svg/>'], 'vector.svg', { type: 'image/svg+xml' }),
+    ]);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('big.png is larger than 5 MiB.');
+    expect(alert).toHaveTextContent('vector.svg is no PNG, JPEG or WebP image.');
+  });
+
+  it('labels a preview box with its own item, not its sub-items', async () => {
+    setup('- [ ] parent\n  - child');
+    const preview = screen.getByRole('region', { name: 'Preview' });
+    expect(await within(preview).findByRole('checkbox', { name: 'parent' })).toBeInTheDocument();
+  });
+
   it('keeps text pasted together with an image', async () => {
     const { box } = setup();
     await userEvent.click(box);

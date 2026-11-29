@@ -15,34 +15,47 @@ struct Budget {
     files: usize,
 }
 
-type Gate = Arc<dyn Fn() + Send + Sync>;
+/// Bytes and count of the finished images in a folder.
+pub(crate) trait Usage: Send + Sync + 'static {
+    fn measure(&self, dir: &Path) -> std::io::Result<(u64, usize)>;
+}
 
-pub(crate) struct FolderImages {
+/// The usage the files on disk add up to.
+pub(crate) struct DiskUsage;
+
+impl Usage for DiskUsage {
+    fn measure(&self, dir: &Path) -> std::io::Result<(u64, usize)> {
+        usage(dir)
+    }
+}
+
+pub(crate) struct FolderImages<U = DiskUsage> {
     dir: PathBuf,
     budget: Budget,
     // one writer at a time: two uploads must not both pass the budget check
     writing: Arc<Mutex<()>>,
-    // runs between the budget check and the write; tests hold a write there
-    checked: Gate,
+    usage: Arc<U>,
 }
 
 impl FolderImages {
     pub(crate) fn new(dir: PathBuf) -> Self {
-        Self::with_budget(dir, IMAGE_STORE_MAX_BYTES, IMAGE_STORE_MAX_FILES)
+        Self::with_budget(dir, IMAGE_STORE_MAX_BYTES, IMAGE_STORE_MAX_FILES, DiskUsage)
     }
+}
 
+impl<U: Usage> FolderImages<U> {
     fn lock(writing: &Mutex<()>) -> std::io::Result<MutexGuard<'_, ()>> {
         writing
             .lock()
             .map_err(|_| std::io::Error::other("an image write panicked"))
     }
 
-    fn with_budget(dir: PathBuf, bytes: u64, files: usize) -> Self {
+    fn with_budget(dir: PathBuf, bytes: u64, files: usize, usage: U) -> Self {
         Self {
             dir,
             budget: Budget { bytes, files },
             writing: Arc::new(Mutex::new(())),
-            checked: Arc::new(|| {}),
+            usage: Arc::new(usage),
         }
     }
 }
@@ -79,7 +92,7 @@ fn put_file(
     name: &str,
     bytes: &[u8],
     budget: Budget,
-    checked: &Gate,
+    usage: &impl Usage,
 ) -> Result<(), PutError> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(name);
@@ -91,12 +104,11 @@ fn put_file(
             .set_modified(SystemTime::now())?;
         return Ok(());
     }
-    let (used, files) = usage(dir)?;
+    let (used, files) = usage.measure(dir)?;
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if files >= budget.files || used.saturating_add(size) > budget.bytes {
         return Err(PutError::Full);
     }
-    checked();
     // a reader never sees half an image: the name appears only once the bytes are written
     let part = dir.join(format!("{name}{PART}"));
     std::fs::write(&part, bytes)?;
@@ -147,18 +159,18 @@ fn read_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 #[async_trait]
-impl ImageStore for FolderImages {
+impl<U: Usage> ImageStore for FolderImages<U> {
     async fn put(&self, name: &ImageName, bytes: Vec<u8>) -> Result<(), PutError> {
-        let (dir, name, budget, writing, checked) = (
+        let (dir, name, budget, writing, usage) = (
             self.dir.clone(),
             name.file_name(),
             self.budget,
             self.writing.clone(),
-            self.checked.clone(),
+            self.usage.clone(),
         );
         tokio::task::spawn_blocking(move || {
             let _guard = Self::lock(&writing)?;
-            put_file(&dir, &name, &bytes, budget, &checked)
+            put_file(&dir, &name, &bytes, budget, usage.as_ref())
         })
         .await
         .map_err(|error| PutError::Failed(std::io::Error::other(error)))?
@@ -213,7 +225,7 @@ mod tests {
     #[tokio::test]
     async fn a_full_folder_refuses_by_count_and_by_bytes_but_keeps_what_it_has() {
         let dir = tempfile::tempdir().unwrap();
-        let by_count = FolderImages::with_budget(dir.path().join("count"), 1024, 1);
+        let by_count = FolderImages::with_budget(dir.path().join("count"), 1024, 1, DiskUsage);
         by_count.put(&name(PNG), PNG.to_vec()).await.unwrap();
         let refused = by_count.put(&name(JPEG), JPEG.to_vec()).await;
         assert!(matches!(refused, Err(PutError::Full)), "{refused:?}");
@@ -221,7 +233,7 @@ mod tests {
         by_count.put(&name(PNG), PNG.to_vec()).await.unwrap();
 
         let room = u64::try_from(PNG.len() + JPEG.len() - 1).unwrap();
-        let by_bytes = FolderImages::with_budget(dir.path().join("bytes"), room, 10);
+        let by_bytes = FolderImages::with_budget(dir.path().join("bytes"), room, 10, DiskUsage);
         by_bytes.put(&name(PNG), PNG.to_vec()).await.unwrap();
         let refused = by_bytes.put(&name(JPEG), JPEG.to_vec()).await;
         assert!(matches!(refused, Err(PutError::Full)), "{refused:?}");
@@ -236,7 +248,7 @@ mod tests {
         let png = name(PNG);
         let stale = folder.join(format!("{}{PART}", name(JPEG)));
         std::fs::write(&stale, b"half").unwrap();
-        let images = FolderImages::with_budget(folder, 1024, 1);
+        let images = FolderImages::with_budget(folder, 1024, 1, DiskUsage);
         assert_eq!(images.get(&name(JPEG)).await.unwrap(), None);
         images.put(&png, PNG.to_vec()).await.unwrap();
         assert_eq!(images.get(&png).await.unwrap().as_deref(), Some(PNG));
@@ -256,18 +268,36 @@ mod tests {
         assert_eq!(images.get(&png).await.unwrap(), None);
     }
 
+    /// Measures the disk, reports the check and holds the write until released.
+    struct HeldUsage {
+        checked: Mutex<std::sync::mpsc::Sender<()>>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Usage for HeldUsage {
+        fn measure(&self, dir: &Path) -> std::io::Result<(u64, usize)> {
+            let measured = DiskUsage.measure(dir);
+            self.checked.lock().unwrap().send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            measured
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn two_uploads_never_both_pass_the_budget_check() {
         let dir = tempfile::tempdir().unwrap();
         let (checked_tx, checked) = std::sync::mpsc::channel::<()>();
         let (release, release_rx) = std::sync::mpsc::channel::<()>();
-        let release_rx = Mutex::new(release_rx);
-        let mut images = FolderImages::with_budget(dir.path().join("images"), 1024, 1);
-        images.checked = Arc::new(move || {
-            checked_tx.send(()).unwrap();
-            release_rx.lock().unwrap().recv().unwrap();
-        });
-        let images = Arc::new(images);
+        let held = HeldUsage {
+            checked: Mutex::new(checked_tx),
+            release: Mutex::new(release_rx),
+        };
+        let images = Arc::new(FolderImages::with_budget(
+            dir.path().join("images"),
+            1024,
+            1,
+            held,
+        ));
         let put = |bytes: &'static [u8]| {
             let images = images.clone();
             tokio::spawn(async move { images.put(&name(bytes), bytes.to_vec()).await })
@@ -281,6 +311,8 @@ mod tests {
             raced.is_err(),
             "the second upload passed the check while the first wrote"
         );
+        // one release for each measurement
+        release.send(()).unwrap();
         release.send(()).unwrap();
         first.await.unwrap().unwrap();
         let refused = second.await.unwrap();

@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type SyntheticEvent,
 } from 'react';
+import { randomId } from '../../shared/lib/randomId';
 import { FormError } from '../../shared/ui/FormError';
 import { MarkdownView } from './MarkdownView';
 import { MermaidBlock } from './MermaidBlock';
@@ -41,6 +42,11 @@ function dropOffset(box: HTMLTextAreaElement, x: number, y: number): number {
     .caretPositionFromPoint;
   const position = finder?.call(document, x, y);
   return position?.offsetNode === box ? position.offset : box.selectionStart;
+}
+
+// Image text without brackets, which would end the alt text of the Markdown image early.
+function altText(file: File): string {
+  return file.name.replace(/[[\]]/g, '');
 }
 
 function message(error: unknown): string {
@@ -81,7 +87,7 @@ export function MarkdownEditor({
   const latest = useRef(value);
   const caret = useRef<number | null>(null);
   const [suggesting, setSuggesting] = useState<Suggesting | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problems, setProblems] = useState<readonly string[]>([]);
   const [pending, setPending] = useState(0);
   const listId = useId();
   const preview = useSettled(value);
@@ -169,11 +175,12 @@ export function MarkdownEditor({
   async function upload(file: File, marker: string) {
     try {
       const url = await uploadImage(file);
-      const link = `![${file.name.replace(/[[]]/g, '') || 'image'}](${url})`;
-      change(latest.current.replace(marker, link));
+      const link = `![${altText(file) || 'image'}](${url})`;
+      // a function as replacement: `$&` or `$'` in a file name stay text
+      change(latest.current.replace(marker, () => link));
     } catch (error) {
-      change(latest.current.replace(marker, ''));
-      setProblem(`The image could not be stored: ${message(error)}`);
+      change(latest.current.replace(marker, () => ''));
+      setProblems((before) => [...before, `The image could not be stored: ${message(error)}`]);
     } finally {
       setPending((before) => before - 1);
     }
@@ -181,16 +188,17 @@ export function MarkdownEditor({
 
   // Each image gets a placeholder of its own; typing or another upload never moves it.
   function insert(files: File[], text: string, from: number, to: number) {
-    setProblem(null);
+    const refused: string[] = [];
     const accepted = files.filter((file) => {
       const name = file.name || 'The image';
-      if (!IMAGE_TYPES.includes(file.type)) setProblem(`${name} is no PNG, JPEG or WebP image.`);
-      else if (file.size > IMAGE_MAX_BYTES) setProblem(`${name} is larger than 5 MiB.`);
+      if (!IMAGE_TYPES.includes(file.type)) refused.push(`${name} is no PNG, JPEG or WebP image.`);
+      else if (file.size > IMAGE_MAX_BYTES) refused.push(`${name} is larger than 5 MiB.`);
       else return true;
       return false;
     });
+    setProblems(refused);
     const markers = accepted.map(
-      (file) => `![Uploading ${file.name.replace(/[[]]/g, '')}...](upload:${crypto.randomUUID()})`,
+      (file) => `![Uploading ${altText(file)}...](upload:${randomId()})`,
     );
     const added = text + markers.join('');
     const current = latest.current;
@@ -273,7 +281,7 @@ export function MarkdownEditor({
             ))}
           </ul>
         )}
-        <FormError message={problem} />
+        <FormError message={problems.length === 0 ? null : problems.join(' ')} />
       </div>
       {showPreview && (
         <section className="md-editor-preview" aria-label="Preview">

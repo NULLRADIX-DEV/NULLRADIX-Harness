@@ -38,8 +38,40 @@ function checkHref(node: Element) {
 
 const HTML_CONFIG: Config = {
   USE_PROFILES: { html: true },
-  FORBID_TAGS: ['style', 'form', 'button', 'select', 'textarea', 'option', 'dialog', 'template'],
-  FORBID_ATTR: ['style', 'srcset', 'action', 'formaction', 'ping', 'target'],
+  // media would load addresses the image rule never sees
+  FORBID_TAGS: [
+    'style',
+    'form',
+    'button',
+    'select',
+    'textarea',
+    'option',
+    'dialog',
+    'template',
+    'video',
+    'audio',
+    'source',
+    'track',
+  ],
+  // `for`, roles, tab stops and popovers let a text reach or imitate controls of the app
+  FORBID_ATTR: [
+    'style',
+    'srcset',
+    'action',
+    'formaction',
+    'ping',
+    'target',
+    'poster',
+    'background',
+    'for',
+    'role',
+    'tabindex',
+    'autofocus',
+    'popover',
+    'popovertarget',
+    'popovertargetaction',
+  ],
+  ALLOW_ARIA_ATTR: false,
   ALLOW_DATA_ATTR: false,
   ADD_ATTR: [...OWN_ONLY, OWN_ATTRIBUTE],
 };

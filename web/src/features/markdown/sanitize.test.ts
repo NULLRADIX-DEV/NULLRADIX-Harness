@@ -140,6 +140,45 @@ describe('sanitizeHtml', () => {
     expect(out).not.toMatch(/srcset|ping=|<dialog|<template|tracker/i);
   });
 
+  it('drops media and the addresses images do not check', () => {
+    const out = html(
+      [
+        '<video src="https://tracker.example/v.mp4" poster="https://tracker.example/p.png"></video>',
+        '<audio src="https://tracker.example/a.mp3"><source src="https://tracker.example/s"><track src="https://tracker.example/t"></audio>',
+        '<table background="https://tracker.example/b.png"><tr><td>cell</td></tr></table>',
+      ].join('\n\n'),
+    );
+    expect(out).not.toMatch(/<video|<audio|<source|<track|poster|background|tracker/i);
+    expect(out).toContain('cell');
+  });
+
+  it('keeps text from reaching or imitating the controls of the app', () => {
+    const root = dom(
+      html(
+        [
+          '<label for="save">fake label</label>',
+          '<div role="dialog" aria-label="Sign in" aria-modal="true" tabindex="0">fake</div>',
+          '<p popover id="x" autofocus>pop</p>',
+          '<a href="#x" popovertarget="x" popovertargetaction="show">open</a>',
+        ].join('\n\n'),
+      ),
+    );
+    for (const name of [
+      'for',
+      'role',
+      'aria-label',
+      'aria-modal',
+      'tabindex',
+      'popover',
+      'autofocus',
+      'popovertarget',
+      'popovertargetaction',
+    ]) {
+      expect(root.querySelector(`[${name}]`), name).toBeNull();
+    }
+    expect(root.textContent).toContain('fake label');
+  });
+
   it('shows pasted images and data images but no foreign or script addresses', () => {
     const root = dom(
       html(

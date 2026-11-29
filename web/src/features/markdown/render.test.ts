@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { renderMarkdown, toggleMark } from './render';
+import { marked } from 'marked';
+import { describe, expect, it, vi } from 'vitest';
+import { renderMarkdown, taskMarks, toggleMark, type Work } from './render';
 import { refBefore, suggestTickets, ticketKey } from './ticketRefs';
 
 function dom(source: string): HTMLElement {
@@ -87,14 +88,32 @@ describe('task boxes', () => {
     expect(tickAll(text)).toBe('<input type="checkbox" data-task="0">\n\n- [x] real');
   });
 
-  it('reads a deep quote line in linear time', () => {
+  it('finds a box behind many quote marks', () => {
     const quote = `${'> '.repeat(40)}x`;
     const task = `${'> '.repeat(40)}- [ ] y`;
-    const started = performance.now();
-    const { marks } = renderMarkdown(`${quote}\n\n${task}`);
-    // the backtracking pattern took seconds already at 28 levels
-    expect(performance.now() - started).toBeLessThan(1000);
-    expect(marks).toHaveLength(1);
+    expect(renderMarkdown(`${quote}\n\n${task}`).marks).toHaveLength(1);
+  });
+
+  it('reads each character a fixed number of times, however long the list', () => {
+    const source = Array.from({ length: 5000 }, (_, index) => `- [ ] item ${String(index)}`).join(
+      '\n',
+    );
+    const work: Work = { scanned: 0 };
+    expect(taskMarks(source, marked.lexer(source), work)).toHaveLength(5000);
+    // counting from the list start for every item read about 2500 times the text
+    expect(work.scanned).toBeLessThanOrEqual(4 * source.length);
+  });
+
+  it('works where the page has no crypto.randomUUID', () => {
+    const real = crypto;
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => real.getRandomValues(bytes),
+    });
+    try {
+      expect(boxes('- [ ] plain http')).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('shows text nested too deep for marked as plain text', () => {

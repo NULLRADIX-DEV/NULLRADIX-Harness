@@ -1,4 +1,5 @@
 import type { MermaidLook } from '@nullradix/theme-sdk';
+import { randomId } from '../../shared/lib/randomId';
 import { sanitizeSvg, type CleanSvg } from './sanitize';
 
 // The font Mermaid measures with and the image shows; a theme may name its own.
@@ -114,7 +115,7 @@ async function drawNow(source: string, options: DrawOptions): Promise<CleanSvg> 
   document.body.append(box);
   try {
     const { result, styles } = await cspSafe(() =>
-      mermaid.render(`diagram-${crypto.randomUUID()}`, source, box),
+      mermaid.render(`diagram-${randomId()}`, source, box),
     );
     const clean = sanitizeSvg(result.svg, styles);
     if (!clean) throw new Error('Mermaid returned no SVG');

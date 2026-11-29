@@ -1,7 +1,5 @@
 //! Images pasted into ticket texts: named by their content, PNG, JPEG or WebP only.
 
-use std::fmt::Write as _;
-
 use sha2::{Digest, Sha256};
 
 use crate::PreviewImage;
@@ -139,12 +137,12 @@ impl ImageName {
         }
         let kind = PreviewImage::sniff(bytes).ok_or(ImageError::NotAnImage)?;
         check_pixels(kind, bytes)?;
+        // two lower-case hex digits per byte; the digest of sha2 0.11 has no hex format
         let digest = Sha256::digest(bytes)
             .iter()
-            .fold(String::new(), |mut text, byte| {
-                let _ = write!(text, "{byte:02x}");
-                text
-            });
+            .flat_map(|byte| [byte >> 4, byte & 0x0f])
+            .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
+            .collect();
         Ok(Self { digest, kind })
     }
 
@@ -283,13 +281,10 @@ mod tests {
     fn an_image_is_named_by_its_checksum_and_kind() {
         let name = ImageName::of(PNG).unwrap();
         let text = name.file_name();
-        let (digest, ending) = text.split_once('.').unwrap();
-        assert_eq!(ending, "png");
-        assert_eq!(digest.len(), 64);
-        assert!(
-            digest
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        // the SHA-256 of the bytes in lower-case hex
+        assert_eq!(
+            text,
+            "bf2f0ca3935efb3bf466aafa116e2502339f5f6544e1f3ed2a57f990a33d28ac.png"
         );
         assert_eq!(ImageName::parse(&text), Ok(name.clone()));
         assert_eq!(name.kind(), PreviewImage::Png);

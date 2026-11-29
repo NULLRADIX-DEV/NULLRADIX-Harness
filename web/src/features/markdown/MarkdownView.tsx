@@ -4,6 +4,14 @@ import './markdown.css';
 import { MermaidBlock } from './MermaidBlock';
 import { renderMarkdown, toggleMark } from './render';
 
+// The text of a list item without the items nested in it.
+function ownText(item: Element | null): string {
+  if (item === null) return '';
+  const own = item.cloneNode(true) as Element;
+  for (const nested of Array.from(own.querySelectorAll('ul, ol'))) nested.remove();
+  return own.textContent.replace(/\s+/g, ' ').trim();
+}
+
 // Rendered Markdown; a ticked box hands the changed text to `onChange`, ticket links open in place.
 export function MarkdownView({
   source,
@@ -24,7 +32,7 @@ export function MarkdownView({
     const boxes = root.current?.querySelectorAll<HTMLInputElement>('input[data-task]') ?? [];
     for (const box of boxes) {
       box.disabled = !live;
-      const item = box.closest('li')?.textContent.trim() ?? '';
+      const item = ownText(box.closest('li'));
       box.setAttribute('aria-label', item === '' ? 'Task' : item);
     }
   }, [parts, live]);
