@@ -74,12 +74,14 @@ impl Shell {
 
 pub fn run() -> Result<(), tauri::Error> {
     let shell = Arc::new(Shell::default());
-    let mut builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    let mut builder = tauri::Builder::default();
+    // a second start hands over and ends in the single instance plugin, before any other plugin
     if INSTALLED {
         builder = builder
             .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
             .plugin(tauri_plugin_updater::Builder::new().build());
     }
+    builder = builder.plugin(tauri_plugin_dialog::init());
     let window_shell = Arc::clone(&shell);
     let (live, woken) = tray::Live::new();
     builder
