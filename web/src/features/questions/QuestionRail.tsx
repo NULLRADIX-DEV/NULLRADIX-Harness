@@ -1,28 +1,13 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link } from 'react-router';
-import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { TICKET_PARAM } from '../board/BoardPage';
 import { COLUMN_LABELS } from '../tickets/labels';
+import { questionProblem } from './messages';
 import { useSetQuestionDependencies, useSetQuestionTickets, type QuestionDetail } from './queries';
 
-function noop() {
-  // nothing to clear
-}
-
 export const QUESTION_KEY = /^[A-Za-z][A-Za-z0-9]*-Q\d+$/;
-
-const MESSAGES: ProblemMessages = {
-  'version-conflict': 'This question changed in the meantime. It is up to date now; try again.',
-  'question-ticket-unknown': 'This ticket does not exist.',
-  'question-ticket-other-project': 'A question is only about tickets of its own project.',
-  'ticket-id-invalid': 'Write a ticket key such as ARC-0007.',
-  'reference-invalid': 'Write a question or ticket key such as ARC-Q0002 or ARC-0007.',
-  'dependency-unknown': 'This question or ticket does not exist.',
-  'dependency-self': 'A question cannot wait for itself.',
-  'decision-needs-person': 'Only a person lets a ticket go from an open question.',
-};
 
 function AddField({
   label,
@@ -104,22 +89,18 @@ export function QuestionRail({
   const busy = tickets.isPending || depends.isPending;
   const waiting = new Set(question.waitingOn.map((entry) => entry.key));
   const ticketKeys = question.tickets.map((ticket) => ticket.key);
-  const error = problemMessage(
-    tickets.error ?? depends.error,
-    MESSAGES,
-    'Could not change the question.',
-  );
+  const error = questionProblem(tickets.error ?? depends.error, 'Could not change the question.');
   const base = { key: question.key, version: question.version };
   const held = isOpen ? question.tickets.length : 0;
 
-  function setTickets(keys: string[], done: () => void = noop) {
+  function setTickets(keys: string[], done?: () => void) {
     depends.reset();
-    tickets.mutate({ ...base, keys }, { onSuccess: done });
+    tickets.mutate({ ...base, keys }, done === undefined ? undefined : { onSuccess: done });
   }
 
-  function setDepends(keys: string[], done: () => void = noop) {
+  function setDepends(keys: string[], done?: () => void) {
     tickets.reset();
-    depends.mutate({ ...base, keys }, { onSuccess: done });
+    depends.mutate({ ...base, keys }, done === undefined ? undefined : { onSuccess: done });
   }
 
   if (!open) {

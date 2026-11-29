@@ -218,7 +218,7 @@ pub(crate) fn run(
         QuestionCommand::Link(args) => {
             let current = client.get_question(args.key.trim())?;
             let removed = canonical(&args.remove, |key| {
-                TicketKey::parse(key).map(|key| key.to_string()).ok()
+                TicketKey::parse(key).map(|key| key.to_string())
             })?;
             let known: Vec<String> = current
                 .question
@@ -246,7 +246,7 @@ pub(crate) fn run(
         QuestionCommand::Depends(args) => {
             let current = client.get_question(args.key.trim())?;
             let removed = canonical(&args.remove, |key| {
-                QuestionRef::parse(key).map(|key| key.to_string()).ok()
+                QuestionRef::parse(key).map(|key| key.to_string())
             })?;
             let input = SetQuestionDependencies {
                 version: current.question.version,
@@ -265,12 +265,15 @@ pub(crate) fn run(
 }
 
 /// The keys to remove spelled as the daemon prints them; anything else is refused.
-fn canonical(
+fn canonical<E>(
     keys: &[String],
-    parse: impl Fn(&str) -> Option<String>,
-) -> anyhow::Result<Vec<String>> {
+    parse: impl Fn(&str) -> Result<String, E>,
+) -> anyhow::Result<Vec<String>>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
     keys.iter()
-        .map(|key| parse(key).with_context(|| format!("{} is no key to remove", key.trim())))
+        .map(|key| parse(key).context("cannot remove it"))
         .collect()
 }
 
@@ -635,7 +638,7 @@ mod tests {
 
     #[test]
     fn removals_are_matched_as_the_daemon_prints_keys_and_additions_come_last() {
-        let ticket = |key: &str| TicketKey::parse(key).map(|key| key.to_string()).ok();
+        let ticket = |key: &str| TicketKey::parse(key).map(|key| key.to_string());
         let removed = canonical(&[String::from("arc-2")], ticket).unwrap();
         assert_eq!(removed, ["ARC-0002"]);
         let current = [String::from("ARC-0001"), String::from("ARC-0002")];
@@ -644,8 +647,9 @@ mod tests {
             ["ARC-0001", "arc-3"]
         );
         let error = canonical(&[String::from(" what ")], ticket).unwrap_err();
-        assert_eq!(error.to_string(), "what is no key to remove");
-        let reference = |key: &str| QuestionRef::parse(key).map(|key| key.to_string()).ok();
+        assert_eq!(error.to_string(), "cannot remove it");
+        assert!(error.root_cause().to_string().contains("what"), "{error:#}");
+        let reference = |key: &str| QuestionRef::parse(key).map(|key| key.to_string());
         assert_eq!(
             canonical(&[String::from("arc-q1")], reference).unwrap(),
             ["ARC-Q0001"]

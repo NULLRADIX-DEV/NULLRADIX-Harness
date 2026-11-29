@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState, type KeyboardEvent, type SubmitEvent } from 'react';
-import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { useNow } from '../../shared/lib/useNow';
 import { dayLabel } from '../board/TicketHistory';
 import { initials } from '../board/TicketComments';
@@ -21,6 +20,7 @@ import { Button } from '../../shared/ui/Button';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
 import { splitList } from '../tickets/labels';
+import { questionProblem } from './messages';
 import { QuestionRail } from './QuestionRail';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -31,37 +31,12 @@ export const STATE_LABELS = {
   discarded: 'Discarded',
 } as const;
 
-const MESSAGES: ProblemMessages = {
-  'version-conflict': 'This question changed in the meantime. It is up to date now; try again.',
-  'question-state-invalid': 'This question is decided already. Reopen it first.',
-  'decision-ambiguous': 'Choose an option or write an own answer, not both.',
-  'decision-option-unknown': 'This option is not one of the newest round.',
-  'decision-reason-missing': 'Discarding needs a reason.',
-  'human-only': 'Only a person decides a question.',
-  'autopilot-reason-reserved':
-    'A reason starting with "Autopilot:" is kept for the dispatcher. Write it another way.',
-  'comment-empty': 'A comment needs a text.',
-  'title-empty': 'The question needs a title.',
-  'question-not-found': 'This question no longer exists.',
-  'question-not-open': 'Only open questions are researched.',
-  'research-running': 'A research of this question is running already.',
-  'board-repo-missing':
-    'Link the question to a ticket of a board with a repository, or set the repository of a board of its project.',
-  'dispatch-paused': 'The dispatcher is paused or no Claude account is free. Try again later.',
-  'research-worktree-busy':
-    'A folder of an earlier research is in the way. Check the folder next to the repository by hand.',
-};
-
-function message(error: unknown, fallback: string): string | null {
-  return problemMessage(error, MESSAGES, fallback);
-}
-
 // Starts a research run by hand; the dispatcher settles it and the result arrives as live updates.
 function ResearchButton({ questionKey }: { questionKey: string }) {
   const runs = useQuery(questionResearchQuery(questionKey));
   const start = useStartResearch();
   const researching = runs.data !== undefined && isResearching(runs.data);
-  const error = message(start.error, 'Could not start the research.');
+  const error = questionProblem(start.error, 'Could not start the research.');
   return (
     <div className="qx-research">
       <Button
@@ -124,7 +99,7 @@ function Decide({ detail }: { detail: Detail }) {
   const canAnswer = (picked !== null || text !== '') && !busy;
   const trimmed = reason.trim();
   const because = trimmed === '' ? {} : { reason: trimmed };
-  const error = message(answer.error ?? discard.error, 'Could not decide the question.');
+  const error = questionProblem(answer.error ?? discard.error, 'Could not decide the question.');
 
   function decide() {
     if (!canAnswer) return;
@@ -212,7 +187,7 @@ function Decided({ detail }: { detail: Detail }) {
   const question = detail.question;
   const decision = question.decision;
   const reopen = useReopenQuestion();
-  const error = message(reopen.error, 'Could not reopen the question.');
+  const error = questionProblem(reopen.error, 'Could not reopen the question.');
   const chosen =
     decision?.option == null
       ? null
@@ -263,7 +238,7 @@ function Comments({ detail }: { detail: Detail }) {
   const [body, setBody] = useState('');
   const add = useAddQuestionComment();
   const empty = body.trim() === '';
-  const error = message(add.error, 'Could not save the comment.');
+  const error = questionProblem(add.error, 'Could not save the comment.');
 
   function send() {
     if (empty || add.isPending) return;
@@ -353,7 +328,7 @@ function EditForm({ detail, onDone }: { detail: Detail; onDone: () => void }) {
   const [occasion, setOccasion] = useState(question.occasion ?? '');
   const [tags, setTags] = useState(question.tags.join(', '));
   const update = useUpdateQuestion();
-  const error = message(update.error, 'Could not save the question.');
+  const error = questionProblem(update.error, 'Could not save the question.');
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -428,7 +403,9 @@ export function QuestionDetail({
   const detail = useQuery(questionQuery(questionKey));
   if (detail.status === 'pending') return <p className="muted">Loading the question...</p>;
   if (detail.status === 'error') {
-    return <p className="form-error">{message(detail.error, 'Could not load the question.')}</p>;
+    return (
+      <p className="form-error">{questionProblem(detail.error, 'Could not load the question.')}</p>
+    );
   }
   const data = detail.data;
   const question = data.question;

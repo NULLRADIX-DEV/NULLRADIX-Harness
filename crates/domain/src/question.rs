@@ -1207,10 +1207,10 @@ mod tests {
             .linked(vec![key("ARC-1"), key("ARC-2")], now)
             .unwrap();
         assert_eq!(open.released(&[key("ARC-2"), key("ARC-3")]), [key("ARC-1")]);
-        assert!(open.released(&[key("ARC-1"), key("ARC-2")]).is_empty());
+        assert_eq!(open.released(&[key("ARC-1"), key("ARC-2")]), Vec::new());
         let person = actor(ActorKind::Human);
         let discarded = open.discarded(Some("moot"), &person, now).unwrap();
-        assert!(discarded.released(&[]).is_empty());
+        assert_eq!(discarded.released(&[]), Vec::new());
     }
 
     #[test]

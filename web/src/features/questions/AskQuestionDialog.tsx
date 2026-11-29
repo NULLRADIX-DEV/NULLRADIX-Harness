@@ -1,19 +1,12 @@
 import { useId, useState, type SubmitEvent } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
-import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
 import { Modal } from '../board/Modal';
 import { splitList } from '../tickets/labels';
+import { questionProblem } from './messages';
 import { useCreateQuestion, type QuestionDetail } from './queries';
-
-const MESSAGES: ProblemMessages = {
-  'title-empty': 'The question needs a title.',
-  'question-ticket-unknown': 'One of the tickets does not exist.',
-  'question-ticket-other-project': 'A question is only about tickets of its own project.',
-  'ticket-id-invalid': 'Write tickets as keys such as ARC-0007, separated by commas.',
-};
 
 type Field = 'title' | 'tickets' | 'other';
 
@@ -57,7 +50,7 @@ export function AskQuestionDialog({
     tags.trim() !== '' ||
     tickets !== initialTickets ||
     occasion !== initialOccasion;
-  const error = problemMessage(create.error, MESSAGES, 'Could not ask the question.');
+  const error = questionProblem(create.error, 'Could not ask the question.');
   const field = fieldOf(create.error);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
