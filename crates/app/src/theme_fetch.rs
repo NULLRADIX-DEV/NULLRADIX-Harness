@@ -36,7 +36,7 @@ pub trait AssetFetcher: Send + Sync {
     async fn get(&self, url: &CatalogUrl, max_bytes: u64) -> Result<Hop, FetchError>;
 }
 
-/// Fetcher for hosts that cannot reach the network.
+/// Fetcher for hosts unable to reach the network.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoAssetNetwork;
 
@@ -52,7 +52,7 @@ impl AssetFetcher for NoAssetNetwork {
 pub enum EntryError {
     NotArchive,
     NotFound,
-    /// A folder, a link or a name that is not plain.
+    /// A folder, a link or a name not plain.
     Unsafe,
     TooLarge,
 }
@@ -69,7 +69,7 @@ pub trait ZipEntries: Send + Sync {
     ) -> Result<Vec<u8>, EntryError>;
 }
 
-/// Archives for hosts that cannot read them.
+/// Archives for hosts unable to read them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoZipEntries;
 
@@ -101,7 +101,7 @@ pub trait AssetCache: Send + Sync {
     async fn put(&self, theme: &ThemeId, key: &str, bytes: Vec<u8>) -> Result<Stored, AppError>;
 }
 
-/// A cache that keeps nothing.
+/// A cache keeping nothing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoAssetCache;
 
@@ -116,7 +116,7 @@ impl AssetCache for NoAssetCache {
     }
 }
 
-/// Downloads that run at the same time, all themes together.
+/// Downloads running at the same time, all themes together.
 pub const MAX_PARALLEL_DOWNLOADS: usize = 4;
 
 /// Archives read from the cache or downloaded at the same time, all themes together.
@@ -472,7 +472,7 @@ impl ThemeAssets {
         Ok(bytes)
     }
 
-    /// Hands the bytes to the cache and takes them back; a cache that cannot write is only logged.
+    /// Hands the bytes to the cache and takes them back; a cache failing to write is only logged.
     async fn keep(
         &self,
         grant: &AssetGrant,
@@ -501,7 +501,7 @@ mod tests {
     const NETWORK: &str = r#""network": ["cdn.example.com", "*.assets.test"]"#;
     const ICON: &str = "https://cdn.example.com/icon.png";
 
-    /// A semaphore that starts without permits.
+    /// A semaphore starting without permits.
     struct Permits(tokio::sync::Semaphore);
 
     impl Default for Permits {
@@ -511,7 +511,7 @@ mod tests {
     }
 
     impl Permits {
-        /// Waits for one arrival; a rule that never lets it come fails the test.
+        /// Waits for one arrival; a rule never letting it come fails the test.
         async fn arrived(&self) {
             let permit = tokio::time::timeout(Duration::from_secs(5), self.0.acquire())
                 .await
@@ -535,7 +535,7 @@ mod tests {
         asked: Mutex<Vec<(String, u64)>>,
         /// When set, a request waits to be released before it answers.
         gate: Mutex<bool>,
-        /// One permit per request that arrived at the gate.
+        /// One permit per request arrived at the gate.
         entered: Permits,
         /// One permit lets one request through.
         release: Permits,
@@ -619,7 +619,7 @@ mod tests {
         }
     }
 
-    /// `Lines` that holds every call at a gate and records how many run at once.
+    /// `Lines` holding every call at a gate and recording how many run at once.
     #[derive(Default)]
     struct Gated {
         entered: Permits,
@@ -692,7 +692,7 @@ mod tests {
         }
     }
 
-    /// A memory cache that holds reads of the listed keys at a gate and counts them.
+    /// A memory cache holding reads of the listed keys at a gate and counting them.
     #[derive(Default)]
     struct SlowReads {
         memory: Memory,
@@ -1017,7 +1017,7 @@ mod tests {
             (error.code(), error.kind()),
             ("theme-fetch-address-refused", crate::ErrorKind::Forbidden)
         );
-        // the second hop is the one that resolves badly
+        // the second hop is the one resolving badly
         setup.hosts.serve(
             ICON,
             vec![Ok(Hop::Redirect(String::from(
@@ -1088,7 +1088,7 @@ mod tests {
             code_of(&setup, entry_of(jar, "a.png")).await,
             "theme-fetch-too-large"
         );
-        // only the archive is kept, not a file that was refused
+        // only the archive is kept, not a refused file
         assert_eq!(setup.cache.kept.lock().len(), 1);
     }
 
@@ -1135,7 +1135,7 @@ mod tests {
             .unwrap();
         assert_eq!(asset.data, b"PNG");
 
-        // a cached entry that does not have the checksum is replaced by a fresh download
+        // a cached entry without the checksum is replaced by a fresh download
         setup.hosts.body(ICON, b"NEW");
         let fresh = sum(b"NEW");
         let asset = setup

@@ -1,4 +1,4 @@
-//! Claude Code sessions, built from hook events in the write that records the event.
+//! Claude Code sessions, built from hook events in the write recording the event.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -101,7 +101,7 @@ pub trait SessionWrite: Send {
     ) -> Result<Change, AppError>;
     /// Keys of the tickets the session is linked to.
     async fn ticket_keys(&mut self, id: &SessionRef) -> Result<Vec<TicketKey>, AppError>;
-    /// Opens the savepoint of the part of the write that may fail on its own.
+    /// Opens the savepoint of the part of the write possibly failing on its own.
     async fn savepoint(&mut self) -> Result<(), AppError>;
     /// Keeps what was written since the savepoint.
     async fn release_savepoint(&mut self) -> Result<(), AppError>;
@@ -117,7 +117,7 @@ pub trait SessionRepository: Send + Sync {
     /// Latest activity first; the latest report first on equal times.
     async fn list(&self, scope: SessionScope) -> Result<Vec<StoredSession>, AppError>;
     async fn get(&self, id: &SessionRef) -> Result<Option<StoredSession>, AppError>;
-    /// Deletes sessions that ended or went silent before `before`; count and last change.
+    /// Deletes sessions ended or silent before `before`; count and last change.
     async fn prune_before(
         &self,
         before: Timestamp,
@@ -259,7 +259,7 @@ impl SessionService {
         Ok(Received { new: true, title })
     }
 
-    /// A favorite that cannot follow is rolled back as a whole and must not fail its hook.
+    /// A favorite unable to follow is rolled back as a whole and must not fail its hook.
     async fn follow_favorites_apart(
         &self,
         write: &mut dyn SessionWrite,
@@ -397,7 +397,7 @@ impl SessionService {
                 return;
             }
         };
-        // placed first; a hook that finds the repository known finds no one left to place
+        // placed first; a hook finding the repository known finds no one left to place
         if let Some(repository) = repository
             && let Err(error) = self.place(&cwd, repository).await
         {
@@ -594,7 +594,7 @@ impl SessionService {
         self.get(session.as_str()).await
     }
 
-    /// Forgets sessions that ended or went silent a week ago, as legacy did.
+    /// Forgets sessions ended or silent a week ago, as legacy did.
     pub async fn prune(&self) -> Result<u64, AppError> {
         let now = self.clock.now();
         let before = session_prune_before(now);

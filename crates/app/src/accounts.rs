@@ -1,4 +1,4 @@
-//! Claude accounts that runs are spread over, each with its own Claude folder and run token.
+//! Claude accounts runs are spread over, each with its own Claude folder and run token.
 
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -42,7 +42,7 @@ pub trait AccountFolders: Send + Sync {
     fn root(&self) -> String;
     /// Creates the folder of a new account below [`root`](Self::root).
     async fn create(&self, slug: &AccountSlug) -> Result<ConfigDir, AppError>;
-    /// Refuses a typed folder that is not absolute or does not exist.
+    /// Refuses a typed folder not absolute or not existing.
     async fn check(&self, dir: &ConfigDir) -> Result<(), AppError>;
     /// Comparable spelling of a typed folder; equal keys mean the same folder.
     fn key(&self, dir: &ConfigDir) -> String;
@@ -54,7 +54,7 @@ pub trait AccountFolders: Send + Sync {
     async fn remove(&self, dir: &ConfigDir) -> Result<(), AppError>;
 }
 
-/// Something that must end before an account is removed, such as its running login.
+/// Something ending before an account is removed, such as its running login.
 #[async_trait]
 pub trait RemovalHook: Send + Sync {
     /// Called once every check passed, with the account's lock held.
@@ -337,7 +337,7 @@ impl AccountService {
         Ok(account)
     }
 
-    /// Changes the account; a change that alters nothing returns it as it is.
+    /// Changes the account; a change altering nothing returns it as it is.
     pub async fn update(
         &self,
         id: Id<Account>,
@@ -496,7 +496,7 @@ impl AccountService {
         }
     }
 
-    /// Puts a secret back as it was before a change that then failed.
+    /// Puts a secret back as it was before a change failing afterwards.
     async fn restore(&self, reference: &str, previous: Option<SecretValue>) {
         let undone = match previous {
             Some(value) => self.secrets.put(reference, &value).await,
@@ -515,7 +515,7 @@ impl AccountService {
         lock.lock_owned().await
     }
 
-    /// Whether the folder of a new account named `slug` is one that an account already uses.
+    /// Whether the folder of a new account named `slug` is one an account already uses.
     fn folder_taken(&self, slug: &str, existing: &[Account]) -> bool {
         let Ok(slug) = AccountSlug::parse(slug) else {
             return false;

@@ -23,7 +23,7 @@ pub fn settings_invalid(errors: Vec<FieldError>) -> AppError {
     .with_fields(fields)
 }
 
-/// The values as the JSON object that is stored.
+/// The values as the stored JSON object.
 #[must_use]
 pub fn settings_json(values: &ThemeSettingValues) -> Value {
     let object: Map<String, Value> = values

@@ -156,7 +156,7 @@ impl std::fmt::Debug for RunnerService {
 }
 
 impl RunnerService {
-    /// Records the daemon's own machine as the runner [`LOCAL_RUNNER`] that `port` drives.
+    /// Records the daemon's own machine as the runner [`LOCAL_RUNNER`] driven by `port`.
     pub async fn start(
         runners: Arc<dyn RunnerRepository>,
         checkouts: Arc<dyn CheckoutRepository>,
@@ -212,7 +212,7 @@ impl RunnerService {
         self.port(runner).await?.locate(path).await
     }
 
-    /// Where `path` on `runner` is, with the repository recorded for that checkout, if any.
+    /// Where `path` on `runner` is, with the repository recorded for the checkout, if any.
     pub(crate) async fn recorded(
         &self,
         runner: Id<Runner>,

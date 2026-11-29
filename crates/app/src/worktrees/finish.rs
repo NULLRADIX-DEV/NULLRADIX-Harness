@@ -137,7 +137,7 @@ impl WorktreeService {
             }
             // no resume brings the folder back while it is claimed and removed
             let _turn = self.lock_worktree(worktree.id()).await;
-            // a concurrent cleanup that claimed it first does the work alone
+            // a concurrent cleanup claiming it first does the work alone
             if !self.claim(worktree.id()).await? {
                 continue;
             }
@@ -259,7 +259,7 @@ impl WorktreeService {
         })
     }
 
-    /// Clears branch and worktree on every ticket that still shows this worktree's branch.
+    /// Clears branch and worktree on every ticket still showing this worktree's branch.
     pub(crate) async fn clear_merged_links(
         &self,
         entry: &super::WorktreeEntry,

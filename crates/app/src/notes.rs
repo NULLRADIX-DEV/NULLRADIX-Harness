@@ -152,7 +152,7 @@ fn other_project(ticket: &Ticket, what: &str) -> AppError {
     )
 }
 
-/// The refusal for a finding that is probably noted already, naming the candidates.
+/// The refusal for a finding probably noted already, naming the candidates.
 fn similar(notes: &[&Note], source: Option<&TicketKey>) -> AppError {
     let mut lines = vec![String::from("this finding probably exists already:")];
     for note in notes {

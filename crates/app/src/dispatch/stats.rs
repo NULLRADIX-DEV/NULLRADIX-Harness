@@ -115,7 +115,7 @@ impl DispatchStatsService {
             Bound::Start => range.first_day(),
             Bound::End => range.last_day() + 1,
         };
-        // zones that switch at midnight have two candidates; the right one starts the day
+        // zones switching at midnight have two candidates; the right one starts the day
         let guess = at(today_offset);
         let around = [
             guess,
@@ -153,7 +153,7 @@ impl DispatchStatsService {
             .unwrap_or(guess)
     }
 
-    /// The numbers of the runs that started on the days asked for, in local time.
+    /// The numbers of the runs started on the days asked for, in local time.
     pub async fn get(&self, request: StatsRequest<'_>) -> Result<StatsReport, AppError> {
         let kind = parse_stats_kind(request.kind).map_err(|error| refused(&error))?;
         if let Some(id) = request.board

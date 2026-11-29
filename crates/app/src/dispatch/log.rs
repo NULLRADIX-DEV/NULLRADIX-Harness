@@ -51,7 +51,7 @@ pub trait DispatcherLogRepository: Send + Sync {
     async fn prune_before(&self, before: Timestamp) -> Result<u64, AppError>;
 }
 
-/// Writes lines; a line that cannot be written is reported to the process log and dropped.
+/// Writes lines; a line failing to write is reported to the process log and dropped.
 pub struct DispatchLog {
     repository: Arc<dyn DispatcherLogRepository>,
     clock: Arc<dyn Clock>,

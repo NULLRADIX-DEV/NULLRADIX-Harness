@@ -31,10 +31,10 @@ use crate::tickets::{TicketPatch, TicketService, WriteOptions};
 use crate::worktrees::{Resumed, StartMode, WorktreeService};
 use crate::{AppError, Clock, ErrorKind, IdGenerator};
 
-/// Name of the actor that writes for the dispatcher.
+/// Name of the actor writing for the dispatcher.
 pub const DISPATCHER_NAME: &str = "dispatcher";
 
-/// Output of a failed setup step that goes into the comment.
+/// Output of a failed setup step, going into the comment.
 const OUTPUT_TAIL_CHARS: usize = 2000;
 /// Longest step text in a block reason.
 const STEP_REASON_CHARS: usize = 200;
@@ -70,7 +70,7 @@ struct Picked {
     overrides: LabelOverrides,
 }
 
-/// The pieces of a start that the background part needs as well.
+/// The pieces of a start the background part needs as well.
 struct Launch {
     key: TicketKey,
     agent: String,
@@ -104,7 +104,7 @@ pub struct TicketStarter {
     launching: Mutex<HashMap<String, String>>,
     /// Tickets whose run could not be started: the version they were given back at and until when.
     held: Mutex<HashMap<String, (Version, Timestamp)>>,
-    /// Stops the setups that run in the background.
+    /// Stops the setups running in the background.
     cancel: CancellationToken,
 }
 
@@ -178,13 +178,13 @@ impl TicketStarter {
         })
     }
 
-    /// Tickets that are being set up right now.
+    /// Tickets being set up right now.
     #[must_use]
     pub fn launching(&self) -> usize {
         self.launching.lock().len()
     }
 
-    /// The tickets that are being set up right now.
+    /// The tickets being set up right now.
     #[must_use]
     pub fn launching_keys(&self) -> HashSet<String> {
         self.launching.lock().keys().cloned().collect()
@@ -233,7 +233,7 @@ impl TicketStarter {
             .any(|running| same_folder(running, folder))
     }
 
-    /// Stops the setups that run, kills their processes and waits for them up to `limit`.
+    /// Stops the running setups, kills their processes and waits for them up to `limit`.
     pub async fn shutdown(&self, limit: Duration) {
         self.cancel.cancel();
         if tokio::time::timeout(limit, self.wait_idle()).await.is_err() {
@@ -389,7 +389,7 @@ impl TicketStarter {
         launched
     }
 
-    /// A runner that cannot start Claude is no fault of the ticket: the run settles it, no attempt.
+    /// A runner unable to start Claude is no fault of the ticket: the run settles it, no attempt.
     async fn start_failed(
         &self,
         key: &TicketKey,
@@ -595,7 +595,7 @@ impl TicketStarter {
     fn defer(self: &Arc<Self>, config: DispatcherConfig, launch: Launch) -> bool {
         let text = launch.key.to_string();
         {
-            // checked under the lock that wait_idle reads; no setup starts after it
+            // checked under the lock wait_idle reads; no setup starts after it
             let mut launching = self.launching.lock();
             if self.cancel.is_cancelled() {
                 return false;
@@ -681,7 +681,7 @@ impl TicketStarter {
                 self.worktrees
                     .mark_setup(worktree, SetupState::Failed)
                     .await?;
-                // a ticket that changed during the setup is not blocked for it
+                // a ticket changed during the setup is not blocked for it
                 if !self.still_ours(&launch.key, config).await? {
                     self.log
                         .write(
@@ -858,7 +858,7 @@ Account: {} ({}).",
         Ok(Begun::Started(Box::new(run)))
     }
 
-    /// A comment on the ticket; failing to write it never undoes a run that started.
+    /// A comment on the ticket; failing to write it never undoes a started run.
     async fn note(&self, key: &TicketKey, body: &str, marker: SystemMarker, run: Option<Id<Run>>) {
         let Ok(actor) = self.actor().await else {
             return;

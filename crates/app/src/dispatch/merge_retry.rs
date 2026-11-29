@@ -81,7 +81,7 @@ impl MergeRetry {
         Self { parts }
     }
 
-    /// Queues the merge again and runs it on its own task; a caller that leaves cancels nothing.
+    /// Queues the merge again and runs it on its own task; a leaving caller cancels nothing.
     pub async fn retry(
         self: &Arc<Self>,
         key: &str,
@@ -131,7 +131,7 @@ impl MergeRetry {
             .filter(|link| link.live())
             .map(|link| link.key.to_string())
             .collect();
-        // a session that ended but is not settled yet still owns the job
+        // a session ended but not settled yet still owns the job
         let subjects = live.iter().cloned().chain(std::iter::once(text.clone()));
         let session = merge_session_open(&self.parts.runs, subjects).await?;
         if session {

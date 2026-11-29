@@ -14,7 +14,7 @@ use crate::{AppError, Clock};
 
 /// How long a successful reading stays current.
 pub const SUCCESS_TTL: Duration = Duration::from_secs(60);
-/// A failure counts only briefly; a token that Claude renews right after is seen soon.
+/// A failure counts only briefly; a token renewed by Claude right after is seen soon.
 pub const FAILURE_TTL: Duration = Duration::from_secs(5);
 /// Repeated failures of the endpoint double the wait up to this.
 pub const MAX_FAILURE_TTL: Duration = Duration::from_secs(60);
@@ -104,11 +104,11 @@ pub trait ClaudeLogins: Send + Sync {
 /// How renewing the login of a folder ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Renewal {
-    /// The login holds a token that is valid now.
+    /// The login holds a token valid now.
     Renewed,
     /// There is nothing to renew with, or the renewal was refused: the person has to log in again.
     NeedsLogin,
-    /// The attempt failed for a reason that may pass.
+    /// The attempt failed for a reason possibly passing.
     Failed,
 }
 
@@ -159,7 +159,7 @@ struct Memory {
     folder: String,
     cached: Mutex<Option<Cached>>,
     failures: Mutex<u32>,
-    /// Callers that arrive together share one request: the second finds its answer cached.
+    /// Callers arriving together share one request: the second finds its answer cached.
     loading: tokio::sync::Mutex<()>,
 }
 
@@ -214,7 +214,7 @@ impl UsageService {
         }
     }
 
-    /// Renews an expired login of accounts that run on a long-lived token; without it nobody would.
+    /// Renews an expired login of accounts on a long-lived token; without it nobody would.
     #[must_use]
     pub fn with_renewal(mut self, renewal: Arc<dyn LoginRenewal>) -> Self {
         self.renewal = Some(renewal);
@@ -390,7 +390,7 @@ impl UsageService {
         login.expires_at.is_some_and(|at| at <= self.clock.now())
     }
 
-    /// A usable login that differs from `old`, renewed by someone else or here; else the reason.
+    /// A usable login differing from `old`, renewed by someone else or here; else the reason.
     async fn renewed(
         &self,
         account: &Account,
@@ -846,7 +846,7 @@ mod tests {
             .unwrap()
     }
 
-    /// An expired login that is read three times as expired, then as renewed.
+    /// An expired login read three times as expired, then as renewed.
     fn renewing(answer: Renewal) -> (Rig, Arc<Renewer>) {
         let renewer = Arc::new(Renewer {
             answer,

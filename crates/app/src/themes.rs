@@ -34,7 +34,7 @@ pub struct ThemeCode {
     pub enabled: bool,
 }
 
-/// A theme that was installed and what its package added to the version it replaced.
+/// An installed theme and what its package added to the version it replaced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
     pub theme: InstalledTheme,
@@ -255,7 +255,7 @@ pub fn files_failed(error: impl std::error::Error + Send + Sync + 'static) -> Ap
         .with_source(error)
 }
 
-/// Theme files for hosts that have no data folder: nothing can be installed or served.
+/// Theme files for hosts without a data folder: nothing can be installed or served.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UnavailableFiles;
 
@@ -446,7 +446,7 @@ impl ThemeService {
         let enabled = write.code_enabled(theme.id()).await?;
         write.commit().await?;
         self.signal.notify(&change);
-        // a download that began under the old version may have been kept after the files changed
+        // a download begun under the old version may have been kept after the files changed
         self.files.settled(theme.id()).await;
         Ok(Installed {
             theme,
@@ -455,7 +455,7 @@ impl ThemeService {
         })
     }
 
-    /// The risk of the package and what it brings that the installed version did not have.
+    /// The risk of the package and what it brings beyond the installed version.
     async fn inspect(
         &self,
         manifest: &ThemeManifest,
@@ -2410,7 +2410,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
 
-        // the person's own update that adds nothing keeps the switch
+        // the person's own update adding nothing keeps the switch
         turn_on(&fixture).await;
         let person = fixture
             .service

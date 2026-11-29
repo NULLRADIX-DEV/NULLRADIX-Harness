@@ -26,7 +26,7 @@ pub enum PassPhase {
     PlanOrphans,
     /// Give back claims whose agent shows no sign of life.
     ReleaseStale,
-    /// Queue merges for done tickets that have none.
+    /// Queue merges for done tickets having none.
     MergeCatchUp,
     /// Process the merge jobs of every branch.
     MergeAll,
@@ -34,7 +34,7 @@ pub enum PassPhase {
     StartReady,
     /// Start research on open questions: autopilot ones first, then the automation.
     StartResearch,
-    /// Plan tickets that need it, within the free places of the ticket limit.
+    /// Plan tickets needing it, within the free places of the ticket limit.
     StartPlanning,
     /// Write down what evaluated or failed runs left for the dashboard.
     RecorderFlush,
@@ -96,7 +96,7 @@ pub struct PassReport {
     /// Tickets whose planning started.
     #[serde(default)]
     pub planned: Vec<String>,
-    /// Ready tickets that wait for a free place.
+    /// Ready tickets waiting for a free place.
     pub queued: Vec<String>,
     pub released: Vec<String>,
     pub errors: Vec<String>,
@@ -111,7 +111,7 @@ impl PassReport {
         }
     }
 
-    /// A pass that did something or failed is kept in the database; an idle one is not.
+    /// A pass doing something or failing is kept in the database; an idle one is not.
     #[must_use]
     pub fn worth_keeping(&self) -> bool {
         !(self.started.is_empty()
@@ -138,7 +138,7 @@ impl PassReport {
 pub struct PassContext {
     pub config: DispatcherConfig,
     pub now: Timestamp,
-    /// Why no new ticket may start, if so; steps that only start things stand down.
+    /// Why no new ticket may start, if so; steps only starting things stand down.
     pub idle: Option<IdleReason>,
 }
 
@@ -148,7 +148,7 @@ pub trait PassStep: Send + Sync {
     async fn run(&self, context: &PassContext, report: &mut PassReport) -> Result<(), AppError>;
 }
 
-/// Runs that count for the limit of tickets worked on at the same time.
+/// Runs counting for the limit of tickets worked on at the same time.
 #[must_use]
 pub fn counts_for_wip(run: &Run) -> bool {
     run.dispatch()
@@ -176,9 +176,9 @@ pub struct DispatchPass {
     local: Arc<dyn LocalTime>,
     log: Arc<DispatchLog>,
     steps: Mutex<Slots>,
-    /// Shared by everything that must not run beside a pass: merges, accepts, returns.
+    /// Shared by everything not allowed to run beside a pass: merges, accepts, returns.
     lock: AsyncMutex<()>,
-    /// The pass that runs now; never held across an await.
+    /// The running pass; never held across an await.
     flight: Mutex<Option<watch::Receiver<Option<PassReport>>>>,
     last: Mutex<Option<PassReport>>,
     me: Weak<Self>,

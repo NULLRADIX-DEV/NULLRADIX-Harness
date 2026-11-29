@@ -10,7 +10,7 @@ use crate::repositories::RunnerService;
 use crate::sessions::{SessionLine, StoredSession, session_id_invalid, session_not_found};
 use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
 
-/// A favorite with its session while that still exists.
+/// A favorite with its session while the session still exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredFavorite {
     pub favorite: Favorite,
@@ -124,7 +124,7 @@ impl FavoriteService {
         Ok(self.lines(vec![stored]).await?.remove(0))
     }
 
-    /// Removes the mark; a session that was not marked is no error, as in legacy.
+    /// Removes the mark; a session not marked is no error, as in legacy.
     pub async fn unmark(&self, id: &str) -> Result<(), AppError> {
         let session = SessionRef::parse(id).map_err(|_| session_id_invalid())?;
         let mut write = self.repository.begin().await?;

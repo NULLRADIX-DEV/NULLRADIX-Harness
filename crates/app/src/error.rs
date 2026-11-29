@@ -13,7 +13,7 @@ pub enum ErrorKind {
     Internal,
 }
 
-/// A note that describes the same finding as one being added.
+/// A note describing the same finding as one being added.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimilarNote {
     pub number: i64,
@@ -40,7 +40,7 @@ struct Extra {
 /// What a person confirms before a theme package is installed, for `theme-confirmation-required`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmationFacts {
-    /// Everything the package holds that needs confirming.
+    /// Everything the package holds needing confirmation.
     pub risk: nullradix_domain::ThemeRisk,
     /// What an update adds to the installed version; everything risky for a new install.
     pub added: nullradix_domain::RiskAdded,
@@ -62,9 +62,9 @@ pub struct AppError {
     kind: ErrorKind,
     code: &'static str,
     message: String,
-    /// Key of the entity that already exists, for duplicates.
+    /// Key of the existing entity, for duplicates.
     existing: Option<String>,
-    /// Notes that already describe the finding, for `note-similar`.
+    /// Notes already describing the finding, for `note-similar`.
     similar: Vec<SimilarNote>,
     /// Refused fields and facts to confirm, for `theme-manifest-invalid` and the confirmation.
     extra: Option<Box<Extra>>,

@@ -162,7 +162,7 @@ impl PlanningRuns {
             .await
     }
 
-    /// Plan runs that are under way or wait for their evaluation.
+    /// Plan runs under way or waiting for their evaluation.
     async fn open_runs(&self) -> Result<Vec<Run>, AppError> {
         let filter = RunFilter {
             kind: Some(RunKind::Plan),
@@ -308,7 +308,7 @@ impl PlanningRuns {
         Ok(run)
     }
 
-    /// The worktree and the run in it; a run that cannot start takes its worktree with it.
+    /// The worktree and the run in it; a run failing to start takes its worktree with it.
     async fn launch(
         &self,
         text: &str,
@@ -388,7 +388,7 @@ impl PlanningRuns {
         }
     }
 
-    /// Counts the start and writes it to the log; neither may undo a run that started.
+    /// Counts the start and writes it to the log; neither may undo a started run.
     async fn note_start(
         &self,
         record: &TicketRecord,
@@ -468,7 +468,7 @@ impl PlanningRuns {
         outcome
     }
 
-    /// A run that never spawned leaves no comment; the start is tried again by the next pass.
+    /// A run never spawned leaves no comment; the start is tried again by the next pass.
     async fn log_never_spawned(&self, run: &Run, key: &str) -> DispatchOutcome {
         self.parts
             .log
@@ -543,7 +543,7 @@ impl PlanningRuns {
             PauseKind::UsageLimit => DispatchOutcome::PauseLimit,
             PauseKind::ClaudeMissing => DispatchOutcome::PauseClaudeMissing,
         };
-        // a pass that stopped after the comment is picked up where it was
+        // a pass stopped after the comment is picked up where it was
         if commented(&detail, run) {
             return Ok(kind.map_or(DispatchOutcome::Other, outcome_of));
         }
@@ -697,7 +697,7 @@ impl PlanningRuns {
         Ok(())
     }
 
-    /// Tickets that need planning since the switch, on boards with a checkout here.
+    /// Tickets needing planning since the switch, on boards with a checkout here.
     async fn candidates(
         &self,
         roots: &[BoardRoot],
@@ -851,7 +851,7 @@ fn why_empty(run: &Run) -> String {
     }
 }
 
-/// The pass step that removes plan worktrees whose runs are gone.
+/// The pass step removing plan worktrees whose runs are gone.
 #[derive(Debug)]
 pub struct PlanOrphans(pub Arc<PlanningRuns>);
 
@@ -862,7 +862,7 @@ impl PassStep for PlanOrphans {
     }
 }
 
-/// The pass step that starts planning of tickets that need it.
+/// The pass step starting planning of tickets needing it.
 #[derive(Debug)]
 pub struct StartPlanning(pub Arc<PlanningRuns>);
 

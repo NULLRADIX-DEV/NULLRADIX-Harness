@@ -45,7 +45,7 @@ impl PauseReason {
     }
 }
 
-/// An account that the choice skips until `until`.
+/// An account the choice skips until `until`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountPause {
     pub account: Id<Account>,
@@ -65,7 +65,7 @@ pub trait AccountPauseRepository: Send + Sync {
     /// Removes the pause of an account; none when it had none.
     async fn remove(&self, account: Id<Account>, at: Timestamp)
     -> Result<Option<Change>, AppError>;
-    /// Removes every pause and returns the accounts that had one.
+    /// Removes every pause and returns the accounts with one.
     async fn clear(&self, at: Timestamp) -> Result<Vec<Change>, AppError>;
 }
 
@@ -164,7 +164,7 @@ impl AccountPauses {
         }
     }
 
-    /// The pauses that have not ended yet.
+    /// The pauses not ended yet.
     pub async fn active(&self) -> Result<Vec<AccountPause>, AppError> {
         let now = self.clock.now();
         let mut pauses = self.repository.all().await?;
@@ -368,7 +368,7 @@ impl AccountPicker {
         self.held.lock().remove(ticket);
     }
 
-    /// The pauses, for callers that show or set them.
+    /// The pauses, for callers showing or setting them.
     #[must_use]
     pub const fn pauses(&self) -> &Arc<AccountPauses> {
         &self.pauses
@@ -457,7 +457,7 @@ impl AccountPicker {
                     why,
                     snapshot,
                 } => {
-                    // a pause that came in while the choice was made keeps the run off that account
+                    // a pause coming in while the choice was made keeps the run off that account
                     if mode == PickMode::Start && self.paused_since(account, &pauses).await? {
                         continue;
                     }
@@ -476,7 +476,7 @@ impl AccountPicker {
         })
     }
 
-    /// Whether the account has a pause now that the pauses read before did not show.
+    /// Whether the account has a pause the pauses read before did not show.
     async fn paused_since(
         &self,
         account: Id<Account>,
@@ -491,7 +491,7 @@ impl AccountPicker {
             .any(|pause| pause.account == account && Some(pause) != known))
     }
 
-    /// Checks that a chosen account is still free just before its run starts, else chooses again.
+    /// Checks a chosen account is still free just before its run starts, else chooses again.
     pub async fn confirm(
         &self,
         chosen: &Chosen,

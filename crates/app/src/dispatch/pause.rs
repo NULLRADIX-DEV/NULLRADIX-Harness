@@ -1,4 +1,4 @@
-//! The hook for runs that ended on a usage limit or without Claude; pauses are a later slice.
+//! The hook for runs ended on a usage limit or without Claude; pauses are a later slice.
 
 use async_trait::async_trait;
 use nullradix_domain::{DispatchOutcome, DispatcherConfig, Run, TicketRecord};
@@ -12,7 +12,7 @@ pub enum PauseKind {
     ClaudeMissing,
 }
 
-/// Takes runs that ended on the usage limit or because Claude was missing.
+/// Takes runs ended on the usage limit or because Claude was missing.
 #[async_trait]
 pub trait PauseHook: Send + Sync {
     /// Whether too many limit pauses came in a row: the run then counts as an attempt.

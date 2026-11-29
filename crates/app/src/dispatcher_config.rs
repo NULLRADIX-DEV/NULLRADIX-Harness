@@ -48,7 +48,7 @@ pub enum SaveOutcome {
     Saved(Change),
     /// The stored version is no longer the expected one.
     Stale,
-    /// A profile or rule names an account that is gone.
+    /// A profile or rule names a gone account.
     UnknownAccount(FieldProblem),
 }
 
@@ -65,7 +65,7 @@ pub trait DispatcherConfigRepository: Send + Sync {
         expected: Version,
         at: Timestamp,
     ) -> Result<(), AppError>;
-    /// Every configuration that was in force, oldest first.
+    /// Every configuration once in force, oldest first.
     async fn versions(&self) -> Result<Vec<ConfigVersion>, AppError>;
 }
 
@@ -209,7 +209,7 @@ impl DispatcherConfigService {
         self.get().await
     }
 
-    /// Every configuration that was in force, oldest first.
+    /// Every configuration once in force, oldest first.
     pub async fn versions(&self) -> Result<Vec<ConfigVersion>, AppError> {
         self.repository.versions().await
     }

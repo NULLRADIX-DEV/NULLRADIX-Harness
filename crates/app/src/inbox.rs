@@ -1,4 +1,4 @@
-//! The inbox: everything on the boards that waits for the person, in the order they chose.
+//! The inbox: everything on the boards waiting for the person, in the order they chose.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ pub struct InboxBoard {
     pub project_key: ProjectKey,
 }
 
-/// A ticket that waits itself or that an open question is about.
+/// A ticket waiting itself or one an open question is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxTicket {
     pub id: Id<Ticket>,
@@ -63,7 +63,7 @@ pub struct InboxSnapshot {
     pub tickets: Vec<InboxTicket>,
     pub questions: Vec<InboxQuestion>,
     pub notes: Vec<InboxNote>,
-    /// The saved order; entries that no longer exist are left out.
+    /// The saved order; entries no longer existing are left out.
     pub order: Vec<InboxRef>,
     /// Counts the writes of the saved order.
     pub order_version: Version,
@@ -72,7 +72,7 @@ pub struct InboxSnapshot {
 /// Id the change feed knows the saved order by.
 pub const ORDER_ID: Uuid = Uuid::nil();
 
-/// A written order with the change that announces it.
+/// A written order with the change announcing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderWrite {
     pub order: Vec<InboxRef>,

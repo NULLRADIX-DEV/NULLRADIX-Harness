@@ -227,7 +227,7 @@ impl ResearchRuns {
             .any(|run| run.outcome().is_none()))
     }
 
-    /// Research runs that are under way or wait for their evaluation.
+    /// Research runs under way or waiting for their evaluation.
     async fn open_runs(&self) -> Result<Vec<Run>, AppError> {
         let filter = RunFilter {
             kind: Some(RunKind::Research),
@@ -329,7 +329,7 @@ impl ResearchRuns {
         Ok(run)
     }
 
-    /// The worktree and the run in it; a run that cannot start takes its worktree with it.
+    /// The worktree and the run in it; a run failing to start takes its worktree with it.
     async fn launch(
         &self,
         text: &str,
@@ -386,7 +386,7 @@ impl ResearchRuns {
         }
     }
 
-    /// Counts the start and writes it to the log; neither may undo a run that started.
+    /// Counts the start and writes it to the log; neither may undo a started run.
     async fn note_start(
         &self,
         subject: Uuid,
@@ -483,7 +483,7 @@ impl ResearchRuns {
         Ok(outcome)
     }
 
-    /// A run that never spawned leaves no comment; the start is tried again by the next pass.
+    /// A run never spawned leaves no comment; the start is tried again by the next pass.
     async fn log_never_spawned(&self, run: &Run, key: &str) -> DispatchOutcome {
         self.parts
             .log
@@ -546,7 +546,7 @@ impl ResearchRuns {
             PauseKind::UsageLimit => DispatchOutcome::PauseLimit,
             PauseKind::ClaudeMissing => DispatchOutcome::PauseClaudeMissing,
         };
-        // a pass that stopped after the comment is picked up where it was
+        // a pass stopped after the comment is picked up where it was
         if commented(&detail, run) {
             return Ok(kind.map_or(DispatchOutcome::Other, outcome_of));
         }
@@ -1142,7 +1142,7 @@ fn why_empty(run: &Run) -> String {
     }
 }
 
-/// The pass step that removes research worktrees whose runs are gone.
+/// The pass step removing research worktrees whose runs are gone.
 #[derive(Debug)]
 pub struct ResearchOrphans(pub Arc<ResearchRuns>);
 
@@ -1153,7 +1153,7 @@ impl PassStep for ResearchOrphans {
     }
 }
 
-/// The pass step that starts research on open questions.
+/// The pass step starting research on open questions.
 #[derive(Debug)]
 pub struct StartResearch(pub Arc<ResearchRuns>);
 

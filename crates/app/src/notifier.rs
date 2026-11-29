@@ -60,11 +60,11 @@ impl Notice {
 
 #[async_trait]
 pub trait Notifier: Send + Sync {
-    /// Shows the notice; a failure never stops the work that caused it.
+    /// Shows the notice; a failure never stops the work causing it.
     async fn notify(&self, notice: &Notice) -> Result<(), AppError>;
 }
 
-/// A toast that the system did not show; it never stops the work behind it.
+/// A toast the system did not show; it never stops the work behind it.
 #[must_use]
 pub fn toast_failed(reason: &str) -> AppError {
     AppError::unavailable("toast-failed", format!("cannot show the toast: {reason}"))

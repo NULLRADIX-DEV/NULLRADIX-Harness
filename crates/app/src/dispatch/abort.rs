@@ -1,4 +1,4 @@
-//! Aborted attempts: the comment that counts, then the ticket goes back or blocks.
+//! Aborted attempts: the counting comment, then the ticket goes back or blocks.
 
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ pub enum Standing {
 #[derive(Debug, Clone, Copy)]
 pub struct AbortRequest<'a> {
     pub key: &'a TicketKey,
-    /// The run that ended; a comment of it that exists already is not written again.
+    /// The ended run; an existing comment of it is not written again.
     pub run: Option<&'a Run>,
     pub agent: &'a str,
     pub reason: &'a str,

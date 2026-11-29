@@ -31,7 +31,7 @@ pub(super) const TARGET_SWITCHED: &str = "target branch moved or switched - retr
 /// Newest runs of a ticket looked at for the session of the dispatcher.
 const SESSION_RUNS_SCANNED: u32 = 16;
 
-/// What a session that did not resolve the conflict did wrong, and the same with how it ended.
+/// What a session failing to resolve the conflict did wrong, and the same with how it ended.
 fn failure_text(verdict: &SessionVerdict, ended: &str) -> (String, String) {
     match verdict {
         SessionVerdict::WorkLost => {
@@ -51,7 +51,7 @@ fn failure_text(verdict: &SessionVerdict, ended: &str) -> (String, String) {
     }
 }
 
-/// Errors that say nothing about the merge itself: the next pass tries the same step again.
+/// Errors saying nothing about the merge itself: the next pass tries the same step again.
 fn transient(error: &AppError) -> bool {
     error.kind() == ErrorKind::Internal
         || matches!(error.code(), "version-conflict" | "runner-unreachable")
@@ -452,7 +452,7 @@ impl MergeAll {
             Ok(()) => Ok(outcome),
             Err(error) if transient(&error) => Err(error),
             Err(error) => {
-                // a job that cannot be evaluated would hang: a person has to look
+                // a job not evaluable would hang: a person has to look
                 let Some(job) = self
                     .parts
                     .queue
@@ -558,7 +558,7 @@ impl MergeAll {
                 .session_failed(job, branch, context, &problem, &detail)
                 .await;
         }
-        // a target that moved on during the session gets a fresh chance at a session
+        // a target moved on during the session gets a fresh chance at a session
         let moved = matches!(
             (&stored, &now),
             (Some(head), Some(found)) if found.tip != *head

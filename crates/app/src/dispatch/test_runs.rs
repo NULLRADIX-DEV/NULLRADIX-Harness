@@ -15,7 +15,7 @@ const SHELL_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
 /// The start of a command: line start or after a separator, behind an optional runner.
 const START: &str = r"(?:^|[;&|(]\s*)(?:npx\s+|python3?\s+-m\s+|\./)?";
 
-/// Commands that count as a test run: tests, build, lint and type check.
+/// Commands counting as a test run: tests, build, lint and type check.
 static TEST_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"(vitest|jest|pytest)\b",
@@ -53,7 +53,7 @@ fn last_chars(text: &str, max: usize) -> String {
     text.chars().skip(count.saturating_sub(max)).collect()
 }
 
-/// The test runs of one run, in the order of the calls; lines that are no JSON are skipped.
+/// The test runs of one run, in the order of the calls; lines not being JSON are skipped.
 #[derive(Debug, Default)]
 pub struct TestRuns {
     runs: Vec<(String, TestRun)>,

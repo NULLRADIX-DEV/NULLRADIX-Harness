@@ -1,4 +1,4 @@
-//! The pass step that gives back claims whose agent shows no sign of life.
+//! The pass step giving back claims whose agent shows no sign of life.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -62,7 +62,7 @@ impl PassStep for ReleaseStale {
     async fn run(&self, context: &PassContext, report: &mut PassReport) -> Result<(), AppError> {
         let config = &context.config;
         let actor = self.starter.actor().await?;
-        // read first: a setup that ends meanwhile has its run in the list read afterwards
+        // read first: a setup ending meanwhile has its run in the list read afterwards
         let launching = self.starter.launching_keys();
         let active = self.runs.active().await?;
         let with_run: HashSet<&str> = active

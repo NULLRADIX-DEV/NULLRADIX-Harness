@@ -113,7 +113,7 @@ impl ReviewGate {
         Ok(tests.finish())
     }
 
-    /// Whether the comment of this run, that the ticket waits for approval, is there.
+    /// Whether the comment of this run, saying the ticket waits for approval, is there.
     async fn commented(&self, ticket: &TicketRecord, run: &Run) -> Result<bool, AppError> {
         let detail = self.tickets.get(&ticket.key.to_string()).await?;
         Ok(detail.comments.iter().any(|line| {
@@ -122,7 +122,7 @@ impl ReviewGate {
         }))
     }
 
-    /// Comments that the ticket waits for approval.
+    /// Comments saying the ticket waits for approval.
     async fn comment(
         &self,
         ticket: &TicketRecord,

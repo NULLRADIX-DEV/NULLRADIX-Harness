@@ -1,4 +1,4 @@
-//! The pass step that starts ready tickets up to the limit.
+//! The pass step starting ready tickets up to the limit.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -52,7 +52,7 @@ impl PassStep for StartReady {
         if context.idle.is_some() {
             return Ok(());
         }
-        // read first: a setup that ends meanwhile has its run in the list read afterwards
+        // read first: a setup ending meanwhile has its run in the list read afterwards
         let launching = self.starter.launching();
         let active = self.runs.active().await?;
         let mut free = free_places(
@@ -60,7 +60,7 @@ impl PassStep for StartReady {
             active.iter().filter(|run| counts_for_wip(run)).count(),
             launching,
         );
-        // a ticket that is being planned must wait: its plan still changes
+        // a ticket being planned must wait: its plan still changes
         let planning: HashSet<&str> = active
             .iter()
             .filter_map(Run::dispatch)

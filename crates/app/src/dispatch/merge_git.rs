@@ -27,7 +27,7 @@ pub enum MergeOutcome {
         commit: String,
         /// Where the merged branch stood; deleting the branch needs exactly this tip.
         tip: String,
-        /// A merge worktree that could not be closed again.
+        /// A merge worktree not closable again.
         warning: Option<String>,
     },
     Conflict {
@@ -76,7 +76,7 @@ pub enum SessionVerdict {
     WorkLost,
     /// The folder is gone, has local changes or a git action under way.
     Unclean,
-    /// Files the session changed that still hold conflict markers.
+    /// Files changed by the session still holding conflict markers.
     Markers(Vec<String>),
     /// The target commit is not a commit id.
     BadCommit(String),

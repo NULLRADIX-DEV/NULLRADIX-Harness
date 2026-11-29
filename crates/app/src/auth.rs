@@ -148,7 +148,7 @@ pub struct SessionSecrets {
     pub key: Secret,
 }
 
-/// A run or session of an agent tried to decide something that stays with the person.
+/// A run or session of an agent tried to decide something staying with the person.
 #[must_use]
 pub fn decision_needs_person(action: &str) -> AppError {
     AppError::forbidden(
@@ -606,7 +606,7 @@ impl AuthService {
         })
     }
 
-    /// Removes sessions that can no longer be used; returns how many were removed.
+    /// Removes unusable sessions; returns how many were removed.
     pub async fn prune_expired_sessions(&self) -> Result<u64, AppError> {
         let now = self.clock.now();
         let idle_before = Timestamp::from_millis(now.as_millis() - millis(SESSION_IDLE));

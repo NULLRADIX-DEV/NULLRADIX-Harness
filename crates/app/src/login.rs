@@ -15,7 +15,7 @@ use crate::accounts::{AccountPatch, AccountService, RemovalHook};
 use crate::usage::ClaudeLogins;
 use crate::{AppError, Clock};
 
-/// A login that takes longer is given up.
+/// A login taking longer is given up.
 pub const LOGIN_TIMEOUT: Duration = Duration::from_mins(10);
 /// How much of the output stays; the end holds the reason of a failure.
 pub const OUTPUT_MAX_CHARS: usize = 4_000;
@@ -112,7 +112,7 @@ pub fn login_not_found(account: &nullradix_domain::AccountSlug) -> AppError {
     )
 }
 
-/// An email that is safe on any command line: no spaces, quotes or shell characters.
+/// An email safe on any command line: no spaces, quotes or shell characters.
 fn checked_email(email: &str) -> Result<String, AppError> {
     let email = email.trim();
     let allowed = |letter: char| letter.is_ascii_alphanumeric() || "._+-@".contains(letter);
@@ -226,7 +226,7 @@ impl LoginService {
         Ok((account, status))
     }
 
-    /// Starts the login of an account; one that is still running is ended first.
+    /// Starts the login of an account; one still running is ended first.
     pub async fn login(
         self: &Arc<Self>,
         account: &Account,
