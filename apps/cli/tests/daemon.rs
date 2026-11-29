@@ -195,6 +195,60 @@ fn a_run_outlives_a_daemon_restart() {
 /// Shutdown waits up to 10 s each for requests, the scheduler, a pass and setups.
 const STOP_GRACE: Duration = Duration::from_secs(60);
 
+fn discovered(home: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(home.join("data").join("daemon.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn stop_ends_the_daemon_and_says_so_when_none_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let idle = run(home.path(), &["stop"]);
+    assert!(idle.status.success());
+    assert_eq!(stdout(&idle).trim(), "daemon is not running");
+
+    let mut daemon = Daemon::start(home.path());
+    let stopped = run(home.path(), &["stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert_eq!(stdout(&stopped).trim(), "daemon stopped");
+    // the command returns only after the daemon is gone
+    assert!(daemon.wait_for_exit(Duration::from_secs(1)).is_some());
+    assert!(stdout(&status(home.path())).contains("not running"));
+}
+
+#[test]
+fn stop_restart_starts_a_new_daemon_on_the_same_port() {
+    let home = tempfile::tempdir().unwrap();
+    let mut daemon = Daemon::start(home.path());
+    let before = discovered(home.path());
+    let restarted = run(home.path(), &["stop", "--restart"]);
+    assert!(restarted.status.success(), "{}", stderr(&restarted));
+    assert!(daemon.wait_for_exit(Duration::from_secs(1)).is_some());
+    let after = discovered(home.path());
+    assert_ne!(after["pid"], before["pid"]);
+    assert_eq!(after["address"], before["address"]);
+    assert!(stdout(&restarted).starts_with("daemon restarted at "));
+    assert!(status(home.path()).status.success());
+
+    let stopped = run(home.path(), &["stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert!(stdout(&status(home.path())).contains("not running"));
+}
+
+#[test]
+fn an_agent_cannot_stop_the_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = Daemon::start(home.path());
+    let refused = nullradix(home.path())
+        .args(["stop"])
+        .env("NULLRADIX_RUN", "0190a0b0-0000-7000-8000-000000000001")
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("only the person can stop the daemon"));
+    assert!(status(home.path()).status.success());
+}
+
 #[test]
 fn the_stop_route_ends_the_daemon_and_removes_its_discovery_file() {
     let home = tempfile::tempdir().unwrap();

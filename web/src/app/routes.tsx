@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from 'react-router';
 import { BoardPage } from '../features/board/BoardPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { InboxPage } from '../features/inbox/InboxPage';
+import { OpenLinkPage } from '../features/open/OpenLinkPage';
 import { QuestionsPage } from '../features/questions/QuestionsPage';
 import { SessionDetailPage } from '../features/sessions/SessionDetailPage';
 import { SessionsPage } from '../features/sessions/SessionsPage';
@@ -29,6 +30,7 @@ export const routes: RouteObject[] = [
       { path: 'sessions', element: <SessionsPage /> },
       { path: 'sessions/:sessionId', element: <SessionDetailPage /> },
       { path: 'settings', element: <SettingsPage /> },
+      { path: 'open/:kind/:id', element: <OpenLinkPage /> },
       { path: '*', element: <Navigate to="/board" replace /> },
     ],
   },

@@ -205,10 +205,20 @@ impl Config {
     }
 }
 
-/// Web UI shipped next to the executable, as installers lay it out.
 fn bundled_web_dir() -> Option<PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.join("web");
-    dir.join("index.html").is_file().then_some(dir)
+    web_beside(&std::env::current_exe().ok()?)
+}
+
+/// Web UI of an install: beside the program, in a macOS app bundle or a Linux package.
+fn web_beside(program: &Path) -> Option<PathBuf> {
+    let dir = program.parent()?;
+    [
+        dir.join("web"),
+        dir.join("../Resources/web"),
+        dir.join("../lib/NULLRADIX/web"),
+    ]
+    .into_iter()
+    .find(|web| web.join("index.html").is_file())
 }
 
 fn read_file(path: &Path) -> Result<FileConfig, ConfigError> {
@@ -231,6 +241,24 @@ fn read_file(path: &Path) -> Result<FileConfig, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_ui_is_found_in_every_install_layout() {
+        let root = tempfile::tempdir().unwrap();
+        let layouts = [
+            ("archive", "web"),
+            ("NULLRADIX.app/Contents/MacOS", "../Resources/web"),
+            ("usr/bin", "../lib/NULLRADIX/web"),
+        ];
+        for (bin, web) in layouts {
+            let dir = root.path().join(bin);
+            fs::create_dir_all(dir.join(web)).unwrap();
+            let program = dir.join("nullradix");
+            assert_eq!(web_beside(&program), None, "{bin}: no index.html yet");
+            fs::write(dir.join(web).join("index.html"), "<html></html>").unwrap();
+            assert_eq!(web_beside(&program), Some(dir.join(web)), "{bin}");
+        }
+    }
 
     fn write_config(home: &Path, text: &str) {
         let dir = home.join("config");

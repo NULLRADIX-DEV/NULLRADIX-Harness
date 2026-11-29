@@ -1,12 +1,16 @@
 //! The desktop shell: starts or finds the daemon, signs its window in and stays in the tray.
 
 mod bridge;
+#[cfg(test)]
+mod installer;
 mod launch;
+mod links;
 mod nav;
 mod pages;
 mod picker;
 mod tray;
 mod update;
+mod window;
 mod worktree;
 
 use std::collections::HashSet;
@@ -80,10 +84,21 @@ pub fn run() -> Result<(), tauri::Error> {
     // a second start hands over and ends in the single instance plugin, before any other plugin
     if INSTALLED {
         builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+            .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+                links::second_start(app, &args);
+            }))
+            .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_updater::Builder::new().build());
     }
-    builder = builder.plugin(tauri_plugin_dialog::init());
+    builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(window::state_plugin());
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .menu(window::app_menu)
+            .on_menu_event(window::menu_clicked);
+    }
     let window_shell = Arc::clone(&shell);
     let (live, woken) = tray::Live::new();
     builder
@@ -98,11 +113,11 @@ pub fn run() -> Result<(), tauri::Error> {
             let hidden = env::args_os().any(|arg| arg == HIDDEN);
             let guard = Arc::clone(&window_shell);
             let loaded = Arc::clone(&window_shell);
-            WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+            let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
                 .title("NULLRADIX")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(720.0, 480.0)
-                .visible(!hidden)
+                .visible(false)
                 .on_navigation(move |url| allow(&guard, url))
                 .on_page_load(move |window, payload| {
                     let signed_in = loaded.signed_in(Some(payload.url()));
@@ -125,6 +140,10 @@ pub fn run() -> Result<(), tauri::Error> {
                     }
                 })
                 .build()?;
+            window::restore(&window, hidden);
+            if !hidden {
+                window.show()?;
+            }
             match tray(app) {
                 Ok((rows, update_item)) => {
                     window_shell.has_tray.store(true, Ordering::SeqCst);
@@ -134,6 +153,9 @@ pub fn run() -> Result<(), tauri::Error> {
                 Err(error) => eprintln!("no tray icon, closing the window quits: {error}"),
             }
             reconnect(app.handle());
+            if INSTALLED {
+                links::listen(app.handle());
+            }
             Ok(())
         })
         .on_window_event(move |window, event| {
@@ -145,7 +167,9 @@ pub fn run() -> Result<(), tauri::Error> {
                 let _ = window.hide();
             }
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|app, event| window::run_event(app, &event));
+    Ok(())
 }
 
 fn is_local(url: &Url) -> bool {
@@ -215,7 +239,7 @@ pub(crate) fn tell(text: &str) {
     eprintln!("{text}");
     let text = text.to_owned();
     thread::spawn(move || {
-        if let Err(error) = nullradix_os::show_toast("NULLRADIX", &text) {
+        if let Err(error) = nullradix_os::show_toast("NULLRADIX", &text, None) {
             eprintln!("cannot show the notice: {error}");
         }
     });

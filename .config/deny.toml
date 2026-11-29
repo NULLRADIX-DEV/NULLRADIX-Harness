@@ -27,6 +27,10 @@ allow = [
   "Zlib",
 ]
 
+[[licenses.exceptions]]
+allow = ["CC0-1.0"]
+crate = "tiny-keccak"
+
 [licenses.private]
 ignore = true
 

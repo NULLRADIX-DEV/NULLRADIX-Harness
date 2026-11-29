@@ -575,9 +575,9 @@ mod tests {
         assert_eq!(
             pages,
             [
-                Some("/board?ticket=ARC-0042"),
-                Some("/questions?question=ARC-Q0007"),
-                Some("/board?ticket=ARC-0042"),
+                Some("/open/ticket/ARC-0042"),
+                Some("/open/question/ARC-Q0007"),
+                Some("/open/ticket/ARC-0042"),
             ]
         );
         // two runs on one ticket still get ids of their own

@@ -88,6 +88,9 @@ jobs:
           - target: linux-arm64
             os: ubuntu-22.04-arm
             exe: ''
+          - target: macos-arm64
+            os: macos-latest
+            exe: ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -150,6 +153,11 @@ jobs:
             triple: x86_64-unknown-linux-gnu
             exe: ''
             bundles: appimage,deb
+          - target: macos-arm64
+            os: macos-latest
+            triple: aarch64-apple-darwin
+            exe: ''
+            bundles: app,dmg
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -327,7 +335,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-please.outputs.tag }}
-        run: gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${RUNNER_TEMP}/dist" --pattern '*.exe' --pattern '*.msi' --pattern '*.AppImage' --pattern '*.deb' --pattern '*.sig' --pattern 'latest.json'
+        run: gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${RUNNER_TEMP}/dist" --pattern '*.exe' --pattern '*.msi' --pattern '*.AppImage' --pattern '*.deb' --pattern '*.dmg' --pattern '*.app.tar.gz' --pattern '*.sig' --pattern 'latest.json'
       - name: Check the updater manifest
         env:
           TAG: ${{ needs.release-please.outputs.tag }}
@@ -338,7 +346,7 @@ jobs:
             echo "::error::latest.json names ${version}, the release is ${TAG}"
             exit 1
           fi
-          for platform in windows-x86_64 linux-x86_64; do
+          for platform in windows-x86_64 linux-x86_64 darwin-aarch64; do
             if [ "$(jq -r --arg p "${platform}" '.platforms[$p].signature // empty' "${manifest}")" = "" ]; then
               echo "::error::latest.json has no signed entry for ${platform}"
               exit 1

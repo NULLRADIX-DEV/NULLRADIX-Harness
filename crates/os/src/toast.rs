@@ -8,10 +8,15 @@ use crate::command;
 const LIMIT: Duration = Duration::from_secs(20);
 const TITLE_MAX: usize = 100;
 const BODY_MAX: usize = 400;
+const LINK_MAX: usize = 320;
+/// The only links a click may open: those of the desktop app.
+const LINK_SCHEME: &str = "nullradix://";
 #[cfg(any(windows, test))]
 const TITLE_VAR: &str = "NULLRADIX_TOAST_TITLE";
 #[cfg(any(windows, test))]
 const BODY_VAR: &str = "NULLRADIX_TOAST_BODY";
+#[cfg(any(windows, test))]
+const LINK_VAR: &str = "NULLRADIX_TOAST_LINK";
 
 /// Reads the texts from the environment, never from source; app id is Windows PowerShell.
 #[cfg(any(windows, test))]
@@ -24,6 +29,10 @@ try {
   $texts = $xml.GetElementsByTagName('text')
   $texts.Item(0).InnerText = $env:NULLRADIX_TOAST_TITLE
   $texts.Item(1).InnerText = $env:NULLRADIX_TOAST_BODY
+  if ($env:NULLRADIX_TOAST_LINK) {
+    $xml.DocumentElement.SetAttribute('launch', $env:NULLRADIX_TOAST_LINK)
+    $xml.DocumentElement.SetAttribute('activationType', 'protocol')
+  }
   $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
   [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($toast)
 } catch {
@@ -31,11 +40,21 @@ try {
 }
 "#;
 
-/// Shows a notice and waits until the system took it; a missing helper is an error.
-pub fn show_toast(title: &str, body: &str) -> io::Result<()> {
+/// Shows a notice and waits until the system took it; a click opens `link` on Windows only.
+pub fn show_toast(title: &str, body: &str, link: Option<&str>) -> io::Result<()> {
     let title = clean(title, TITLE_MAX);
     let body = clean(body, BODY_MAX);
-    check(&platform_call(&title, &body)?)
+    let link = link.filter(|link| usable_link(link));
+    check(&platform_call(&title, &body, link)?)
+}
+
+/// A link of the desktop app, short and without spaces, quotes or controls.
+fn usable_link(link: &str) -> bool {
+    link.starts_with(LINK_SCHEME)
+        && link.len() <= LINK_MAX
+        && link
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '`'))
 }
 
 fn check(reply: &command::Reply) -> io::Result<()> {
@@ -50,24 +69,28 @@ fn check(reply: &command::Reply) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn platform_call(title: &str, body: &str) -> io::Result<command::Reply> {
+fn platform_call(title: &str, body: &str, link: Option<&str>) -> io::Result<command::Reply> {
     let args = windows_args();
     command::run_env(
         "powershell",
         &args,
-        &[(TITLE_VAR, title), (BODY_VAR, body)],
+        &[
+            (TITLE_VAR, title),
+            (BODY_VAR, body),
+            (LINK_VAR, link.unwrap_or("")),
+        ],
         None,
         LIMIT,
     )
 }
 
 #[cfg(target_os = "macos")]
-fn platform_call(title: &str, body: &str) -> io::Result<command::Reply> {
+fn platform_call(title: &str, body: &str, _link: Option<&str>) -> io::Result<command::Reply> {
     command::run("osascript", &macos_args(title, body), None, LIMIT)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn platform_call(title: &str, body: &str) -> io::Result<command::Reply> {
+fn platform_call(title: &str, body: &str, _link: Option<&str>) -> io::Result<command::Reply> {
     command::run("notify-send", &linux_args(title, body), None, LIMIT)
 }
 
@@ -185,12 +208,33 @@ mod tests {
         assert_eq!(args[3], encoded_command(WINDOWS_SCRIPT));
         assert!(WINDOWS_SCRIPT.contains(&format!("$env:{TITLE_VAR}")));
         assert!(WINDOWS_SCRIPT.contains(&format!("$env:{BODY_VAR}")));
+        assert!(WINDOWS_SCRIPT.contains(&format!("$env:{LINK_VAR}")));
+        assert!(WINDOWS_SCRIPT.contains("'activationType', 'protocol'"));
         for text in HOSTILE {
             assert!(!WINDOWS_SCRIPT.contains(text));
             assert!(args.iter().all(|arg| !arg.contains(text)));
         }
         // a failing toast must end the process non-zero
         assert!(WINDOWS_SCRIPT.contains("catch {\n  exit 1\n}"));
+    }
+
+    #[test]
+    fn only_short_links_of_the_app_reach_the_toast() {
+        for link in ["nullradix://ticket/ARC-0042", "nullradix://open/"] {
+            assert!(usable_link(link), "{link}");
+        }
+        for link in [
+            "https://example.com/",
+            "ms-settings:privacy",
+            "nullradix://ticket/A B",
+            "nullradix://ticket/\"x\"",
+            "nullradix://open/<x>",
+            "nullradix://ticket/A\n",
+        ] {
+            assert!(!usable_link(link), "{link}");
+        }
+        let long = format!("nullradix://open/{}", "a".repeat(LINK_MAX));
+        assert!(!usable_link(&long));
     }
 
     #[test]
@@ -242,7 +286,7 @@ mod tests {
             "x\u{2019}+(New-Item -Path '{}' -ItemType File)+\u{2019}",
             marker.display()
         );
-        show_toast(&title, "umlaute \u{e4}\u{f6}\u{fc}").unwrap();
+        show_toast(&title, "umlaute \u{e4}\u{f6}\u{fc}", None).unwrap();
         assert!(!marker.exists());
     }
 }
