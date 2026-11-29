@@ -1,52 +1,123 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
-import { GROUPS, SECTIONS, sectionMatches } from './sections';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import { Link, useBlocker, useLocation, useNavigate } from 'react-router';
+import { NavIcon } from '../../shared/ui/ThemeIcon';
+import { SectionContext, type SectionState } from './sectionContext';
+import { GROUPS, SECTIONS, sectionMatches, sectionOfHash, type ShownSection } from './sections';
 import { UnsavedContext } from './unsaved';
 import './settings.css';
 
-const LEAVE_MESSAGE = 'This section has unsaved changes. Leave without saving?';
+const LEAVE_MESSAGE = 'This page has unsaved changes. Leave without saving?';
 
-function hashId(hash: string): string {
-  try {
-    return decodeURIComponent(hash.slice(1));
-  } catch {
-    return '';
-  }
+const FIRST: ShownSection = { section: SECTIONS[0], sub: undefined };
+
+function SectionIcon({ path }: { path: string }) {
+  return (
+    <NavIcon name="settings">
+      <svg
+        className="settings-nav-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d={path} />
+      </svg>
+    </NavIcon>
+  );
 }
 
 export function SettingsPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const dirty = useRef(false);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [flagged, setFlagged] = useState<readonly string[]>([]);
+  const unsaved = useRef(new Set<string>());
+  const shownId = useRef('');
   const navRef = useRef<HTMLElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
-  const shown = useRef<string | null>(null);
+  const labelsId = useId();
+  const focused = useRef<string | null>(null);
 
-  const requested = hashId(location.hash);
-  const active = SECTIONS.find((section) => section.id === requested) ?? SECTIONS[0];
-  const report = useCallback((value: boolean) => {
-    dirty.current = value;
+  // another hash, such as a confirmation link, leaves the section as it is
+  const named = sectionOfHash(location.hash);
+  const [last, setLast] = useState<ShownSection>(named ?? FIRST);
+  if (named && (named.section.id !== last.section.id || named.sub !== last.sub)) setLast(named);
+  const { section: active, sub } = named ?? last;
+  const key = `${active.id}/${sub ?? ''}`;
+
+  const report = useCallback((reporter: string, dirty: boolean) => {
+    if (dirty) unsaved.current.add(reporter);
+    else unsaved.current.delete(reporter);
+  }, []);
+  const flagSubs = useCallback((ids: readonly string[]) => {
+    setFlagged((previous) =>
+      previous.length === ids.length && previous.every((id, at) => id === ids[at]) ? previous : ids,
+    );
+  }, []);
+
+  useEffect(() => {
+    shownId.current = active.id;
+  }, [active.id]);
+
+  // back, forward, a typed address and the main navigation all pass here
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (unsaved.current.size === 0) return false;
+    if (nextLocation.pathname !== currentLocation.pathname) return true;
+    const target = sectionOfHash(nextLocation.hash);
+    return target !== null && target.section.id !== shownId.current;
+  });
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (window.confirm(LEAVE_MESSAGE)) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
+
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (unsaved.current.size > 0) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+    };
   }, []);
 
   // a click or key focuses the heading; a plain load leaves the focus alone
-  const activeId = active?.id;
   useEffect(() => {
-    const previous = shown.current;
-    shown.current = activeId ?? null;
-    if (previous === null || previous === activeId) return;
+    const previous = focused.current;
+    focused.current = key;
+    const current = navRef.current?.querySelector('a[aria-current="page"]');
+    current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (previous === null || previous === key) return;
     const heading = headingRef.current;
     if (!heading) return;
     heading.focus();
     const scroller = heading.closest('.shell-main');
     if (scroller) scroller.scrollTop = 0;
-  }, [activeId]);
+  }, [key]);
 
-  if (!active) return null;
+  const state = useMemo<SectionState>(
+    () => ({ headingId, sub, slot, flagSubs }),
+    [headingId, sub, slot, flagSubs],
+  );
+
   const visible = SECTIONS.filter((section) => sectionMatches(section, query));
   const group = GROUPS.find((candidate) => candidate.id === active.group);
+  const subPage = active.subs?.find((candidate) => candidate.id === sub);
   const Active = active.Component;
 
   const target = (id: string) => ({
@@ -81,9 +152,7 @@ export function SettingsPage() {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const first = visible[0];
-      if (first && first.id !== active?.id && (!dirty.current || window.confirm(LEAVE_MESSAGE))) {
-        void navigate(target(first.id), { replace: true });
-      }
+      if (first && first.id !== active.id) void navigate(target(first.id), { replace: true });
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       links()[0]?.focus();
@@ -92,76 +161,108 @@ export function SettingsPage() {
 
   return (
     <UnsavedContext value={report}>
-      <div className="page settings-page">
-        <h1 className="page-title">Settings</h1>
-        <div className="settings-layout">
-          <nav ref={navRef} className="settings-nav" aria-label="Settings sections">
-            <input
-              ref={filterRef}
-              type="search"
-              className="settings-filter"
-              aria-label="Filter settings"
-              placeholder="Filter settings"
-              value={query}
-              autoComplete="off"
-              onChange={(event) => {
-                setQuery(event.target.value);
-              }}
-              onKeyDown={filterKey}
-            />
-            <div className="settings-nav-links">
-              {GROUPS.map((candidate) => {
-                const items = visible.filter((section) => section.group === candidate.id);
-                if (items.length === 0) return null;
-                return (
-                  <div key={candidate.id} className="settings-nav-group">
-                    <span className="settings-nav-label" id={`${headingId}-${candidate.id}`}>
-                      {candidate.title}
-                    </span>
-                    <ul aria-labelledby={`${headingId}-${candidate.id}`} onKeyDown={moveFocus}>
-                      {items.map((section) => (
-                        <li key={section.id}>
-                          <Link
-                            to={target(section.id)}
-                            replace
-                            aria-current={section.id === active.id ? 'page' : undefined}
-                            onClick={(event) => {
-                              if (section.id === active.id) {
-                                headingRef.current?.focus();
-                                return;
-                              }
-                              if (dirty.current && !window.confirm(LEAVE_MESSAGE)) {
-                                event.preventDefault();
-                              }
-                            }}
-                          >
-                            {section.title}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
-            {visible.length === 0 && (
-              <p className="muted" role="status">
-                No settings match.
+      <SectionContext value={state}>
+        <div className="page settings-page">
+          <h1 className="page-title settings-nav-title">Settings</h1>
+          <div className="settings-layout">
+            <nav ref={navRef} className="settings-nav" aria-label="Settings sections">
+              <input
+                ref={filterRef}
+                type="search"
+                className="settings-filter"
+                aria-label="Filter settings"
+                placeholder="Filter settings"
+                value={query}
+                autoComplete="off"
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                }}
+                onKeyDown={filterKey}
+              />
+              <div className="settings-nav-links">
+                {GROUPS.map((candidate) => {
+                  const items = visible.filter((section) => section.group === candidate.id);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={candidate.id} className="settings-nav-group">
+                      <span className="side-label" id={`${labelsId}-${candidate.id}`}>
+                        {candidate.title}
+                      </span>
+                      <ul aria-labelledby={`${labelsId}-${candidate.id}`} onKeyDown={moveFocus}>
+                        {items.map((section) => {
+                          const open = section.id === active.id;
+                          const subs = open ? section.subs : undefined;
+                          return (
+                            <li key={section.id}>
+                              <Link
+                                to={target(section.id)}
+                                replace
+                                className={open ? 'active' : undefined}
+                                aria-current={open ? (section.subs ? 'true' : 'page') : undefined}
+                                onClick={() => {
+                                  if (open && !section.subs) headingRef.current?.focus();
+                                }}
+                              >
+                                <SectionIcon path={section.icon} />
+                                <span>{section.title}</span>
+                              </Link>
+                              {subs && (
+                                <ul
+                                  className="settings-subnav"
+                                  aria-label={`${section.title} pages`}
+                                >
+                                  {subs.map((page) => (
+                                    <li key={page.id}>
+                                      <Link
+                                        to={target(`${section.id}/${page.id}`)}
+                                        replace
+                                        className={page.id === sub ? 'active' : undefined}
+                                        aria-current={page.id === sub ? 'page' : undefined}
+                                        onClick={() => {
+                                          if (page.id === sub) headingRef.current?.focus();
+                                        }}
+                                      >
+                                        <span>{page.label}</span>
+                                        {flagged.includes(page.id) && (
+                                          <>
+                                            <span className="settings-flag" aria-hidden="true" />
+                                            <span className="visually-hidden">, has errors</span>
+                                          </>
+                                        )}
+                                      </Link>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="muted settings-nav-empty" role="status">
+                {visible.length === 0 ? 'No settings match.' : ''}
               </p>
-            )}
-          </nav>
-          <div className="settings-content" role="region" aria-labelledby={headingId}>
-            <header className="settings-head">
-              {group && <span className="settings-eyebrow">{group.title}</span>}
-              <h2 id={headingId} ref={headingRef} tabIndex={-1}>
-                {active.title}
-              </h2>
-              <p className="muted">{active.hint}</p>
-            </header>
-            <Active key={active.id} />
+            </nav>
+            <div className="settings-content">
+              <header className="settings-head">
+                <div className="settings-head-text">
+                  {group && <span className="settings-eyebrow">{group.title}</span>}
+                  <h2 id={headingId} ref={headingRef} tabIndex={-1}>
+                    {active.title}
+                    {subPage && <span className="settings-head-sub"> / {subPage.label}</span>}
+                  </h2>
+                  <p className="muted">{subPage?.hint ?? active.hint}</p>
+                </div>
+                <div className="settings-status-slot" ref={setSlot} />
+              </header>
+              <Active key={active.id} />
+            </div>
           </div>
         </div>
-      </div>
+      </SectionContext>
     </UnsavedContext>
   );
 }

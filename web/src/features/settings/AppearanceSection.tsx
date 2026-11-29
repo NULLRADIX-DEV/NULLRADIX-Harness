@@ -1,39 +1,24 @@
-import { THEME_LABELS, THEME_MODES, isThemeChoice } from '../../shared/lib/theme';
+import { isThemeChoice } from '../../shared/lib/theme';
+import { THEME_LABEL } from '../themes/labels';
 import { useTheme } from '../../shared/ui/ThemeProvider';
 import { ClaudeThemeSection } from '../themes/ClaudeThemeSection';
 import { ThemeSettingsPanel } from '../themes/ThemeSettingsPanel';
-import { SettingRow } from './SettingRow';
+import { ThemeCards } from './ThemeCards';
 
 // plain section, never a slot: the way back must not depend on theme code
 function ThemeChoice() {
   const { mode, setMode, installed } = useTheme();
   return (
-    <section className="panel page-section" aria-labelledby="theme-choice-heading">
-      <h3 id="theme-choice-heading" className="visually-hidden">
-        Theme
-      </h3>
-      <SettingRow label="Theme" hint="The look of the whole app. Installed themes are listed too.">
-        {(control) => (
-          <select
-            {...control}
-            value={mode}
-            onChange={(event) => {
-              if (isThemeChoice(event.target.value)) setMode(event.target.value);
-            }}
-          >
-            {THEME_MODES.map((theme) => (
-              <option key={theme} value={theme}>
-                {THEME_LABELS[theme]}
-              </option>
-            ))}
-            {installed.map((theme) => (
-              <option key={theme.id} value={theme.id}>
-                {theme.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </SettingRow>
+    <section className="panel page-section settings-card" aria-labelledby="theme-choice-heading">
+      <h3 id="theme-choice-heading">{THEME_LABEL.choice}</h3>
+      <p className="muted">The look of the whole app. Choose a card to apply it at once.</p>
+      <ThemeCards
+        mode={mode}
+        installed={installed}
+        onChoose={(id) => {
+          if (isThemeChoice(id)) setMode(id);
+        }}
+      />
     </section>
   );
 }

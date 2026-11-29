@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { THEME_STORAGE_KEY } from '../../shared/lib/theme';
@@ -6,23 +6,29 @@ import { configView } from '../../test/dispatcherFixture';
 import { fakeApi, json } from '../../test/fakeApi';
 import { mockMatchMedia } from '../../test/matchMedia';
 import { renderApp } from '../../test/renderApp';
-import { GROUPS, SECTIONS, sectionMatches } from './sections';
+import { DISPATCHER_PAGES } from '../dispatcher/pages';
+import { GROUPS, SECTIONS, sectionMatches, sectionOfHash } from './sections';
 
 function sectionNav() {
   return screen.getByRole('navigation', { name: 'Settings sections' });
 }
 
-// One heading per panel of each section; a missing one means a dropped setting.
+// Panel names per section; a panel without a heading takes the section name.
 const PANELS: Record<string, string[]> = {
-  general: ['Start at login'],
+  general: ['General'],
   appearance: ['Theme', 'Claude theme'],
   themes: ['Installed themes', 'Theme catalog'],
   snippets: ['CSS snippets'],
   projects: ['Projects'],
-  accounts: ['Claude accounts'],
+  accounts: ['Accounts'],
   customizations: ['Customizations'],
   dispatcher: ['Dispatcher'],
-  security: ['Confirmation'],
+  security: ['Security'],
+};
+
+const dispatcherRoutes = {
+  'GET /api/v1/dispatcher/config': () => json(200, configView()),
+  'GET /api/v1/accounts': () => json(200, { items: [], accountsDir: '/data/accounts' }),
 };
 
 describe('SettingsPage', () => {
@@ -39,12 +45,13 @@ describe('SettingsPage', () => {
 
   it('applies and stores the selected theme', async () => {
     renderApp('/settings#appearance');
-    const select = screen.getByRole('combobox', { name: 'Theme' });
-    expect(select).toHaveValue('nullradix');
+    const group = screen.getByRole('radiogroup', { name: 'Theme' });
+    expect(within(group).getByRole('radio', { name: 'NULLRADIX' })).toBeChecked();
     expect(document.documentElement.dataset['theme']).toBe('dark');
 
-    await userEvent.selectOptions(select, 'light');
+    await userEvent.click(within(group).getByRole('radio', { name: 'Light' }));
 
+    expect(within(group).getByRole('radio', { name: 'Light' })).toBeChecked();
     expect(document.documentElement.dataset['theme']).toBe('light');
     expect(document.documentElement.dataset['themeMode']).toBe('light');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
@@ -54,7 +61,7 @@ describe('SettingsPage', () => {
     const media = mockMatchMedia(false);
     window.localStorage.setItem(THEME_STORAGE_KEY, 'system');
     renderApp('/settings#appearance');
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveValue('system');
+    expect(screen.getByRole('radio', { name: 'System' })).toBeChecked();
     expect(document.documentElement.dataset['theme']).toBe('light');
 
     act(() => {
@@ -69,10 +76,11 @@ describe('SettingsPage', () => {
     const nav = sectionNav();
     for (const group of GROUPS) {
       const list = within(nav).getByRole('list', { name: group.title });
-      const expected = SECTIONS.filter((section) => section.group === group.id);
       const titles = within(list)
         .getAllByRole('link')
+        .filter((link) => !link.closest('.settings-subnav'))
         .map((link) => link.textContent);
+      const expected = SECTIONS.filter((section) => section.group === group.id);
       expect(titles).toEqual(expected.map((section) => section.title));
     }
     expect(new Set(SECTIONS.map((section) => section.id)).size).toBe(SECTIONS.length);
@@ -82,24 +90,30 @@ describe('SettingsPage', () => {
     renderApp('/settings');
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeInTheDocument();
-    expect(within(sectionNav()).getByRole('link', { name: 'General' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    const link = within(sectionNav()).getByRole('link', { name: 'General' });
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(link).toHaveClass('active');
   });
 
-  it.each(SECTIONS.map((section) => [section.id, section.title] as const))(
+  it.each(SECTIONS.map((section) => [section.id, section] as const))(
     'opens %s from its address and shows its panels',
-    (id, title) => {
+    (id, section) => {
+      fakeApi(dispatcherRoutes);
       renderApp(`/settings#${id}`);
-      expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
-      expect(within(sectionNav()).getByRole('link', { name: title })).toHaveAttribute(
-        'aria-current',
-        'page',
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+        new RegExp(`^${section.title}`),
       );
-      for (const panel of PANELS[id] ?? []) {
-        expect(screen.getByRole('heading', { level: 3, name: panel })).toBeInTheDocument();
+      expect(within(sectionNav()).getByRole('link', { name: section.title })).toHaveAttribute(
+        'aria-current',
+        section.subs ? 'true' : 'page',
+      );
+      const names = PANELS[id] ?? [];
+      for (const name of names) {
+        expect(
+          screen.getByRole('region', { name: (value) => value.startsWith(name) }),
+        ).toBeVisible();
       }
+      expect(screen.getAllByRole('region')).toHaveLength(names.length);
     },
   );
 
@@ -112,9 +126,27 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeInTheDocument();
   });
 
-  it('keeps the first section for the hash of a confirmation link', () => {
+  it('opens the first section for the hash of a confirmation link on a fresh load', () => {
     renderApp('/settings#confirm=abc');
     expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeInTheDocument();
+  });
+
+  it('keeps the shown section and its edits when a confirmation link sets the hash', async () => {
+    fakeApi(dispatcherRoutes);
+    const confirm = vi.spyOn(window, 'confirm');
+    const { router } = renderApp('/settings#dispatcher/operation');
+    const form = await screen.findByRole('form', { name: 'Dispatcher configuration' });
+    const field = within(form).getByRole('textbox', { name: 'Parallel tickets (WIP)' });
+    await userEvent.type(field, '7');
+
+    await act(async () => {
+      await router.navigate('/settings#confirm=abc');
+    });
+
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Dispatcher / Operation');
+    expect(screen.getByRole('form', { name: 'Dispatcher configuration' })).toBe(form);
+    expect(field).toHaveValue('17');
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it('switches the section and the address on a click and focuses the heading', async () => {
@@ -127,10 +159,16 @@ describe('SettingsPage', () => {
       'aria-current',
       'page',
     );
-    expect(screen.queryByRole('heading', { name: 'Start at login' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'General' })).not.toBeInTheDocument();
   });
 
-  it('follows the back button between sections', async () => {
+  it('focuses the heading when the link of the shown section is chosen again', async () => {
+    renderApp('/settings#projects');
+    await userEvent.click(within(sectionNav()).getByRole('link', { name: 'Projects' }));
+    expect(screen.getByRole('heading', { level: 2, name: 'Projects' })).toHaveFocus();
+  });
+
+  it('follows typed addresses and the history buttons between sections', async () => {
     const { router } = renderApp('/settings#projects');
     await act(async () => {
       await router.navigate('/settings#accounts');
@@ -140,6 +178,10 @@ describe('SettingsPage', () => {
       await router.navigate(-1);
     });
     expect(screen.getByRole('heading', { level: 2, name: 'Projects' })).toBeInTheDocument();
+    await act(async () => {
+      await router.navigate(1);
+    });
+    expect(screen.getByRole('heading', { level: 2, name: 'Accounts' })).toBeInTheDocument();
   });
 
   it('keeps the query of the address on every link', () => {
@@ -168,10 +210,74 @@ describe('SettingsPage', () => {
   });
 
   it('opens a section with the keyboard alone', async () => {
+    fakeApi(dispatcherRoutes);
     renderApp('/settings');
     within(sectionNav()).getByRole('link', { name: 'Dispatcher' }).focus();
     await userEvent.keyboard('{Enter}');
-    expect(screen.getByRole('heading', { level: 2, name: 'Dispatcher' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^Dispatcher/);
+  });
+
+  it('scrolls the shown link into view', () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    renderApp('/settings#projects');
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    expect(scroll.mock.contexts[0]).toBe(
+      within(sectionNav()).getByRole('link', { name: 'Projects' }),
+    );
+  });
+
+  describe('dispatcher sub-pages', () => {
+    beforeEach(() => {
+      fakeApi(dispatcherRoutes);
+    });
+
+    it('lists the sub-pages under the link of the open section only', () => {
+      renderApp('/settings#dispatcher');
+      const subnav = within(sectionNav()).getByRole('list', { name: 'Dispatcher pages' });
+      expect(
+        within(subnav)
+          .getAllByRole('link')
+          .map((link) => link.textContent),
+      ).toEqual(DISPATCHER_PAGES.map((page) => page.label));
+    });
+
+    it('has no sub-page list while another section is open', () => {
+      renderApp('/settings#projects');
+      expect(within(sectionNav()).queryByRole('list', { name: 'Dispatcher pages' })).toBeNull();
+    });
+
+    it('opens the first sub-page without one in the address and for an unknown one', () => {
+      renderApp('/settings#dispatcher/nothing');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+        `Dispatcher / ${DISPATCHER_PAGES[0].label}`,
+      );
+    });
+
+    it.each(DISPATCHER_PAGES.map((page) => [page.id, page] as const))(
+      'opens %s from its address with a breadcrumb and its hint',
+      (id, page) => {
+        renderApp(`/settings#dispatcher/${id}`);
+        expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+          `Dispatcher / ${page.label}`,
+        );
+        expect(screen.getByText(page.hint)).toBeInTheDocument();
+        const link = within(sectionNav()).getByRole('link', { name: page.label });
+        expect(link).toHaveAttribute('aria-current', 'page');
+        expect(link).toHaveClass('active');
+      },
+    );
+
+    it('goes to a sub-page with a click and back to the first one with the section link', async () => {
+      const { router } = renderApp('/settings#dispatcher');
+      await userEvent.click(within(sectionNav()).getByRole('link', { name: 'Profiles and rules' }));
+      expect(router.state.location.hash).toBe('#dispatcher/profiles');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveFocus();
+      await userEvent.click(within(sectionNav()).getByRole('link', { name: 'Dispatcher' }));
+      expect(router.state.location.hash).toBe('#dispatcher');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Dispatcher / Operation');
+    });
   });
 
   describe('filter', () => {
@@ -183,19 +289,23 @@ describe('SettingsPage', () => {
         .getAllByRole('link')
         .map((link) => link.textContent);
       expect(titles).toEqual(['Dispatcher']);
-      expect(within(nav).queryByRole('list', { name: 'General' })).not.toBeInTheDocument();
+      expect(within(nav).queryByRole('list', { name: 'App' })).not.toBeInTheDocument();
     });
 
-    it('says so when nothing matches and clears with Escape', async () => {
+    it('keeps the message region mounted and fills it when nothing matches', async () => {
       renderApp('/settings');
       const nav = sectionNav();
+      const status = within(nav).getByRole('status');
+      expect(status).toBeEmptyDOMElement();
       const filter = within(nav).getByRole('searchbox');
       await userEvent.type(filter, 'zzzz');
-      expect(within(nav).getByText('No settings match.')).toBeInTheDocument();
+      expect(within(nav).getByRole('status')).toBe(status);
+      expect(status).toHaveTextContent('No settings match.');
       expect(within(nav).queryAllByRole('link')).toHaveLength(0);
       await userEvent.keyboard('{Escape}');
       expect(filter).toHaveValue('');
-      expect(within(nav).getAllByRole('link')).toHaveLength(SECTIONS.length);
+      expect(status).toBeEmptyDOMElement();
+      expect(within(nav).getAllByRole('link').length).toBeGreaterThanOrEqual(SECTIONS.length);
     });
 
     it('opens the first match with Enter', async () => {
@@ -212,50 +322,23 @@ describe('SettingsPage', () => {
     });
   });
 
-  describe('unsaved changes', () => {
-    function dispatcher() {
-      fakeApi({
-        'GET /api/v1/dispatcher/config': () => json(200, configView()),
-        'GET /api/v1/accounts': () => json(200, { items: [], accountsDir: '/data/accounts' }),
+  describe('the section of an address', () => {
+    it('names a section and its first sub-page', () => {
+      expect(sectionOfHash('#dispatcher')).toMatchObject({
+        section: { id: 'dispatcher' },
+        sub: DISPATCHER_PAGES[0].id,
       });
-    }
-
-    async function edit() {
-      const form = await screen.findByRole('form', { name: 'Dispatcher configuration' });
-      const field = within(form).getByRole('textbox', { name: 'Never tickets with label' });
-      await userEvent.type(field, 'x');
-    }
-
-    it('asks before leaving a form with edits and stays on no', async () => {
-      dispatcher();
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-      const { router } = renderApp('/settings#dispatcher');
-      await edit();
-      await userEvent.click(within(sectionNav()).getByRole('link', { name: 'Projects' }));
-      expect(confirm).toHaveBeenCalledOnce();
-      expect(router.state.location.hash).toBe('#dispatcher');
-      expect(screen.getByRole('form', { name: 'Dispatcher configuration' })).toBeInTheDocument();
     });
 
-    it('leaves on yes', async () => {
-      dispatcher();
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
-      renderApp('/settings#dispatcher');
-      await edit();
-      await userEvent.click(within(sectionNav()).getByRole('link', { name: 'Projects' }));
-      expect(screen.getByRole('heading', { level: 2, name: 'Projects' })).toBeInTheDocument();
+    it('names no sub-page for a section without any', () => {
+      expect(sectionOfHash('#projects')).toMatchObject({ section: { id: 'projects' } });
+      expect(sectionOfHash('#projects')?.sub).toBeUndefined();
     });
 
-    it('does not ask when nothing was edited', async () => {
-      dispatcher();
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-      renderApp('/settings#dispatcher');
-      await screen.findByRole('form', { name: 'Dispatcher configuration' });
-      await userEvent.click(within(sectionNav()).getByRole('link', { name: 'Projects' }));
-      await waitFor(() => {
-        expect(screen.getByRole('heading', { level: 2, name: 'Projects' })).toBeInTheDocument();
-      });
-      expect(confirm).not.toHaveBeenCalled();
+    it('names nothing for other hashes and for broken escapes', () => {
+      expect(sectionOfHash('')).toBeNull();
+      expect(sectionOfHash('#confirm=abc')).toBeNull();
+      expect(sectionOfHash('#%E0%A4%A')).toBeNull();
     });
   });
 });

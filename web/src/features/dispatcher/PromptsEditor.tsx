@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { TextSetting } from './controls';
+import { GROUP, PROMPT } from './labels';
 import {
   promptsQuery,
   usePreviewPrompt,
@@ -34,9 +36,9 @@ function Preview({ prompt, draft }: { prompt: PromptDto; draft: string }) {
   const problems = templateProblems(preview.error);
   return (
     <div className="prompt-preview">
-      <h4>Preview</h4>
+      <h5>{PROMPT.preview}</h5>
       <TextSetting
-        label={research ? 'Question key' : 'Ticket key'}
+        label={research ? PROMPT.questionKey : PROMPT.ticketKey}
         hint="Leave empty to use sample values. The text above is previewed, saved or not."
         placeholder={research ? 'ARC-Q0001' : 'ARC-0001'}
         short
@@ -101,6 +103,7 @@ function PromptEditor({ prompt, version }: Base) {
   const save = useSavePrompt();
   const reset = useResetPrompt();
   const dirty = draft !== effective(base.prompt);
+  useUnsavedChanges(dirty);
 
   // a version from elsewhere replaces the text only while nothing is being edited
   if ((prompt !== base.prompt || version !== base.version) && !dirty) {
@@ -172,7 +175,7 @@ function PromptEditor({ prompt, version }: Base) {
     );
   }
 
-  const label = `${base.prompt.label} template`;
+  const label = `${base.prompt.label} ${PROMPT.template}`;
   return (
     <div className="prompt-editor">
       {behind && (
@@ -233,8 +236,8 @@ function PromptEditor({ prompt, version }: Base) {
       </div>
       <div className="prompt-help">
         <div>
-          <h4>Placeholders</h4>
-          <ul className="prompt-list" aria-label="Placeholders">
+          <h5>{PROMPT.placeholders}</h5>
+          <ul className="prompt-list" aria-label={PROMPT.placeholders}>
             {base.prompt.placeholders.map((placeholder) => (
               <li key={placeholder.name}>
                 <Button
@@ -253,9 +256,9 @@ function PromptEditor({ prompt, version }: Base) {
           </ul>
         </div>
         <div>
-          <h4>Required parts</h4>
+          <h5>{PROMPT.requiredParts}</h5>
           <p className="field-hint muted">A template without these is refused.</p>
-          <ul className="prompt-list" aria-label="Required parts">
+          <ul className="prompt-list" aria-label={PROMPT.requiredParts}>
             {base.prompt.required.map((part) => (
               <li key={part} className="mono">
                 {part}
@@ -269,21 +272,33 @@ function PromptEditor({ prompt, version }: Base) {
   );
 }
 
-export function PromptsEditor() {
+export function PromptsEditor({ hidden }: { hidden: boolean }) {
   const prompts = useQuery(promptsQuery());
   const [kind, setKind] = useState<PromptKind>('work');
-  if (prompts.status === 'pending') return <p className="muted">Loading the prompts...</p>;
-  if (prompts.status === 'error') return <p className="form-error">Could not load the prompts.</p>;
+  if (prompts.status === 'pending') {
+    return (
+      <p className="muted" hidden={hidden}>
+        Loading the prompts...
+      </p>
+    );
+  }
+  if (prompts.status === 'error') {
+    return (
+      <p className="form-error" hidden={hidden}>
+        Could not load the prompts.
+      </p>
+    );
+  }
   const items = prompts.data.items;
   const current = items.find((item) => item.kind === kind) ?? items[0];
   return (
-    <section className="dispatcher-group" id="dispatcher-prompts" aria-label="Prompts">
-      <h3>Prompts</h3>
+    <section className="dispatcher-group" aria-label={GROUP.prompts} hidden={hidden}>
+      <h4>{GROUP.prompts}</h4>
       <p className="field-hint muted">
         The instruction Claude gets for each kind of run. Placeholders such as {'{{ticketId}}'} are
         filled in per run. Own templates replace the default.
       </p>
-      <div className="prompt-kinds" role="group" aria-label="Kind of run">
+      <div className="prompt-kinds" role="group" aria-label={PROMPT.kindOfRun}>
         {items.map((item) => (
           <button
             key={item.kind}

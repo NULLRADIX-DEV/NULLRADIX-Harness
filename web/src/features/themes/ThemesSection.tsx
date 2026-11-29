@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { THEME_LABEL } from './labels';
 import { useRef, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import {
@@ -110,8 +111,8 @@ export function ThemesSection() {
   const asked = install.variables;
 
   return (
-    <section className="panel page-section" aria-labelledby="themes-heading">
-      <h3 id="themes-heading">Installed themes</h3>
+    <section className="panel page-section settings-card" aria-labelledby="themes-heading">
+      <h3 id="themes-heading">{THEME_LABEL.installed}</h3>
       {themes.isError && <FormError message="Could not load the themes." />}
       {themes.data && items.length === 0 && (
         <p className="muted">
@@ -119,14 +120,14 @@ export function ThemesSection() {
           `nullradix theme install FILE`.
         </p>
       )}
-      <ul className="theme-list" aria-label="Installed themes">
+      <ul className="theme-list" aria-label={THEME_LABEL.installed}>
         {items.map((theme) => (
           <RemoveRow key={theme.id} theme={theme} />
         ))}
       </ul>
       <div className="theme-install">
         <label className="field">
-          <span>Install a theme package</span>
+          <span>{THEME_LABEL.installPackage}</span>
           <input
             ref={input}
             type="file"

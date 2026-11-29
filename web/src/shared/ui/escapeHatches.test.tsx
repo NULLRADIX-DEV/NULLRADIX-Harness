@@ -61,7 +61,7 @@ describe('the way out of theme code never runs through slots', () => {
 
   it('keeps the theme choice under a theme Panel that renders nothing', () => {
     renderThemed(<AppearanceSection />, { id: 'ocean', slots: HOSTILE });
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeInTheDocument();
   });
 
   it('keeps the confirmation of a risky install out of the slot Dialog', async () => {

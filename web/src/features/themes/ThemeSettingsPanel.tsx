@@ -49,7 +49,11 @@ function ThemeSettingsForm({ theme }: { theme: Theme }) {
   };
 
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby="theme-settings-heading">
+    <Panel
+      as="section"
+      className="panel page-section settings-card"
+      aria-labelledby="theme-settings-heading"
+    >
       <h3 id="theme-settings-heading">Settings of {theme.name}</h3>
       {stored.isError && <FormError message="Could not load the settings." />}
       <div className="theme-settings">
@@ -57,12 +61,7 @@ function ThemeSettingsForm({ theme }: { theme: Theme }) {
           const value = values[setting.key];
           const message = fields[setting.key] ?? null;
           return (
-            <SettingRow
-              key={setting.key}
-              label={setting.label}
-              hint={setting.hint}
-              error={<FormError message={message} />}
-            >
+            <SettingRow key={setting.key} label={setting.label} hint={setting.hint} error={message}>
               {(control) =>
                 setting.type === 'boolean' ? (
                   <input

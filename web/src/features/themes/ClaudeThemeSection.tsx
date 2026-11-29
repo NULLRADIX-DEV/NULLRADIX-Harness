@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { THEME_LABEL } from './labels';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { claudeThemeQuery, useSetClaudeTheme, type ClaudeTheme } from '../../shared/query/themes';
 import { FormError } from '../../shared/ui/FormError';
@@ -21,15 +22,15 @@ export function ClaudeThemeSection() {
   const data = status.data;
   const warn = data?.state === 'foreign' || data?.state === 'error';
   return (
-    <section className="panel page-section" aria-labelledby="claude-theme-heading">
-      <h3 id="claude-theme-heading">Claude theme</h3>
+    <section className="panel page-section settings-card" aria-labelledby="claude-theme-heading">
+      <h3 id="claude-theme-heading">{THEME_LABEL.claude}</h3>
       <p className="muted">
         A theme can bring hooks and styles for Claude. They run as code inside Claude, in the
         default Claude folder and in every account folder, and only while this switch is on.
       </p>
       {status.isError && <FormError message="Could not load the Claude theme state." />}
       <SettingRow
-        label="Let Claude use the chosen theme"
+        label={THEME_LABEL.claudeSwitch}
         hint={
           data ? (
             <span className={warn ? 'claude-theme-warn' : undefined}>{claudeThemeHint(data)}</span>

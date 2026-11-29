@@ -1,11 +1,12 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { configView, defaultConfig } from '../../test/dispatcherFixture';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
-import { CONFLICT_MESSAGE, GROUP_TITLES, INVALID_MESSAGE, groupId } from './DispatcherSection';
+import { CONFLICT_MESSAGE, INVALID_MESSAGE } from './DispatcherSection';
+import { DISPATCHER_PAGES } from './pages';
 import type { DispatcherConfig, DispatcherConfigView } from './queries';
 
 interface Saved {
@@ -79,8 +80,8 @@ function invalid(body: Record<string, unknown>): Response {
   });
 }
 
-async function open() {
-  renderApp('/settings#dispatcher');
+async function open(page = 'operation') {
+  renderApp(`/settings#dispatcher/${page}`);
   return screen.findByRole('form', { name: 'Dispatcher configuration' });
 }
 
@@ -93,62 +94,114 @@ async function save(form: HTMLElement) {
 }
 
 describe('DispatcherSection', () => {
-  it('shows the configuration in force, grouped', async () => {
+  it('shows the configuration in force, grouped in sub-pages', async () => {
     dispatcherServer();
     const form = await open();
-    for (const name of [
-      'Operation',
-      'Autopilot',
-      'Merging',
-      'Profiles',
-      'Escalation ladder',
-      'Rules',
-      'Accounts',
-      'Research',
-      'Planning',
-      'Claude',
-    ]) {
-      expect(within(form).getByRole('heading', { name })).toBeInTheDocument();
-    }
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    const go = (name: string) => userEvent.click(within(nav).getByRole('link', { name }));
+    const headings = (...names: string[]) => {
+      for (const name of names) {
+        expect(within(form).getByRole('heading', { name })).toBeInTheDocument();
+      }
+    };
+    headings('Operation', 'Autopilot');
+    expect(within(form).queryByRole('heading', { name: 'Merging' })).not.toBeInTheDocument();
     expect(within(form).getByLabelText('Dispatcher on')).not.toBeChecked();
     expect(textbox(form, 'Parallel tickets (WIP)').value).toBe('1');
     expect(textbox(form, 'Never tickets with label').value).toBe('manual');
+    expect(within(form).getByRole('button', { name: 'Save dispatcher settings' })).toBeDisabled();
+
+    await go('Merge and worktrees');
+    headings('Merging', 'Worktree setup');
+    expect(within(form).getByLabelText('Merge strategy')).toHaveValue('merge');
+
+    await go('Profiles and rules');
+    headings('Profiles', 'Escalation ladder', 'Rules');
     expect(textbox(form, 'Profile 2 name').value).toBe('medium');
     expect(textbox(form, 'Profile 3 turns').value).toBe('150');
     expect(within(form).getByLabelText('Default profile')).toHaveValue('medium');
     expect(within(form).getByLabelText('Ladder step 3 profile')).toHaveValue('large');
     expect(textbox(form, 'Rule 4 files').value).toBe('6');
     expect(within(form).getByLabelText('Rule 2 profile')).toHaveValue('large');
-    expect(within(form).getByLabelText('Merge strategy')).toHaveValue('merge');
+
+    await go('Account choice');
+    headings('Accounts');
     expect(within(form).getByLabelText('Account choice')).toHaveValue('most-free');
-    expect(within(form).getByRole('button', { name: 'Save dispatcher settings' })).toBeDisabled();
+
+    await go('Research and planning');
+    headings('Research', 'Planning');
+
+    await go('Claude call');
+    headings('Claude', 'Confirmation');
   });
 
-  it('offers a jump button for every group and each one has its anchor', async () => {
+  it('shows every group on exactly one sub-page', async () => {
     dispatcherServer();
     const form = await open();
-    const jump = screen.getByRole('navigation', { name: 'Dispatcher groups' });
-    expect(within(jump).getAllByRole('button')).toHaveLength(GROUP_TITLES.length);
-    for (const title of GROUP_TITLES) {
-      expect(within(jump).getByRole('button', { name: title })).toBeInTheDocument();
-      const anchor = document.getElementById(groupId(title));
-      // the prompts load on their own and are checked with their editor
-      if (title !== 'Prompts') expect(form).toContainElement(anchor);
-    }
+    const all = within(form)
+      .getAllByRole('heading', { level: 4, hidden: true })
+      .map((heading) => heading.textContent);
+    const planned = DISPATCHER_PAGES.flatMap((page) => page.groups).filter(
+      (group) => group !== 'Prompts',
+    );
+    expect(all.sort()).toEqual([...planned].sort());
+    expect(new Set(planned).size).toBe(planned.length);
   });
 
-  it('scrolls to the group a jump button names', async () => {
+  it('keeps the edits of a group while another sub-page is shown', async () => {
     dispatcherServer();
-    await open();
-    const target = document.getElementById(groupId('Profiles'));
-    const scroll = vi.fn();
-    Object.defineProperty(target, 'scrollIntoView', { value: scroll });
-    await userEvent.click(
-      within(screen.getByRole('navigation', { name: 'Dispatcher groups' })).getByRole('button', {
-        name: 'Profiles',
+    const form = await open();
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    await userEvent.type(textbox(form, 'Parallel tickets (WIP)'), '7');
+    await userEvent.click(within(nav).getByRole('link', { name: 'Account choice' }));
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+      'Dispatcher / Account choice',
+    );
+    expect(within(form).getByLabelText('Parallel tickets (WIP)')).not.toBeVisible();
+    await userEvent.click(within(nav).getByRole('link', { name: 'Operation' }));
+    expect(textbox(form, 'Parallel tickets (WIP)').value).toBe('17');
+  });
+
+  it('marks the sub-page of a refused field in the navigation', async () => {
+    const server = dispatcherServer();
+    const form = await open();
+    await userEvent.type(textbox(form, 'Parallel tickets (WIP)'), '1');
+    server.refuseNext(() =>
+      invalid({
+        type: 'about:blank',
+        title: 'Unprocessable Entity',
+        status: 422,
+        code: 'dispatcher-config-invalid',
+        detail: 'the dispatcher configuration has invalid fields',
+        errors: [
+          { field: 'accountLimitPercent', message: 'must be a whole number from 50 to 100' },
+        ],
       }),
     );
-    expect(scroll).toHaveBeenCalledOnce();
+    await save(form);
+    expect(await within(form).findByText(INVALID_MESSAGE)).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(
+      await within(nav).findByRole('link', { name: /Account choice, has errors/ }),
+    ).toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: /Operation, has errors/ })).toBeNull();
+  });
+
+  it('shows the save state in the page header and keeps the button in the footer', async () => {
+    dispatcherServer();
+    const form = await open();
+    const header = document.querySelector<HTMLElement>('.settings-status-slot');
+    if (!header) throw new Error('the status slot is missing');
+    expect(within(header).getByRole('status')).toHaveTextContent('Nothing to save');
+    await userEvent.type(textbox(form, 'Parallel tickets (WIP)'), '3');
+    expect(within(header).getByRole('status')).toHaveTextContent('Not saved yet');
+    await save(form);
+    await waitFor(() => {
+      expect(within(header).getByRole('status')).toHaveTextContent('Saved');
+    });
+    expect(form.querySelector('.settings-footer')).toContainElement(
+      within(form).getByRole('button', { name: 'Save dispatcher settings' }),
+    );
   });
 
   it('saves an edit on the version it was based on and shows the result', async () => {
@@ -214,7 +267,7 @@ describe('DispatcherSection', () => {
 
   it('shows the fields the daemon refuses and keeps the edits', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('profiles');
     const turns = textbox(form, 'Profile 2 turns');
     await userEvent.clear(turns);
     await userEvent.type(turns, '5');
@@ -243,7 +296,7 @@ describe('DispatcherSection', () => {
 
   it('marks the fields that need a confirmation and tells how to get it', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('claude');
     const command = textbox(form, 'Claude command');
     await userEvent.clear(command);
     await userEvent.type(command, '/opt/claude');
@@ -270,10 +323,10 @@ describe('DispatcherSection', () => {
     const alerts = await within(form).findAllByText(/nullradix confirm/);
     expect(alerts.length).toBeGreaterThanOrEqual(4);
     expect(command).toHaveAttribute('aria-invalid', 'true');
-    expect(command.parentElement).toHaveTextContent('confirm with `nullradix confirm`');
+    expect(command.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
     const tools = within(form).getByRole('textbox', { name: /Allowed tools/ });
-    expect(tools.parentElement).toHaveTextContent('confirm with `nullradix confirm`');
-    const steps = within(form).getByRole('list', { name: 'Worktree setup steps' });
+    expect(tools.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
+    const steps = within(form).getByRole('list', { name: 'Worktree setup steps', hidden: true });
     expect(steps.parentElement).toHaveTextContent('confirm with `nullradix confirm`');
     expect(
       within(form).getByText(/The fields that run commands are marked below\./),
@@ -283,7 +336,7 @@ describe('DispatcherSection', () => {
 
   it('shows that the session is not confirmed and asks for a code to turn the check off', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('claude');
     const toggle = await within(form).findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
@@ -310,7 +363,7 @@ describe('DispatcherSection', () => {
       required = false;
       return json(200, { required });
     });
-    const form = await open();
+    const form = await open('claude');
     const toggle = await within(form).findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
@@ -332,7 +385,7 @@ describe('DispatcherSection', () => {
     server.api.set('PUT /api/v1/settings/step-up', () =>
       problem(401, 'step-up-code-invalid', 'expired'),
     );
-    const form = await open();
+    const form = await open('claude');
     const toggle = await within(form).findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
@@ -353,7 +406,7 @@ describe('DispatcherSection', () => {
     const server = dispatcherServer();
     server.api.set('GET /api/v1/settings/step-up', () => json(200, { required: false }));
     server.api.set('PUT /api/v1/settings/step-up', () => json(200, { required: true }));
-    const form = await open();
+    const form = await open('claude');
     const toggle = await within(form).findByRole('checkbox', {
       name: 'Ask for a confirmation before changing commands',
     });
@@ -378,7 +431,7 @@ describe('DispatcherSection', () => {
       elevated = Date.now() + 600_000;
       return json(200, { elevatedUntil: elevated });
     });
-    const form = await open();
+    const form = await open('claude');
     await userEvent.type(
       await within(form).findByRole('textbox', { name: 'Confirmation code' }),
       'abc123',
@@ -394,7 +447,7 @@ describe('DispatcherSection', () => {
     server.api.set('POST /api/v1/auth/step-up', () =>
       json(200, { elevatedUntil: Date.now() + 600_000 }),
     );
-    const form = await open();
+    const form = await open('claude');
     const box = await within(form).findByRole('textbox', { name: 'Confirmation code' });
     await userEvent.type(box, 'abc123{Enter}');
     await waitFor(() => {
@@ -405,7 +458,7 @@ describe('DispatcherSection', () => {
 
   it('follows a renamed profile through the default, the ladder and the rules', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('profiles');
     const name = textbox(form, 'Profile 3 name');
     await userEvent.clear(name);
     await userEvent.type(name, 'huge');
@@ -424,7 +477,7 @@ describe('DispatcherSection', () => {
 
   it('empties the references of a removed profile and asks for new ones', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('profiles');
     await userEvent.click(within(form).getByRole('button', { name: 'Remove profile 3' }));
     expect(within(form).queryByLabelText('Profile 3 name')).not.toBeInTheDocument();
     expect(within(form).queryByLabelText('Ladder step 3 profile')).not.toBeInTheDocument();
@@ -454,7 +507,7 @@ describe('DispatcherSection', () => {
 
   it('adds and removes profiles, ladder steps and rules and moves profiles', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('profiles');
     await userEvent.click(within(form).getByRole('button', { name: 'Move profile 1 down' }));
     expect(textbox(form, 'Profile 1 name').value).toBe('medium');
     expect(within(form).getByRole('button', { name: 'Move profile 3 down' })).toBeDisabled();
@@ -489,7 +542,7 @@ describe('DispatcherSection', () => {
 
   it('asks for a condition and a profile on every rule', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('profiles');
     await userEvent.click(within(form).getByRole('button', { name: 'Add rule' }));
     await save(form);
     expect(await within(form).findByText('when: Set at least one condition.')).toBeInTheDocument();
@@ -504,7 +557,7 @@ describe('DispatcherSection', () => {
         account('work', 'Work', false),
       ],
     });
-    const form = await open();
+    const form = await open('profiles');
     const picker = await within(form).findByRole('group', { name: 'Profile 3 accounts' });
     expect(within(picker).getByText('any')).toBeInTheDocument();
     await userEvent.click(within(picker).getByText('any'));
@@ -529,7 +582,7 @@ describe('DispatcherSection', () => {
     const config = defaultConfig();
     if (config.profiles[0]) config.profiles[0].accounts = ['gone'];
     dispatcherServer(configView(config));
-    const form = await open();
+    const form = await open('profiles');
     const picker = await within(form).findByRole('group', { name: 'Profile 1 accounts' });
     expect(within(picker).getByText('unknown')).toBeInTheDocument();
     await userEvent.click(within(picker).getByLabelText('Profile 1 accounts: gone'));
@@ -607,7 +660,7 @@ describe('DispatcherSection', () => {
         worktreeSetup: [{ cwd: '.', run: 'npm ci' }],
       }),
     );
-    const form = await open();
+    const form = await open('merging');
     expect(textbox(form, 'Setup step 1 command').value).toBe('npm ci');
     expect(textbox(form, 'Setup timeout (minutes)').value).toBe('15');
     await userEvent.click(within(form).getByRole('button', { name: 'Add setup step' }));
@@ -630,7 +683,7 @@ describe('DispatcherSection', () => {
 
   it('wants a command in every setup step and shows the folder the daemon refuses', async () => {
     const server = dispatcherServer();
-    const form = await open();
+    const form = await open('merging');
     await userEvent.click(within(form).getByRole('button', { name: 'Add setup step' }));
     await save(form);
     expect(await within(form).findByText('run: Enter a command.')).toBeInTheDocument();

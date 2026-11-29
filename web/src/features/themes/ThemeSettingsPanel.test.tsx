@@ -79,7 +79,7 @@ describe('ThemeSettingsPanel', () => {
   it('is not shown for a built-in theme', async () => {
     const api = server({ active: 'light' });
     renderApp('/settings#appearance');
-    await screen.findByRole('combobox', { name: 'Theme' });
+    await screen.findByRole('radiogroup', { name: 'Theme' });
     await waitFor(() => {
       expect(api.requests('GET /api/v1/themes').length).toBeGreaterThan(0);
     });
@@ -217,7 +217,7 @@ describe('ThemeSettingsPanel', () => {
     expect(
       await screen.findByRole('heading', { name: 'Settings of Night Blue' }),
     ).toBeInTheDocument();
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Theme' }), 'light');
+    await userEvent.click(await screen.findByRole('radio', { name: 'Light' }));
     await waitFor(() => {
       expect(screen.queryByRole('heading', { name: /Settings of/ })).not.toBeInTheDocument();
     });

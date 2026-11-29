@@ -1,14 +1,17 @@
-import { createContext, useContext, useEffect } from 'react';
+import { createContext, useContext, useEffect, useId } from 'react';
 
-// A section with unsaved edits reports them; the page asks before it swaps sections.
-export const UnsavedContext = createContext<(dirty: boolean) => void>(() => undefined);
+// Every reporter with unsent edits counts once; the page asks before it swaps or leaves.
+export const UnsavedContext = createContext<(reporter: string, dirty: boolean) => void>(
+  () => undefined,
+);
 
 export function useUnsavedChanges(dirty: boolean): void {
+  const reporter = useId();
   const report = useContext(UnsavedContext);
   useEffect(() => {
-    report(dirty);
+    report(reporter, dirty);
     return () => {
-      report(false);
+      report(reporter, false);
     };
-  }, [dirty, report]);
+  }, [reporter, dirty, report]);
 }

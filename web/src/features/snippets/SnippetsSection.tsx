@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { SNIPPET_LABEL } from './labels';
+import { useSectionLabel } from '../settings/sectionContext';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { useState, type SubmitEvent } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { snippetId } from '../../shared/lib/snippets';
@@ -28,6 +31,7 @@ const MESSAGES = {
 function CreateForm({ taken }: { taken: readonly string[] }) {
   const [name, setName] = useState('');
   const [css, setCss] = useState('');
+  useUnsavedChanges(name !== '' || css !== '');
   const create = useCreateSnippet();
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -46,7 +50,7 @@ function CreateForm({ taken }: { taken: readonly string[] }) {
   return (
     <form className="snippet-create" aria-label="New snippet" onSubmit={submit}>
       <label className="field">
-        <span>Name</span>
+        <span>{SNIPPET_LABEL.name}</span>
         <input
           value={name}
           maxLength={NAME_MAX}
@@ -57,7 +61,7 @@ function CreateForm({ taken }: { taken: readonly string[] }) {
         />
       </label>
       <label className="field">
-        <span>Style</span>
+        <span>{SNIPPET_LABEL.style}</span>
         <textarea
           className="snippet-content"
           value={css}
@@ -79,6 +83,7 @@ function CreateForm({ taken }: { taken: readonly string[] }) {
 function EditForm({ item, onDone }: { item: Snippet; onDone: () => void }) {
   const [name, setName] = useState(item.name);
   const [css, setCss] = useState(item.css);
+  useUnsavedChanges(name !== item.name || css !== item.css);
   const update = useUpdateSnippet();
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -219,11 +224,9 @@ function Row({ item }: { item: Snippet }) {
 export function SnippetsSection() {
   const snippets = useQuery(snippetsQuery());
   const items = snippets.data ?? [];
+  const label = useSectionLabel('CSS snippets');
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby="snippets-heading">
-      <h3 id="snippets-heading" className="visually-hidden">
-        CSS snippets
-      </h3>
+    <Panel as="section" className="panel page-section settings-card" {...label}>
       <p className="muted">
         Your own styles on top of the theme. Snippets that are on apply in the order of this list;
         links to other sites and imports are refused.

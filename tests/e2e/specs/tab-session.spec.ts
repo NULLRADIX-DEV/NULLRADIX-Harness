@@ -35,7 +35,7 @@ test('a change of the Claude command needs a confirmation and works once it is g
   page,
   daemon,
 }) => {
-  await page.goto('/settings#dispatcher');
+  await page.goto('/settings#dispatcher/claude');
   const form = page.getByRole('form', { name: 'Dispatcher configuration' });
   const command = form.getByRole('textbox', { name: 'Claude command' });
   await command.fill('/opt/claude');
@@ -75,7 +75,7 @@ test('an account folder outside the accounts folder needs a confirmation', async
 });
 
 test('turning the confirmation off asks for a fresh code', async ({ page }) => {
-  await page.goto('/settings#dispatcher');
+  await page.goto('/settings#dispatcher/claude');
   const form = page.getByRole('form', { name: 'Dispatcher configuration' });
   await form
     .getByRole('checkbox', { name: 'Ask for a confirmation before changing commands' })

@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { PROJECT_LABEL } from './labels';
+import { useSectionLabel } from '../settings/sectionContext';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
@@ -28,6 +31,7 @@ const MESSAGES = {
 function CreateProjectForm() {
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
+  useUnsavedChanges(key !== '' || name !== '');
   const create = useCreateProject();
   const hintId = useId();
 
@@ -48,7 +52,7 @@ function CreateProjectForm() {
     <form className="project-create" aria-label="New project" onSubmit={submit}>
       <div className="form-row">
         <label className="field project-key-field">
-          <span>Key</span>
+          <span>{PROJECT_LABEL.key}</span>
           <input
             className="mono"
             value={key}
@@ -62,7 +66,7 @@ function CreateProjectForm() {
           />
         </label>
         <label className="field project-name-field">
-          <span>Name</span>
+          <span>{PROJECT_LABEL.name}</span>
           <input
             value={name}
             maxLength={NAME_MAX_LENGTH}
@@ -105,7 +109,7 @@ function RenameForm({ project, onDone }: { project: Project; onDone: () => void 
     <form className="project-edit" aria-label={`Rename ${project.key}`} onSubmit={submit}>
       <div className="form-row">
         <label className="field project-name-field">
-          <span className="visually-hidden">Name</span>
+          <span className="visually-hidden">{PROJECT_LABEL.name}</span>
           <input
             value={name}
             maxLength={NAME_MAX_LENGTH}
@@ -245,12 +249,9 @@ function ProjectList() {
 }
 
 export function ProjectsSection() {
-  const headingId = useId();
+  const label = useSectionLabel('Projects');
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h3 id={headingId} className="visually-hidden">
-        Projects
-      </h3>
+    <Panel as="section" className="panel page-section settings-card" {...label}>
       <CreateProjectForm />
       <ProjectList />
     </Panel>

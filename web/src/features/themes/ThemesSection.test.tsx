@@ -113,7 +113,7 @@ describe('safe mode', () => {
     window.localStorage.setItem(INSTALLED_STORAGE_KEY, stored);
     themesServer([theme()], 'night-blue');
     renderApp('/settings#appearance');
-    await screen.findByRole('option', { name: 'Night Blue' });
+    await screen.findByRole('radio', { name: 'Night Blue' });
     const root = document.documentElement;
     expect(root.dataset['themeMode']).toBe('night-blue');
     expect(root.dataset['theme']).toBe('light');
@@ -148,11 +148,12 @@ describe('ThemesSection', () => {
     expect(within(list).getByText(/Ada - v1.2.0 - dark/)).toBeInTheDocument();
   });
 
-  it('offers installed themes in the theme selector', async () => {
+  it('offers installed themes next to the built-in ones as cards', async () => {
     themesServer([theme()]);
     renderApp('/settings#appearance');
-    const select = await screen.findByRole('combobox', { name: 'Theme' });
-    expect(await within(select).findByRole('option', { name: 'Night Blue' })).toBeInTheDocument();
+    const group = await screen.findByRole('radiogroup', { name: 'Theme' });
+    expect(await within(group).findByRole('radio', { name: 'Night Blue' })).toBeInTheDocument();
+    expect(within(group).getByRole('radio', { name: 'NULLRADIX' })).toBeChecked();
   });
 
   it('installs a package from a file and refuses a bad one with the reason', async () => {
@@ -192,9 +193,8 @@ describe('ThemesSection', () => {
   it('shows an installed theme when it is chosen and goes back to a built-in one', async () => {
     const api = themesServer([theme()]);
     renderApp('/settings#appearance');
-    const select = await screen.findByRole('combobox', { name: 'Theme' });
-    await screen.findByRole('option', { name: 'Night Blue' });
-    await userEvent.selectOptions(select, 'night-blue');
+    const group = await screen.findByRole('radiogroup', { name: 'Theme' });
+    await userEvent.click(await within(group).findByRole('radio', { name: 'Night Blue' }));
 
     const root = document.documentElement;
     expect(root.dataset['theme']).toBe('dark');
@@ -210,7 +210,7 @@ describe('ThemesSection', () => {
     const [put] = api.requests('PUT /api/v1/settings/theme');
     expect(await put?.clone().json()).toEqual({ theme: 'night-blue' });
 
-    await userEvent.selectOptions(select, 'light');
+    await userEvent.click(within(group).getByRole('radio', { name: 'Light' }));
     expect(root.dataset['theme']).toBe('light');
     expect(themeLink()).toBeNull();
     expect(window.localStorage.getItem(INSTALLED_STORAGE_KEY)).toBeNull();
@@ -224,7 +224,7 @@ describe('ThemesSection', () => {
     });
     expect(document.documentElement.dataset['theme']).toBe('light');
     expect(themeLink()).not.toBeNull();
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveValue('night-blue');
+    expect(screen.getByRole('radio', { name: 'Night Blue' })).toBeChecked();
   });
 
   it('falls back to the default when the stored theme is gone', async () => {
@@ -259,11 +259,10 @@ describe('ThemesSection', () => {
     const api = themesServer([theme()]);
     api.set('PUT /api/v1/settings/theme', () => problem(404, 'theme-not-found', 'not installed'));
     renderApp('/settings#appearance');
-    const select = await screen.findByRole('combobox', { name: 'Theme' });
-    await screen.findByRole('option', { name: 'Night Blue' });
-    await userEvent.selectOptions(select, 'night-blue');
+    const group = await screen.findByRole('radiogroup', { name: 'Theme' });
+    await userEvent.click(await within(group).findByRole('radio', { name: 'Night Blue' }));
     await waitFor(() => {
-      expect(select).toHaveValue('nullradix');
+      expect(within(group).getByRole('radio', { name: 'NULLRADIX' })).toBeChecked();
     });
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('nullradix');
   });

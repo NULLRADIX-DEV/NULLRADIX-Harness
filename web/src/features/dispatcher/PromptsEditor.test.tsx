@@ -131,7 +131,7 @@ function refused(messages: string[]): Response {
 }
 
 async function open() {
-  renderApp('/settings#dispatcher');
+  renderApp('/settings#dispatcher/prompts');
   return screen.findByRole('region', { name: 'Prompts' });
 }
 
@@ -158,10 +158,22 @@ describe('PromptsEditor', () => {
     expect(within(section).getByRole('button', { name: 'Reset to default' })).toBeEnabled();
   });
 
-  it('carries the anchor of the jump button of the dispatcher', async () => {
+  it('shows the prompts only on their own sub-page and keeps the draft', async () => {
     promptServer({});
     const section = await open();
-    expect(section.id).toBe('dispatcher-prompts');
+    await userEvent.type(area(section, 'Work template'), ' more');
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Operation',
+      }),
+    );
+    expect(screen.getByText('Prompts', { selector: 'h4' })).not.toBeVisible();
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Prompts',
+      }),
+    );
+    expect(area(section, 'Work template').value).toBe(`${DEFAULTS.work} more`);
   });
 
   it('saves an edited template on the version it was based on', async () => {
