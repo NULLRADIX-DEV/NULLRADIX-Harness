@@ -2,6 +2,7 @@
 
 mod launch;
 mod nav;
+mod pages;
 mod picker;
 mod tray;
 mod update;
@@ -9,6 +10,7 @@ mod update;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 use std::{env, fs, thread};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -34,8 +36,7 @@ struct Shell {
     /// Capabilities of the folder dialog already granted, by origin.
     granted: Mutex<HashSet<String>>,
     has_tray: AtomicBool,
-    /// A page to show once the window is signed in.
-    pending: Mutex<Option<String>>,
+    pages: pages::Pages,
 }
 
 impl Shell {
@@ -65,15 +66,9 @@ impl Shell {
         *self.daemon.lock().unwrap_or_else(PoisonError::into_inner) = origin;
     }
 
-    fn set_pending(&self, path: Option<String>) {
-        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = path;
-    }
-
-    fn take_pending(&self) -> Option<String> {
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    /// Whether `shown` is a page of the daemon the window is signed in to.
+    fn signed_in(&self, shown: Option<&Url>) -> bool {
+        confirm_target(shown, self.daemon().as_ref()) == ConfirmTarget::Deliver
     }
 }
 
@@ -103,8 +98,15 @@ pub fn run() -> Result<(), tauri::Error> {
                 .visible(!hidden)
                 .on_navigation(move |url| allow(&guard, url))
                 .on_page_load(move |window, payload| {
-                    if payload.event() == PageLoadEvent::Finished {
-                        show_pending(&window, &loaded);
+                    let signed_in = loaded.signed_in(Some(payload.url()));
+                    match payload.event() {
+                        PageLoadEvent::Started if signed_in => loaded.pages.started(),
+                        PageLoadEvent::Started => {}
+                        PageLoadEvent::Finished => {
+                            if let Some(path) = loaded.pages.finished(signed_in, Instant::now()) {
+                                go_to(&window, &path);
+                            }
+                        }
                     }
                 })
                 .on_new_window(|url, _| {
@@ -183,20 +185,32 @@ fn local_page(error: Option<&str>) -> Option<Url> {
     Some(page)
 }
 
-/// Signs the window in again in the background, unless it is already under way.
-fn reconnect(app: &AppHandle) {
+/// Signs the window in again in the background; false when no sign-in is coming.
+fn reconnect(app: &AppHandle) -> bool {
     // a sign-in now would start the daemon again under the installer
     if app.state::<Arc<update::Updates>>().installing() {
-        return;
+        return false;
     }
     let shell = app.state::<Arc<Shell>>().inner().clone();
     if shell.signing_in.swap(true, Ordering::SeqCst) {
-        return;
+        return true;
     }
     let app = app.clone();
     thread::spawn(move || {
         sign_in(&app, &shell);
         shell.signing_in.store(false, Ordering::SeqCst);
+    });
+    true
+}
+
+/// Tells the person what a click in the tray could not do.
+pub(crate) fn tell(text: &str) {
+    eprintln!("{text}");
+    let text = text.to_owned();
+    thread::spawn(move || {
+        if let Err(error) = nullradix_os::show_toast("NULLRADIX", &text) {
+            eprintln!("cannot show the notice: {error}");
+        }
     });
 }
 
@@ -308,34 +322,20 @@ fn open_page(app: &AppHandle, path: &str) {
     };
     raise(&window);
     let shell = app.state::<Arc<Shell>>().inner().clone();
-    if confirm_target(window.url().ok().as_ref(), shell.daemon().as_ref()) == ConfirmTarget::Deliver
-    {
-        go_to(&window, path);
-    } else {
-        shell.set_pending(Some(path.to_owned()));
-        reconnect(app);
+    let signed_in = shell.signed_in(window.url().ok().as_ref());
+    if let Some(path) = shell.pages.ask(path, signed_in, Instant::now()) {
+        go_to(&window, &path);
+    } else if !signed_in && !reconnect(app) && shell.pages.forget().is_some() {
+        tell("The page cannot open while an update installs.");
     }
 }
 
 fn go_to(window: &tauri::WebviewWindow, path: &str) {
-    if let Err(error) = window.eval(nav::script(path)) {
-        eprintln!("cannot open {path}: {error}");
-    }
-}
-
-/// A page asked for before the sign-in opens once the daemon's page has loaded.
-fn show_pending(window: &tauri::WebviewWindow, shell: &Shell) {
-    if let Some(path) = pending_for(shell, window.url().ok().as_ref()) {
-        go_to(window, &path);
-    }
-}
-
-/// The waiting page; only a window showing the signed-in daemon takes it.
-fn pending_for(shell: &Shell, shown: Option<&Url>) -> Option<String> {
-    if confirm_target(shown, shell.daemon().as_ref()) == ConfirmTarget::Deliver {
-        shell.take_pending()
-    } else {
-        None
+    let sent = nav::script(path)
+        .map_err(|error| error.to_string())
+        .and_then(|script| window.eval(script).map_err(|error| error.to_string()));
+    if let Err(error) = sent {
+        tell(&format!("The page {path} could not open: {error}"));
     }
 }
 
@@ -435,7 +435,11 @@ fn menu_clicked(app: &AppHandle, id: &str, update_item: &MenuItem<tauri::Wry>) {
         "open-board" => open_page(app, nav::BOARD),
         "new-ticket" => open_page(app, nav::NEW_TICKET),
         "pause" => tray::toggle_pause(app),
-        "reconnect" => reconnect(app),
+        "reconnect" => {
+            if !reconnect(app) {
+                tell("NULLRADIX reconnects once the update is installed.");
+            }
+        }
         "confirm" => {
             let app = app.clone();
             thread::spawn(move || confirm_changes(&app));
@@ -547,22 +551,17 @@ mod tests {
     }
 
     #[test]
-    fn a_page_asked_for_early_waits_for_the_signed_in_daemon_and_opens_once() {
+    fn only_a_page_of_the_signed_in_daemon_counts_as_signed_in() {
         let shell = Shell::default();
-        shell.set_pending(Some(String::from(nav::NEW_TICKET)));
-        let local = local_page(Some("starting")).unwrap();
-        assert_eq!(pending_for(&shell, Some(&local)), None);
         let daemon = Url::parse("http://127.0.0.1:4711/").unwrap();
         let board = daemon.join("/board").unwrap();
-        assert_eq!(pending_for(&shell, Some(&board)), None);
+        assert!(!shell.signed_in(Some(&board)));
         shell.set_daemon(Some(daemon));
+        assert!(shell.signed_in(Some(&board)));
         let other = Url::parse("http://127.0.0.1:4712/board").unwrap();
-        assert_eq!(pending_for(&shell, Some(&other)), None);
-        assert_eq!(
-            pending_for(&shell, Some(&board)).as_deref(),
-            Some(nav::NEW_TICKET)
-        );
-        assert_eq!(pending_for(&shell, Some(&board)), None);
+        assert!(!shell.signed_in(Some(&other)));
+        assert!(!shell.signed_in(Some(&local_page(None).unwrap())));
+        assert!(!shell.signed_in(None));
     }
 
     fn config(text: &str) -> serde_json::Value {

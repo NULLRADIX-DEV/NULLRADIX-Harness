@@ -26,14 +26,15 @@ pub(crate) fn question(key: &str) -> Option<String> {
     is_key(key).then(|| format!("/questions?question={key}"))
 }
 
-/// Switches the page to `path` the way its router follows a back button.
-pub(crate) fn script(path: &str) -> String {
-    let quoted = serde_json::to_string(path).unwrap_or_else(|_| String::from("\"/\""));
-    format!(
-        "(function(p){{if(location.pathname+location.search===p)return;\
-         history.pushState({{}},'',p);\
-         window.dispatchEvent(new PopStateEvent('popstate'));}})({quoted});"
-    )
+/// The event the page listens for; its router navigates and asks its guards first.
+pub(crate) const OPEN_EVENT: &str = "nullradix:open";
+
+/// Asks the page to switch to `path`.
+pub(crate) fn script(path: &str) -> serde_json::Result<String> {
+    let quoted = serde_json::to_string(path)?;
+    Ok(format!(
+        "window.dispatchEvent(new CustomEvent('{OPEN_EVENT}',{{detail:{quoted}}}));"
+    ))
 }
 
 #[cfg(test)]
@@ -72,16 +73,21 @@ mod tests {
 
     #[test]
     fn the_script_carries_the_path_as_a_string_literal() {
-        let built = script("/board?ticket=ARC-1");
-        assert!(built.ends_with("(\"/board?ticket=ARC-1\");"), "{built}");
-        assert!(built.contains("history.pushState"));
-        assert!(built.contains("new PopStateEvent('popstate')"));
-        let hostile = script("/\");alert(1);//");
-        assert_eq!(script_arg(&hostile), "\"/\\\");alert(1);//\"");
+        let built = script("/board?ticket=ARC-1").unwrap();
+        assert_eq!(
+            built,
+            "window.dispatchEvent(new CustomEvent('nullradix:open',{detail:\"/board?ticket=ARC-1\"}));"
+        );
+        let hostile = script("/\");alert(1);//").unwrap();
+        assert!(
+            hostile.contains("{detail:\"/\\\");alert(1);//\"}"),
+            "{hostile}"
+        );
     }
 
-    fn script_arg(script: &str) -> &str {
-        let start = script.rfind("})(").unwrap() + 3;
-        &script[start..script.len() - 2]
+    #[test]
+    fn the_page_listens_for_the_same_event_name() {
+        let listener = include_str!("../../../web/src/app/shellNavigation.ts");
+        assert!(listener.contains(&format!("'{OPEN_EVENT}'")));
     }
 }

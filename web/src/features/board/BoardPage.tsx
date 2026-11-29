@@ -24,6 +24,7 @@ export const BOARD_PARAM = 'board';
 export const NOTES_PARAM = 'notes';
 // Opens the new ticket dialog, also on a page already shown; read once, then dropped.
 export const NEW_PARAM = 'new';
+export const NO_BOARD_NOTICE = 'A ticket needs a board; create a board first.';
 
 function NoBoard({ onCreate }: { onCreate: () => void }) {
   return (
@@ -55,9 +56,11 @@ export function BoardPage() {
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
   const linkedNotes = searchParams.has(NOTES_PARAM);
-  const linkedNew = searchParams.has(NEW_PARAM);
-  // the tray asks for it also while the page is open
-  if (searchParams.get(NEW_PARAM) === '1' && !creating) setCreating(true);
+  // a new ticket asked for by link waits until the boards are known
+  const askedNew = searchParams.get(NEW_PARAM) === '1' && boards.data !== undefined;
+  const linkedNew = searchParams.has(NEW_PARAM) && (askedNew || boards.status !== 'pending');
+  if (askedNew && board && !creating) setCreating(true);
+  if (askedNew && !board && notice !== NO_BOARD_NOTICE) setNotice(NO_BOARD_NOTICE);
 
   // A link chose the board or a dialog; keep the choice and clear the address.
   useEffect(() => {
@@ -66,7 +69,7 @@ export function BoardPage() {
     const next = new URLSearchParams(searchParams);
     next.delete(BOARD_PARAM);
     next.delete(NOTES_PARAM);
-    next.delete(NEW_PARAM);
+    if (linkedNew) next.delete(NEW_PARAM);
     setSearchParams(next, { replace: true });
   }, [linkedBoard, linkedNotes, linkedNew, searchParams, setSearchParams]);
 

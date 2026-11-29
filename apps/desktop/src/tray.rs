@@ -6,18 +6,17 @@ use std::thread;
 use std::time::Duration;
 
 use nullradix_api::{PauseDispatcher, RunKindDto};
-use nullradix_client::{Client, DiscoveryFile, token};
+use nullradix_client::Client;
 use tauri::image::Image;
 use tauri::menu::{MenuItem, Submenu};
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::launch::Setup;
+use crate::launch::{self, LaunchError, Setup};
 use crate::nav;
 
 /// The tray icon has one id.
 pub(crate) const TRAY_ID: &str = "main";
 const INTERVAL: Duration = Duration::from_secs(10);
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const TIMEOUT: Duration = Duration::from_secs(2);
 /// A pause from the tray lasts as long as one from the board.
 const PAUSE_MINUTES: u32 = 60;
@@ -75,7 +74,7 @@ pub(crate) struct DispatcherLine {
 /// A run of the dispatcher not yet ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunLine {
-    pub(crate) kind: String,
+    pub(crate) kind: &'static str,
     pub(crate) subject: Option<String>,
     pub(crate) model: Option<String>,
 }
@@ -202,18 +201,21 @@ fn run_page(run: &RunLine) -> Option<String> {
 }
 
 pub(crate) fn agent_entries(snapshot: &Snapshot) -> Vec<AgentEntry> {
-    let runs = snapshot
-        .dispatcher
-        .as_ref()
-        .map_or(&[][..], |line| line.runs.as_slice());
-    if runs.is_empty() {
-        return vec![AgentEntry {
+    let note = |text: &str| {
+        vec![AgentEntry {
             id: String::from("agents-none"),
-            text: String::from("No agent running"),
+            text: text.to_owned(),
             enabled: false,
-        }];
+        }]
+    };
+    let Some(line) = &snapshot.dispatcher else {
+        return note("Unknown");
+    };
+    if line.runs.is_empty() {
+        return note("No agent running");
     }
-    runs.iter()
+    line.runs
+        .iter()
         .enumerate()
         .map(|(index, run)| {
             let mut text = match &run.subject {
@@ -239,35 +241,28 @@ pub(crate) fn agent_page(id: &str) -> Option<&str> {
     (!page.is_empty()).then_some(page)
 }
 
-/// A client of the running daemon with the local token; none while it does not run.
-fn client(setup: &Setup) -> Option<Client> {
-    let paths = setup.paths().ok()?;
-    let discovery = DiscoveryFile::in_dir(&paths.data).read().ok()??;
-    if !discovery.process_alive() {
-        return None;
-    }
-    let secret = token::read(&token::path(&paths)).ok()??;
-    Some(Client::new(discovery.address, CONNECT_TIMEOUT, TIMEOUT).with_token(secret))
-}
-
 /// The wire word of a run kind.
-fn kind_word(kind: RunKindDto) -> String {
-    serde_json::to_value(kind)
-        .ok()
-        .and_then(|kind| kind.as_str().map(str::to_owned))
-        .unwrap_or_default()
+const fn kind_word(kind: RunKindDto) -> &'static str {
+    match kind {
+        RunKindDto::Work => "work",
+        RunKindDto::Merge => "merge",
+        RunKindDto::Research => "research",
+        RunKindDto::Plan => "plan",
+    }
 }
 
-/// Looks at the daemon of these settings; a daemon not running gives an empty snapshot.
-fn fetch(setup: &Setup) -> Snapshot {
-    let Some(client) = client(setup) else {
-        return Snapshot::default();
-    };
-    Snapshot {
-        dispatcher: client
-            .dispatcher_status()
-            .ok()
-            .map(|status| DispatcherLine {
+/// What the tray asks of the daemon; tests stand in for it.
+pub(crate) trait Daemon {
+    /// A part the daemon does not answer for stays unknown.
+    fn look(&self) -> Snapshot;
+    fn pause(&self) -> Result<(), String>;
+    fn resume(&self) -> Result<(), String>;
+}
+
+impl Daemon for Client {
+    fn look(&self) -> Snapshot {
+        Snapshot {
+            dispatcher: self.dispatcher_status().ok().map(|status| DispatcherLine {
                 enabled: status.enabled,
                 state: status.state_word().to_owned(),
                 runs: status
@@ -281,11 +276,58 @@ fn fetch(setup: &Setup) -> Snapshot {
                     .collect(),
                 message: status.message,
             }),
-        inbox: client.get_inbox(None, None).ok().map(|inbox| InboxLine {
-            questions: inbox.counts.question,
-            total: inbox.total,
-        }),
+            inbox: self.get_inbox(None, None).ok().map(|inbox| InboxLine {
+                questions: inbox.counts.question,
+                total: inbox.total,
+            }),
+        }
     }
+
+    fn pause(&self) -> Result<(), String> {
+        let input = PauseDispatcher {
+            minutes: Some(PAUSE_MINUTES),
+            until: None,
+        };
+        self.pause_dispatcher(&input)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    fn resume(&self) -> Result<(), String> {
+        self.resume_dispatcher()
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The running daemon of these settings; none while it does not run.
+fn daemon(setup: &Setup) -> Result<Option<Client>, LaunchError> {
+    Ok(launch::running_client(setup)?.map(|client| client.with_timeout(TIMEOUT)))
+}
+
+/// Looks at the daemon of these settings; a daemon not running gives an empty snapshot.
+fn fetch(setup: &Setup) -> Result<Snapshot, LaunchError> {
+    Ok(daemon(setup)?.map_or_else(Snapshot::default, |client| client.look()))
+}
+
+/// What a click on the pause entry came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Toggled {
+    Done,
+    /// The dispatcher no longer is as the menu showed it; nothing was changed.
+    Stale,
+}
+
+/// Acts only while the daemon still is as the menu showed it: a pause set elsewhere stays.
+pub(crate) fn toggle(daemon: &impl Daemon, shown: PauseAction) -> Result<Toggled, String> {
+    if pause_entry(&daemon.look()).action != Some(shown) {
+        return Ok(Toggled::Stale);
+    }
+    match shown {
+        PauseAction::Pause => daemon.pause()?,
+        PauseAction::Resume => daemon.resume()?,
+    }
+    Ok(Toggled::Done)
 }
 
 /// Menu entries following the daemon.
@@ -369,11 +411,20 @@ pub(crate) fn watch<R: Runtime>(app: &AppHandle<R>, rows: Rows<R>, woken: Receiv
     let app = app.clone();
     thread::spawn(move || {
         let mut shown: Option<Snapshot> = None;
+        let mut problem: Option<String> = None;
         loop {
-            let snapshot =
-                Setup::from_env().map_or_else(|_| Snapshot::default(), |setup| fetch(&setup));
+            let looked = Setup::from_env().and_then(|setup| fetch(&setup));
+            // a lasting problem is told once, not every few seconds
+            let now = looked.as_ref().err().map(ToString::to_string);
+            if now != problem {
+                if let Some(text) = &now {
+                    eprintln!("cannot look at the daemon: {text}");
+                }
+                problem = now;
+            }
+            let snapshot = looked.unwrap_or_default();
             if shown.as_ref() != Some(&snapshot) {
-                if let Err(error) = show(&app, &rows, &snapshot) {
+                if let Err(error) = show(&app, &rows, shown.as_ref(), &snapshot) {
                     eprintln!("cannot update the tray: {error}");
                 }
                 if let Some(live) = app.try_state::<Live>() {
@@ -398,21 +449,17 @@ pub(crate) fn toggle_pause<R: Runtime>(app: &AppHandle<R>) {
     };
     let app = app.clone();
     thread::spawn(move || {
-        let done =
-            Setup::from_env()
-                .ok()
-                .and_then(|setup| client(&setup))
-                .map(|client| match action {
-                    PauseAction::Pause => client.pause_dispatcher(&PauseDispatcher {
-                        minutes: Some(PAUSE_MINUTES),
-                        until: None,
-                    }),
-                    PauseAction::Resume => client.resume_dispatcher(),
-                });
+        let done = Setup::from_env()
+            .and_then(|setup| daemon(&setup))
+            .map_err(|error| error.to_string())
+            .and_then(|found| found.ok_or_else(|| String::from("the daemon does not run")))
+            .and_then(|client| toggle(&client, action));
         match done {
-            Some(Ok(_)) => {}
-            Some(Err(error)) => eprintln!("cannot change the dispatcher: {error}"),
-            None => eprintln!("cannot change the dispatcher: the daemon does not run"),
+            Ok(Toggled::Done) => {}
+            Ok(Toggled::Stale) => {
+                crate::tell("The dispatcher changed meanwhile; nothing was changed. Look again.");
+            }
+            Err(error) => crate::tell(&format!("The dispatcher was not changed: {error}")),
         }
         if let Some(live) = app.try_state::<Live>() {
             live.refresh();
@@ -420,7 +467,12 @@ pub(crate) fn toggle_pause<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-fn show<R: Runtime>(app: &AppHandle<R>, rows: &Rows<R>, snapshot: &Snapshot) -> tauri::Result<()> {
+fn show<R: Runtime>(
+    app: &AppHandle<R>,
+    rows: &Rows<R>,
+    before: Option<&Snapshot>,
+    snapshot: &Snapshot,
+) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return Ok(());
     };
@@ -433,7 +485,15 @@ fn show<R: Runtime>(app: &AppHandle<R>, rows: &Rows<R>, snapshot: &Snapshot) -> 
     rows.pause.set_text(pause.text)?;
     rows.pause.set_enabled(pause.action.is_some())?;
     rows.agents.set_text(agents_title(snapshot))?;
-    fill_agents(app, &rows.agents, snapshot)
+    if agents_changed(before, snapshot) {
+        fill_agents(app, &rows.agents, snapshot)?;
+    }
+    Ok(())
+}
+
+/// An open submenu is rebuilt only when its lines differ.
+fn agents_changed(before: Option<&Snapshot>, snapshot: &Snapshot) -> bool {
+    before.map(agent_entries) != Some(agent_entries(snapshot))
 }
 
 #[cfg(test)]
@@ -450,9 +510,9 @@ mod tests {
         })
     }
 
-    fn run(kind: &str, subject: Option<&str>, model: Option<&str>) -> RunLine {
+    fn run(kind: &'static str, subject: Option<&str>, model: Option<&str>) -> RunLine {
         RunLine {
-            kind: kind.to_owned(),
+            kind,
             subject: subject.map(str::to_owned),
             model: model.map(str::to_owned),
         }
@@ -537,16 +597,106 @@ mod tests {
     }
 
     #[test]
-    fn no_agent_running_says_so() {
-        for snapshot in [with_runs(Vec::new()), Snapshot::default()] {
+    fn no_agent_running_says_so_and_an_unreachable_daemon_is_unknown() {
+        for (snapshot, text) in [
+            (with_runs(Vec::new()), "No agent running"),
+            (Snapshot::default(), "Unknown"),
+        ] {
             let entries = agent_entries(&snapshot);
             assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].text, "No agent running");
+            assert_eq!(entries[0].text, text);
             assert!(!entries[0].enabled);
         }
         assert_eq!(agents_title(&Snapshot::default()), "Running agents");
         assert_eq!(agent_page("open"), None);
         assert_eq!(agent_page("agent:0:"), None);
+    }
+
+    #[test]
+    fn the_agents_are_rebuilt_only_when_their_lines_change() {
+        let one = with_runs(vec![run("work", Some("ARC-1"), None)]);
+        assert!(agents_changed(None, &one));
+        assert!(!agents_changed(Some(&one), &one));
+        let mut busier = one.clone();
+        busier.inbox = inbox(2, 0);
+        assert!(!agents_changed(Some(&one), &busier));
+        let two = with_runs(vec![run("work", Some("ARC-2"), None)]);
+        assert!(agents_changed(Some(&one), &two));
+    }
+
+    /// A daemon in a given state, counting what it was asked to do.
+    struct Fake {
+        state: Snapshot,
+        pauses: std::cell::Cell<u32>,
+        resumes: std::cell::Cell<u32>,
+        refuse: bool,
+    }
+
+    impl Fake {
+        fn in_state(state: &str, enabled: bool) -> Self {
+            Self {
+                state: Snapshot {
+                    dispatcher: dispatcher(enabled, state, ""),
+                    inbox: None,
+                },
+                pauses: std::cell::Cell::new(0),
+                resumes: std::cell::Cell::new(0),
+                refuse: false,
+            }
+        }
+    }
+
+    impl Daemon for Fake {
+        fn look(&self) -> Snapshot {
+            self.state.clone()
+        }
+
+        fn pause(&self) -> Result<(), String> {
+            if self.refuse {
+                return Err(String::from("refused"));
+            }
+            self.pauses.set(self.pauses.get() + 1);
+            Ok(())
+        }
+
+        fn resume(&self) -> Result<(), String> {
+            self.resumes.set(self.resumes.get() + 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_click_pauses_or_resumes_a_daemon_still_as_the_menu_showed_it() {
+        let idle = Fake::in_state("idle", true);
+        assert_eq!(toggle(&idle, PauseAction::Pause), Ok(Toggled::Done));
+        assert_eq!((idle.pauses.get(), idle.resumes.get()), (1, 0));
+        let paused = Fake::in_state("paused", true);
+        assert_eq!(toggle(&paused, PauseAction::Resume), Ok(Toggled::Done));
+        assert_eq!((paused.pauses.get(), paused.resumes.get()), (0, 1));
+    }
+
+    #[test]
+    fn a_pause_set_elsewhere_is_not_replaced_by_a_stale_menu() {
+        // the menu still offered a pause; the board paused for longer meanwhile
+        let paused = Fake::in_state("paused", true);
+        assert_eq!(toggle(&paused, PauseAction::Pause), Ok(Toggled::Stale));
+        let resumed = Fake::in_state("idle", true);
+        assert_eq!(toggle(&resumed, PauseAction::Resume), Ok(Toggled::Stale));
+        let off = Fake::in_state("off", false);
+        assert_eq!(toggle(&off, PauseAction::Pause), Ok(Toggled::Stale));
+        for daemon in [&paused, &resumed, &off] {
+            assert_eq!((daemon.pauses.get(), daemon.resumes.get()), (0, 0));
+        }
+    }
+
+    #[test]
+    fn a_refused_pause_is_reported() {
+        let mut idle = Fake::in_state("idle", true);
+        idle.refuse = true;
+        assert_eq!(
+            toggle(&idle, PauseAction::Pause),
+            Err(String::from("refused"))
+        );
     }
 
     #[test]
@@ -643,7 +793,7 @@ mod tests {
             daemon: home.path().join("nullradix"),
             web_dir: None,
         };
-        assert_eq!(fetch(&setup), Snapshot::default());
+        assert_eq!(fetch(&setup).unwrap(), Snapshot::default());
     }
 
     #[test]
