@@ -450,6 +450,7 @@ fn start_dispatcher(
         worktrees: parts.board.worktrees.clone(),
         worktree_repository: Arc::new(store.clone()),
         merge_jobs: Arc::new(store.clone()),
+        titles: Arc::new(store.clone()),
         merge_git: Arc::new(
             nullradix_runner::LocalMergeGit::new(Some(parts.plugin))
                 .with_network_shares(parts.shares.clone()),

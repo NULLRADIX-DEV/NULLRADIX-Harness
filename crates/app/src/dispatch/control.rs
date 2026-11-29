@@ -1,5 +1,6 @@
 //! What the dispatcher is doing, and the controls for it: switch, pause, resume, pass now.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,15 +21,14 @@ use super::planning::PlanningRuns;
 use super::research::{ResearchAutomation, ResearchRuns};
 use super::start::TicketStarter;
 use super::state::DispatcherStateService;
+use super::titles::SubjectTitles;
 use crate::accounts::AccountService;
 use crate::boards::{self, BoardRepository};
 use crate::dispatcher_config::DispatcherConfigService;
-use crate::questions::QuestionService;
 use crate::runs::RunService;
-use crate::tickets::TicketService;
 use crate::worktrees::WorktreeRepository;
-use crate::{AppError, Clock, ErrorKind};
-use nullradix_domain::RunKind;
+use crate::{AppError, Clock};
+use nullradix_domain::{QuestionKey, RunKind, TicketKey};
 
 /// A planned ticket with the reason the dispatcher does or does not take it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,22 +91,30 @@ pub struct DispatcherStatus {
     /// Running planning runs; they do not count for the limit.
     pub planning: usize,
     /// Runs of the dispatcher not ended.
-    pub runs: Vec<ActiveRun>,
+    pub runs: Vec<Run>,
     pub tickets: Vec<TicketReadiness>,
-    /// The planned tickets in steps by their dependencies.
-    pub steps: Vec<PlanStep>,
-    pub merges: Vec<QueuedMerge>,
-    pub account_pauses: Vec<PausedAccount>,
     pub last_pass_at: Option<Timestamp>,
     pub last_errors: Vec<String>,
     /// When the scheduler passes next, if one runs.
     pub next_pass_at: Option<Timestamp>,
     pub agent_prefix: String,
     pub board: Option<Id<Board>>,
-    /// Whether the dispatcher takes tickets of `board`; none without a board.
+    pub version: Version,
+}
+
+/// The status with what the overview dialog shows beside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DispatcherOverview {
+    /// The status; `runs` repeats its runs with what is shown beside them.
+    pub status: DispatcherStatus,
+    pub runs: Vec<ActiveRun>,
+    /// The planned tickets in steps by their dependencies.
+    pub steps: Vec<PlanStep>,
+    pub merges: Vec<QueuedMerge>,
+    pub account_pauses: Vec<PausedAccount>,
+    /// Whether the dispatcher takes tickets of the board; none without a board.
     pub board_dispatches: Option<bool>,
     pub research: ResearchOverview,
-    pub version: Version,
 }
 
 /// The research runs and their automation.
@@ -156,8 +164,7 @@ pub struct DispatcherService {
     runs: Arc<RunService>,
     boards: Arc<dyn BoardRepository>,
     account_list: Arc<AccountService>,
-    tickets: Arc<TicketService>,
-    questions: Arc<QuestionService>,
+    titles: Arc<dyn SubjectTitles>,
     merge_jobs: Arc<dyn MergeJobRepository>,
     worktrees: Arc<dyn WorktreeRepository>,
     clock: Arc<dyn Clock>,
@@ -185,8 +192,7 @@ pub struct ControlParts {
     pub runs: Arc<RunService>,
     pub boards: Arc<dyn BoardRepository>,
     pub account_list: Arc<AccountService>,
-    pub tickets: Arc<TicketService>,
-    pub questions: Arc<QuestionService>,
+    pub titles: Arc<dyn SubjectTitles>,
     pub merge_jobs: Arc<dyn MergeJobRepository>,
     pub worktrees: Arc<dyn WorktreeRepository>,
     pub clock: Arc<dyn Clock>,
@@ -209,8 +215,7 @@ impl DispatcherService {
             runs: parts.runs,
             boards: parts.boards,
             account_list: parts.account_list,
-            tickets: parts.tickets,
-            questions: parts.questions,
+            titles: parts.titles,
             merge_jobs: parts.merge_jobs,
             worktrees: parts.worktrees,
             clock: parts.clock,
@@ -271,7 +276,34 @@ impl DispatcherService {
     }
 
     pub async fn status(&self, board: Option<Id<Board>>) -> Result<DispatcherStatus, AppError> {
+        self.check_board(board).await?;
+        Ok(self.read_status(board).await?.0)
+    }
+
+    /// The status with the steps of the planned tickets, the runs with their account, title
+    /// and what they unlock, the merge queue, the account pauses and the research automation.
+    pub async fn overview(&self, board: Option<Id<Board>>) -> Result<DispatcherOverview, AppError> {
         let board_dispatches = self.check_board(board).await?;
+        let (status, config) = self.read_status(board).await?;
+        let (steps, runs, account_pauses) = self.around(&status.tickets, &status.runs).await?;
+        let merges = self.queued_merges().await?;
+        let research = self.research_overview(&config, &runs).await?;
+        Ok(DispatcherOverview {
+            status,
+            runs,
+            steps,
+            merges,
+            account_pauses,
+            board_dispatches,
+            research,
+        })
+    }
+
+    /// The status with the configuration it was read under.
+    async fn read_status(
+        &self,
+        board: Option<Id<Board>>,
+    ) -> Result<(DispatcherStatus, DispatcherConfig), AppError> {
         let config = self.config.get().await?.config;
         let state = self.state.get().await?;
         let now = self.clock.now();
@@ -316,9 +348,6 @@ impl DispatcherService {
             };
             tickets.push(readiness_row(&candidate, reason, ready));
         }
-        let (steps, runs, account_pauses) = self.around(&tickets, runs).await?;
-        let merges = self.queued_merges().await?;
-        let research = self.research_overview(&config, &runs).await?;
         let last = self.pass.last_report().or_else(|| {
             state
                 .record()
@@ -341,7 +370,7 @@ impl DispatcherService {
         let next_pass_at = last_pass_at
             .zip(self.interval)
             .and_then(|(at, interval)| at.checked_add(interval));
-        Ok(DispatcherStatus {
+        let status = DispatcherStatus {
             enabled,
             phase: phase(idle.as_ref(), active),
             message,
@@ -351,25 +380,21 @@ impl DispatcherService {
             planning,
             runs,
             tickets,
-            steps,
-            merges,
-            account_pauses,
             last_pass_at,
             last_errors: last.map_or_else(Vec::new, |report| report.errors),
             next_pass_at,
-            agent_prefix: config.agent_prefix,
+            agent_prefix: config.agent_prefix.clone(),
             board,
-            board_dispatches,
-            research,
             version: state.record().version,
-        })
+        };
+        Ok((status, config))
     }
 
     /// The steps of the planned tickets, the runs with account and unlocks, the account pauses.
     async fn around(
         &self,
         tickets: &[TicketReadiness],
-        runs: Vec<Run>,
+        runs: &[Run],
     ) -> Result<(Vec<PlanStep>, Vec<ActiveRun>, Vec<PausedAccount>), AppError> {
         let planned: Vec<PlannedTicket> = tickets
             .iter()
@@ -387,23 +412,18 @@ impl DispatcherService {
                 .find(|account| account.id() == id)
                 .map(|account| account.slug().as_str().to_owned())
         };
+        let titles = self.titles_of(runs).await?;
         let mut active = Vec::with_capacity(runs.len());
         for run in runs {
             let dispatch = run.dispatch();
             let account = dispatch
                 .and_then(|dispatch| dispatch.account)
                 .and_then(|id| slug_of(Id::from_uuid(id)));
-            let subject =
-                dispatch.and_then(|dispatch| Some((dispatch.kind, dispatch.subject_key.clone()?)));
-            let unlocks = subject
-                .as_ref()
-                .map_or(0, |(_, key)| unlocks(key, &planned));
-            let title = match subject {
-                Some((kind, key)) => self.subject_title(kind, &key).await?,
-                None => None,
-            };
+            let key = dispatch.and_then(|dispatch| dispatch.subject_key.as_deref());
+            let unlocks = key.map_or(0, |key| unlocks(key, &planned));
+            let title = key.and_then(|key| titles.get(key).cloned());
             active.push(ActiveRun {
-                run,
+                run: run.clone(),
                 account,
                 unlocks,
                 title,
@@ -426,24 +446,31 @@ impl DispatcherService {
         Ok((steps, runs, account_pauses))
     }
 
-    /// Title of the ticket or question a run works on; none once it is gone.
-    async fn subject_title(&self, kind: RunKind, key: &str) -> Result<Option<String>, AppError> {
-        let found = if kind.is_about_question() {
-            self.questions
-                .get(key)
-                .await
-                .map(|detail| detail.view.row.question.record().title.as_str().to_owned())
-        } else {
-            self.tickets
-                .get(key)
-                .await
-                .map(|detail| detail.view.ticket.record().title.as_str().to_owned())
-        };
-        match found {
-            Ok(title) => Ok(Some(title)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
+    /// Titles of the tickets and questions the runs work on, in one read, by the key as the
+    /// run holds it; a key that is no ticket or question key, or whose subject is gone, has none.
+    async fn titles_of(&self, runs: &[Run]) -> Result<HashMap<String, String>, AppError> {
+        let mut tickets = Vec::new();
+        let mut questions = Vec::new();
+        let mut held = Vec::new();
+        for dispatch in runs.iter().filter_map(Run::dispatch) {
+            let Some(key) = dispatch.subject_key.as_deref() else {
+                continue;
+            };
+            if dispatch.kind.is_about_question() {
+                if let Ok(parsed) = QuestionKey::parse(key) {
+                    held.push((key.to_owned(), parsed.to_string()));
+                    questions.push(parsed);
+                }
+            } else if let Ok(parsed) = TicketKey::parse(key) {
+                held.push((key.to_owned(), parsed.to_string()));
+                tickets.push(parsed);
+            }
         }
+        let found = self.titles.titles(&tickets, &questions).await?;
+        Ok(held
+            .into_iter()
+            .filter_map(|(key, canonical)| Some((key, found.get(&canonical)?.clone())))
+            .collect())
     }
 
     async fn research_overview(

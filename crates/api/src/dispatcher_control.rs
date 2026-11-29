@@ -3,10 +3,10 @@ use axum::extract::State;
 use nullradix_app::AppError;
 use nullradix_app::dispatch::accounts::PauseReason;
 use nullradix_app::dispatch::control::{
-    ActiveRun, DispatcherStatus, PauseFor, PausedAccount, QueuedMerge,
+    ActiveRun, DispatcherOverview, DispatcherStatus, PauseFor, PausedAccount, QueuedMerge,
 };
 use nullradix_app::dispatch::pass::PassReport;
-use nullradix_domain::{DispatcherPhase, Id, Timestamp};
+use nullradix_domain::{DispatcherPhase, Id, Run, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -89,6 +89,13 @@ pub struct DispatcherRunDto {
     pub effort: Option<String>,
     /// Unix milliseconds.
     pub started_at: Option<i64>,
+}
+
+/// A running worker as the overview shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerDto {
+    pub run: DispatcherRunDto,
     /// Id of the account the run uses.
     pub account: Option<String>,
     /// Title of its ticket or question; none once the subject is gone.
@@ -198,24 +205,32 @@ pub struct DispatcherStatusDto {
     pub planning: u32,
     pub runs: Vec<DispatcherRunDto>,
     pub tickets: Vec<TicketReadinessDto>,
-    /// The planned tickets in steps by their dependencies.
-    pub steps: Vec<PlanStepDto>,
-    /// Merge jobs still to be processed, oldest first.
-    pub merges: Vec<QueuedMergeDto>,
-    pub account_pauses: Vec<AccountPauseDto>,
     pub last_pass_at: Option<i64>,
     pub last_errors: Vec<String>,
     pub next_pass_at: Option<i64>,
     pub agent_prefix: String,
     pub board_id: Option<Uuid>,
-    /// With `boardId`: whether the dispatcher takes tickets of this board.
-    pub board_dispatches: Option<bool>,
-    pub research: ResearchStatusDto,
     pub version: i64,
 }
 
-fn run_line(active: &ActiveRun) -> Option<DispatcherRunDto> {
-    let run = &active.run;
+/// The status with what the overview dialog shows beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatcherOverviewDto {
+    pub status: DispatcherStatusDto,
+    /// The runs of the status with their account, title and what they unlock.
+    pub workers: Vec<WorkerDto>,
+    /// The planned tickets in steps by their dependencies.
+    pub steps: Vec<PlanStepDto>,
+    /// Merge jobs still to be processed, oldest first.
+    pub merges: Vec<QueuedMergeDto>,
+    pub account_pauses: Vec<AccountPauseDto>,
+    /// With `boardId`: whether the dispatcher takes tickets of this board.
+    pub board_dispatches: Option<bool>,
+    pub research: ResearchStatusDto,
+}
+
+fn run_line(run: &Run) -> Option<DispatcherRunDto> {
     let dispatch = run.dispatch()?;
     Some(DispatcherRunDto {
         id: run.id().as_uuid(),
@@ -225,8 +240,14 @@ fn run_line(active: &ActiveRun) -> Option<DispatcherRunDto> {
         model: dispatch.profile.model.clone(),
         effort: dispatch.profile.effort.clone(),
         started_at: run.started_at().map(Timestamp::as_millis),
-        account: active.account.clone(),
-        title: active.title.clone(),
+    })
+}
+
+fn worker_line(active: ActiveRun) -> Option<WorkerDto> {
+    Some(WorkerDto {
+        run: run_line(&active.run)?,
+        account: active.account,
+        title: active.title,
         unlocks: count(active.unlocks),
     })
 }
@@ -292,7 +313,23 @@ impl From<DispatcherStatus> for DispatcherStatusDto {
                     ready: row.ready,
                 })
                 .collect(),
-            steps: status
+            last_pass_at: status.last_pass_at.map(Timestamp::as_millis),
+            last_errors: status.last_errors,
+            next_pass_at: status.next_pass_at.map(Timestamp::as_millis),
+            agent_prefix: status.agent_prefix,
+            board_id: status.board.as_ref().map(Id::as_uuid),
+            version: status.version.value(),
+        }
+    }
+}
+
+impl From<DispatcherOverview> for DispatcherOverviewDto {
+    fn from(overview: DispatcherOverview) -> Self {
+        let research = overview.research;
+        Self {
+            status: overview.status.into(),
+            workers: overview.runs.into_iter().filter_map(worker_line).collect(),
+            steps: overview
                 .steps
                 .into_iter()
                 .map(|step| PlanStepDto {
@@ -301,27 +338,21 @@ impl From<DispatcherStatus> for DispatcherStatusDto {
                     keys: step.keys,
                 })
                 .collect(),
-            merges: status.merges.into_iter().map(merge_line).collect(),
-            account_pauses: status.account_pauses.into_iter().map(pause_line).collect(),
-            last_pass_at: status.last_pass_at.map(Timestamp::as_millis),
-            last_errors: status.last_errors,
-            next_pass_at: status.next_pass_at.map(Timestamp::as_millis),
-            agent_prefix: status.agent_prefix,
-            board_id: status.board.as_ref().map(Id::as_uuid),
-            board_dispatches: status.board_dispatches,
+            merges: overview.merges.into_iter().map(merge_line).collect(),
+            account_pauses: overview
+                .account_pauses
+                .into_iter()
+                .map(pause_line)
+                .collect(),
+            board_dispatches: overview.board_dispatches,
             research: ResearchStatusDto {
-                active: count(status.research.active),
-                wip: status.research.wip,
-                auto: status.research.auto,
-                max_per_day: status.research.max_per_day,
-                today: status.research.automation.today,
-                retry_until: status
-                    .research
-                    .automation
-                    .retry_at
-                    .map(Timestamp::as_millis),
+                active: count(research.active),
+                wip: research.wip,
+                auto: research.auto,
+                max_per_day: research.max_per_day,
+                today: research.automation.today,
+                retry_until: research.automation.retry_at.map(Timestamp::as_millis),
             },
-            version: status.version.value(),
         }
     }
 }
@@ -368,6 +399,28 @@ pub(crate) async fn get_dispatcher(
 ) -> Result<Json<DispatcherStatusDto>, ApiError> {
     let board = query.board_id.map(Id::from_uuid);
     Ok(Json(state.dispatcher.status(board).await?.into()))
+}
+
+/// The status with the planned steps, the workers, the merge queue, the account pauses and
+/// the research automation, as the overview dialog shows them.
+#[utoipa::path(
+    get,
+    path = "/dispatcher/overview",
+    tag = "dispatcher",
+    params(StatusQuery),
+    responses(
+        (status = 200, body = DispatcherOverviewDto),
+        (status = 401, body = Problem),
+        (status = 404, description = "Unknown board", body = Problem),
+        (status = 422, body = Problem),
+    )
+)]
+pub(crate) async fn get_dispatcher_overview(
+    State(state): State<ApiState>,
+    ApiQuery(query): ApiQuery<StatusQuery>,
+) -> Result<Json<DispatcherOverviewDto>, ApiError> {
+    let board = query.board_id.map(Id::from_uuid);
+    Ok(Json(state.dispatcher.overview(board).await?.into()))
 }
 
 #[utoipa::path(

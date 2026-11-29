@@ -224,7 +224,9 @@ impl SuggestionService {
     async fn worked(&self, view: &ConfigView) -> Result<Arc<Worked>, AppError> {
         let now = self.clock.now();
         let day = now.as_millis().div_euclid(DAY_MS);
-        let since = Timestamp::from_millis((day - OPTIMIZER_DAYS).saturating_mul(DAY_MS));
+        // the last OPTIMIZER_DAYS UTC days, today among them
+        let today = Timestamp::from_millis(day.saturating_mul(DAY_MS));
+        let since = Timestamp::from_millis((day + 1 - OPTIMIZER_DAYS).saturating_mul(DAY_MS));
         let until = Timestamp::from_millis((day + 1).saturating_mul(DAY_MS));
         let key = AdviceKey {
             config_hash: view.hash.clone(),
@@ -266,7 +268,7 @@ impl SuggestionService {
             since,
         });
         let worked = Arc::new(Worked {
-            advice: advise(&facts, &view.config, now),
+            advice: advise(&facts, &view.config, today),
             basis: facts.basis,
         });
         *self.worked.lock() = Some((key, worked.clone()));

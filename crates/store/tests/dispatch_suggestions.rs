@@ -15,8 +15,8 @@ use nullradix_app::projects::ProjectService;
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
 use nullradix_app::{AppError, Change, ChangeSignal, Clock, Entity, UuidV7Generator};
 use nullradix_domain::{
-    PatchTarget, PatchValue, Priority, StartText, SuggestionKind, Timestamp, choose_profile,
-    start_comment,
+    OPTIMIZER_DAYS, OPTIMIZER_MAX_RUNS, PatchTarget, PatchValue, Priority, StartText,
+    SuggestionKind, Timestamp, choose_profile, start_comment,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 const NOW: i64 = 1_800_000_000_000;
 const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
 const TICKETS: u32 = 12;
 
 struct ManualClock(AtomicI64);
@@ -38,6 +39,8 @@ impl Clock for ManualClock {
 struct Watched {
     store: Arc<Store>,
     reads: AtomicUsize,
+    /// The window and the limit of each read.
+    asked: std::sync::Mutex<Vec<(Timestamp, Timestamp, u32)>>,
     gate: std::sync::Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
 }
 
@@ -54,6 +57,7 @@ impl SuggestionRepository for Watched {
         limit: u32,
     ) -> Result<Vec<WorkRunRow>, AppError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        self.asked.lock().unwrap().push((from, until, limit));
         let gate = self.gate.lock().unwrap().take();
         if let Some((entered, release)) = gate {
             entered.notify_one();
@@ -79,6 +83,7 @@ impl SuggestionRepository for Watched {
 struct Fixture {
     service: Arc<SuggestionService>,
     watched: Arc<Watched>,
+    clock: Arc<ManualClock>,
     config: Arc<DispatcherConfigService>,
     store: Arc<Store>,
     signal: ChangeSignal,
@@ -245,15 +250,17 @@ async fn fixture() -> Fixture {
     let watched = Arc::new(Watched {
         store: store.clone(),
         reads: AtomicUsize::new(0),
+        asked: std::sync::Mutex::new(Vec::new()),
         gate: std::sync::Mutex::new(None),
     });
     Fixture {
         service: Arc::new(SuggestionService::new(
             watched.clone(),
             config.clone(),
-            clock,
+            clock.clone(),
             signal.clone(),
         )),
+        clock,
         watched,
         config,
         store,
@@ -521,6 +528,58 @@ async fn the_runs_are_read_again_only_once_they_change() {
     assert_eq!(f.watched.reads.load(Ordering::SeqCst), 3);
 }
 
+#[tokio::test]
+async fn the_service_reads_the_runs_of_the_last_180_days_up_to_the_limit() {
+    let f = fixture().await;
+    f.service.list().await.unwrap();
+    let day = NOW.div_euclid(DAY);
+    let asked = f.watched.asked.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        [(
+            Timestamp::from_millis((day + 1 - OPTIMIZER_DAYS) * DAY),
+            Timestamp::from_millis((day + 1) * DAY),
+            OPTIMIZER_MAX_RUNS
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_new_day_alone_reads_the_runs_again() {
+    let f = fixture().await;
+    f.tight_turns().await;
+    f.service.list().await.unwrap();
+    let day = NOW.div_euclid(DAY);
+    // later the same day: the cached advice holds
+    f.clock.0.store((day + 1) * DAY - 1, Ordering::SeqCst);
+    f.service.list().await.unwrap();
+    assert_eq!(f.watched.reads.load(Ordering::SeqCst), 1);
+    f.clock.0.store((day + 1) * DAY, Ordering::SeqCst);
+    f.service.list().await.unwrap();
+    assert_eq!(f.watched.reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_configuration_change_alone_reads_the_runs_again() {
+    let f = fixture().await;
+    f.tight_turns().await;
+    let before = f.service.list().await.unwrap().config_hash;
+    let view = f.config.get().await.unwrap();
+    let mut other = view.config.clone();
+    let large = other
+        .profiles
+        .iter_mut()
+        .find(|p| p.name == "large")
+        .unwrap();
+    large.timeout_minutes += 1;
+    f.config.update(other, view.version, None).await.unwrap();
+    let after = f.service.list().await.unwrap().config_hash;
+    assert_ne!(before, after);
+    assert_eq!(f.watched.reads.load(Ordering::SeqCst), 2);
+}
+
+// The apply saves against the configuration it read before the runs: a save that lands while
+// it reads them makes it fail with a version conflict instead of overwriting that save.
 #[tokio::test]
 async fn a_configuration_saved_while_applying_wins_and_the_apply_is_refused() {
     let f = fixture().await;

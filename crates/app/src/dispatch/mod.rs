@@ -33,5 +33,6 @@ pub mod stats;
 pub mod stream;
 pub mod suggestions;
 pub mod test_runs;
+pub mod titles;
 pub mod tracking;
 pub mod transcript;

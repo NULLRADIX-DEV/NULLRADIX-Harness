@@ -426,14 +426,13 @@ fn used(config: &DispatcherConfig) -> HashSet<&str> {
     out
 }
 
-fn unused(facts: &ProfileFacts, used: &HashSet<&str>, now: Timestamp) -> Option<Draft> {
+fn unused(facts: &ProfileFacts, used: &HashSet<&str>, today: Timestamp) -> Option<Draft> {
     if used.contains(facts.profile.as_str()) {
         return None;
     }
-    if facts
-        .last_run_at
-        .is_some_and(|last| now.as_millis().saturating_sub(last.as_millis()) < UNUSED_DAYS * DAY_MS)
-    {
+    if facts.last_run_at.is_some_and(|last| {
+        today.as_millis().saturating_sub(last.as_millis()) < UNUSED_DAYS * DAY_MS
+    }) {
         return None;
     }
     let name = &facts.profile;
@@ -513,14 +512,15 @@ fn sort(list: &mut [Suggestion]) {
     });
 }
 
-/// Runs the checks over the numbers.
+/// Runs the checks over the numbers; `today` is the start of the UTC day the advice is for,
+/// so a profile counts as unused by the day and the advice holds all day.
 #[must_use]
-pub fn advise(facts: &OptimizerFacts, config: &DispatcherConfig, now: Timestamp) -> Advice {
+pub fn advise(facts: &OptimizerFacts, config: &DispatcherConfig, today: Timestamp) -> Advice {
     let used = used(config);
     let mut drafts = Vec::new();
     let mut insufficient = Vec::new();
     for profile in &facts.profiles {
-        drafts.extend(unused(profile, &used, now));
+        drafts.extend(unused(profile, &used, today));
         if profile.runs < MIN_RUNS {
             if used.contains(profile.profile.as_str()) {
                 insufficient.push(InsufficientData {

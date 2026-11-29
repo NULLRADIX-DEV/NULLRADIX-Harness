@@ -123,23 +123,13 @@
     "name": "the steps of the board",
     "request": {
       "method": "GET",
-      "path": "/api/v1/dispatcher?boardId=<ID-2>"
+      "path": "/api/v1/dispatcher/overview?boardId=<ID-2>"
     },
     "response": {
       "json": {
         "accountPauses": [],
-        "active": 0,
-        "agentPrefix": "worker-",
         "boardDispatches": true,
-        "boardId": "<ID-2>",
-        "enabled": false,
-        "lastErrors": [],
-        "lastPassAt": null,
         "merges": [],
-        "message": "The dispatcher is off",
-        "nextPassAt": null,
-        "pausedUntil": null,
-        "planning": 0,
         "research": {
           "active": 0,
           "auto": false,
@@ -148,8 +138,40 @@
           "today": 0,
           "wip": 1
         },
-        "runs": [],
-        "state": "off",
+        "status": {
+          "active": 0,
+          "agentPrefix": "worker-",
+          "boardId": "<ID-2>",
+          "enabled": false,
+          "lastErrors": [],
+          "lastPassAt": null,
+          "message": "The dispatcher is off",
+          "nextPassAt": null,
+          "pausedUntil": null,
+          "planning": 0,
+          "runs": [],
+          "state": "off",
+          "tickets": [
+            {
+              "key": "ARC-0001",
+              "ready": false,
+              "reason": "the board has no repository",
+              "title": "Build the login",
+              "waitsOn": []
+            },
+            {
+              "key": "ARC-0002",
+              "ready": false,
+              "reason": "waits for ARC-0001",
+              "title": "Style the login",
+              "waitsOn": [
+                "ARC-0001"
+              ]
+            }
+          ],
+          "version": 1,
+          "wip": 1
+        },
         "steps": [
           {
             "keys": [
@@ -166,26 +188,7 @@
             "number": 2
           }
         ],
-        "tickets": [
-          {
-            "key": "ARC-0001",
-            "ready": false,
-            "reason": "the board has no repository",
-            "title": "Build the login",
-            "waitsOn": []
-          },
-          {
-            "key": "ARC-0002",
-            "ready": false,
-            "reason": "waits for ARC-0001",
-            "title": "Style the login",
-            "waitsOn": [
-              "ARC-0001"
-            ]
-          }
-        ],
-        "version": 1,
-        "wip": 1
+        "workers": []
       },
       "status": 200
     }
@@ -400,6 +403,78 @@
         "type": "urn:nullradix:problem:suggestion-needs-person"
       },
       "status": 403
+    }
+  },
+  {
+    "name": "the person hides a suggestion",
+    "request": {
+      "auth": "session",
+      "method": "POST",
+      "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
+    },
+    "response": {
+      "json": {
+        "configHash": "99addd3c3d25a566",
+        "dismissed": [],
+        "insufficient": [
+          {
+            "needed": 5,
+            "profile": "small",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "medium",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "large",
+            "runs": 0
+          }
+        ],
+        "items": [],
+        "projects": 0,
+        "runs": 0,
+        "windowStartsAt": "<TIME>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person shows it again",
+    "request": {
+      "auth": "session",
+      "method": "DELETE",
+      "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
+    },
+    "response": {
+      "json": {
+        "configHash": "99addd3c3d25a566",
+        "dismissed": [],
+        "insufficient": [
+          {
+            "needed": 5,
+            "profile": "small",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "medium",
+            "runs": 0
+          },
+          {
+            "needed": 5,
+            "profile": "large",
+            "runs": 0
+          }
+        ],
+        "items": [],
+        "projects": 0,
+        "runs": 0,
+        "windowStartsAt": "<TIME>"
+      },
+      "status": 200
     }
   }
 ]

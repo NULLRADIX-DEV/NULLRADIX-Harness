@@ -528,38 +528,18 @@
     },
     "response": {
       "json": {
-        "accountPauses": [],
         "active": 0,
         "agentPrefix": "worker-",
-        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": "<TIME>",
-        "merges": [],
         "message": "Idle",
         "nextPassAt": "<TIME>",
         "pausedUntil": null,
         "planning": 0,
-        "research": {
-          "active": 0,
-          "auto": false,
-          "maxPerDay": 10,
-          "retryUntil": null,
-          "today": 0,
-          "wip": 1
-        },
         "runs": [],
         "state": "idle",
-        "steps": [
-          {
-            "keys": [
-              "ARC-0002"
-            ],
-            "next": false,
-            "number": 1
-          }
-        ],
         "tickets": [
           {
             "key": "ARC-0002",

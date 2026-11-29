@@ -2005,6 +2005,66 @@
         }
       }
     },
+    "/api/v1/dispatcher/overview": {
+      "get": {
+        "tags": [
+          "dispatcher"
+        ],
+        "summary": "The status with the planned steps, the workers, the merge queue, the account pauses and\nthe research automation, as the overview dialog shows them.",
+        "operationId": "get_dispatcher_overview",
+        "parameters": [
+          {
+            "name": "boardId",
+            "in": "query",
+            "description": "Shows the readiness of the tickets of this board only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatcherOverviewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown board",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dispatcher/passes": {
       "post": {
         "tags": [
@@ -13380,6 +13440,60 @@
           }
         }
       },
+      "DispatcherOverviewDto": {
+        "type": "object",
+        "description": "The status with what the overview dialog shows beside it.",
+        "required": [
+          "status",
+          "workers",
+          "steps",
+          "merges",
+          "accountPauses",
+          "research"
+        ],
+        "properties": {
+          "accountPauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountPauseDto"
+            }
+          },
+          "boardDispatches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "With `boardId`: whether the dispatcher takes tickets of this board."
+          },
+          "merges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueuedMergeDto"
+            },
+            "description": "Merge jobs still to be processed, oldest first."
+          },
+          "research": {
+            "$ref": "#/components/schemas/ResearchStatusDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DispatcherStatusDto"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanStepDto"
+            },
+            "description": "The planned tickets in steps by their dependencies."
+          },
+          "workers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkerDto"
+            },
+            "description": "The runs of the status with their account, title and what they unlock."
+          }
+        }
+      },
       "DispatcherPhaseDto": {
         "type": "string",
         "enum": [
@@ -13396,17 +13510,9 @@
         "required": [
           "id",
           "kind",
-          "profile",
-          "unlocks"
+          "profile"
         ],
         "properties": {
-          "account": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Id of the account the run uses."
-          },
           "effort": {
             "type": [
               "string",
@@ -13443,19 +13549,6 @@
               "null"
             ],
             "description": "Ticket or question key."
-          },
-          "title": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Title of its ticket or question; none once the subject is gone."
-          },
-          "unlocks": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Planned tickets waiting for its ticket, also through others.",
-            "minimum": 0
           }
         }
       },
@@ -13470,21 +13563,11 @@
           "planning",
           "runs",
           "tickets",
-          "steps",
-          "merges",
-          "accountPauses",
           "lastErrors",
           "agentPrefix",
-          "research",
           "version"
         ],
         "properties": {
-          "accountPauses": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AccountPauseDto"
-            }
-          },
           "active": {
             "type": "integer",
             "format": "int32",
@@ -13492,13 +13575,6 @@
           },
           "agentPrefix": {
             "type": "string"
-          },
-          "boardDispatches": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "With `boardId`: whether the dispatcher takes tickets of this board."
           },
           "boardId": {
             "type": [
@@ -13523,13 +13599,6 @@
             ],
             "format": "int64"
           },
-          "merges": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QueuedMergeDto"
-            },
-            "description": "Merge jobs still to be processed, oldest first."
-          },
           "message": {
             "type": "string"
           },
@@ -13553,9 +13622,6 @@
             "format": "int32",
             "minimum": 0
           },
-          "research": {
-            "$ref": "#/components/schemas/ResearchStatusDto"
-          },
           "runs": {
             "type": "array",
             "items": {
@@ -13564,13 +13630,6 @@
           },
           "state": {
             "$ref": "#/components/schemas/DispatcherPhaseDto"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanStepDto"
-            },
-            "description": "The planned tickets in steps by their dependencies."
           },
           "tickets": {
             "type": "array",
@@ -20165,6 +20224,39 @@
           },
           "state": {
             "type": "string"
+          }
+        }
+      },
+      "WorkerDto": {
+        "type": "object",
+        "description": "A running worker as the overview shows it.",
+        "required": [
+          "run",
+          "unlocks"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the account the run uses."
+          },
+          "run": {
+            "$ref": "#/components/schemas/DispatcherRunDto"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Title of its ticket or question; none once the subject is gone."
+          },
+          "unlocks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Planned tickets waiting for its ticket, also through others.",
+            "minimum": 0
           }
         }
       },

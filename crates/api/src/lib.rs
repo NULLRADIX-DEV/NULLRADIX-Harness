@@ -126,8 +126,9 @@ pub use dispatcher_config::{
     UpdateDispatcherConfig, WorktreeSetupStepDto,
 };
 pub use dispatcher_control::{
-    AccountPauseDto, DispatcherPhaseDto, DispatcherRunDto, DispatcherStatusDto, PassReportDto,
-    PauseDispatcher, PlanStepDto, QueuedMergeDto, TicketReadinessDto, UpdateDispatcher,
+    AccountPauseDto, DispatcherOverviewDto, DispatcherPhaseDto, DispatcherRunDto,
+    DispatcherStatusDto, PassReportDto, PauseDispatcher, PlanStepDto, QueuedMergeDto,
+    TicketReadinessDto, UpdateDispatcher, WorkerDto,
 };
 pub use dispatcher_overview::{
     AppliedSuggestionDto, ApplySuggestion, EvidenceDto, InsufficientDto, LogLineDto, LogPageDto,
@@ -412,6 +413,7 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
             dispatcher_control::get_dispatcher,
             dispatcher_control::update_dispatcher
         ))
+        .routes(routes!(dispatcher_control::get_dispatcher_overview))
         .routes(routes!(dispatcher_control::pause_dispatcher))
         .routes(routes!(dispatcher_control::resume_dispatcher))
         .routes(routes!(dispatcher_control::run_pass))
@@ -1040,6 +1042,7 @@ pub(crate) mod tests {
                 worktrees: worktrees.clone(),
                 worktree_repository: store.clone(),
                 merge_jobs: store.clone(),
+                titles: store.clone(),
                 merge_git: Arc::new(nullradix_runner::LocalMergeGit::new(None)),
                 reviews: reviews.clone(),
                 clock: Arc::new(SystemClock),

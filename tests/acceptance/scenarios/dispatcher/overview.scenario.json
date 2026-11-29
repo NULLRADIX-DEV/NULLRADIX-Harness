@@ -80,7 +80,7 @@
       "name": "the steps of the board",
       "http": {
         "method": "GET",
-        "path": "/api/v1/dispatcher?boardId={{board}}"
+        "path": "/api/v1/dispatcher/overview?boardId={{board}}"
       }
     },
     {
@@ -163,6 +163,22 @@
       "http": {
         "method": "DELETE",
         "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss"
+      }
+    },
+    {
+      "name": "the person hides a suggestion",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss",
+        "auth": "session"
+      }
+    },
+    {
+      "name": "the person shows it again",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/dispatcher/suggestions/0123456789abcdef/dismiss",
+        "auth": "session"
       }
     }
   ]

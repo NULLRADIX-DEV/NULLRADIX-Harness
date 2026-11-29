@@ -271,45 +271,18 @@
     },
     "response": {
       "json": {
-        "accountPauses": [
-          {
-            "account": "default",
-            "accountId": "<ID-7>",
-            "pausedUntil": "<TIME>",
-            "reason": "usage-limit"
-          }
-        ],
         "active": 0,
         "agentPrefix": "worker-",
-        "boardDispatches": null,
         "boardId": null,
         "enabled": true,
         "lastErrors": [],
         "lastPassAt": "<TIME>",
-        "merges": [],
         "message": "Paused",
         "nextPassAt": "<TIME>",
         "pausedUntil": "<TIME>",
         "planning": 0,
-        "research": {
-          "active": 0,
-          "auto": false,
-          "maxPerDay": 10,
-          "retryUntil": null,
-          "today": 0,
-          "wip": 1
-        },
         "runs": [],
         "state": "paused",
-        "steps": [
-          {
-            "keys": [
-              "ARC-0001"
-            ],
-            "next": false,
-            "number": 1
-          }
-        ],
         "tickets": [
           {
             "key": "ARC-0001",

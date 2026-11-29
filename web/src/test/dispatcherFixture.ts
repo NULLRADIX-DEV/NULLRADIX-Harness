@@ -1,5 +1,5 @@
 import type { DispatcherConfig, DispatcherConfigView } from '../features/dispatcher/queries';
-import type { DispatcherStatus } from '../features/dispatcher/statusQueries';
+import type { DispatcherOverview, DispatcherStatus } from '../features/dispatcher/statusQueries';
 
 // The configuration a fresh daemon starts with.
 export function defaultConfig(): DispatcherConfig {
@@ -97,17 +97,28 @@ export function statusDto(overrides: Partial<DispatcherStatus> = {}): Dispatcher
     planning: 0,
     runs: [],
     tickets: [],
-    steps: [],
-    merges: [],
-    accountPauses: [],
     lastPassAt: null,
     lastErrors: [],
     nextPassAt: null,
     agentPrefix: 'worker-',
     boardId: null,
+    version: 1,
+    ...overrides,
+  };
+}
+
+export function overviewDto(
+  overrides: Partial<DispatcherOverview> = {},
+  status: Partial<DispatcherStatus> = {},
+): DispatcherOverview {
+  return {
+    status: statusDto(status),
+    workers: [],
+    steps: [],
+    merges: [],
+    accountPauses: [],
     boardDispatches: null,
     research: { active: 0, wip: 1, auto: false, maxPerDay: 10, today: 0, retryUntil: null },
-    version: 1,
     ...overrides,
   };
 }

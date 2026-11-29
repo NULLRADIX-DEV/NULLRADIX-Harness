@@ -17,11 +17,12 @@ import {
   useResumeDispatcher,
   useRunDispatcherPass,
   useSetDispatcherEnabled,
-  type DispatcherStatus,
+  type DispatcherOverview as Overview,
 } from './statusQueries';
 import './overview.css';
 
 type RunLine = components['schemas']['DispatcherRunDto'];
+type Worker = components['schemas']['WorkerDto'];
 type QueuedMerge = components['schemas']['QueuedMergeDto'];
 type Readiness = components['schemas']['TicketReadinessDto'];
 type PlanStep = components['schemas']['PlanStepDto'];
@@ -80,7 +81,7 @@ function keyedErrors(errors: readonly string[]): { key: string; text: string }[]
 }
 
 // Pauses of accounts and of the research automation end by time alone: look again then.
-function useRefetchWhenPausesEnd(data: DispatcherStatus | undefined, boardId: string | null) {
+function useRefetchWhenPausesEnd(data: Overview | undefined, boardId: string | null) {
   const queryClient = useQueryClient();
   const ends = [
     ...(data?.accountPauses.map((pause) => pause.pausedUntil) ?? []),
@@ -111,16 +112,17 @@ function SubjectLink({ to, text, onLeave }: { to: string; text: string; onLeave:
 }
 
 function RunCard({
-  run,
+  worker,
   onShow,
   onLeave,
 }: {
-  run: RunLine;
+  worker: Worker;
   onShow: () => void;
   onLeave: () => void;
 }) {
+  const run = worker.run;
   const link = subjectLink(run);
-  const account = run.account ?? null;
+  const account = worker.account ?? null;
   return (
     <li className="overview-card">
       <div className="overview-card-top">
@@ -136,13 +138,15 @@ function RunCard({
           </time>
         )}
       </div>
-      {run.title && <p className="overview-card-title">{run.title}</p>}
+      {worker.title && <p className="overview-card-title">{worker.title}</p>}
       <div className="overview-card-foot">
         <span title={`Profile ${run.profile}`}>
           {run.profile} - {run.model ?? 'default'}/{run.effort ?? 'default'}
           {account !== null ? ` - ${account}` : ''}
         </span>
-        {run.unlocks > 0 && <span className="overview-frees">frees {String(run.unlocks)}</span>}
+        {worker.unlocks > 0 && (
+          <span className="overview-frees">frees {String(worker.unlocks)}</span>
+        )}
         {run.subject && (
           <button
             type="button"
@@ -246,22 +250,23 @@ function StepItem({
   );
 }
 
-function Planned({ status, onLeave }: { status: DispatcherStatus; onLeave: () => void }) {
+function Planned({ overview, onLeave }: { overview: Overview; onLeave: () => void }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set([1]));
-  const tickets = new Map(status.tickets.map((row) => [row.key, row]));
-  const steps = status.steps;
+  const planned = overview.status.tickets;
+  const tickets = new Map(planned.map((row) => [row.key, row]));
+  const steps = overview.steps;
   return (
     <aside className="overview-planned" aria-labelledby="overview-planned-title">
       <h3 id="overview-planned-title">Planned</h3>
-      {status.boardDispatches === false && (
+      {overview.boardDispatches === false && (
         <p className="muted">The dispatcher does not take tickets of this board.</p>
       )}
-      {status.tickets.length === 0 ? (
+      {planned.length === 0 ? (
         <p className="muted">No planned tickets.</p>
       ) : (
         <>
           <p className="muted">
-            {`${String(status.tickets.length)} ${status.tickets.length === 1 ? 'ticket' : 'tickets'} in ${String(steps.length)} ${steps.length === 1 ? 'step' : 'steps'}`}
+            {`${String(planned.length)} ${planned.length === 1 ? 'ticket' : 'tickets'} in ${String(steps.length)} ${steps.length === 1 ? 'step' : 'steps'}`}
           </p>
           <ol className="overview-steps">
             {steps.map((step) => (
@@ -285,8 +290,7 @@ function Planned({ status, onLeave }: { status: DispatcherStatus; onLeave: () =>
   );
 }
 
-function ResearchStats({ status }: { status: DispatcherStatus }) {
-  const research = status.research;
+function ResearchStats({ research }: { research: Overview['research'] }) {
   return (
     <>
       <span>
@@ -320,8 +324,9 @@ export function DispatcherOverview({
   const runPass = useRunDispatcherPass();
   const [showLog, setShowLog] = useState(false);
   const [shown, setShown] = useState<{ run: RunLine; subject: string } | null>(null);
-  const data = status.data;
-  useRefetchWhenPausesEnd(data, boardId);
+  const overview = status.data;
+  const data = overview?.status;
+  useRefetchWhenPausesEnd(overview, boardId);
   const actions = [setEnabled, pause, resume, runPass];
   const busy = actions.some((action) => action.isPending);
   const actionError = actions.find((action) => action.isError)?.error;
@@ -329,11 +334,11 @@ export function DispatcherOverview({
     data?.runs.filter((run) => run.kind === 'merge').map((run) => run.subject) ?? [],
   );
   const sessionMerges =
-    data?.merges.filter(
+    overview?.merges.filter(
       (merge) => merge.phase === 'conflict-session' && !mergeRuns.has(merge.ticket ?? null),
     ) ?? [];
-  const queued = data?.merges.filter((merge) => merge.phase !== 'conflict-session') ?? [];
-  const retryUntil = data?.research.retryUntil ?? null;
+  const queued = overview?.merges.filter((merge) => merge.phase !== 'conflict-session') ?? [];
+  const retryUntil = overview?.research.retryUntil ?? null;
 
   return (
     <>
@@ -405,7 +410,7 @@ export function DispatcherOverview({
           message={problemMessage(status.error, {}, 'The dispatcher state could not be loaded.')}
         />
         <FormError message={problemMessage(actionError, {}, 'The dispatcher request failed.')} />
-        {data && (
+        {overview && data && (
           <div className="overview-body">
             <div className="overview-main">
               <div className="overview-stats">
@@ -417,7 +422,7 @@ export function DispatcherOverview({
                     Planning <strong>{String(data.planning)}</strong>
                   </span>
                 )}
-                <ResearchStats status={data} />
+                <ResearchStats research={overview.research} />
                 <button
                   type="button"
                   className="link-btn"
@@ -433,25 +438,26 @@ export function DispatcherOverview({
                   {`Research automation paused until ${clock(retryUntil)} after an error; the log says why.`}
                 </p>
               )}
-              {data.accountPauses.length > 0 && (
+              {overview.accountPauses.length > 0 && (
                 <ul className="overview-pauses" aria-label="Paused accounts">
-                  {data.accountPauses.map((pause) => (
+                  {overview.accountPauses.map((pause) => (
                     <li key={pause.accountId}>
                       {`${pause.account}: ${PAUSE_LABELS[pause.reason]} until ${clock(pause.pausedUntil)}`}
                     </li>
                   ))}
                 </ul>
               )}
-              {data.runs.length === 0 && sessionMerges.length === 0 ? (
+              {overview.workers.length === 0 && sessionMerges.length === 0 ? (
                 <p className="muted">No workers running.</p>
               ) : (
                 <ul className="overview-cards" aria-label="Running workers">
-                  {data.runs.map((run) => (
+                  {overview.workers.map((worker) => (
                     <RunCard
-                      key={run.id}
-                      run={run}
+                      key={worker.run.id}
+                      worker={worker}
                       onLeave={onClose}
                       onShow={() => {
+                        const run = worker.run;
                         if (run.subject) setShown({ run, subject: run.subject });
                       }}
                     />
@@ -474,7 +480,7 @@ export function DispatcherOverview({
               )}
               <SuggestionsSection />
             </div>
-            <Planned status={data} onLeave={onClose} />
+            <Planned overview={overview} onLeave={onClose} />
           </div>
         )}
       </Modal>

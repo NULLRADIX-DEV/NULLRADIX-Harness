@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../../app/providers';
 import { createQueryClient } from '../../app/queryClient';
 import type { components } from '../../shared/api/client';
-import { statusDto } from '../../test/dispatcherFixture';
+import { overviewDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { dispatchRun, runDetail, transcriptLine } from '../../test/runFixtures';
 import { DispatcherOverview } from './DispatcherOverview';
@@ -51,84 +51,88 @@ function list(overrides: Partial<SuggestionList> = {}): SuggestionList {
   };
 }
 
-const busyStatus = statusDto({
-  state: 'running',
-  active: 1,
-  runs: [
-    {
-      id: 'run-1',
-      kind: 'work',
-      subject: 'ARC-0001',
-      profile: 'small',
-      model: 'sonnet',
-      effort: 'high',
-      startedAt: AT,
-      account: 'max',
-      unlocks: 2,
-      title: 'Build the login',
-    },
-  ],
-  tickets: [
-    {
-      key: 'ARC-0002',
-      title: 'Style it',
-      reason: 'waits for ARC-0001',
-      waitsOn: ['ARC-0001'],
-      ready: false,
-    },
-    {
-      key: 'ARC-0003',
-      title: 'Ship it',
-      reason: 'ready - waits for a free place',
-      waitsOn: [],
-      ready: true,
-    },
-    {
-      key: 'ARC-0004',
-      title: 'Polish it',
-      reason: 'waits for ARC-0002',
-      waitsOn: ['ARC-0002'],
-      ready: false,
-    },
-  ],
-  steps: [
-    { number: 1, next: true, keys: ['ARC-0002', 'ARC-0003'] },
-    { number: 2, next: false, keys: ['ARC-0004'] },
-  ],
-  merges: [
-    {
-      id: 'job-9',
-      ticket: 'ARC-0009',
-      phase: 'pending',
-      branch: 'worker/arc-0009',
-      target: 'main',
-      note: null,
-      queuedAt: AT,
-    },
-    {
-      id: 'job-10',
-      ticket: 'ARC-0010',
-      phase: 'conflict-session',
-      branch: 'worker/arc-0010',
-      target: null,
-      note: null,
-      queuedAt: AT,
-    },
-  ],
-  accountPauses: [
-    { accountId: 'acc-1', account: 'pro', pausedUntil: AT, reason: 'usage-limit' },
-    { accountId: 'acc-2', account: 'team', pausedUntil: AT, reason: 'auth-missing' },
-  ],
-  research: { active: 1, wip: 2, auto: true, maxPerDay: 5, today: 3, retryUntil: AT },
-  lastErrors: ['git failed', 'git failed'],
-});
+const busyRun = {
+  id: 'run-1',
+  kind: 'work',
+  subject: 'ARC-0001',
+  profile: 'small',
+  model: 'sonnet',
+  effort: 'high',
+  startedAt: AT,
+} as const;
+
+const busyTickets = [
+  {
+    key: 'ARC-0002',
+    title: 'Style it',
+    reason: 'waits for ARC-0001',
+    waitsOn: ['ARC-0001'],
+    ready: false,
+  },
+  {
+    key: 'ARC-0003',
+    title: 'Ship it',
+    reason: 'ready - waits for a free place',
+    waitsOn: [],
+    ready: true,
+  },
+  {
+    key: 'ARC-0004',
+    title: 'Polish it',
+    reason: 'waits for ARC-0002',
+    waitsOn: ['ARC-0002'],
+    ready: false,
+  },
+];
+
+const busyOverview = overviewDto(
+  {
+    workers: [{ run: busyRun, account: 'max', unlocks: 2, title: 'Build the login' }],
+    steps: [
+      { number: 1, next: true, keys: ['ARC-0002', 'ARC-0003'] },
+      { number: 2, next: false, keys: ['ARC-0004'] },
+    ],
+    merges: [
+      {
+        id: 'job-9',
+        ticket: 'ARC-0009',
+        phase: 'pending',
+        branch: 'worker/arc-0009',
+        target: 'main',
+        note: null,
+        queuedAt: AT,
+      },
+      {
+        id: 'job-10',
+        ticket: 'ARC-0010',
+        phase: 'conflict-session',
+        branch: 'worker/arc-0010',
+        target: null,
+        note: null,
+        queuedAt: AT,
+      },
+    ],
+    accountPauses: [
+      { accountId: 'acc-1', account: 'pro', pausedUntil: AT, reason: 'usage-limit' },
+      { accountId: 'acc-2', account: 'team', pausedUntil: AT, reason: 'auth-missing' },
+    ],
+    research: { active: 1, wip: 2, auto: true, maxPerDay: 5, today: 3, retryUntil: AT },
+  },
+  {
+    state: 'running',
+    active: 1,
+    runs: [busyRun],
+    tickets: busyTickets,
+    lastErrors: ['git failed', 'git failed'],
+  },
+);
 
 function renderOverview(
   handlers: Parameters<typeof fakeApi>[0] = {},
   boardId: string | null = null,
 ) {
   const api = fakeApi({
-    'GET /api/v1/dispatcher': () => json(200, busyStatus),
+    'GET /api/v1/dispatcher/overview': () => json(200, busyOverview),
     'GET /api/v1/dispatcher/suggestions': () => json(200, list()),
     ...handlers,
   });
@@ -212,15 +216,17 @@ describe('DispatcherOverview', () => {
   it('asks for the readiness of the shown board and says when the dispatcher skips it', async () => {
     const { api } = renderOverview(
       {
-        'GET /api/v1/dispatcher': () =>
-          json(200, statusDto({ boardId: 'board-1', boardDispatches: false })),
+        'GET /api/v1/dispatcher/overview': () =>
+          json(200, overviewDto({ boardDispatches: false }, { boardId: 'board-1' })),
       },
       'board-1',
     );
     expect(
       await screen.findByText('The dispatcher does not take tickets of this board.'),
     ).toBeInTheDocument();
-    expect(queryOf(api.requests('GET /api/v1/dispatcher'), 0).get('boardId')).toBe('board-1');
+    expect(queryOf(api.requests('GET /api/v1/dispatcher/overview'), 0).get('boardId')).toBe(
+      'board-1',
+    );
   });
 
   it('shows the output of a running worker in its run view', async () => {
@@ -257,10 +263,10 @@ describe('DispatcherOverview', () => {
     try {
       const soon = Date.now() + 5000;
       const { api } = renderOverview({
-        'GET /api/v1/dispatcher': () =>
+        'GET /api/v1/dispatcher/overview': () =>
           json(
             200,
-            statusDto({
+            overviewDto({
               accountPauses: [
                 { accountId: 'acc-1', account: 'pro', pausedUntil: soon, reason: 'manual' },
               ],
@@ -268,10 +274,10 @@ describe('DispatcherOverview', () => {
           ),
       });
       expect(await screen.findByText(/^pro: paused by hand until/)).toBeInTheDocument();
-      expect(api.requests('GET /api/v1/dispatcher')).toHaveLength(1);
+      expect(api.requests('GET /api/v1/dispatcher/overview')).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(7000);
       await waitFor(() => {
-        expect(api.requests('GET /api/v1/dispatcher')).toHaveLength(2);
+        expect(api.requests('GET /api/v1/dispatcher/overview')).toHaveLength(2);
       });
     } finally {
       vi.useRealTimers();

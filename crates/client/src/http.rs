@@ -1964,6 +1964,7 @@ mod tests {
                 worktrees: worktrees.clone(),
                 worktree_repository: store.clone(),
                 merge_jobs: store.clone(),
+                titles: store.clone(),
                 merge_git: Arc::new(nullradix_runner::LocalMergeGit::new(None)),
                 reviews: reviews.clone(),
                 clock: Arc::new(SystemClock),

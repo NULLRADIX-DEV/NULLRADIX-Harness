@@ -389,6 +389,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dispatcher/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The status with the planned steps, the workers, the merge queue, the account pauses and
+         *     the research automation, as the overview dialog shows them.
+         */
+        get: operations["get_dispatcher_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dispatcher/passes": {
         parameters: {
             query?: never;
@@ -2719,12 +2739,24 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        /** @description The status with what the overview dialog shows beside it. */
+        DispatcherOverviewDto: {
+            accountPauses: components["schemas"]["AccountPauseDto"][];
+            /** @description With `boardId`: whether the dispatcher takes tickets of this board. */
+            boardDispatches?: boolean | null;
+            /** @description Merge jobs still to be processed, oldest first. */
+            merges: components["schemas"]["QueuedMergeDto"][];
+            research: components["schemas"]["ResearchStatusDto"];
+            status: components["schemas"]["DispatcherStatusDto"];
+            /** @description The planned tickets in steps by their dependencies. */
+            steps: components["schemas"]["PlanStepDto"][];
+            /** @description The runs of the status with their account, title and what they unlock. */
+            workers: components["schemas"]["WorkerDto"][];
+        };
         /** @enum {string} */
         DispatcherPhaseDto: "off" | "idle" | "running" | "paused" | "outside-window";
         /** @description A run of the dispatcher not yet ended. */
         DispatcherRunDto: {
-            /** @description Id of the account the run uses. */
-            account?: string | null;
             effort?: string | null;
             /** Format: uuid */
             id: string;
@@ -2738,29 +2770,17 @@ export interface components {
             startedAt?: number | null;
             /** @description Ticket or question key. */
             subject?: string | null;
-            /** @description Title of its ticket or question; none once the subject is gone. */
-            title?: string | null;
-            /**
-             * Format: int32
-             * @description Planned tickets waiting for its ticket, also through others.
-             */
-            unlocks: number;
         };
         DispatcherStatusDto: {
-            accountPauses: components["schemas"]["AccountPauseDto"][];
             /** Format: int32 */
             active: number;
             agentPrefix: string;
-            /** @description With `boardId`: whether the dispatcher takes tickets of this board. */
-            boardDispatches?: boolean | null;
             /** Format: uuid */
             boardId?: string | null;
             enabled: boolean;
             lastErrors: string[];
             /** Format: int64 */
             lastPassAt?: number | null;
-            /** @description Merge jobs still to be processed, oldest first. */
-            merges: components["schemas"]["QueuedMergeDto"][];
             message: string;
             /** Format: int64 */
             nextPassAt?: number | null;
@@ -2771,11 +2791,8 @@ export interface components {
             pausedUntil?: number | null;
             /** Format: int32 */
             planning: number;
-            research: components["schemas"]["ResearchStatusDto"];
             runs: components["schemas"]["DispatcherRunDto"][];
             state: components["schemas"]["DispatcherPhaseDto"];
-            /** @description The planned tickets in steps by their dependencies. */
-            steps: components["schemas"]["PlanStepDto"][];
             tickets: components["schemas"]["TicketReadinessDto"][];
             /** Format: int64 */
             version: number;
@@ -4863,6 +4880,19 @@ export interface components {
             key: string;
             state: string;
         };
+        /** @description A running worker as the overview shows it. */
+        WorkerDto: {
+            /** @description Id of the account the run uses. */
+            account?: string | null;
+            run: components["schemas"]["DispatcherRunDto"];
+            /** @description Title of its ticket or question; none once the subject is gone. */
+            title?: string | null;
+            /**
+             * Format: int32
+             * @description Planned tickets waiting for its ticket, also through others.
+             */
+            unlocks: number;
+        };
         /** @description Command run in a fresh worktree before Claude starts. */
         WorktreeSetupStepDto: {
             /** @description Folder relative to the worktree root; `.` is the root itself. */
@@ -6453,6 +6483,53 @@ export interface operations {
                 };
             };
             /** @description `dispatcher-log-query-invalid`, the field in `errors` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_dispatcher_overview: {
+        parameters: {
+            query?: {
+                /** @description Shows the readiness of the tickets of this board only. */
+                boardId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DispatcherOverviewDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown board */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
