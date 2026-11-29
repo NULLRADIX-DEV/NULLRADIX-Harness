@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState, type SubmitEvent } from 'react';
 import { Button } from '../../shared/ui/Button';
+import { settled } from '../../shared/query/settled';
 import { FormError } from '../../shared/ui/FormError';
 import { useDeleteBoard } from '../boards/manage';
 import type { Board } from '../boards/queries';
@@ -32,14 +33,13 @@ export function DeleteBoardDialog({
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ready || remove.isPending) return;
-    // the list drops the board before the call returns: a hook callback would be lost
-    remove
-      .mutateAsync({ board, deleteOpenTickets: open > 0 })
-      .then((deleted) => {
-        onDeleted(board, deleted.deletedTickets.length);
-      })
-      // a refusal shows through the state of the mutation
-      .catch(() => undefined);
+    void removeBoard();
+  }
+
+  // the list drops the board before the call returns: a hook callback would be lost
+  async function removeBoard() {
+    const deleted = await settled(remove.mutateAsync({ board, deleteOpenTickets: open > 0 }));
+    if (deleted !== null) onDeleted(board, deleted.deletedTickets.length);
   }
 
   return (

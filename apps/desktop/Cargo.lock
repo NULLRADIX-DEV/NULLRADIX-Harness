@@ -2603,7 +2603,9 @@ name = "nullradix-desktop"
 version = "0.4.0"
 dependencies = [
  "nullradix-client",
+ "nullradix-domain",
  "nullradix-os",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -2612,6 +2614,8 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.2+spec-1.1.0",
  "url",
 ]
 

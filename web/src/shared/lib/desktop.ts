@@ -14,17 +14,35 @@ export function canPickFolder(): boolean {
   return shellInvoke() !== null;
 }
 
+// The shell answered and said why there is no folder.
 export class FolderPickError extends Error {}
+
+// The shell did not take the call: this window may not ask, so the page stops offering the dialog.
+export class FolderUnavailableError extends FolderPickError {}
+
+// The command refuses with a code and a message; Tauri's own refusals are plain text.
+function refusalText(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const code: unknown = Reflect.get(error, 'code');
+  const message: unknown = Reflect.get(error, 'message');
+  return typeof code === 'string' && typeof message === 'string' ? message : null;
+}
 
 // The folder the person picks in the system dialog; null when they cancel.
 export async function pickFolder(start: string | null): Promise<string | null> {
   const invoke = shellInvoke();
-  if (invoke === null) throw new FolderPickError('This page is not shown by the desktop app.');
+  if (invoke === null) {
+    throw new FolderUnavailableError('This page is not shown by the desktop app.');
+  }
   let chosen: unknown;
   try {
     chosen = await invoke('pick_folder', { start });
   } catch (error) {
-    throw new FolderPickError(typeof error === 'string' ? error : 'The folder dialog failed.');
+    const refusal = refusalText(error);
+    if (refusal === null) {
+      throw new FolderUnavailableError('The folder dialog is not available in this window.');
+    }
+    throw new FolderPickError(refusal);
   }
   if (chosen === null || chosen === undefined) return null;
   if (typeof chosen !== 'string') throw new FolderPickError('The folder dialog gave no folder.');

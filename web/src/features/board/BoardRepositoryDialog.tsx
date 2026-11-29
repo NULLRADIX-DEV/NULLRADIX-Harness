@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState, type SubmitEvent } from 'react';
-import { canPickFolder, pickFolder } from '../../shared/lib/desktop';
+import { FolderUnavailableError, canPickFolder, pickFolder } from '../../shared/lib/desktop';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import {
@@ -39,6 +39,8 @@ export function BoardRepositoryDialog({
   const clear = useClearBoardRepository();
   const [typed, setTyped] = useState<string | null>(null);
   const [pickError, setPickError] = useState<string | null>(null);
+  // the shell turned the call down: this window cannot ask for a folder
+  const [noPicker, setNoPicker] = useState(false);
   const titleId = useId();
   const hintId = useId();
   const labelId = useId();
@@ -78,7 +80,8 @@ export function BoardRepositoryDialog({
         if (chosen !== null) setTyped(chosen);
       })
       .catch((failure: unknown) => {
-        setPickError(failure instanceof Error ? failure.message : 'The folder dialog failed.');
+        if (failure instanceof FolderUnavailableError) setNoPicker(true);
+        else setPickError(failure instanceof Error ? failure.message : 'The folder dialog failed.');
       });
   }
 
@@ -105,7 +108,7 @@ export function BoardRepositoryDialog({
               setTyped(event.target.value);
             }}
           />
-          {canPickFolder() && (
+          {canPickFolder() && !noPicker && (
             <Button type="button" disabled={busy} onClick={browse}>
               Browse...
             </Button>

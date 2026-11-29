@@ -1,7 +1,8 @@
 import { useId, useState, type SubmitEvent } from 'react';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
-import { KEY_MAX_LENGTH, KEY_PATTERN, NAME_MAX_LENGTH } from '../projects/limits';
+import { KEY_PATTERN } from '../projects/limits';
+import { ProjectKeyField, ProjectKeyHint, ProjectNameField } from '../projects/ProjectFields';
 import { useCreateProject, type Project } from '../projects/queries';
 import { projectFormProblem, projectKeyProblem, projectNameProblem } from './boardMessages';
 import { Modal } from './Modal';
@@ -30,35 +31,10 @@ export function NewProjectDialog({
   return (
     <Modal labelledBy={titleId} className="panel db-dialog" onSubmit={submit} onEscape={onClose}>
       <h2 id={titleId}>New project</h2>
-      <label className="field">
-        <span>Project key</span>
-        <input
-          className="mono"
-          value={key}
-          maxLength={KEY_MAX_LENGTH}
-          autoComplete="off"
-          spellCheck={false}
-          aria-describedby={hintId}
-          onChange={(event) => {
-            setKey(event.target.value.toUpperCase());
-          }}
-        />
-      </label>
-      <p id={hintId} className="field-hint muted">
-        2 to 6 characters, a letter first, then letters or digits. Ticket keys start with it.
-      </p>
+      <ProjectKeyField label="Project key" value={key} onChange={setKey} hintId={hintId} />
+      <ProjectKeyHint id={hintId} />
       <FormError message={projectKeyProblem(create.error)} />
-      <label className="field">
-        <span>Project name</span>
-        <input
-          value={name}
-          maxLength={NAME_MAX_LENGTH}
-          autoComplete="off"
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-        />
-      </label>
+      <ProjectNameField label="Project name" value={name} onChange={setName} />
       <FormError message={projectNameProblem(create.error)} />
       <FormError message={projectFormProblem(create.error)} />
       <div className="actions">

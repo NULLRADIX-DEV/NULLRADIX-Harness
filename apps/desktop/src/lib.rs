@@ -1,10 +1,11 @@
 //! The desktop shell: starts or finds the daemon, signs its window in and stays in the tray.
 
 mod launch;
+mod picker;
 mod tray;
 mod update;
 
-use std::path::PathBuf;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{env, fs, thread};
@@ -13,12 +14,11 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_dialog::DialogExt;
 use url::Url;
 
 use crate::launch::{LaunchError, Setup};
 
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 /// Passed by the login entry the daemon writes; a login does not open the window.
 const HIDDEN: &str = "--hidden";
 /// Release builds only; a development shell never takes over the installed one.
@@ -30,6 +30,8 @@ struct Shell {
     /// The daemon the window is signed in to; the only remote origin it may show.
     daemon: Mutex<Option<Url>>,
     signing_in: AtomicBool,
+    /// Capabilities of the folder dialog already granted, by origin.
+    granted: Mutex<HashSet<String>>,
     has_tray: AtomicBool,
 }
 
@@ -39,6 +41,21 @@ impl Shell {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Whether `id` was not granted before; a grant is noted at once.
+    fn first_grant(&self, id: &str) -> bool {
+        self.granted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned())
+    }
+
+    fn revoke_grant(&self, id: &str) {
+        self.granted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
     }
 
     fn set_daemon(&self, origin: Option<Url>) {
@@ -56,7 +73,7 @@ pub fn run() -> Result<(), tauri::Error> {
     }
     let window_shell = Arc::clone(&shell);
     builder
-        .invoke_handler(tauri::generate_handler![pick_folder])
+        .invoke_handler(tauri::generate_handler![picker::pick_folder])
         .manage(Arc::clone(&shell))
         .manage(Arc::new(update::Updates::new(INSTALLED)))
         .setup(move |app| {
@@ -173,6 +190,10 @@ fn sign_in(app: &AppHandle, shell: &Shell) {
     let url = match target {
         Ok(url) => {
             let origin = Url::parse(&url.origin().ascii_serialization()).ok();
+            // the grant comes first: the page may ask as soon as it loads
+            if let Some(origin) = &origin {
+                picker::grant(app, shell, origin);
+            }
             shell.set_daemon(origin);
             Some(url)
         }
@@ -190,7 +211,7 @@ fn sign_in(app: &AppHandle, shell: &Shell) {
 
 /// Whether the window may be handed a confirmation code.
 #[derive(Debug, PartialEq, Eq)]
-enum ConfirmTarget {
+pub(crate) enum ConfirmTarget {
     /// The window shows the daemon it was signed in to.
     Deliver,
     /// The window shows the local page or another origin.
@@ -198,7 +219,7 @@ enum ConfirmTarget {
 }
 
 /// Only a window still showing the signed-in daemon gets a code, never another page.
-fn confirm_target(shown: Option<&Url>, daemon: Option<&Url>) -> ConfirmTarget {
+pub(crate) fn confirm_target(shown: Option<&Url>, daemon: Option<&Url>) -> ConfirmTarget {
     match (shown, daemon) {
         (Some(shown), Some(daemon)) if !is_local(shown) && shown.origin() == daemon.origin() => {
             ConfirmTarget::Deliver
@@ -207,31 +228,7 @@ fn confirm_target(shown: Option<&Url>, daemon: Option<&Url>) -> ConfirmTarget {
     }
 }
 
-/// Asks for a folder with the system dialog; `None` when the person cancels.
-#[tauri::command]
-async fn pick_folder(
-    webview: tauri::Webview,
-    shell: tauri::State<'_, Arc<Shell>>,
-    start: Option<String>,
-) -> Result<Option<String>, String> {
-    let shown = webview.url().ok();
-    if confirm_target(shown.as_ref(), shell.daemon().as_ref()) == ConfirmTarget::NotSignedIn {
-        return Err(String::from(NOT_SIGNED_IN));
-    }
-    let mut dialog = webview.dialog().file().set_parent(&webview.window());
-    if let Some(folder) = start.map(PathBuf::from).filter(|folder| folder.is_dir()) {
-        dialog = dialog.set_directory(folder);
-    }
-    let Some(chosen) = dialog.blocking_pick_folder() else {
-        return Ok(None);
-    };
-    let path = chosen.into_path().map_err(|error| error.to_string())?;
-    path.to_str()
-        .map(|text| Some(text.to_owned()))
-        .ok_or_else(|| String::from("The folder name is not valid text."))
-}
-
-const NOT_SIGNED_IN: &str =
+pub(crate) const NOT_SIGNED_IN: &str =
     "This window is not signed in. Choose Reconnect in the tray menu, then confirm again.";
 
 /// Brings the window to the front, also from the tray or when it is minimized.
@@ -424,22 +421,6 @@ mod tests {
         ] {
             assert_eq!(target(text), None, "{text}");
         }
-    }
-
-    #[test]
-    fn the_page_may_only_ask_for_a_folder_and_only_from_the_loopback() {
-        let text = include_str!("../capabilities/folder-picker.json");
-        let capability: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(
-            capability["permissions"],
-            serde_json::json!(["allow-pick-folder"])
-        );
-        assert_eq!(capability["windows"], serde_json::json!(["main"]));
-        assert_eq!(
-            capability["remote"]["urls"],
-            serde_json::json!(["http://127.0.0.1:*"])
-        );
-        assert!(include_str!("../build.rs").contains("&[\"pick_folder\"]"));
     }
 
     #[test]

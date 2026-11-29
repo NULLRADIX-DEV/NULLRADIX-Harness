@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FolderPickError, canPickFolder, pickFolder } from './desktop';
+import { FolderPickError, FolderUnavailableError, canPickFolder, pickFolder } from './desktop';
 
 function shellReplies(
   invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>,
@@ -14,7 +14,7 @@ describe('the folder dialog of the desktop shell', () => {
 
   it('is not there in a plain browser', async () => {
     expect(canPickFolder()).toBe(false);
-    await expect(pickFolder(null)).rejects.toThrow(FolderPickError);
+    await expect(pickFolder(null)).rejects.toThrow(FolderUnavailableError);
   });
 
   it('is not taken for a page that only has a similar name', () => {
@@ -37,12 +37,21 @@ describe('the folder dialog of the desktop shell', () => {
     await expect(pickFolder(null)).resolves.toBeNull();
   });
 
-  it('passes on the reason the shell gives', async () => {
-    shellReplies(() => Promise.reject(new Error('not allowed')));
-    await expect(pickFolder(null)).rejects.toThrow('The folder dialog failed.');
-    // the shell rejects with the plain text of its error
-    shellReplies(vi.fn().mockRejectedValue('This window is not signed in.'));
-    await expect(pickFolder(null)).rejects.toThrow('This window is not signed in.');
+  it('passes on the message the shell gives with its code', async () => {
+    shellReplies(
+      vi.fn().mockRejectedValue({ code: 'not-signed-in', message: 'Choose Reconnect first.' }),
+    );
+    const failure = await pickFolder(null).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(FolderPickError);
+    expect(failure).not.toBeInstanceOf(FolderUnavailableError);
+    expect(failure).toHaveProperty('message', 'Choose Reconnect first.');
+  });
+
+  it('reads a refusal without a code as the window not being allowed to ask', async () => {
+    shellReplies(vi.fn().mockRejectedValue('pick_folder not allowed on window main'));
+    await expect(pickFolder(null)).rejects.toThrow(FolderUnavailableError);
+    shellReplies(() => Promise.reject(new Error('internal')));
+    await expect(pickFolder(null)).rejects.toThrow('The folder dialog is not available');
   });
 
   it('refuses an answer that is no folder name', async () => {

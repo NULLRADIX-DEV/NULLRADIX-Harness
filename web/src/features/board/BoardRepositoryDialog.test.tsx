@@ -235,15 +235,36 @@ describe('BoardRepositoryDialog', () => {
       expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
     });
 
-    it('shows why the dialog of the shell failed', async () => {
+    it('shows why the shell gave no folder', async () => {
       Reflect.set(window, '__TAURI_INTERNALS__', {
-        invoke: () => Promise.reject(new Error('internal')),
+        invoke: vi.fn().mockRejectedValue({
+          code: 'invalid-folder',
+          message: 'The folder name is not valid text.',
+        }),
       });
       boardAdminServer();
       renderApp('/board');
       const dialog = await openDialog();
       await userEvent.click(dialog.getByRole('button', { name: 'Browse...' }));
-      expect(await dialog.findByRole('alert')).toHaveTextContent('The folder dialog failed.');
+      expect(await dialog.findByRole('alert')).toHaveTextContent(
+        'The folder name is not valid text.',
+      );
+      expect(dialog.getByRole('button', { name: 'Browse...' })).toBeInTheDocument();
+    });
+
+    it('stops offering the dialog when the shell does not allow this window to ask', async () => {
+      Reflect.set(window, '__TAURI_INTERNALS__', {
+        invoke: vi.fn().mockRejectedValue('pick_folder not allowed on window main'),
+      });
+      boardAdminServer();
+      renderApp('/board');
+      const dialog = await openDialog();
+      await userEvent.click(dialog.getByRole('button', { name: 'Browse...' }));
+      await waitFor(() => {
+        expect(dialog.queryByRole('button', { name: 'Browse...' })).not.toBeInTheDocument();
+      });
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+      expect(dialog.getByRole('textbox', { name: 'Folder in the checkout' })).toBeInTheDocument();
     });
   });
 });

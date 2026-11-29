@@ -4,7 +4,9 @@ import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { useCreateBoard } from '../boards/manage';
 import type { Board } from '../boards/queries';
-import { KEY_MAX_LENGTH, KEY_PATTERN, NAME_MAX_LENGTH } from '../projects/limits';
+import { settled } from '../../shared/query/settled';
+import { KEY_PATTERN } from '../projects/limits';
+import { ProjectKeyField, ProjectKeyHint, ProjectNameField } from '../projects/ProjectFields';
 import { projectsQuery, useCreateProject } from '../projects/queries';
 import {
   BOARD_NAME_MAX_LENGTH,
@@ -54,19 +56,22 @@ export function NewBoardDialog({
   async function create() {
     let projectId = choice;
     if (makesProject) {
-      const project = await createProject.mutateAsync({ key: projectKey, name: projectName });
+      const project = await settled(
+        createProject.mutateAsync({ key: projectKey, name: projectName }),
+      );
+      if (project === null) return;
       // a refused board must not make the project a second time on the next try
       setChosen(project.id);
       projectId = project.id;
     }
-    onCreated(await createBoard.mutateAsync({ projectId, name }));
+    const created = await settled(createBoard.mutateAsync({ projectId, name }));
+    if (created !== null) onCreated(created);
   }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ready || busy) return;
-    // a refusal shows through the state of the two mutations
-    create().catch(() => undefined);
+    void create();
   }
 
   return (
@@ -95,37 +100,20 @@ export function NewBoardDialog({
           </label>
           {makesProject && (
             <>
-              <label className="field">
-                <span>Project key</span>
-                <input
-                  className="mono"
-                  value={projectKey}
-                  maxLength={KEY_MAX_LENGTH}
-                  autoComplete="off"
-                  spellCheck={false}
-                  autoFocus
-                  aria-describedby={hintId}
-                  onChange={(event) => {
-                    setProjectKey(event.target.value.toUpperCase());
-                  }}
-                />
-              </label>
-              <p id={hintId} className="field-hint muted">
-                2 to 6 characters, a letter first, then letters or digits. Ticket keys start with
-                it.
-              </p>
+              <ProjectKeyField
+                label="Project key"
+                value={projectKey}
+                onChange={setProjectKey}
+                hintId={hintId}
+                autoFocus
+              />
+              <ProjectKeyHint id={hintId} />
               <FormError message={projectKeyProblem(projectError)} />
-              <label className="field">
-                <span>Project name</span>
-                <input
-                  value={projectName}
-                  maxLength={NAME_MAX_LENGTH}
-                  autoComplete="off"
-                  onChange={(event) => {
-                    setProjectName(event.target.value);
-                  }}
-                />
-              </label>
+              <ProjectNameField
+                label="Project name"
+                value={projectName}
+                onChange={setProjectName}
+              />
               <FormError message={projectNameProblem(projectError)} />
             </>
           )}
