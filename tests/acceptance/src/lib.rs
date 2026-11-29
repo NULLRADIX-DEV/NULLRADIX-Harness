@@ -61,7 +61,7 @@ pub fn check(path: &Path, binaries: &Binaries) -> anyhow::Result<()> {
     compare(&expected, &recording)
 }
 
-/// Refuses a recording that holds a Claude run token; goldens never keep one.
+/// Refuses a recording holding a Claude run token; goldens never keep one.
 fn ensure_no_tokens(recording: &[Value]) -> anyhow::Result<()> {
     let token = regex::Regex::new(r"sk-ant-oat[0-9]*-[A-Za-z0-9_-]{4,}")?;
     for (index, entry) in recording.iter().enumerate() {

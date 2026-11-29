@@ -23,7 +23,7 @@ const MESSAGES = {
   'theme-has-no-code': 'This theme has no code to run any more.',
 };
 
-// Theme code is the one thing here that runs inside the app; it has its own switch.
+// Theme code is the one thing here running inside the app; it has its own switch.
 function CodeSwitch({ theme }: { theme: Theme }) {
   const set = useSetThemeCode();
   return (

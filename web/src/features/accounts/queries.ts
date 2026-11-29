@@ -93,7 +93,7 @@ export function useDeleteAccount() {
   });
 }
 
-// The token is sent once and never kept: the account only says that one is set.
+// The token is sent once and never kept: the account only says one is set.
 export function useSetRunToken() {
   const invalidate = useInvalidate(accountKeys.all);
   return useMutation({

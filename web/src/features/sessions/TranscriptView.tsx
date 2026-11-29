@@ -8,7 +8,7 @@ type Entry<K extends TranscriptEntry['kind']> = Extract<TranscriptEntry, { kind:
 // Prompts longer than this show cut first.
 const PROMPT_CLAMP_LINES = 12;
 const PROMPT_CLAMP_CHARS = 1200;
-// Distance to the end in pixels that still counts as at the bottom.
+// Distance to the end in pixels still counting as at the bottom.
 const BOTTOM_SLACK = 48;
 
 function clock(at: string): string {
@@ -239,7 +239,7 @@ const EntryView = memo(function EntryView({ entry }: { entry: TranscriptEntry })
   );
 });
 
-// The transcript as a chat that follows its end while the reader is there.
+// The transcript as a chat following its end while the reader is there.
 export function TranscriptView({
   transcript,
   running,

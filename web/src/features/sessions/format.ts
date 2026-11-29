@@ -78,7 +78,7 @@ export function groupByTicket(sessions: readonly Session[]): SessionGroup[] {
   return loose.length > 0 ? [...groups, { ticket: null, sessions: loose }] : groups;
 }
 
-// Counts of the states that need attention: "1 running, 2 stale".
+// Counts of the states needing attention: "1 running, 2 stale".
 export function summarize(sessions: readonly Session[]): string {
   return (['running', 'waiting', 'stale'] as const)
     .map((state) => [state, sessions.filter((each) => each.displayState === state).length] as const)

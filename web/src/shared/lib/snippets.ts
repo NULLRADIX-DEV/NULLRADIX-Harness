@@ -1,7 +1,7 @@
 // The link to the active CSS snippets; it sits after the theme stylesheet so snippets win.
 export const SNIPPETS_LINK_ID = 'nullradix-snippets-css';
 
-// Every snippet link has it, also the ones that wait for a newer one to load.
+// Every snippet link has it, also the ones waiting for a newer one to load.
 export const SNIPPETS_LINK_SELECTOR = 'link[data-snippets]';
 
 export const SNIPPETS_URL = '/api/v1/snippets/active.css';

@@ -60,7 +60,7 @@ function CopyCommand({ command }: { command: string }) {
   );
 }
 
-// One favorite: note, tickets, folder, state, resumptions and the command that resumes it.
+// One favorite: note, tickets, folder, state, resumptions and its resume command.
 function FavoriteItem({ favorite, now }: { favorite: Favorite; now: number }) {
   const [note, setNote] = useState(favorite.note);
   const mark = useMarkFavorite();
@@ -135,7 +135,7 @@ function FavoriteItem({ favorite, now }: { favorite: Favorite; now: number }) {
   );
 }
 
-// Marked sessions, kept past the session list with the command that resumes them.
+// Marked sessions, kept past the session list with their resume command.
 export function FavoritesSection({ now }: { now: number }) {
   const { status, data } = useQuery(favoritesQuery());
   if (status !== 'success' || data.length === 0) return null;

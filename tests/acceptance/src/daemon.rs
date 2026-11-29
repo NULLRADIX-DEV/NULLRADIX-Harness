@@ -20,10 +20,10 @@ const WIND_DOWN: Duration = Duration::from_secs(30);
 /// Sources each binary is built from; a newer file there means it is stale.
 const NULLRADIX_SOURCES: &[&str] = &["apps/cli", "crates"];
 const FAKE_CLAUDE_SOURCES: &[&str] = &["apps/fake-claude"];
-/// Directories that do not go into a binary.
+/// Directories not going into a binary.
 const NOT_BUILT: &[&str] = &["target", "tests", "benches"];
 
-/// Variables a developer's shell may carry that would change what the daemon records.
+/// Variables a developer's shell may carry, changing what the daemon records.
 const SCRUBBED: &[&str] = &[
     "NULLRADIX_PORT",
     "NULLRADIX_BIND",

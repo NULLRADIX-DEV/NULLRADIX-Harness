@@ -215,7 +215,7 @@ export function AbortReasonsCard({ stats }: { stats: DispatchStats }) {
   );
 }
 
-// Readiness reasons that wait for another ticket, a merge or a question.
+// Readiness reasons waiting for another ticket, a merge or a question.
 const WAITING = /^waits for (?:the merge of |question )?/;
 // Reasons hanging on a label: opt-in missing or opt-out set.
 const LABEL_PREFIX = 'label "';

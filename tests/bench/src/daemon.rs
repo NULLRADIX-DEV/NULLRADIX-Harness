@@ -15,7 +15,7 @@ const STARTUP: Duration = Duration::from_secs(60);
 const STOP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(2);
 
-/// Variables of a developer's shell that would change what the daemon does.
+/// Variables of a developer's shell changing what the daemon does.
 const SCRUBBED: &[&str] = &[
     "NULLRADIX_PORT",
     "NULLRADIX_BIND",

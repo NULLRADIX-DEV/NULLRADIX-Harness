@@ -72,7 +72,7 @@ function SdkShell() {
 
 const ocean = (slots: ThemeSlots) => ({ id: 'ocean', slots });
 
-// A shell that tries to change the parts it was given.
+// A shell trying to change the parts it was given.
 function Tamper({ parts, nav }: ShellProps) {
   let refused = 0;
   const attempts = [

@@ -32,7 +32,7 @@ export function ticketRunsQuery(ticketKey: string) {
   });
 }
 
-// The run that started a Claude Code session; null when none is recorded.
+// The run starting a Claude Code session; null when none is recorded.
 export function sessionRunQuery(sessionId: string, runName: string | null | undefined) {
   return queryOptions({
     queryKey: [...runKeys.all, 'session', sessionId, runName ?? ''] as const,

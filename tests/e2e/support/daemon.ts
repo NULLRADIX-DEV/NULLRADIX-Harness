@@ -14,7 +14,7 @@ const STARTUP_MS = 60_000;
 const WIND_DOWN_MS = 30_000;
 const POLL_MS = 50;
 
-// Variables a developer's shell may carry that would change what the daemon does.
+// Variables a developer's shell may carry, changing what the daemon does.
 const SCRUBBED = [
   'NULLRADIX_PORT',
   'NULLRADIX_BIND',
@@ -199,7 +199,7 @@ export class Daemon {
     return reply === '' ? null : (JSON.parse(reply) as unknown);
   }
 
-  // The path that opens a browser session; the code works once.
+  // The path opening a browser session; the code works once.
   async handoff(): Promise<string> {
     return text(await this.api('POST', '/api/v1/auth/handoffs'), 'path');
   }

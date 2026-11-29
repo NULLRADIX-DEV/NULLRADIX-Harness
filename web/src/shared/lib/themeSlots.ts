@@ -2,7 +2,7 @@ import type { ThemeDefinition } from '@nullradix/theme-sdk';
 import type { Theme } from '../query/themes';
 import { getTheme } from './themeRegistry';
 
-// The registered theme that counts now: the shown one, and only while its code switch is on.
+// The registered theme counting now: the shown one, and only while its code switch is on.
 export function activeThemeDefinition(
   mode: string,
   themes: readonly Theme[] | undefined,

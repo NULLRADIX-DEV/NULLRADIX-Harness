@@ -9,7 +9,7 @@ import './review.css';
 
 const BASE_LENGTH = 8;
 
-// The branch of a ticket against its target, and the tests of the run that finished it.
+// The branch of a ticket against its target, and the tests of the run finishing it.
 export function TicketReview({
   ticketKey,
   version,

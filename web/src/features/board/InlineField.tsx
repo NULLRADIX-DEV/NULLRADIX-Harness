@@ -5,7 +5,7 @@ function trimmed(text: string): string {
   return text.trim();
 }
 
-// Text field that saves when it is left or on Enter, and only when the value changed.
+// Text field saving when it is left or on Enter, and only when the value changed.
 export function InlineField({
   label,
   value,

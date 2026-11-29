@@ -74,7 +74,7 @@ interface OrderBody {
   version: number;
 }
 
-// The board fake plus an in-memory inbox that guards its saved order by a version.
+// The board fake plus an in-memory inbox guarding its saved order by a version.
 function server(initial: InboxItem[] = ENTRIES) {
   const model = { items: [...initial], version: 1 };
   const { api } = boardServer();
@@ -289,7 +289,7 @@ describe('InboxPage', () => {
     await waitFor(() => {
       expect(model.version).toBe(2);
     });
-    // a reload that read the database before the save answers with the old version
+    // a reload reading the database before the save answers with the old version
     api.set(`GET ${INBOX}`, () => json(200, list(model.items, 1)));
     announce('ticket', 8);
     await waitFor(() => {

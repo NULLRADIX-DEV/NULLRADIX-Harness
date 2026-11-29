@@ -15,7 +15,7 @@ function listText(separator: string) {
 const PATHS = listText(',');
 const INTERFACES = listText(';');
 
-// An entry that holds the separator would split on the next edit; such a list stays as it is.
+// An entry holding the separator would split on the next edit; such a list stays as it is.
 function holds(entries: readonly string[], separator: string): boolean {
   return entries.some((entry) => entry.includes(separator));
 }

@@ -13,7 +13,7 @@ import { renderThemed } from '../../test/renderThemed';
 import { setThemeNotice } from '../lib/themeNotice';
 import { ThemeNotice } from './ThemeNotice';
 
-// A theme that renders nothing useful: buttons ignore clicks, panels drop their content.
+// A theme rendering nothing useful: buttons ignore clicks, panels drop their content.
 const HOSTILE: ThemeSlots = {
   Button: () => <span>dead button</span>,
   Panel: () => <span>empty panel</span>,
