@@ -966,6 +966,7 @@ pub(crate) mod tests {
             default_folder: dir.path().join("backups"),
             staging: dir.path().join("restore"),
             shares: nullradix_domain::NetworkShares::default(),
+            owner: dir.path().display().to_string(),
         }));
         (backups, dir)
     }

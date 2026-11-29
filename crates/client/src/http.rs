@@ -1905,7 +1905,10 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines, reason = "wires every service")]
-    async fn test_state(ready: std::sync::mpsc::Sender<Secret>, scratch: &std::path::Path) -> ApiState {
+    async fn test_state(
+        ready: std::sync::mpsc::Sender<Secret>,
+        scratch: &std::path::Path,
+    ) -> ApiState {
         let store = Arc::new(Store::in_memory().await.unwrap());
         let auth = Arc::new(AuthService::new(
             store.clone(),
@@ -2057,6 +2060,7 @@ mod tests {
                     default_folder: scratch.join("backups"),
                     staging: scratch.join("restore"),
                     shares: nullradix_domain::NetworkShares::default(),
+                    owner: scratch.display().to_string(),
                 },
             )),
             accounts: accounts.clone(),

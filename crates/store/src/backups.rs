@@ -27,6 +27,8 @@ const TRACKED: &str =
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'";
 /// Ends the name of a copy still being written.
 const PARTIAL: &str = ".partial";
+/// Names the data folder whose backups a folder holds.
+const OWNER: &str = ".nullradix-owner";
 
 fn io_error(error: io::Error) -> AppError {
     AppError::internal(error)
@@ -343,6 +345,28 @@ impl BackupFiles for Store {
     async fn remove(&self, file: &Path) -> Result<(), AppError> {
         let file = file.to_path_buf();
         blocking(move || remove_if_present(&file)).await
+    }
+
+    async fn owner(
+        &self,
+        folder: &Path,
+        owner: &str,
+        mark: bool,
+    ) -> Result<Option<String>, AppError> {
+        let (path, owner) = (folder.join(OWNER), owner.to_owned());
+        blocking(move || match fs::read_to_string(&path) {
+            Ok(found) => Ok(Some(found)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && mark => {
+                if let Some(dir) = path.parent() {
+                    nullradix_os::create_data_dir(dir)?;
+                }
+                nullradix_os::write_private(&path, owner.as_bytes())?;
+                Ok(Some(owner))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        })
+        .await
     }
 
     async fn exists(&self, file: &Path) -> Result<bool, AppError> {
@@ -854,6 +878,23 @@ mod tests {
             settle_interrupted_swap(&path).unwrap(),
             Interrupted::Nothing
         );
+    }
+
+    #[tokio::test]
+    async fn a_folder_is_marked_once_and_read_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_memory().await.unwrap();
+        let folder = dir.path().join("backups");
+        assert_eq!(
+            store.owner(&folder, "/data/one", false).await.unwrap(),
+            None
+        );
+        assert!(!folder.exists());
+        let marked = store.owner(&folder, "/data/one", true).await.unwrap();
+        assert_eq!(marked.as_deref(), Some("/data/one"));
+        let kept = store.owner(&folder, "/data/two", true).await.unwrap();
+        assert_eq!(kept.as_deref(), Some("/data/one"));
+        assert_eq!(store.list(&folder).await.unwrap(), Vec::new());
     }
 
     #[tokio::test]

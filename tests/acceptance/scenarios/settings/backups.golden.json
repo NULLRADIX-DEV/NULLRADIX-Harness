@@ -138,7 +138,7 @@
     "exitCode": 0,
     "name": "restore from the terminal",
     "stderr": "",
-    "stdout": "nullradix-<STAMP>-manual.db is checked; the daemon restarts with it\nrestored: restored; the dispatcher stays off until you turn it on\nthe replaced database is kept as nullradix-<STAMP>-pre-restore.db\n"
+    "stdout": "nullradix-<STAMP>-manual.db is checked; the daemon restarts with it\nrestored nullradix-<STAMP>-manual.db; the dispatcher stays off until you turn it on\nthe replaced database is kept as the backup nullradix-<STAMP>-pre-restore.db\n"
   },
   {
     "name": "only the project of the backup is back",
@@ -171,7 +171,7 @@
     "response": {
       "json": {
         "lastRestore": {
-          "detail": "restored; the dispatcher stays off until you turn it on",
+          "detail": "the dispatcher stays off until you turn it on",
           "outcome": "restored",
           "safety": "nullradix-<STAMP>-pre-restore.db",
           "source": "nullradix-<STAMP>-manual.db"

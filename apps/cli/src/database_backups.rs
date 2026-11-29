@@ -65,6 +65,7 @@ fn service_with(
         default_folder: config.paths.data.join(BACKUPS_DIR),
         staging: config.paths.data.join(RESTORE_DIR),
         shares: shares(config),
+        owner: config.paths.data.display().to_string(),
     }))
 }
 

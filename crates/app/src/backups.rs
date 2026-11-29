@@ -58,6 +58,13 @@ pub trait BackupFiles: Send + Sync {
     async fn remove(&self, file: &Path) -> Result<(), AppError>;
     /// Whether `file` is a regular file; a link is none.
     async fn exists(&self, file: &Path) -> Result<bool, AppError>;
+    /// Who owns `folder`: its owner mark, written as `owner` first when `mark` and none is there.
+    async fn owner(
+        &self,
+        folder: &Path,
+        owner: &str,
+        mark: bool,
+    ) -> Result<Option<String>, AppError>;
 }
 
 /// The backup settings in the store, with the version guarding them.
@@ -337,6 +344,8 @@ pub struct BackupParts {
     /// Where a restore puts its checked copy until the swap.
     pub staging: PathBuf,
     pub shares: NetworkShares,
+    /// Names this data folder in the folder it backs up into; another one is refused there.
+    pub owner: String,
 }
 
 /// The last scheduled backup that failed, kept until one succeeds.
@@ -440,10 +449,29 @@ impl BackupService {
         Ok(())
     }
 
-    /// The folder backups go to now, checked against the allowed shares.
+    /// Refuses a folder another data folder backs up into; `mark` claims an unmarked one.
+    async fn owned(&self, folder: &Path, mark: bool) -> Result<(), AppError> {
+        let owner = &self.parts.owner;
+        match self.parts.files.owner(folder, owner, mark).await? {
+            Some(found) if &found != owner => Err(field(
+                AppError::conflict(
+                    "backup-folder-taken",
+                    format!(
+                        "{} holds the backups of {found}; choose a folder of its own for this profile",
+                        folder.display()
+                    ),
+                ),
+                "folder",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The folder backups go to now, checked against the allowed shares and its owner.
     pub async fn folder(&self) -> Result<PathBuf, AppError> {
         let folder = self.folder_of(&self.stored().await?.0);
         self.checked(&folder)?;
+        self.owned(&folder, false).await?;
         Ok(folder)
     }
 
@@ -456,7 +484,11 @@ impl BackupService {
     pub async fn overview(&self) -> Result<BackupOverview, AppError> {
         let (settings, version) = self.stored().await?;
         let folder = self.folder_of(&settings);
-        let (backups, folder_problem) = match self.checked(&folder) {
+        let usable = match self.checked(&folder) {
+            Ok(()) => self.owned(&folder, false).await,
+            Err(refused) => Err(refused),
+        };
+        let (backups, folder_problem) = match usable {
             Ok(()) => (self.found(&folder).await?, None),
             Err(refused) => (Vec::new(), Some(refused.message().to_owned())),
         };
@@ -516,6 +548,7 @@ impl BackupService {
         let settings = self.stored().await?.0;
         let folder = self.folder_of(&settings);
         self.checked(&folder)?;
+        self.owned(&folder, true).await?;
         let name = self.free_name(&folder, reason).await?;
         let text = name.to_string();
         match self.parts.files.snapshot(&folder, &text).await? {
@@ -570,10 +603,9 @@ impl BackupService {
     }
 
     async fn scheduled(&self) -> Result<Option<BackupEntry>, AppError> {
+        // the refusal of a folder that cannot be used, before any file call
+        self.folder().await?;
         let overview = self.overview().await?;
-        if let Some(problem) = overview.folder_problem {
-            return Err(AppError::invalid("network-path-refused", problem));
-        }
         match overview.next_due {
             Some(due) if due <= self.parts.clock.now() => {
                 self.create(BackupReason::Scheduled).await.map(Some)
@@ -787,6 +819,7 @@ mod tests {
         verdicts: Mutex<Vec<Verdict>>,
         /// Every path a call touched, for checks that nothing was touched.
         calls: Mutex<Vec<PathBuf>>,
+        owners: Mutex<BTreeMap<PathBuf, String>>,
         /// When set, the next staging tells `staging` it started and waits for `release`.
         hold: AtomicBool,
         staging: tokio::sync::Notify,
@@ -860,6 +893,22 @@ mod tests {
         async fn exists(&self, file: &Path) -> Result<bool, AppError> {
             self.calls.lock().push(file.to_path_buf());
             Ok(self.files.lock().contains_key(file))
+        }
+
+        async fn owner(
+            &self,
+            folder: &Path,
+            owner: &str,
+            mark: bool,
+        ) -> Result<Option<String>, AppError> {
+            self.calls.lock().push(folder.to_path_buf());
+            let mut owners = self.owners.lock();
+            if mark {
+                owners
+                    .entry(folder.to_path_buf())
+                    .or_insert_with(|| owner.to_owned());
+            }
+            Ok(owners.get(folder).cloned())
         }
     }
 
@@ -957,6 +1006,7 @@ mod tests {
             default_folder: folder.clone(),
             staging: folder.with_file_name("restore"),
             shares,
+            owner: String::from("/data/one"),
         });
         Fixture {
             service,
@@ -1502,6 +1552,34 @@ mod tests {
         let (staged, ()) = tokio::join!(request, stop);
         assert_eq!(staged.unwrap_err().code(), "daemon-stopping");
         assert_eq!(fixture.service.take_restore(), None);
+    }
+
+    #[tokio::test]
+    async fn a_folder_of_another_data_folder_is_refused() {
+        let fixture = fixture();
+        fixture
+            .files
+            .owners
+            .lock()
+            .insert(fixture.folder.clone(), String::from("/data/two"));
+        let created = fixture.service.create(BackupReason::Manual).await;
+        assert_eq!(created.unwrap_err().code(), "backup-folder-taken");
+        let overview = fixture.service.overview().await.unwrap();
+        assert!(overview.folder_problem.unwrap().contains("/data/two"));
+        let name = BackupName::new(Timestamp::from_millis(START), BackupReason::Manual);
+        let file = fixture.service.file(&name.to_string()).await;
+        assert_eq!(file.unwrap_err().code(), "backup-folder-taken");
+        assert_eq!(fixture.files.names(&fixture.folder), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn the_first_backup_claims_its_folder() {
+        let fixture = fixture();
+        fixture.service.create(BackupReason::Manual).await.unwrap();
+        assert_eq!(
+            fixture.files.owners.lock().get(&fixture.folder).cloned(),
+            Some(String::from("/data/one"))
+        );
     }
 
     #[tokio::test]
