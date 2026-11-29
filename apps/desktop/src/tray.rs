@@ -324,7 +324,10 @@ impl Live {
     }
 
     fn refresh(&self) {
-        let _ = self.wake.send(());
+        // the poll thread holds the other end for the life of the app
+        if self.wake.send(()).is_err() {
+            eprintln!("cannot refresh the tray: its poll has ended");
+        }
     }
 }
 
