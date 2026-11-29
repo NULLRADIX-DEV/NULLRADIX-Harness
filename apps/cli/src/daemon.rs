@@ -243,6 +243,15 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
             Arc::new(SystemClock),
             Arc::new(OsLocalTime),
         )),
+        dispatcher_log: deciding.log,
+        suggestions: Arc::new(
+            nullradix_app::dispatch::suggestions::SuggestionService::new(
+                Arc::new(store.clone()),
+                dispatcher_config.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            ),
+        ),
         account_pauses,
         usage: account_services.usage,
         logins: account_services.logins.clone(),
@@ -400,6 +409,7 @@ struct Deciding {
     decisions: Arc<ReviewDecisions>,
     merges: Arc<nullradix_app::dispatch::merge_jobs::MergeQueue>,
     retries: Arc<nullradix_app::dispatch::merge_retry::MergeRetry>,
+    log: Arc<nullradix_app::dispatch::log::DispatchLog>,
 }
 
 /// The dispatcher and its beat: a pass every minute until the daemon stops.
@@ -440,6 +450,7 @@ fn start_dispatcher(
         worktrees: parts.board.worktrees.clone(),
         worktree_repository: Arc::new(store.clone()),
         merge_jobs: Arc::new(store.clone()),
+        titles: Arc::new(store.clone()),
         merge_git: Arc::new(
             nullradix_runner::LocalMergeGit::new(Some(parts.plugin))
                 .with_network_shares(parts.shares.clone()),
@@ -469,6 +480,7 @@ fn start_dispatcher(
             decisions: dispatcher.decisions,
             merges: dispatcher.merges,
             retries: dispatcher.retries,
+            log: dispatcher.log,
         },
         dispatching,
     )

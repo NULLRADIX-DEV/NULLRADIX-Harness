@@ -286,8 +286,10 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "ready": true,
             "reason": "ready",
-            "title": "Build the login"
+            "title": "Build the login",
+            "waitsOn": []
           }
         ],
         "version": 4,

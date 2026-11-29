@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT 'ticket' AS \"kind!: String\", p.key AS \"project!: String\",\n                      t.number AS \"number!: i64\", t.title AS \"title!: String\"\n               FROM json_each(?1) j\n               JOIN projects p ON p.key = json_extract(j.value, '$.p')\n               JOIN tickets t ON t.project_id = p.id AND t.number = json_extract(j.value, '$.n')\n               UNION ALL\n               SELECT 'question', p.key, q.number, q.title\n               FROM json_each(?2) j\n               JOIN projects p ON p.key = json_extract(j.value, '$.p')\n               JOIN questions q ON q.project_id = p.id AND q.number = json_extract(j.value, '$.n')",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind!: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "project!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "be24518703bae89ad8f7056fe2919f7a7a42539ff9764225770db544ca7c21b3"
+}

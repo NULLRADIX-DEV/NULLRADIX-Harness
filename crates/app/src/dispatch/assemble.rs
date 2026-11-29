@@ -30,6 +30,7 @@ use super::stale::ReleaseStale;
 use super::start::{StarterParts, TicketStarter};
 use super::start_ready::StartReady;
 use super::state::{DispatcherStateRepository, DispatcherStateService};
+use super::titles::SubjectTitles;
 use super::tracking::AutoRunRepository;
 use crate::accounts::AccountService;
 use crate::boards::{ActorRepository, BoardRepository};
@@ -69,6 +70,7 @@ pub struct DispatcherDeps {
     pub worktrees: Arc<WorktreeService>,
     pub worktree_repository: Arc<dyn WorktreeRepository>,
     pub merge_jobs: Arc<dyn MergeJobRepository>,
+    pub titles: Arc<dyn SubjectTitles>,
     pub merge_git: Arc<dyn MergeGit>,
     pub reviews: Arc<ReviewService>,
     pub clock: Arc<dyn Clock>,
@@ -96,6 +98,7 @@ pub struct Dispatcher {
     pub merges: Arc<MergeQueue>,
     /// Retry of a merge, serialized with the pass.
     pub retries: Arc<MergeRetry>,
+    pub log: Arc<DispatchLog>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -172,7 +175,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         log.clone(),
     );
     let research = ResearchRuns::new(ResearchParts {
-        questions: deps.questions,
+        questions: deps.questions.clone(),
         tickets: deps.tickets.clone(),
         comments: deps.comments.clone(),
         boards: deps.boards.clone(),
@@ -193,7 +196,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         notifier: deps.notifier.clone(),
     });
     let merges = Arc::new(MergeQueue::new(
-        deps.merge_jobs,
+        deps.merge_jobs.clone(),
         deps.worktree_repository.clone(),
         deps.config.clone(),
         deps.clock.clone(),
@@ -361,6 +364,10 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         accounts: accounts.clone(),
         runs: deps.runs,
         boards: deps.boards,
+        account_list: deps.accounts.clone(),
+        titles: deps.titles,
+        merge_jobs: deps.merge_jobs.clone(),
+        worktrees: deps.worktree_repository.clone(),
         clock: deps.clock,
         local: deps.local_time,
         interval: deps.interval,
@@ -377,5 +384,6 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         decisions,
         merges,
         retries,
+        log,
     }
 }

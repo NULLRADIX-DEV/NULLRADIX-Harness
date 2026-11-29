@@ -8,7 +8,7 @@
 )]
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -32,6 +32,7 @@ use nullradix_app::dispatch::merge_git::{
 use nullradix_app::dispatch::pause::{NoPauseHook, PauseHook, PauseKind};
 use nullradix_app::dispatch::runs::{DispatchRuns, RunFilesPort};
 use nullradix_app::dispatch::setup::{SetupFailure, SetupOutcome, SetupRequest, WorktreeSetupPort};
+use nullradix_app::dispatch::titles::SubjectTitles;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::notifier::{Notice, NoticeKind, Notifier};
@@ -455,6 +456,24 @@ impl AccountLimits for FakeLimits {
     }
 }
 
+/// Title reads of the status, counted.
+struct CountedTitles {
+    inner: Arc<Store>,
+    reads: AtomicUsize,
+}
+
+#[async_trait]
+impl SubjectTitles for CountedTitles {
+    async fn titles(
+        &self,
+        tickets: &[nullradix_domain::TicketKey],
+        questions: &[nullradix_domain::QuestionKey],
+    ) -> Result<HashMap<String, String>, nullradix_app::AppError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.titles(tickets, questions).await
+    }
+}
+
 /// Pause storage adding a pause right after the next read, as another writer would.
 struct InjectingPauses {
     inner: Arc<Store>,
@@ -764,6 +783,7 @@ struct Fixture {
     accounts: Arc<AccountService>,
     limits: Arc<FakeLimits>,
     pauses: Arc<InjectingPauses>,
+    titles: Arc<CountedTitles>,
     config: Arc<DispatcherConfigService>,
     tickets: Arc<TicketService>,
     comments: Arc<CommentService>,
@@ -932,6 +952,10 @@ async fn fixture() -> Fixture {
         inner: store.clone(),
         inject: Mutex::new(None),
     });
+    let titles = Arc::new(CountedTitles {
+        inner: store.clone(),
+        reads: AtomicUsize::new(0),
+    });
     let dispatcher = assemble(DispatcherDeps {
         config: config.clone(),
         states: store.clone(),
@@ -955,6 +979,7 @@ async fn fixture() -> Fixture {
         worktrees: worktrees.clone(),
         worktree_repository: store.clone(),
         merge_jobs: store.clone(),
+        titles: titles.clone(),
         merge_git: git.clone(),
         reviews: reviews.clone(),
         clock: clock.clone(),
@@ -976,6 +1001,7 @@ async fn fixture() -> Fixture {
         accounts,
         limits,
         pauses,
+        titles,
         config,
         tickets,
         comments,
@@ -4863,6 +4889,43 @@ async fn a_repository_fault_pauses_the_automation_for_thirty_minutes() {
 }
 
 #[tokio::test]
+async fn the_overview_counts_the_automatic_researches_of_the_day_and_a_pause_until_it_ends() {
+    let f = fixture().await;
+    f.advance(1);
+    f.auto_research(5, 5).await;
+    f.dispatcher.pass.run().await;
+    f.advance(1);
+    let key = f.open_question("Broken").await;
+    f.detached.fail_create.store(true, Ordering::SeqCst);
+    f.dispatcher.pass.run().await;
+    let research = f.dispatcher.service.overview(None).await.unwrap().research;
+    let now = nullradix_app::Clock::now(f.clock.as_ref());
+    assert!(
+        research
+            .automation
+            .retry_at
+            .is_some_and(|until| until > now),
+        "{research:?}"
+    );
+    f.detached.fail_create.store(false, Ordering::SeqCst);
+    f.advance(31);
+    // the stored pause stays until the next pass; once over it is not shown
+    let research = f.dispatcher.service.overview(None).await.unwrap().research;
+    assert_eq!(research.automation.retry_at, None);
+    assert_eq!(f.dispatcher.pass.run().await.research, [key]);
+    let research = f.dispatcher.service.overview(None).await.unwrap().research;
+    assert_eq!(
+        (
+            research.active,
+            research.automation.today,
+            research.max_per_day,
+            research.auto
+        ),
+        (1, 1, 5, true)
+    );
+}
+
+#[tokio::test]
 async fn projects_without_a_repository_are_never_candidates() {
     let f = fixture().await;
     f.advance(1);
@@ -8454,4 +8517,295 @@ async fn a_hold_is_forgotten_while_a_ticket_of_the_branch_is_open_again() {
         .await;
     let report = f.dispatcher.pass.run().await;
     assert_eq!(report.merged.len(), 2, "{report:?}");
+}
+
+impl Fixture {
+    /// A ready ticket waiting for others.
+    async fn ready_after(&self, title: &str, depends_on: &[&str]) -> String {
+        let input = NewTicket {
+            title: title.to_owned(),
+            acceptance: Some(String::from("It works")),
+            labels: vec![String::from("auto")],
+            depends_on: depends_on.iter().map(|key| (*key).to_owned()).collect(),
+            ..NewTicket::default()
+        };
+        let created = self
+            .tickets
+            .create(
+                self.board.project(),
+                self.board.id(),
+                &input,
+                &self.person,
+                FORCE,
+            )
+            .await
+            .unwrap();
+        let key = created.ticket.key().to_string();
+        let patch = TicketPatch {
+            plan: Some(String::from("Do it.")),
+            handbook: Some(String::from("cargo test")),
+            status: Some(String::from("planned")),
+            needs_planning: Some(false),
+            ..TicketPatch::default()
+        };
+        let version = created.ticket.record().version;
+        self.tickets
+            .update(&key, &patch, &self.person, version, FORCE)
+            .await
+            .unwrap();
+        key
+    }
+}
+
+#[tokio::test]
+async fn the_overview_reads_the_titles_of_all_runs_at_once_and_none_for_a_bad_key() {
+    let f = fixture().await;
+    f.with_accounts(&["Max", "Pro"]).await;
+    f.enable().await;
+    let keys = f.start_tickets(2).await;
+    let mut dispatch = f.latest_run(&keys[0]).await.dispatch().unwrap().clone();
+    dispatch.subject_key = Some(String::from("not a key"));
+    let label = nullradix_domain::RunLabel::parse("work").unwrap();
+    let id = Id::from_uuid(uuid::Uuid::from_u128(88));
+    let odd = Run::new(id, label, Timestamp::from_millis(START)).with_dispatch(dispatch);
+    nullradix_app::runs::RunRepository::insert(f.store.as_ref(), &odd)
+        .await
+        .unwrap();
+    let reads = || f.titles.reads.load(Ordering::SeqCst);
+    let before = reads();
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert_eq!(status.runs.len(), 3);
+    assert_eq!(reads(), before, "the status reads no titles");
+    let overview = f.dispatcher.service.overview(None).await.unwrap();
+    assert_eq!(reads() - before, 1, "one read for all runs");
+    let mut titles: Vec<(Option<String>, Option<String>)> = overview
+        .runs
+        .iter()
+        .map(|active| {
+            let key = active.run.dispatch().and_then(|d| d.subject_key.clone());
+            (key, active.title.clone())
+        })
+        .collect();
+    titles.sort();
+    let mut expected = vec![(Some(String::from("not a key")), None)];
+    for key in &keys {
+        let title = f.record(key).await.title.as_str().to_owned();
+        expected.push((Some(key.clone()), Some(title)));
+    }
+    expected.sort();
+    assert_eq!(titles, expected);
+}
+
+#[tokio::test]
+async fn titles_are_read_by_ticket_and_question_key_and_gone_ones_are_left_out() {
+    let f = fixture().await;
+    let ticket = f.ready("Build it", &[]).await;
+    let question = f.open_question("Which way?").await;
+    let ticket_key = nullradix_domain::TicketKey::parse(&ticket).unwrap();
+    let question_key = nullradix_domain::QuestionKey::parse(&question).unwrap();
+    let gone = nullradix_domain::TicketKey::parse("ARC-0999").unwrap();
+    let found = f
+        .store
+        .titles(&[ticket_key, gone], &[question_key])
+        .await
+        .unwrap();
+    let expected: HashMap<String, String> = [
+        (ticket, String::from("Build it")),
+        (question, String::from("Which way?")),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(found, expected);
+}
+
+#[tokio::test]
+async fn the_overview_groups_planned_tickets_into_steps_and_counts_what_a_run_unlocks() {
+    let f = fixture().await;
+    let accounts = f.with_accounts(&["Max", "Pro"]).await;
+    f.enable().await;
+    let first = f.ready("First", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [first.clone()]);
+    let second = f.ready_after("Second", &[&first]).await;
+    let third = f.ready_after("Third", &[&second]).await;
+    let fourth = f.ready("Fourth", &["auto"]).await;
+    let status = f.dispatcher.service.overview(None).await.unwrap();
+    let run = &status.runs[0];
+    assert_eq!(run.unlocks, 2);
+    assert_eq!(run.title.as_deref(), Some("First"));
+    assert_eq!(status.board_dispatches, None);
+    assert_eq!(
+        (status.research.active, status.research.automation.today),
+        (0, 0)
+    );
+    assert_eq!(status.research.automation.retry_at, None);
+    let scoped = f
+        .dispatcher
+        .service
+        .overview(Some(f.board.id()))
+        .await
+        .unwrap();
+    assert_eq!(scoped.board_dispatches, Some(true));
+    let slugs: Vec<String> = accounts
+        .iter()
+        .map(|a| a.slug().as_str().to_owned())
+        .collect();
+    assert!(
+        run.account
+            .as_ref()
+            .is_some_and(|slug| slugs.contains(slug)),
+        "{run:?}"
+    );
+    let row = status
+        .status
+        .tickets
+        .iter()
+        .find(|row| row.key == second)
+        .unwrap();
+    assert_eq!(
+        (row.waits_on.clone(), row.ready),
+        (vec![first.clone()], false)
+    );
+    let row = status
+        .status
+        .tickets
+        .iter()
+        .find(|row| row.key == fourth)
+        .unwrap();
+    assert!(row.ready, "{row:?}");
+    let steps: Vec<(u32, bool, Vec<String>)> = status
+        .steps
+        .iter()
+        .map(|step| (step.number, step.next, step.keys.clone()))
+        .collect();
+    assert_eq!(
+        steps,
+        [(1, true, vec![second, fourth]), (2, false, vec![third])]
+    );
+    assert!(status.account_pauses.is_empty());
+    let until = Timestamp::from_millis(START + HOUR);
+    f.pause(&accounts[1], until).await;
+    let status = f.dispatcher.service.overview(None).await.unwrap();
+    assert_eq!(status.account_pauses.len(), 1);
+    let pause = &status.account_pauses[0];
+    assert_eq!(
+        (pause.slug.as_str(), pause.until, pause.reason),
+        (accounts[1].slug().as_str(), until, PauseReason::UsageLimit)
+    );
+}
+
+#[tokio::test]
+async fn the_overview_lists_open_merge_jobs_with_their_branch() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    assert!(
+        f.dispatcher
+            .service
+            .overview(None)
+            .await
+            .unwrap()
+            .merges
+            .is_empty()
+    );
+    let record = f.record(&key).await;
+    assert!(f.dispatcher.merges.queue(&record).await.unwrap());
+    let status = f.dispatcher.service.overview(None).await.unwrap();
+    assert_eq!(status.merges.len(), 1);
+    let merge = &status.merges[0];
+    assert_eq!(merge.ticket.as_deref(), Some(key.as_str()));
+    assert_eq!(merge.phase, nullradix_domain::MergePhase::Pending);
+    assert_eq!(Some(merge.branch.as_str()), record.branch.as_deref());
+}
+
+#[tokio::test]
+async fn log_pages_follow_their_cursor_and_filter_by_level_subject_and_run() {
+    use nullradix_app::dispatch::log::{DispatcherLogRepository, LogLevel, LogLine, LogRequest};
+    let f = fixture().await;
+    f.enable().await;
+    let key = f.start_tickets(1).await.remove(0);
+    let filter = RunFilter {
+        subject_key: Some(key.clone()),
+        ..RunFilter::default()
+    };
+    let found = nullradix_app::runs::RunRepository::find(f.store.as_ref(), &filter, 1);
+    let run = found.await.unwrap().remove(0).id();
+    let ids = UuidV7Generator;
+    for (at, level, subject, with_run) in [
+        (1, LogLevel::Info, Some(key.as_str()), true),
+        (2, LogLevel::Warn, None, false),
+        (2, LogLevel::Error, Some(key.as_str()), false),
+        (3, LogLevel::Debug, Some("ARC-0099"), false),
+    ] {
+        let line = LogLine {
+            id: nullradix_app::IdGenerator::next_uuid(&ids),
+            at: Timestamp::from_millis(START + 10 * HOUR + at),
+            level,
+            message: format!("line {at}"),
+            run: with_run.then_some(run),
+            subject: subject.map(str::to_owned),
+        };
+        f.store.append(&line).await.unwrap();
+    }
+    let log = &f.dispatcher.log;
+    let mut seen = Vec::new();
+    let mut before = None;
+    loop {
+        let page = log
+            .page(&LogRequest {
+                before: before.clone(),
+                limit: Some(2),
+                ..LogRequest::default()
+            })
+            .await
+            .unwrap();
+        assert!(page.lines.len() <= 2);
+        seen.extend(page.lines.iter().map(|line| line.id));
+        match page.next {
+            Some(next) => before = Some(next.text()),
+            None => break,
+        }
+    }
+    let all = f.store.recent(100).await.unwrap();
+    assert_eq!(seen, all.iter().map(|line| line.id).collect::<Vec<_>>());
+    let warn = log
+        .page(&LogRequest {
+            level: Some(String::from("warn")),
+            ..LogRequest::default()
+        })
+        .await
+        .unwrap();
+    assert!(warn.lines.iter().all(|line| line.level >= LogLevel::Warn));
+    assert!(warn.lines.iter().any(|line| line.message == "line 2"));
+    let about = log
+        .page(&LogRequest {
+            subject: Some(key.clone()),
+            ..LogRequest::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        about
+            .lines
+            .iter()
+            .all(|line| line.subject.as_deref() == Some(key.as_str()))
+    );
+    assert!(about.lines.len() >= 2);
+    let of_run = log
+        .page(&LogRequest {
+            run: Some(run.as_uuid()),
+            ..LogRequest::default()
+        })
+        .await
+        .unwrap();
+    assert!(of_run.lines.iter().all(|line| line.run == Some(run)));
+    assert!(of_run.lines.iter().any(|line| line.message == "line 1"));
+    assert_eq!(
+        f.store.prune_beyond(2).await.unwrap(),
+        (all.len() - 2) as u64
+    );
+    let kept = f.store.recent(100).await.unwrap();
+    assert_eq!(kept.iter().map(|l| l.id).collect::<Vec<_>>(), seen[..2]);
+    // at or below the cap nothing goes; a negative LIMIT would delete every line
+    assert_eq!(f.store.prune_beyond(2).await.unwrap(), 0);
+    assert_eq!(f.store.prune_beyond(5).await.unwrap(), 0);
+    assert_eq!(f.store.recent(100).await.unwrap(), kept);
 }

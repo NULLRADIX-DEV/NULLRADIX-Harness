@@ -62,6 +62,17 @@ pub enum NotReady {
     FolderGone(String),
 }
 
+impl NotReady {
+    /// Tickets it waits for, also for their merge; questions do not count.
+    #[must_use]
+    pub fn waits_on(&self) -> &[TicketKey] {
+        match self {
+            Self::WaitsFor(keys) | Self::WaitsForMerge(keys) => keys,
+            _ => &[],
+        }
+    }
+}
+
 fn keys(keys: &[TicketKey]) -> String {
     keys.iter()
         .map(ToString::to_string)
@@ -188,6 +199,23 @@ mod tests {
 
     fn key(text: &str) -> TicketKey {
         TicketKey::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_ticket_waits_on_open_and_unmerged_tickets_but_not_on_questions() {
+        let open = vec![key("ARC-1")];
+        assert_eq!(NotReady::WaitsFor(open.clone()).waits_on(), open.as_slice());
+        let unmerged = vec![key("ARC-2"), key("ARC-3")];
+        assert_eq!(
+            NotReady::WaitsForMerge(unmerged.clone()).waits_on(),
+            unmerged.as_slice()
+        );
+        let none: &[TicketKey] = &[];
+        assert_eq!(
+            NotReady::WaitsForQuestions(vec![String::from("ARC-Q1")]).waits_on(),
+            none
+        );
+        assert_eq!(NotReady::NoPlan.waits_on(), none);
     }
 
     struct Parts {

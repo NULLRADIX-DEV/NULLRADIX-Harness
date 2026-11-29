@@ -155,6 +155,15 @@ pub struct ResearchParts {
     pub notifier: Arc<dyn Notifier>,
 }
 
+/// Where the research automation stands today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResearchAutomation {
+    /// Automatic starts of the local day.
+    pub today: u32,
+    /// Paused after an environment fault until this moment.
+    pub retry_at: Option<Timestamp>,
+}
+
 pub struct ResearchRuns {
     parts: ResearchParts,
     /// Questions whose run is being started; a second start of one waits for nothing and fails.
@@ -871,6 +880,14 @@ impl ResearchRuns {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Automatic starts of the local day and when a paused automation tries again.
+    pub async fn automation(&self) -> Result<ResearchAutomation, AppError> {
+        let now = self.parts.clock.now();
+        let (today, _) = self.used_today(now).await?;
+        let retry_at = self.retry_at().await?.filter(|until| *until > now);
+        Ok(ResearchAutomation { today, retry_at })
     }
 
     async fn retry_at(&self) -> Result<Option<Timestamp>, AppError> {

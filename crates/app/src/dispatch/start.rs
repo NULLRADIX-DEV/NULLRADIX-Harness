@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use nullradix_domain::{
     Actor, ActorKind, ActorName, DispatcherConfig, Id, LabelOverrides, ProfileChoice, Run, RunKind,
-    RunTrigger, SETUP_REASON, SetupState, SystemMarker, TicketKey, TicketStatus, Timestamp,
-    Version, choose_profile, escalate, failed_attempts, label_overrides,
+    RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker, TicketKey, TicketStatus,
+    Timestamp, Version, choose_profile, escalate, failed_attempts, label_overrides, start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -821,30 +821,19 @@ impl TicketStarter {
         // the run exists now and counts as work under way by itself
         self.accounts.release(&text);
         let profile = run.dispatch().map(|dispatch| &dispatch.profile);
-        let mut body = format!(
-            "[dispatch] start: handed to {}. Branch {}, profile {} (model {}, effort {}, max {} turns, {} min). Reason: {}.",
-            launch.agent,
-            launch.branch,
-            launch.picked.choice.profile,
-            profile
-                .and_then(|p| p.model.as_deref())
-                .unwrap_or("default"),
-            profile
-                .and_then(|p| p.effort.as_deref())
-                .unwrap_or("default"),
-            profile.map_or(0, |p| p.max_turns),
-            profile.map_or(0, |p| p.timeout_minutes),
-            launch.picked.choice.why,
-        );
-        body = format!(
-            "{body}
-Account: {} ({}).",
-            account.slug, account.why
-        );
-        if !launch.notes.is_empty() {
-            body.push_str("\nNote: ");
-            body.push_str(&launch.notes.join(" "));
-        }
+        let body = start_comment(&StartText {
+            agent: &launch.agent,
+            branch: &launch.branch,
+            profile: &launch.picked.choice.profile,
+            model: profile.and_then(|p| p.model.as_deref()),
+            effort: profile.and_then(|p| p.effort.as_deref()),
+            max_turns: profile.map_or(0, |p| p.max_turns),
+            timeout_minutes: profile.map_or(0, |p| p.timeout_minutes),
+            why: &launch.picked.choice.why,
+            account: account.slug.as_str(),
+            account_why: &account.why,
+            notes: &launch.notes,
+        });
         self.note(&launch.key, &body, SystemMarker::Start, Some(run.id()))
             .await;
         self.log

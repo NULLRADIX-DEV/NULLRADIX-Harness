@@ -157,10 +157,22 @@ function server(
       200,
       statusDto({
         tickets: [
-          { key: 'ARC-0005', title: 'Wait', reason: 'waits for ARC-0002, ARC-0003' },
-          { key: 'ARC-0006', title: 'Merge', reason: 'waits for the merge of ARC-0004' },
-          { key: 'ARC-0007', title: 'Off', reason: 'label "manual"' },
-          { key: 'ARC-0008', title: 'Ready', reason: 'ready' },
+          {
+            key: 'ARC-0005',
+            title: 'Wait',
+            reason: 'waits for ARC-0002, ARC-0003',
+            waitsOn: ['ARC-0002', 'ARC-0003'],
+            ready: false,
+          },
+          {
+            key: 'ARC-0006',
+            title: 'Merge',
+            reason: 'waits for the merge of ARC-0004',
+            waitsOn: ['ARC-0004'],
+            ready: false,
+          },
+          { key: 'ARC-0007', title: 'Off', reason: 'label "manual"', waitsOn: [], ready: false },
+          { key: 'ARC-0008', title: 'Ready', reason: 'ready', waitsOn: [], ready: true },
         ],
       }),
     ),

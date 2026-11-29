@@ -1999,6 +1999,7 @@ mod tests {
                 worktrees: worktrees.clone(),
                 worktree_repository: store.clone(),
                 merge_jobs: store.clone(),
+                titles: store.clone(),
                 merge_git: Arc::new(nullradix_runner::LocalMergeGit::new(None)),
                 reviews: reviews.clone(),
                 clock: Arc::new(SystemClock),
@@ -2024,6 +2025,15 @@ mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            dispatcher_log: assembled.log,
+            suggestions: Arc::new(
+                nullradix_app::dispatch::suggestions::SuggestionService::new(
+                    store.clone(),
+                    dispatcher_config.clone(),
+                    Arc::new(SystemClock),
+                    signal.clone(),
+                ),
+            ),
             account_pauses: assembled.pauses,
             dispatcher_config,
             usage,

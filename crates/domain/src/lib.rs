@@ -6,6 +6,8 @@ mod board_rules;
 mod comment;
 mod css_check;
 mod customization;
+mod dispatch_optimizer;
+mod dispatch_overview;
 mod dispatch_pass;
 mod dispatch_run;
 mod dispatch_stats;
@@ -57,6 +59,13 @@ pub use customization::{
     Overlay, OverlayError, OverlayKind, OverlayName, OverlayRecord, OverlayState, base_state,
     check_front_matter, overlay_content, overlay_state, refused_keys,
 };
+pub use dispatch_optimizer::{
+    Advice, FactsInput, InsufficientData, OPTIMIZER_DAYS, OPTIMIZER_MAX_RUNS, OptimizerBasis,
+    OptimizerRun, PatchError, PatchOp, PatchTarget, PatchValue, StartText, Suggestion,
+    SuggestionKind, advise, apply_patch, collect_facts, dismissed_with, is_suggestion_id,
+    parse_start_note, start_comment,
+};
+pub use dispatch_overview::{PlanStep, PlannedTicket, plan_steps, unlocks};
 pub use dispatch_pass::{
     ABORT_PREFIX, ACCOUNT_LABEL_PREFIX, AccountChoice, AccountChoiceInput, AccountReserve,
     AccountState, AllowedAccounts, DispatcherPhase, DispatcherState, DispatcherStateRecord,

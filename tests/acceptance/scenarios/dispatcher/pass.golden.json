@@ -543,8 +543,10 @@
         "tickets": [
           {
             "key": "ARC-0002",
+            "ready": false,
             "reason": "label \"auto\" is missing",
-            "title": "Write the docs"
+            "title": "Write the docs",
+            "waitsOn": []
           }
         ],
         "version": 3,
