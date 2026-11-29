@@ -7,7 +7,7 @@ use strum::{EnumString, IntoStaticStr};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
-use crate::{Board, Id, Project, Timestamp, Version, utf16_len};
+use crate::{Board, DEFAULT_ALLOWED_TOOLS, Id, Project, RunKind, Timestamp, Version, utf16_len};
 
 const MEMORY_TITLE_MAX: usize = 200;
 /// Largest body in bytes.
@@ -37,6 +37,15 @@ pub enum MemoryKind {
 }
 
 impl MemoryKind {
+    pub const ALL: [Self; 6] = [
+        Self::Rule,
+        Self::Constraint,
+        Self::Decision,
+        Self::Knowledge,
+        Self::Doc,
+        Self::Experience,
+    ];
+
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()
@@ -302,6 +311,41 @@ pub fn memory_proposer(run: Option<&str>, session: Option<&str>) -> Option<Strin
             .map(|value| format!("{prefix}{value}"))
     };
     named("run:", run).or_else(|| named("session:", session))
+}
+
+/// Memory tools every run may use: they only read.
+const READ_TOOLS: [&str; 2] = ["memory_search", "memory_get"];
+const PROPOSE_TOOL: &str = "memory_propose";
+
+/// The memory tools a run of `kind` gets from the plugin named `plugin`, by full name.
+///
+/// Plan and research runs only read; work and merge runs may also propose, unless the person
+/// changed their tool list (`allowed`), which then stays exactly as set.
+#[must_use]
+pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<String> {
+    let server: String = plugin
+        .chars()
+        .map(|letter| {
+            if letter.is_ascii_alphanumeric() || letter == '-' || letter == '_' {
+                letter
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let names: Vec<&str> = match kind {
+        RunKind::Plan | RunKind::Research => READ_TOOLS.to_vec(),
+        RunKind::Work | RunKind::Merge => {
+            if allowed.iter().map(String::as_str).ne(DEFAULT_ALLOWED_TOOLS) {
+                return Vec::new();
+            }
+            READ_TOOLS.into_iter().chain([PROPOSE_TOOL]).collect()
+        }
+    };
+    names
+        .into_iter()
+        .map(|tool| format!("mcp__plugin_{server}_memory__{tool}"))
+        .collect()
 }
 
 /// When an entry is in force; either end may be open.
@@ -947,6 +991,44 @@ mod tests {
         );
         assert_eq!(memory_proposer(Some(&format!("{longest}r")), None), None);
     }
+    #[test]
+    fn runs_get_the_memory_tools_of_their_kind_by_name() {
+        let shipped: Vec<String> = DEFAULT_ALLOWED_TOOLS
+            .iter()
+            .map(|tool| (*tool).to_owned())
+            .collect();
+        let read = [
+            "mcp__plugin_nullradix-dev_memory__memory_search",
+            "mcp__plugin_nullradix-dev_memory__memory_get",
+        ];
+        for kind in [RunKind::Plan, RunKind::Research] {
+            assert_eq!(
+                memory_tools("nullradix-dev", kind, &shipped),
+                read,
+                "{kind:?}"
+            );
+            assert_eq!(memory_tools("nullradix-dev", kind, &[]), read, "{kind:?}");
+        }
+        for kind in [RunKind::Work, RunKind::Merge] {
+            assert_eq!(
+                memory_tools("nullradix", kind, &shipped),
+                [
+                    "mcp__plugin_nullradix_memory__memory_search",
+                    "mcp__plugin_nullradix_memory__memory_get",
+                    "mcp__plugin_nullradix_memory__memory_propose",
+                ],
+                "{kind:?}"
+            );
+            let mut own = shipped.clone();
+            own.push(String::from("Bash(cargo test:*)"));
+            assert_eq!(memory_tools("nullradix", kind, &own), Vec::<String>::new());
+        }
+        assert_eq!(
+            memory_tools("a b@c", RunKind::Plan, &[])[0],
+            "mcp__plugin_a_b_c_memory__memory_search"
+        );
+    }
+
     #[test]
     fn validity_needs_its_start_before_its_end() {
         assert_eq!(

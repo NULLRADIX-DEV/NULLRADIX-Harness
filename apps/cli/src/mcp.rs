@@ -1,0 +1,161 @@
+//! `nullradix mcp`: the memory MCP server for Claude Code, relayed to the daemon over stdio.
+
+use std::io::{self, BufRead, Read, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+use nullradix_client::Client;
+use serde_json::{Value, json};
+
+use crate::config::Profile;
+use crate::connect;
+
+/// Largest message in bytes, as the daemon takes it.
+const MESSAGE_MAX: usize = nullradix_api::MCP_MESSAGE_MAX;
+/// JSON-RPC code for an unreachable daemon.
+const UNREACHABLE: i64 = -32000;
+
+/// One line of stdin, at most [`MESSAGE_MAX`] bytes; longer lines are skipped whole.
+enum Line {
+    Message(Vec<u8>),
+    TooLong,
+    End,
+}
+
+fn read_line(input: &mut impl BufRead) -> io::Result<Line> {
+    let mut line = Vec::new();
+    let read = input
+        .by_ref()
+        .take(MESSAGE_MAX as u64 + 1)
+        .read_until(b'\n', &mut line)?;
+    if read == 0 {
+        return Ok(Line::End);
+    }
+    if line.last() == Some(&b'\n') {
+        line.pop();
+        return Ok(Line::Message(line));
+    }
+    if line.len() <= MESSAGE_MAX {
+        return Ok(Line::Message(line));
+    }
+    // drop the rest of the long line
+    let mut rest = Vec::new();
+    loop {
+        rest.clear();
+        let read = input
+            .by_ref()
+            .take(64 * 1024)
+            .read_until(b'\n', &mut rest)?;
+        if read == 0 || rest.last() == Some(&b'\n') {
+            return Ok(Line::TooLong);
+        }
+    }
+}
+
+fn failure(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// The daemon of `profile`, connected on first use and again after it went away.
+struct Daemon<'a> {
+    profile: Profile,
+    home: Option<&'a Path>,
+    client: Option<Client>,
+}
+
+impl Daemon<'_> {
+    fn client(&mut self) -> anyhow::Result<&Client> {
+        if self.client.is_none() {
+            self.client = Some(connect::connect(self.profile, self.home)?);
+        }
+        self.client
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no daemon"))
+    }
+
+    /// The daemon's answer; after an unreachable daemon the next message connects anew.
+    fn forward(&mut self, message: &Value) -> anyhow::Result<Option<Value>> {
+        let answer = self.client()?.post_mcp(message);
+        if matches!(
+            answer,
+            Err(nullradix_client::ClientError::Unreachable { .. })
+        ) {
+            self.client = None;
+        }
+        Ok(answer?)
+    }
+}
+
+/// The reply to one line, if it needs one.
+fn reply(daemon: &mut Daemon<'_>, line: &[u8]) -> Option<Value> {
+    let Ok(message) = serde_json::from_slice::<Value>(line) else {
+        return Some(failure(&Value::Null, -32700, "the message is no JSON"));
+    };
+    let request = message.get("method").is_some() && message.get("id").is_some();
+    match daemon.forward(&message) {
+        Ok(answer) => answer,
+        Err(error) if request => {
+            let id = message.get("id").cloned().unwrap_or(Value::Null);
+            Some(failure(&id, UNREACHABLE, &format!("{error:#}")))
+        }
+        Err(error) => {
+            tracing::debug!(error = %format!("{error:#}"), "cannot pass on a notification");
+            None
+        }
+    }
+}
+
+/// Serves stdin until it closes.
+pub(crate) fn run(profile: Profile, home: Option<&Path>) -> anyhow::Result<ExitCode> {
+    let mut daemon = Daemon {
+        profile,
+        home,
+        client: None,
+    };
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    loop {
+        let answer = match read_line(&mut input)? {
+            Line::End => return Ok(ExitCode::SUCCESS),
+            Line::TooLong => Some(failure(
+                &Value::Null,
+                -32600,
+                &format!("a message has at most {MESSAGE_MAX} bytes"),
+            )),
+            Line::Message(line) if line.iter().all(u8::is_ascii_whitespace) => None,
+            Line::Message(line) => reply(&mut daemon, &line),
+        };
+        if let Some(answer) = answer {
+            serde_json::to_writer(&mut output, &answer)?;
+            output.write_all(b"\n")?;
+            output.flush()?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_split_and_long_ones_skipped_whole() {
+        let long = "x".repeat(MESSAGE_MAX + 10);
+        let text = format!("{{\"a\":1}}\r\n{long}\nlast");
+        let mut input = io::Cursor::new(text.into_bytes());
+        assert!(
+            matches!(read_line(&mut input).unwrap(), Line::Message(line) if line == b"{\"a\":1}\r")
+        );
+        assert!(matches!(read_line(&mut input).unwrap(), Line::TooLong));
+        assert!(matches!(read_line(&mut input).unwrap(), Line::Message(line) if line == b"last"));
+        assert!(matches!(read_line(&mut input).unwrap(), Line::End));
+    }
+
+    #[test]
+    fn a_line_of_exactly_the_cap_passes() {
+        let text = format!("{}\n", "y".repeat(MESSAGE_MAX));
+        let mut input = io::Cursor::new(text.into_bytes());
+        assert!(
+            matches!(read_line(&mut input).unwrap(), Line::Message(line) if line.len() == MESSAGE_MAX)
+        );
+    }
+}

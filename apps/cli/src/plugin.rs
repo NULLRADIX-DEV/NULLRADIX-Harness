@@ -18,6 +18,7 @@ const FILES: &[(&str, &str)] = &[
         ".claude-plugin/plugin.json",
         include_str!("../../../plugin/.claude-plugin/plugin.json"),
     ),
+    (".mcp.json", include_str!("../../../plugin/.mcp.json")),
     (
         "hooks/hooks.json",
         include_str!("../../../plugin/hooks/hooks.json"),
@@ -70,6 +71,7 @@ const FILES: &[(&str, &str)] = &[
 
 const MANIFEST: &str = ".claude-plugin/plugin.json";
 const HOOKS: &str = "hooks/hooks.json";
+const MCP: &str = ".mcp.json";
 const STATE_FILE: &str = ".nullradix-stage.json";
 /// Suffix of a program renamed away while it ran.
 const ASIDE: &str = ".old";
@@ -177,6 +179,7 @@ pub(crate) fn render(
         let content = match *path {
             MANIFEST => text(&manifest(profile, version, shipped)?)?,
             HOOKS => text(&hooks(profile, home, shipped)?)?,
+            MCP => text(&mcp_servers(profile, home, shipped)?)?,
             _ => (*shipped).to_owned(),
         };
         files.push(((*path).to_owned(), content));
@@ -209,16 +212,36 @@ fn hooks(profile: Profile, home: Option<&Path>, shipped: &str) -> anyhow::Result
             let Some(args) = hook["args"].as_array_mut() else {
                 bail!("a shipped hook has no args");
             };
-            let mut flags = vec![json!("--profile"), json!(profile.flag())];
-            if let Some(home) = home {
-                let absolute = std::path::absolute(home)
-                    .with_context(|| format!("cannot resolve {}", home.display()))?;
-                flags.extend([json!("--home"), json!(absolute.display().to_string())]);
-            }
-            args.splice(0..0, flags);
+            args.splice(0..0, profile_flags(profile, home)?);
         }
     }
     Ok(hooks)
+}
+
+/// The flags tying a staged call of the program to its profile and home.
+fn profile_flags(profile: Profile, home: Option<&Path>) -> anyhow::Result<Vec<Value>> {
+    let mut flags = vec![json!("--profile"), json!(profile.flag())];
+    if let Some(home) = home {
+        let absolute = std::path::absolute(home)
+            .with_context(|| format!("cannot resolve {}", home.display()))?;
+        flags.extend([json!("--home"), json!(absolute.display().to_string())]);
+    }
+    Ok(flags)
+}
+
+/// MCP servers name their profile like hooks; a dev plugin asks the dev daemon.
+fn mcp_servers(profile: Profile, home: Option<&Path>, shipped: &str) -> anyhow::Result<Value> {
+    let mut file: Value = serde_json::from_str(shipped)?;
+    let servers = file["mcpServers"]
+        .as_object_mut()
+        .context("the shipped MCP file has no servers")?;
+    for server in servers.values_mut() {
+        let Some(args) = server["args"].as_array_mut() else {
+            bail!("a shipped MCP server has no args");
+        };
+        args.splice(0..0, profile_flags(profile, home)?);
+    }
+    Ok(file)
 }
 
 fn hooks_of(groups: &mut Value) -> impl Iterator<Item = &mut Value> {
@@ -607,6 +630,41 @@ mod tests {
             hooks["hooks"]["Stop"][0]["hooks"][0]["args"],
             json!(["--profile", "release", "hook", "stop"])
         );
+    }
+
+    #[test]
+    fn the_memory_server_is_staged_with_the_profile_and_home_of_the_install() {
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path().join("home");
+        for (profile, flag, home) in [
+            (Profile::Release, "release", None),
+            (Profile::Dev, "dev", Some(home.as_path())),
+        ] {
+            let files = render(profile, "0.1.5", home, &[]).unwrap();
+            let file: Value =
+                serde_json::from_str(&files.iter().find(|(name, _)| name == MCP).unwrap().1)
+                    .unwrap();
+            let server = &file["mcpServers"]["memory"];
+            assert_eq!(server["command"], "${CLAUDE_PLUGIN_ROOT}/bin/nullradix");
+            let mut expected = vec![json!("--profile"), json!(flag)];
+            if let Some(home) = home {
+                expected.extend([json!("--home"), json!(home.display().to_string())]);
+            }
+            expected.push(json!("mcp"));
+            assert_eq!(server["args"], Value::Array(expected));
+        }
+    }
+
+    #[test]
+    fn the_staged_memory_server_arguments_parse_as_the_mcp_command() {
+        use clap::Parser as _;
+        let files = render(Profile::Release, "0.1.5", None, &[]).unwrap();
+        let file: Value =
+            serde_json::from_str(&files.iter().find(|(name, _)| name == MCP).unwrap().1).unwrap();
+        let args = file["mcpServers"]["memory"]["args"].as_array().unwrap();
+        let line = std::iter::once("nullradix").chain(args.iter().map(|arg| arg.as_str().unwrap()));
+        let cli = crate::Cli::try_parse_from(line).unwrap();
+        assert!(matches!(cli.command, crate::Command::Mcp));
     }
 
     #[test]

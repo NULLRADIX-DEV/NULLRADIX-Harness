@@ -313,7 +313,8 @@ async fn fixture() -> Fixture {
         store.clone(),
         store.clone(),
         runner.clone(),
-    );
+    )
+    .with_memory_plugin("nullradix");
     Fixture {
         store,
         runner,
@@ -424,6 +425,48 @@ async fn a_started_run_records_its_settings_and_hands_the_prompt_over() {
     assert_eq!(spec.env.set["NULLRADIX_RUN"], run.id().to_string());
     assert_eq!(spec.args, dispatch.args);
     assert_eq!(spec.args[0], "-p");
+    assert_eq!(memory_grants(&spec.args), [SEARCH, GET, PROPOSE]);
+}
+
+const SEARCH: &str = "mcp__plugin_nullradix_memory__memory_search";
+const GET: &str = "mcp__plugin_nullradix_memory__memory_get";
+const PROPOSE: &str = "mcp__plugin_nullradix_memory__memory_propose";
+
+/// The memory tools among the allowed tools of a run.
+fn memory_grants(args: &[String]) -> Vec<&str> {
+    let allowed = args.iter().position(|arg| arg == "--allowedTools").unwrap();
+    args[allowed..]
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| arg.contains("_memory__"))
+        .collect()
+}
+
+#[tokio::test]
+async fn plan_runs_only_read_memory() {
+    let fx = fixture().await;
+    fx.dispatch
+        .start(StartDispatchRun {
+            kind: RunKind::Plan,
+            ..request("ARC-0001")
+        })
+        .await
+        .unwrap();
+    let spec = fx.runner.specs.lock().unwrap().pop().unwrap();
+    assert_eq!(memory_grants(&spec.args), [SEARCH, GET]);
+}
+
+#[tokio::test]
+async fn a_changed_tool_list_gets_no_memory_tools_added() {
+    let fx = fixture().await;
+    let view = fx.config.get().await.unwrap();
+    let mut draft = view.config.clone();
+    draft.claude.allowed_tools = vec![String::from("Read"), String::from("Edit")];
+    fx.config.update(draft, view.version, None).await.unwrap();
+    fx.dispatch.start(request("ARC-0001")).await.unwrap();
+    let spec = fx.runner.specs.lock().unwrap().pop().unwrap();
+    assert_eq!(memory_grants(&spec.args), Vec::<&str>::new());
+    assert!(spec.args.contains(&String::from("Edit")), "{:?}", spec.args);
 }
 
 #[tokio::test]

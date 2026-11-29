@@ -341,15 +341,20 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
+/// The agent the headers name; without headers it is just an agent.
+pub(crate) fn agent(headers: &HeaderMap) -> MemoryActor {
+    MemoryActor::Agent {
+        proposer: memory_proposer(
+            header_value(headers, RUN_HEADER),
+            header_value(headers, SESSION_HEADER),
+        ),
+    }
+}
+
 /// The person, or the agent the headers name.
 pub(crate) fn actor(context: AgentContext, headers: &HeaderMap) -> MemoryActor {
     if context.is_agent() {
-        MemoryActor::Agent {
-            proposer: memory_proposer(
-                header_value(headers, RUN_HEADER),
-                header_value(headers, SESSION_HEADER),
-            ),
-        }
+        agent(headers)
     } else {
         MemoryActor::Person
     }

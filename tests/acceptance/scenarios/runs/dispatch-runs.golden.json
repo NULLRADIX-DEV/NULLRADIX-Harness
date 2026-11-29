@@ -342,7 +342,8 @@
           "Bash(git log:*)",
           "Bash(git branch:*)",
           "Bash(git add:*)",
-          "Bash(git commit:*)"
+          "Bash(git commit:*)",
+          "mcp__plugin_nullradix-dev_memory"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
@@ -542,7 +543,8 @@
           "Bash(git add:*)",
           "Bash(git commit:*)",
           "Bash(git merge:*)",
-          "Bash(git checkout:*)"
+          "Bash(git checkout:*)",
+          "mcp__plugin_nullradix-dev_memory"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
@@ -701,7 +703,8 @@
           "Bash(nullradix research submit:*)",
           "Bash(git log:*)",
           "Bash(git show:*)",
-          "Bash(git diff:*)"
+          "Bash(git diff:*)",
+          "mcp__plugin_nullradix-dev_memory"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
@@ -896,7 +899,8 @@
           "Bash(nullradix question add:*)",
           "Bash(git log:*)",
           "Bash(git show:*)",
-          "Bash(git diff:*)"
+          "Bash(git diff:*)",
+          "mcp__plugin_nullradix-dev_memory"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",

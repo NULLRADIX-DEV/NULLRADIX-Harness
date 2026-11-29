@@ -652,6 +652,23 @@ impl Client {
         decode(&mut response, 202)
     }
 
+    /// Passes one MCP message on; none when the daemon had nothing to answer.
+    pub fn post_mcp(
+        &self,
+        message: &serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, ClientError> {
+        let mut response = self
+            .agent
+            .post(&self.url("/memory/rpc"))
+            .header("Authorization", &self.authorization()?)
+            .send_json(message)
+            .map_err(|source| self.unreachable(source))?;
+        if response.status().as_u16() == 202 {
+            return Ok(None);
+        }
+        decode(&mut response, 200).map(Some)
+    }
+
     pub fn post_hook(
         &self,
         kind: HookKindDto,
