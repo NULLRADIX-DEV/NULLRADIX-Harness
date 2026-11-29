@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useMemo, useState, type ReactNode, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
@@ -19,6 +19,7 @@ import {
   ProfilesEditor,
   RulesEditor,
   SetupStepsEditor,
+  firstProblem,
   profileNames,
   type Edit,
 } from './editors';
@@ -28,20 +29,27 @@ import {
   useSaveDispatcherConfig,
   type DispatcherConfigView,
 } from './queries';
+import { SaveStatus, type SaveState } from '../settings/SaveStatus';
+import { useFlaggedSubs, useSection } from '../settings/sectionContext';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { STEP_UP_HOW, StepUpPanel } from '../stepUp/StepUpPanel';
+import { FORM_LABEL, GROUP, LABEL } from './labels';
+import { firstPageOf, pageOfField, pageOfGroup, shownPage } from './pages';
 import './dispatcher.css';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
 
 export const CONFLICT_MESSAGE =
   'The dispatcher configuration changed in the meantime. Reload to see the new version.';
-export const INVALID_MESSAGE = 'Some fields are not valid. They are marked below.';
+export const INVALID_MESSAGE =
+  'Some fields are not valid. They are marked, and the pages that hold them in the navigation.';
 
 const MESSAGES = {
   'version-conflict': CONFLICT_MESSAGE,
   'dispatcher-config-invalid': INVALID_MESSAGE,
-  'step-up-required': `The fields that run commands are marked below. ${STEP_UP_HOW}`,
-  'command-change-needs-person': 'Only the person in the app can change the fields marked below.',
+  'step-up-required': `The fields that run commands are marked. ${STEP_UP_HOW}`,
+  'command-change-needs-person':
+    'Only the person in the app can change the fields that are marked.',
 };
 
 function serverErrors(error: unknown): FieldErrors {
@@ -51,10 +59,16 @@ function serverErrors(error: unknown): FieldErrors {
   return found;
 }
 
+function useDispatcherPage() {
+  return shownPage(useSection().sub);
+}
+
+// Hidden groups stay mounted: edits survive a change of sub-page.
 function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  const shown = pageOfGroup(title) === useDispatcherPage().id;
   return (
-    <section className="dispatcher-group">
-      <h3>{title}</h3>
+    <section className="dispatcher-group" hidden={!shown}>
+      <h4>{title}</h4>
       {hint !== undefined && <p className="field-hint muted">{hint}</p>}
       {children}
     </section>
@@ -75,18 +89,18 @@ function Operation({ form, errors, edit }: FormProps) {
   return (
     <>
       <Group
-        title="Operation"
+        title={GROUP.operation}
         hint="Off means nothing new starts; running runs are still evaluated."
       >
         <CheckSetting
-          label="Dispatcher on"
+          label={LABEL.operation.dispatcherOn}
           checked={form.enabled}
           onChange={(value) => {
             set('enabled', value);
           }}
         />
         <NumberSetting
-          label="Parallel tickets (WIP)"
+          label={LABEL.operation.parallelTicketsWip}
           hint="At most this many tickets are worked on at the same time."
           value={form.wip}
           error={errors['wip']}
@@ -94,33 +108,28 @@ function Operation({ form, errors, edit }: FormProps) {
             set('wip', value);
           }}
         />
-        <div className="form-row">
-          <TextSetting
-            label="Window from (HH:MM)"
-            short
-            placeholder="18:00"
-            value={form.from}
-            error={errors['window']}
-            onChange={(value) => {
-              set('from', value);
-            }}
-          />
-          <TextSetting
-            label="Window to (HH:MM)"
-            short
-            placeholder="07:00"
-            value={form.to}
-            onChange={(value) => {
-              set('to', value);
-            }}
-          />
-        </div>
-        <p className="field-hint muted">
-          New runs start only inside the window, in local time. A window that ends before it begins
-          wraps past midnight.
-        </p>
         <TextSetting
-          label="Only tickets with label"
+          label={LABEL.operation.windowFromHhMm}
+          hint="New runs start only inside the window, in local time. A window that ends before it begins wraps past midnight."
+          short
+          placeholder="18:00"
+          value={form.from}
+          error={errors['window']}
+          onChange={(value) => {
+            set('from', value);
+          }}
+        />
+        <TextSetting
+          label={LABEL.operation.windowToHhMm}
+          short
+          placeholder="07:00"
+          value={form.to}
+          onChange={(value) => {
+            set('to', value);
+          }}
+        />
+        <TextSetting
+          label={LABEL.operation.onlyTicketsWithLabel}
           placeholder="empty means all ready tickets"
           value={form.optInLabel}
           onChange={(value) => {
@@ -128,14 +137,14 @@ function Operation({ form, errors, edit }: FormProps) {
           }}
         />
         <TextSetting
-          label="Never tickets with label"
+          label={LABEL.operation.neverTicketsWithLabel}
           value={form.optOutLabel}
           onChange={(value) => {
             set('optOutLabel', value);
           }}
         />
         <NumberSetting
-          label="Attempts per ticket"
+          label={LABEL.operation.attemptsPerTicket}
           hint="After this many aborted runs a ticket is blocked."
           value={form.maxAttempts}
           error={errors['maxAttempts']}
@@ -144,7 +153,7 @@ function Operation({ form, errors, edit }: FormProps) {
           }}
         />
         <NumberSetting
-          label="Pause after a usage limit (minutes)"
+          label={LABEL.operation.pauseAfterAUsageLimitMinutes}
           value={form.pauseMinutesOnLimit}
           error={errors['pauseMinutesOnLimit']}
           onChange={(value) => {
@@ -152,16 +161,19 @@ function Operation({ form, errors, edit }: FormProps) {
           }}
         />
       </Group>
-      <Group title="Autopilot" hint="Tickets run without approvals; research answers questions.">
+      <Group
+        title={GROUP.autopilot}
+        hint="Tickets run without approvals; research answers questions."
+      >
         <CheckSetting
-          label="Autopilot on"
+          label={LABEL.autopilot.autopilotOn}
           checked={form.autopilotEnabled}
           onChange={(value) => {
             set('autopilotEnabled', value);
           }}
         />
         <TextSetting
-          label="Autopilot exception label"
+          label={LABEL.autopilot.autopilotExceptionLabel}
           placeholder="empty means no exception"
           value={form.autopilotExceptLabel}
           onChange={(value) => {
@@ -169,7 +181,7 @@ function Operation({ form, errors, edit }: FormProps) {
           }}
         />
         <NumberSetting
-          label="Merge sessions per conflict (1 to 5)"
+          label={LABEL.autopilot.mergeSessionsPerConflict1To5}
           value={form.autopilotMaxMergeSessions}
           error={errors['autopilot.maxMergeSessions']}
           onChange={(value) => {
@@ -177,9 +189,9 @@ function Operation({ form, errors, edit }: FormProps) {
           }}
         />
       </Group>
-      <Group title="Merging">
+      <Group title={GROUP.merging}>
         <SelectSetting
-          label="Merge strategy"
+          label={LABEL.merging.mergeStrategy}
           value={form.mergeStrategy}
           onChange={(value) => {
             set('mergeStrategy', value === 'squash' ? 'squash' : 'merge');
@@ -189,7 +201,7 @@ function Operation({ form, errors, edit }: FormProps) {
           <option value="squash">Squash (one commit per ticket)</option>
         </SelectSetting>
         <CheckSetting
-          label="Wait for approval before merging"
+          label={LABEL.merging.waitForApprovalBeforeMerging}
           hint={
             form.autopilotEnabled
               ? 'The autopilot takes precedence for tickets it runs.'
@@ -201,7 +213,7 @@ function Operation({ form, errors, edit }: FormProps) {
           }}
         />
         <SelectSetting
-          label="Worktrees"
+          label={LABEL.merging.worktrees}
           hint="Joining needs the same spec and target branch and paths that do not overlap."
           value={form.joinWorktrees}
           onChange={(value) => {
@@ -219,12 +231,12 @@ function Operation({ form, errors, edit }: FormProps) {
 function WorktreeSetup({ form, errors, edit }: FormProps) {
   return (
     <Group
-      title="Worktree setup"
+      title={GROUP.worktreeSetup}
       hint="Commands run in a fresh worktree before Claude starts, one after the other. The folder is relative to the worktree root."
     >
       <SetupStepsEditor form={form} errors={errors} edit={edit} />
       <NumberSetting
-        label="Setup timeout (minutes)"
+        label={LABEL.worktreeSetup.setupTimeoutMinutes}
         hint="The whole setup is stopped after this long."
         value={form.worktreeSetupTimeoutMinutes}
         error={errors['worktreeSetupTimeoutMinutes']}
@@ -250,7 +262,7 @@ function Profiles({
   return (
     <>
       <Group
-        title="Profiles"
+        title={GROUP.profiles}
         hint="Model, effort and limits of a run, from cheap to expensive. Empty fields use the defaults of Claude Code."
       >
         <ProfilesEditor
@@ -261,7 +273,7 @@ function Profiles({
           defaults={base.config}
         />
         <SelectSetting
-          label="Default profile"
+          label={LABEL.profiles.defaultProfile}
           hint="Used when no rule and no label picks one."
           value={form.defaultProfile}
           error={errors['defaultProfile']}
@@ -272,7 +284,7 @@ function Profiles({
           <ProfileOptions names={names} value={form.defaultProfile} empty="-" />
         </SelectSetting>
         <CheckSetting
-          label="Escalate after an abort"
+          label={LABEL.profiles.escalateAfterAnAbort}
           hint="Each further attempt uses the next profile of the ladder."
           checked={form.escalate}
           onChange={(value) => {
@@ -280,7 +292,7 @@ function Profiles({
           }}
         />
         <CheckSetting
-          label="Allow Fable"
+          label={LABEL.profiles.allowFable}
           hint="Profiles may use the Fable model."
           checked={form.allowFable}
           onChange={(value) => {
@@ -289,13 +301,13 @@ function Profiles({
         />
       </Group>
       <Group
-        title="Escalation ladder"
+        title={GROUP.escalationLadder}
         hint="Profiles from cheap to expensive, used when escalation is on."
       >
         <LadderEditor form={form} errors={errors} edit={edit} />
       </Group>
       <Group
-        title="Rules"
+        title={GROUP.rules}
         hint="The first matching rule picks the profile. All set conditions of a rule must hold."
       >
         <RulesEditor form={form} errors={errors} accounts={accounts} edit={edit} />
@@ -309,9 +321,12 @@ function AccountSettings({ form, errors, edit }: FormProps) {
     edit((current) => ({ ...current, [key]: value }));
   };
   return (
-    <Group title="Accounts" hint="How an account is picked among the allowed ones of a profile.">
+    <Group
+      title={GROUP.accounts}
+      hint="How an account is picked among the allowed ones of a profile."
+    >
       <SelectSetting
-        label="Account choice"
+        label={LABEL.accounts.accountChoice}
         value={form.accountStrategy}
         onChange={(value) => {
           set('accountStrategy', value === 'order' ? 'order' : 'most-free');
@@ -321,7 +336,7 @@ function AccountSettings({ form, errors, edit }: FormProps) {
         <option value="order">First free one of the list</option>
       </SelectSetting>
       <NumberSetting
-        label="Account full from (percent)"
+        label={LABEL.accounts.accountFullFromPercent}
         value={form.accountLimitPercent}
         error={errors['accountLimitPercent']}
         onChange={(value) => {
@@ -329,7 +344,7 @@ function AccountSettings({ form, errors, edit }: FormProps) {
         }}
       />
       <NumberSetting
-        label="Reserve for 5 hours (percent points)"
+        label={LABEL.accounts.reserveFor5HoursPercentPoints}
         value={form.accountReserveFiveHour}
         error={errors['accountReserveFiveHour']}
         onChange={(value) => {
@@ -337,7 +352,7 @@ function AccountSettings({ form, errors, edit }: FormProps) {
         }}
       />
       <NumberSetting
-        label="Reserve for the week (percent points)"
+        label={LABEL.accounts.reserveForTheWeekPercentPoints}
         value={form.accountReserveWeek}
         error={errors['accountReserveWeek']}
         onChange={(value) => {
@@ -345,7 +360,7 @@ function AccountSettings({ form, errors, edit }: FormProps) {
         }}
       />
       <NumberSetting
-        label="No reserve when 5 hours reset within (minutes)"
+        label={LABEL.accounts.noReserveWhen5HoursResetWithinMinutes}
         value={form.accountResetGraceMinutes}
         error={errors['accountResetGraceMinutes']}
         onChange={(value) => {
@@ -363,16 +378,19 @@ function AutoRuns({ form, errors, edit }: FormProps) {
   };
   return (
     <>
-      <Group title="Research" hint="Open questions are researched by a read-only Claude session.">
+      <Group
+        title={GROUP.research}
+        hint="Open questions are researched by a read-only Claude session."
+      >
         <CheckSetting
-          label="Research new questions automatically"
+          label={LABEL.research.researchNewQuestionsAutomatically}
           checked={form.researchAuto}
           onChange={(value) => {
             set('researchAuto', value);
           }}
         />
         <NumberSetting
-          label="Parallel research runs (1 to 5)"
+          label={LABEL.research.parallelResearchRuns1To5}
           value={form.researchWip}
           error={errors['research.wip']}
           onChange={(value) => {
@@ -380,7 +398,7 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           }}
         />
         <NumberSetting
-          label="Automatic research runs per day"
+          label={LABEL.research.automaticResearchRunsPerDay}
           value={form.researchMaxPerDay}
           error={errors['research.maxPerDay']}
           onChange={(value) => {
@@ -388,7 +406,7 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           }}
         />
         <SelectSetting
-          label="Research profile"
+          label={LABEL.research.researchProfile}
           value={form.researchProfile}
           error={errors['research.profile']}
           onChange={(value) => {
@@ -399,18 +417,18 @@ function AutoRuns({ form, errors, edit }: FormProps) {
         </SelectSetting>
       </Group>
       <Group
-        title="Planning"
+        title={GROUP.planning}
         hint="Tickets are planned by a read-only Claude session; the plan lands on the ticket."
       >
         <CheckSetting
-          label="Plan tickets that need it automatically"
+          label={LABEL.planning.planTicketsThatNeedItAutomatically}
           checked={form.planningAuto}
           onChange={(value) => {
             set('planningAuto', value);
           }}
         />
         <NumberSetting
-          label="Parallel planning runs (1 to 5)"
+          label={LABEL.planning.parallelPlanningRuns1To5}
           value={form.planningWip}
           error={errors['planning.wip']}
           onChange={(value) => {
@@ -418,14 +436,14 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           }}
         />
         <CheckSetting
-          label="Fill in the acceptance while planning"
+          label={LABEL.planning.fillInTheAcceptanceWhilePlanning}
           checked={form.planningAcceptance}
           onChange={(value) => {
             set('planningAcceptance', value);
           }}
         />
         <SelectSetting
-          label="Planning profile"
+          label={LABEL.planning.planningProfile}
           value={form.planningProfile}
           error={errors['planning.profile']}
           onChange={(value) => {
@@ -444,9 +462,9 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
     edit((current) => ({ ...current, [key]: value }));
   };
   return (
-    <Group title="Claude" hint="How the dispatcher calls Claude Code.">
+    <Group title={GROUP.claude} hint="How the dispatcher calls Claude Code.">
       <TextSetting
-        label="Claude command"
+        label={LABEL.claude.claudeCommand}
         hint="claude or a full path."
         mono
         value={form.command}
@@ -456,7 +474,7 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
         }}
       />
       <TextSetting
-        label="Permission mode"
+        label={LABEL.claude.permissionMode}
         hint="Value of --permission-mode."
         value={form.permissionMode}
         error={errors['claude.permissionMode']}
@@ -465,7 +483,7 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
         }}
       />
       <TextSetting
-        label="Git Bash path (Windows only)"
+        label={LABEL.claude.gitBashPathWindowsOnly}
         hint="Empty means the dispatcher looks for it."
         mono
         value={form.gitBashPath}
@@ -475,7 +493,7 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
         }}
       />
       <AreaSetting
-        label="Allowed tools (one per line)"
+        label={LABEL.claude.allowedToolsOnePerLine}
         hint="What the agent may do without asking (--allowedTools)."
         rows={6}
         value={form.allowedTools}
@@ -485,7 +503,7 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
         }}
       />
       <AreaSetting
-        label="Extra text for every prompt"
+        label={LABEL.claude.extraTextForEveryPrompt}
         rows={3}
         value={form.promptExtra}
         onChange={(value) => {
@@ -510,6 +528,11 @@ function ConfigEditor({
   const [saved, setSaved] = useState(false);
   const save = useSaveDispatcherConfig();
   const dirty = JSON.stringify(form) !== JSON.stringify(pristine);
+  useUnsavedChanges(dirty);
+  const page = useDispatcherPage();
+  const { openSub } = useSection();
+  const formRef = useRef<HTMLFormElement>(null);
+  const problemWanted = useRef(false);
 
   // a version from elsewhere replaces the form only while nothing is being edited
   if (view !== base && !dirty) {
@@ -535,13 +558,28 @@ function ConfigEditor({
     save.reset();
   }
 
+  // moves to the first page with a problem when the shown one has none; the effect focuses it
+  function showProblems(found: FieldErrors) {
+    const fields = Object.keys(found);
+    problemWanted.current = true;
+    const first = firstPageOf(fields);
+    if (first && !fields.some((field) => pageOfField(field) === page.id)) openSub(first);
+  }
+
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitted(true);
-    if (Object.keys(checkForm(form)).length > 0) return;
+    const found = checkForm(form);
+    if (Object.keys(found).length > 0) {
+      showProblems(found);
+      return;
+    }
     save.mutate(
       { version: base.version, config: toConfig(form, base.config) },
       {
+        onError: (error) => {
+          showProblems(serverErrors(error));
+        },
         onSuccess: (next) => {
           setBase(next);
           setForm(toForm(next.config));
@@ -552,15 +590,32 @@ function ConfigEditor({
     );
   }
 
+  const flagged = [...new Set(Object.keys(errors).map(pageOfField))];
+  useFlaggedSubs(flagged);
+  const problemKey = Object.keys(errors).join(' ');
+  useEffect(() => {
+    if (!problemWanted.current) return;
+    const target = firstProblem(formRef.current);
+    if (!target) return;
+    problemWanted.current = false;
+    target.focus();
+  }, [page.id, problemKey]);
+  let status: SaveState = 'idle';
+  if (save.isPending) status = 'saving';
+  else if (save.isError) status = 'error';
+  else if (dirty) status = 'dirty';
+  else if (saved) status = 'saved';
+
   const props: FormProps = { form, errors, accounts, edit };
   return (
     <form
+      ref={formRef}
       className="dispatcher-form"
-      aria-label="Dispatcher configuration"
+      aria-label={FORM_LABEL}
       onSubmit={submit}
       noValidate
     >
-      {behind && (
+      {behind && page.form && (
         <p className="form-error" role="alert">
           The configuration was changed elsewhere.{' '}
           <Button type="button" onClick={reload}>
@@ -574,26 +629,26 @@ function ConfigEditor({
       <AccountSettings {...props} />
       <AutoRuns {...props} />
       <ClaudeSettings {...props} />
-      <Group title="Confirmation">
-        <StepUpPanel />
-      </Group>
-      <FormError
-        message={problemMessage(save.error, MESSAGES, 'Could not save the configuration.')}
-      />
-      <div className="dispatcher-footer">
-        <Button type="submit" variant="primary" disabled={save.isPending || !dirty}>
-          Save dispatcher settings
-        </Button>
-        <span role="status" className="muted">
-          {saved ? 'Saved.' : dirty ? 'Unsaved changes.' : ''}
-        </span>
-      </div>
+      {page.form && (
+        <>
+          <FormError
+            message={problemMessage(save.error, MESSAGES, 'Could not save the configuration.')}
+          />
+          <div className={dirty || save.isPending ? 'settings-footer' : 'settings-footer idle'}>
+            <Button type="submit" variant="primary" disabled={save.isPending || !dirty}>
+              Save dispatcher settings
+            </Button>
+          </div>
+          <SaveStatus state={status} />
+        </>
+      )}
     </form>
   );
 }
 
 export function DispatcherSection() {
-  const headingId = useId();
+  const { headingId } = useSection();
+  const page = useDispatcherPage();
   const config = useQuery(dispatcherConfigQuery());
   const accounts = useQuery(accountsQuery());
   const choices: AccountChoice[] = (accounts.data?.items ?? []).map((account) => ({
@@ -602,18 +657,25 @@ export function DispatcherSection() {
     enabled: account.enabled,
   }));
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>Dispatcher</h2>
-      <p className="muted dispatcher-note">
-        The dispatcher takes ready tickets of your boards and lets Claude work on them in their own
-        worktrees.
-      </p>
+    <Panel
+      as="section"
+      className="panel page-section settings-card"
+      aria-labelledby={headingId}
+      aria-label={headingId ? undefined : 'Dispatcher'}
+    >
       {config.status === 'pending' && <p className="muted">Loading the dispatcher settings...</p>}
       {config.status === 'error' && (
         <p className="form-error">Could not load the dispatcher settings.</p>
       )}
       {config.status === 'success' && <ConfigEditor view={config.data} accounts={choices} />}
-      {config.status === 'success' && <PromptsEditor />}
+      {config.status === 'success' && (
+        <Group title={GROUP.confirmation} hint="This switch is saved when you change it.">
+          <StepUpPanel />
+        </Group>
+      )}
+      {config.status === 'success' && (
+        <PromptsEditor hidden={pageOfGroup(GROUP.prompts) !== page.id} />
+      )}
     </Panel>
   );
 }

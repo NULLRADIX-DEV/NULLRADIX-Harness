@@ -1,4 +1,5 @@
 import type { ShellProps } from '@nullradix/theme-sdk';
+import { ManageBoardsButton } from '../../features/board/ManageBoardsButton';
 import { BrandMark } from '../../shared/ui/BrandMark';
 
 // The built-in shell: sidebar with the status dot, brand and navigation, then the content.
@@ -18,6 +19,9 @@ export function DefaultShell({ nav, content, parts }: ShellProps) {
         <nav className="nav" aria-label="Main navigation">
           {nav}
         </nav>
+        <div className="shell-manage">
+          <ManageBoardsButton />
+        </div>
       </aside>
       {content}
     </>

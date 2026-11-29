@@ -149,7 +149,7 @@ describe('AccountsSection', () => {
       defaultAccount(),
       account({ fallback: true, limitFiveHour: 50, limitWeek: 80, hasRunToken: true }),
     ]);
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     expect(max.getByText('max')).toBeInTheDocument();
     expect(max.getByText('fallback')).toBeInTheDocument();
@@ -170,7 +170,7 @@ describe('AccountsSection', () => {
       defaultAccount(),
       account({ pausedUntil: 1_900_000_000_000, pauseReason: 'usage-limit' }),
     ]);
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     expect(max.getByText(/^paused until /)).toBeInTheDocument();
     const server = await row('Default');
@@ -187,7 +187,7 @@ describe('AccountsSection', () => {
 
   it('adds an account with its own folder or an existing one', async () => {
     const { api } = accountsServer([defaultAccount()]);
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     await row('Default');
     const form = within(screen.getByRole('form', { name: 'New account' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Work');
@@ -213,7 +213,7 @@ describe('AccountsSection', () => {
     api.set('POST /api/v1/accounts', () =>
       problem(422, 'account-invalid', 'the folder gone does not exist'),
     );
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     await row('Default');
     const form = within(screen.getByRole('form', { name: 'New account' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Odd');
@@ -223,7 +223,7 @@ describe('AccountsSection', () => {
 
   it('switches an account off and on with its version', async () => {
     const { api } = accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('checkbox', { name: 'Enabled' }));
     await waitFor(() => {
@@ -246,7 +246,7 @@ describe('AccountsSection', () => {
 
   it('saves a limit when the field is left and removes it when emptied', async () => {
     const { api } = accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     const week = max.getByRole('textbox', { name: 'Week limit in percent' });
     await userEvent.type(week, '80');
@@ -273,7 +273,7 @@ describe('AccountsSection', () => {
 
   it('refuses a limit outside 1 to 100 without asking the daemon', async () => {
     const { api } = accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     const five = max.getByRole('textbox', { name: '5 hours limit in percent' });
     for (const bad of ['0', '101', '5.5', 'many']) {
@@ -287,7 +287,7 @@ describe('AccountsSection', () => {
 
   it('sends the run token once, empties the field and never shows it again', async () => {
     const { api } = accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     const input = max.getByLabelText('Run token');
     expect(input).toHaveAttribute('type', 'password');
@@ -304,7 +304,7 @@ describe('AccountsSection', () => {
 
   it('explains a run token of the wrong shape and keeps no copy of it in the page', async () => {
     accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.type(max.getByLabelText('Run token'), 'sk-ant-api03-not-a-run-token');
     await userEvent.click(max.getByRole('button', { name: 'Save token' }));
@@ -316,7 +316,7 @@ describe('AccountsSection', () => {
 
   it('removes a run token', async () => {
     const { api } = accountsServer([defaultAccount(), account({ hasRunToken: true })]);
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('button', { name: 'Remove the run token of Max' }));
     expect(await max.findByLabelText('Run token')).toBeInTheDocument();
@@ -326,7 +326,7 @@ describe('AccountsSection', () => {
 
   it('renames an account and reports a conflict with a refetch', async () => {
     const server = accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('button', { name: 'Rename Max' }));
     server.rename('Max elsewhere');
@@ -341,7 +341,7 @@ describe('AccountsSection', () => {
 
   it('removes an account after confirmation and offers the folder only below the accounts folder', async () => {
     const { api } = accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('button', { name: 'Remove Max' }));
     const confirm = within(screen.getByRole('group', { name: 'Remove Max' }));
@@ -361,7 +361,7 @@ describe('AccountsSection', () => {
 
   it('does not offer to delete a folder the account does not own', async () => {
     accountsServer([defaultAccount(), account({ configDir: '/profiles/work' })]);
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('button', { name: 'Remove Max' }));
     const confirm = within(screen.getByRole('group', { name: 'Remove Max' }));
@@ -370,7 +370,7 @@ describe('AccountsSection', () => {
 
   it('refetches the list when the change stream reports an account change', async () => {
     const server = accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     await row('Max');
     await waitFor(() => {
       expect(FakeEventSource.instances).not.toHaveLength(0);
@@ -391,7 +391,7 @@ describe('AccountsSection usage', () => {
   it('shows email, plan and both limit windows with their reset time', async () => {
     const { api } = accountsServer();
     api.set('GET /api/v1/accounts/usage', () => json(200, { items: [status()] }));
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     const usage = within(await max.findByLabelText('Usage of Max'));
     expect(usage.getByText('max@example.com')).toBeInTheDocument();
@@ -418,7 +418,7 @@ describe('AccountsSection usage', () => {
         ],
       }),
     );
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     expect(await max.findByText(REASONS['token-expired'])).toBeInTheDocument();
     const server = await row('Default');
@@ -429,7 +429,7 @@ describe('AccountsSection usage', () => {
   it('marks a window that reached the limit of the account', async () => {
     const { api } = accountsServer([defaultAccount(), account({ limitFiveHour: 40 })]);
     api.set('GET /api/v1/accounts/usage', () => json(200, { items: [status()] }));
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     const usage = within(await max.findByLabelText('Usage of Max'));
     expect(usage.getByText('42%').closest('.account-meter')).toHaveClass('over');
@@ -438,7 +438,7 @@ describe('AccountsSection usage', () => {
 
   it('shows no usage line while the usage is not known yet', async () => {
     accountsServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     expect(max.queryByLabelText('Usage of Max')).not.toBeInTheDocument();
   });
@@ -469,7 +469,7 @@ function loginServer(initial: AccountStatus['login'] = null) {
 describe('AccountsSection login', () => {
   it('starts a login, takes the code of the browser and finishes', async () => {
     const { api } = loginServer();
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(await max.findByRole('button', { name: 'Log in Max with Claude' }));
     const box = within(await max.findByRole('group', { name: 'Login of Max' }));
@@ -499,7 +499,7 @@ describe('AccountsSection login', () => {
       url: 'https://claude.ai/oauth/authorize?x=1',
       output: '',
     });
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     const box = within(await max.findByRole('group', { name: 'Login of Max' }));
     expect(box.getByRole('link', { name: 'Open the login page' })).toHaveAttribute(
@@ -523,7 +523,7 @@ describe('AccountsSection login', () => {
       output:
         'Opening browser to sign in...\nvisit https://claude.ai/login\nPaste code here if prompted > \nerror: the code was not accepted\n',
     });
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     const box = within(await max.findByRole('group', { name: 'Login of Max' }));
     expect(box.getByText('The login failed.')).toBeInTheDocument();
@@ -541,7 +541,7 @@ describe('AccountsSection login', () => {
     api.set(`POST /api/v1/accounts/${MAX_ID}/login`, () =>
       problem(422, 'account-invalid', 'not an email address'),
     );
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(await max.findByRole('button', { name: 'Log in Max with Claude' }));
     expect(await max.findByRole('alert')).toHaveTextContent('not an email address');
@@ -555,7 +555,7 @@ describe('AccountsSection login', () => {
         login: { state: 'running', startedAt: 1, url: null, output: '' },
       }),
     );
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     await row('Default');
     const form = within(screen.getByRole('form', { name: 'New account' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Email' }), ' me@example.com ');
@@ -570,7 +570,7 @@ describe('AccountsSection login', () => {
 
   it('keeps a plain add independent of the email', async () => {
     const { api } = accountsServer([defaultAccount()]);
-    renderApp('/settings');
+    renderApp('/settings#accounts');
     await row('Default');
     const form = within(screen.getByRole('form', { name: 'New account' }));
     expect(form.getByRole('button', { name: 'Add account' })).toBeDisabled();

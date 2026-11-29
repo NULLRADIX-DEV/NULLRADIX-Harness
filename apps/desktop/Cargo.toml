@@ -3,7 +3,7 @@
 
 [package]
 name = "nullradix-desktop"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 license = "LicenseRef-NULLRADIX"
@@ -22,17 +22,23 @@ path = "src/main.rs"
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
+nullradix-api = { path = "../../crates/api" }
 nullradix-client = { path = "../../crates/client" }
+nullradix-domain = { path = "../../crates/domain" }
 nullradix-os = { path = "../../crates/os" }
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2.12.7", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2.8.4"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
 thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["sync"] }
 url = "2.5.7"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+toml = "1.2.2"
 
 [lints.rust]
 unsafe_code = "deny"

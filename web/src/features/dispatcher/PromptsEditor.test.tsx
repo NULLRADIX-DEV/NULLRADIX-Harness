@@ -131,7 +131,7 @@ function refused(messages: string[]): Response {
 }
 
 async function open() {
-  renderApp('/settings');
+  renderApp('/settings#dispatcher/prompts');
   return screen.findByRole('region', { name: 'Prompts' });
 }
 
@@ -143,7 +143,9 @@ describe('PromptsEditor', () => {
     promptServer({ plan: 'Own plan {{ticketId}} {{agent}}' });
     const section = await open();
     expect(area(section, 'Work template').value).toBe(DEFAULTS.work);
-    expect(within(section).getByRole('status')).toHaveTextContent('Using the default template.');
+    expect(within(section).getByText(/^Using (the default|an own) template/)).toHaveTextContent(
+      'Using the default template.',
+    );
     expect(
       within(within(section).getByRole('list', { name: 'Placeholders' })).getAllByRole('listitem'),
     ).toHaveLength(2);
@@ -154,8 +156,66 @@ describe('PromptsEditor', () => {
 
     await userEvent.click(within(section).getByRole('button', { name: 'Planning (own)' }));
     expect(area(section, 'Planning template').value).toBe('Own plan {{ticketId}} {{agent}}');
-    expect(within(section).getByRole('status')).toHaveTextContent('Using an own template.');
+    expect(within(section).getByText(/^Using (the default|an own) template/)).toHaveTextContent(
+      'Using an own template.',
+    );
     expect(within(section).getByRole('button', { name: 'Reset to default' })).toBeEnabled();
+  });
+
+  it('shows the prompts only on their own sub-page and keeps the draft', async () => {
+    promptServer({});
+    const section = await open();
+    await userEvent.type(area(section, 'Work template'), ' more');
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Operation',
+      }),
+    );
+    expect(screen.getByText('Prompts', { selector: 'h4' })).not.toBeVisible();
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Prompts',
+      }),
+    );
+    expect(area(section, 'Work template').value).toBe(`${DEFAULTS.work} more`);
+  });
+
+  describe('the save state in the header of the page', () => {
+    function header(): HTMLElement {
+      const slot = document.querySelector<HTMLElement>('.settings-status-slot');
+      if (!slot) throw new Error('the status slot is missing');
+      return slot;
+    }
+
+    it('follows the template that is edited, saved and refused', async () => {
+      const server = promptServer();
+      const section = await open();
+      expect(within(header()).getByRole('status')).toHaveTextContent('Nothing to save');
+
+      await userEvent.click(within(section).getByRole('button', { name: 'Planning' }));
+      await userEvent.type(area(section, 'Planning template'), ' more');
+      expect(within(header()).getByRole('status')).toHaveTextContent('Not saved yet');
+
+      await userEvent.click(within(section).getByRole('button', { name: 'Save template' }));
+      await waitFor(() => {
+        expect(within(header()).getByRole('status')).toHaveTextContent('Saved');
+      });
+      expect(server.puts).toHaveLength(1);
+
+      server.refuseNext(problem(422, 'dispatcher-prompt-invalid', 'refused'));
+      await userEvent.type(area(section, 'Planning template'), ' again');
+      await userEvent.click(within(section).getByRole('button', { name: 'Save template' }));
+      await waitFor(() => {
+        expect(within(header()).getByRole('status')).toHaveTextContent('Not saved');
+      });
+    });
+
+    it('has the form footer and its state out of the way on the prompts page', async () => {
+      promptServer();
+      await open();
+      expect(screen.queryByRole('button', { name: 'Save dispatcher settings' })).toBeNull();
+      expect(within(header()).getAllByRole('status')).toHaveLength(1);
+    });
   });
 
   it('saves an edited template on the version it was based on', async () => {
@@ -164,10 +224,14 @@ describe('PromptsEditor', () => {
     await userEvent.click(within(section).getByRole('button', { name: 'Planning' }));
     const text = area(section, 'Planning template');
     await userEvent.type(text, ' extra');
-    expect(within(section).getByRole('status')).toHaveTextContent('Unsaved changes.');
+    expect(within(section).getByText(/^Using (the default|an own) template/)).toHaveTextContent(
+      'Unsaved changes.',
+    );
     await userEvent.click(within(section).getByRole('button', { name: 'Save template' }));
     await waitFor(() => {
-      expect(within(section).getByRole('status')).toHaveTextContent('Saved.');
+      expect(within(section).getByText(/^Using (the default|an own) template/)).toHaveTextContent(
+        'Saved.',
+      );
     });
     expect(server.puts).toEqual([
       {
@@ -176,7 +240,9 @@ describe('PromptsEditor', () => {
         query: '',
       },
     ]);
-    expect(within(section).getByRole('status')).toHaveTextContent('Using an own template.');
+    expect(within(section).getByText(/^Using (the default|an own) template/)).toHaveTextContent(
+      'Using an own template.',
+    );
     expect(within(section).getByRole('button', { name: 'Reset to default' })).toBeEnabled();
   });
 
@@ -209,7 +275,9 @@ describe('PromptsEditor', () => {
       expect(area(section, 'Planning template').value).toBe(DEFAULTS.plan);
     });
     expect(server.deletes).toEqual([{ kind: 'plan', body: null, query: '?version=1' }]);
-    expect(within(section).getByRole('status')).toHaveTextContent('Using the default template.');
+    expect(within(section).getByText(/^Using (the default|an own) template/)).toHaveTextContent(
+      'Using the default template.',
+    );
   });
 
   it('treats the default text pasted over an own template as a reset', async () => {
@@ -235,7 +303,9 @@ describe('PromptsEditor', () => {
     text.setSelectionRange(5, 5);
     await userEvent.click(within(section).getByRole('button', { name: 'Insert agent' }));
     expect(text.value).toBe('Work {{agent}}{{ticketId}} as {{agent}}');
-    expect(within(section).getByRole('status')).toHaveTextContent('Unsaved changes.');
+    expect(within(section).getByText(/^Using (the default|an own) template/)).toHaveTextContent(
+      'Unsaved changes.',
+    );
   });
 
   it('previews the text on the screen for a key and says what is a stand-in', async () => {
@@ -304,7 +374,7 @@ describe('PromptsEditor', () => {
       'GET /api/v1/accounts': () => json(200, { items: [], accountsDir: '/data/accounts' }),
       'GET /api/v1/dispatcher/prompts': () => problem(500, 'internal', 'boom'),
     });
-    renderApp('/settings');
+    renderApp('/settings#dispatcher');
     expect(await screen.findByText('Could not load the prompts.')).toBeInTheDocument();
   });
 });

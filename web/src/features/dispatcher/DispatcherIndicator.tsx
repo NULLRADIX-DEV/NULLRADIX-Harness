@@ -90,7 +90,7 @@ export function DispatcherIndicator() {
         Dispatcher: {stateLabel(data)}
       </button>
       {open && (
-        <div className="dispatcher-menu" role="menu">
+        <div className="menu align-end" role="menu">
           <button
             type="button"
             role="menuitem"

@@ -77,13 +77,13 @@ function list() {
 describe('SnippetsSection', () => {
   it('says so when there are no snippets', async () => {
     server();
-    renderApp('/settings');
+    renderApp('/settings#snippets');
     expect(await screen.findByText('No snippets yet.')).toBeInTheDocument();
   });
 
   it('lists snippets with their id and switch', async () => {
     server([item(), item({ id: 'blue', name: 'Blue', enabled: false, order: 2 })]);
-    renderApp('/settings');
+    renderApp('/settings#snippets');
     const rows = within(list());
     expect(await rows.findByText('Red links')).toBeInTheDocument();
     expect(rows.getByText('red - On')).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe('SnippetsSection', () => {
 
   it('adds a snippet under an id made from its name and shows why a bad one is refused', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#snippets');
     await screen.findByText('Red links');
     const form = within(screen.getByRole('form', { name: 'New snippet' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Red links');
@@ -118,7 +118,7 @@ describe('SnippetsSection', () => {
 
   it('edits name and style and reports a stale version', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#snippets');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Red links' }));
     const editor = screen.getByRole('form', { name: 'Edit Red links' });
     const text = within(editor).getByRole('textbox', { name: 'Style of Red links' });
@@ -142,7 +142,7 @@ describe('SnippetsSection', () => {
 
   it('turns a snippet off and on', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#snippets');
     await userEvent.click(await screen.findByRole('button', { name: 'Turn off Red links' }));
     expect(await screen.findByRole('button', { name: 'Turn on Red links' })).toBeInTheDocument();
     expect(screen.getByText('red - Off')).toBeInTheDocument();
@@ -152,7 +152,7 @@ describe('SnippetsSection', () => {
 
   it('deletes a snippet after asking', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#snippets');
     await userEvent.click(await screen.findByRole('button', { name: 'Delete Red links' }));
     await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
     expect(api.requests('DELETE /api/v1/snippets/red')).toHaveLength(0);
@@ -175,7 +175,7 @@ describe('active snippets in the app', () => {
 
   it('links the stylesheet and follows changes announced by the daemon', async () => {
     const api = server([item()]);
-    renderApp('/settings');
+    renderApp('/settings#snippets');
     await waitFor(() => {
       expect(sheet()).toBe('/api/v1/snippets/active.css?v=red.1.1');
     });

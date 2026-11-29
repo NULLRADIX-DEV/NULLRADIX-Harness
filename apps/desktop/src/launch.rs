@@ -222,6 +222,15 @@ fn local_client(paths: &Paths, discovery: &Discovery) -> Result<Client, LaunchEr
     Ok(Client::new(discovery.address, CONNECT_TIMEOUT, TIMEOUT).with_token(token))
 }
 
+/// A client with the local token for the daemon of these settings; none while no daemon lives.
+pub(crate) fn running_client(setup: &Setup) -> Result<Option<Client>, LaunchError> {
+    let paths = setup.paths()?;
+    match alive(&paths)? {
+        Some(discovery) => Ok(Some(local_client(&paths, &discovery)?)),
+        None => Ok(None),
+    }
+}
+
 /// The daemon of these paths while its process lives, whatever API version it speaks.
 fn alive(paths: &Paths) -> Result<Option<Discovery>, LaunchError> {
     Ok(DiscoveryFile::in_dir(&paths.data)
@@ -466,6 +475,25 @@ mod tests {
                 .is_some_and(|text| text.contains("no-such-nullradix")),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn no_daemon_gives_no_client_and_a_damaged_discovery_file_is_an_error() {
+        let home = tempfile::tempdir().unwrap();
+        let setup = Setup {
+            profile: "dev",
+            home: Some(home.path().to_path_buf()),
+            daemon: home.path().join("nullradix"),
+            web_dir: None,
+        };
+        assert!(running_client(&setup).unwrap().is_none());
+        let data = setup.paths().unwrap().data;
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("daemon.json"), "{ not json").unwrap();
+        assert!(matches!(
+            running_client(&setup),
+            Err(LaunchError::Discovery(_))
+        ));
     }
 
     #[test]

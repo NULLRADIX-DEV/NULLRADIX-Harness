@@ -14,6 +14,7 @@ import { AppProviders } from './app/providers';
 import { createQueryClient } from './app/queryClient';
 import { adoptTabKey, askForTabKey, readTabKey, shareTabKey } from './shared/api/tabKey';
 import { routes } from './app/routes';
+import { followShell } from './app/shellNavigation';
 import { useTabKeySync } from './app/useTabKeySync';
 import { StepUpCapture } from './features/stepUp/StepUpCapture';
 import { takeConfirmCode } from './features/stepUp/confirmLink';
@@ -30,6 +31,7 @@ const container = document.getElementById('root');
 if (!container) throw new Error('missing #root element');
 
 const router = createBrowserRouter(routes);
+followShell(router);
 const queryClient = createQueryClient();
 
 function Root() {

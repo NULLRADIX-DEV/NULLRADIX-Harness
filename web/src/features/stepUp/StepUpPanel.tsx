@@ -6,6 +6,7 @@ import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { sessionQuery } from '../session/queries';
 import { CheckSetting } from '../dispatcher/controls';
+import { STEP_UP_CODE_LABEL, STEP_UP_LABEL } from './labels';
 import { stepUpSettingQuery, useRedeemStepUp, useSetStepUp } from './queries';
 import './stepUp.css';
 
@@ -49,7 +50,7 @@ export function StepUpPanel() {
   const required = setting.data?.required ?? true;
   const asking = turningOff || !confirmed;
 
-  // no form of its own: this panel sits inside the dispatcher form, and Enter must not save it
+  // Enter confirms here and must not submit a form around the panel
   function submit() {
     const trimmed = code.trim();
     if (trimmed === '') return;
@@ -75,7 +76,7 @@ export function StepUpPanel() {
   return (
     <div className="step-up-panel">
       <CheckSetting
-        label="Ask for a confirmation before changing commands"
+        label={STEP_UP_LABEL}
         hint="Fields that run commands (the Claude command, its arguments, permission mode, allowed tools, Git Bash path, worktree setup and the folder of an account outside the accounts folder) can only change after nullradix confirm."
         checked={required}
         disabled={setting.isPending || set.isPending}
@@ -103,7 +104,7 @@ export function StepUpPanel() {
           )}
           <div className="step-up-code-row">
             <input
-              aria-label="Confirmation code"
+              aria-label={STEP_UP_CODE_LABEL}
               className="mono"
               value={code}
               autoComplete="off"

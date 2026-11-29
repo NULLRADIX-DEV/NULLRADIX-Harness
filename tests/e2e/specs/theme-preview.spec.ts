@@ -77,7 +77,7 @@ test('the catalog shows previews fetched by the daemon and never loads the sourc
     await daemon.api('POST', '/api/v1/theme-catalog/sources', {
       url: `${source.origin}/index.json`,
     });
-    await page.goto('/settings');
+    await page.goto('/settings#themes');
 
     const image = page.getByRole('img', { name: 'Preview of Ocean' });
     await expect(image).toBeVisible();
@@ -100,7 +100,7 @@ test('the catalog shows previews fetched by the daemon and never loads the sourc
       watch(again);
       await again.goto(await daemon.handoff());
       await again.getByRole('navigation', { name: 'Main navigation' }).waitFor();
-      await again.goto('/settings');
+      await again.goto('/settings#themes');
       const second = again.getByRole('img', { name: 'Preview of Ocean' });
       await expect(second).toBeVisible();
       await expect(async () => {
@@ -162,7 +162,7 @@ test('a source with a public key shows verified themes and only signed previews'
       url: `${source.origin}/index.json`,
       publicKey: key.publicKey,
     });
-    await page.goto('/settings');
+    await page.goto('/settings#themes');
     const list = page.getByRole('list', { name: 'Available themes' });
     await expect(list.getByText('Verified')).toHaveCount(2);
     const image = page.getByRole('img', { name: 'Preview of Ocean' });
@@ -184,7 +184,7 @@ test('a wrong public key makes the whole index fail', async ({ page, daemon }) =
       url: `${source.origin}/index.json`,
       publicKey: testKey().publicKey,
     });
-    await page.goto('/settings');
+    await page.goto('/settings#themes');
     await expect(page.getByText(/signature of the index is refused/)).toBeVisible();
     await expect(page.getByText('Verified')).toHaveCount(0);
   } finally {

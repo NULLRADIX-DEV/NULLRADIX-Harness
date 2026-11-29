@@ -1,0 +1,215 @@
+import type { ComponentType } from 'react';
+import { AccountsSection } from '../accounts/AccountsSection';
+import { ACCOUNT_LABEL } from '../accounts/labels';
+import { CustomizationsSection } from '../customizations/CustomizationsSection';
+import { CUSTOMIZATION_LABEL } from '../customizations/labels';
+import { DispatcherSection } from '../dispatcher/DispatcherSection';
+import { DISPATCHER_PAGES } from '../dispatcher/pages';
+import { PROJECT_LABEL } from '../projects/labels';
+import { ProjectsSection } from '../projects/ProjectsSection';
+import { SNIPPET_LABEL } from '../snippets/labels';
+import { SnippetsSection } from '../snippets/SnippetsSection';
+import { STEP_UP_CODE_LABEL, STEP_UP_LABEL } from '../stepUp/labels';
+import { CatalogSection } from '../themes/CatalogSection';
+import { THEME_LABEL } from '../themes/labels';
+import { ThemesSection } from '../themes/ThemesSection';
+import { AppearanceSection } from './AppearanceSection';
+import { AutostartSection } from './AutostartSection';
+import { GENERAL_LABEL } from './labels';
+import { SecuritySection } from './SecuritySection';
+
+export interface SettingsGroup {
+  id: string;
+  title: string;
+}
+
+export interface SettingsSubPage {
+  id: string;
+  label: string;
+  hint: string;
+  // path of a 24px line icon in the navigation
+  icon: string;
+  keywords: readonly string[];
+}
+
+export interface SettingsSectionDef {
+  // doubles as the address hash: /settings#dispatcher
+  id: string;
+  group: string;
+  title: string;
+  hint: string;
+  // path of a 24px line icon in the navigation
+  icon: string;
+  // words of the settings inside, for the filter
+  keywords: readonly string[];
+  // address /settings#<id>/<sub>; the first one opens without a sub-page
+  subs?: readonly SettingsSubPage[];
+  Component: ComponentType;
+}
+
+export const GROUPS: readonly SettingsGroup[] = [
+  { id: 'app', title: 'App' },
+  { id: 'workspace', title: 'Workspace' },
+  { id: 'agents', title: 'Agents and safety' },
+];
+
+function Themes() {
+  return (
+    <>
+      <ThemesSection />
+      <CatalogSection />
+    </>
+  );
+}
+
+// A new section is one entry here, in a group above; nothing else needs to know it.
+export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = [
+  {
+    id: 'general',
+    group: 'app',
+    title: 'General',
+    hint: 'Start NULLRADIX when you log in.',
+    icon: 'M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0',
+    keywords: Object.values(GENERAL_LABEL),
+    Component: AutostartSection,
+  },
+  {
+    id: 'appearance',
+    group: 'app',
+    title: 'Appearance',
+    hint: 'Light, dark or installed themes, and whether Claude shares the look.',
+    icon: 'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2 0-1.5-1-1.5-1-3 0-1 1-2 2.5-2H18a3 3 0 0 0 3-3c0-4.4-4-8-9-8z',
+    keywords: [THEME_LABEL.choice, THEME_LABEL.claude, THEME_LABEL.claudeSwitch],
+    Component: AppearanceSection,
+  },
+  {
+    id: 'themes',
+    group: 'app',
+    title: 'Themes',
+    hint: 'Installed theme packages and the catalogs to get more.',
+    icon: 'M4 7h16M4 12h16M4 17h10',
+    keywords: [
+      THEME_LABEL.installed,
+      THEME_LABEL.installPackage,
+      THEME_LABEL.catalog,
+      THEME_LABEL.addSource,
+      THEME_LABEL.publicKey,
+      THEME_LABEL.available,
+    ],
+    Component: Themes,
+  },
+  {
+    id: 'snippets',
+    group: 'app',
+    title: 'CSS snippets',
+    hint: 'Your own CSS styles on top of the theme.',
+    icon: 'M8 7l-5 5 5 5M16 7l5 5-5 5',
+    keywords: Object.values(SNIPPET_LABEL),
+    Component: SnippetsSection,
+  },
+  {
+    id: 'projects',
+    group: 'workspace',
+    title: 'Projects',
+    hint: 'The projects that own your boards.',
+    icon: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    keywords: Object.values(PROJECT_LABEL),
+    Component: ProjectsSection,
+  },
+  {
+    id: 'accounts',
+    group: 'workspace',
+    title: 'Accounts',
+    hint: 'Claude logins that runs can use.',
+    icon: 'M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-2a4 4 0 0 0-3-3.9',
+    keywords: Object.values(ACCOUNT_LABEL),
+    Component: AccountsSection,
+  },
+  {
+    id: 'customizations',
+    group: 'workspace',
+    title: 'Customizations',
+    hint: 'Your own skills and output styles for Claude.',
+    icon: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
+    keywords: Object.values(CUSTOMIZATION_LABEL),
+    Component: CustomizationsSection,
+  },
+  {
+    id: 'dispatcher',
+    group: 'agents',
+    title: 'Dispatcher',
+    hint: 'Takes ready tickets of your boards and lets Claude work on them in their own worktrees.',
+    icon: 'M4 12l16-8-6 16-3-7z',
+    keywords: DISPATCHER_PAGES.flatMap((page) => page.texts),
+    subs: DISPATCHER_PAGES.map(({ id, label, hint, icon, texts }) => ({
+      id,
+      label,
+      hint,
+      icon,
+      keywords: texts,
+    })),
+    Component: DispatcherSection,
+  },
+  {
+    id: 'security',
+    group: 'agents',
+    title: 'Security',
+    hint: 'Confirmation before commands change.',
+    icon: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9 12l2 2 4-4',
+    keywords: [STEP_UP_LABEL, STEP_UP_CODE_LABEL],
+    Component: SecuritySection,
+  },
+];
+
+export interface ShownSection {
+  section: SettingsSectionDef;
+  // sub-page of the section; the first one when the address names none
+  sub: string | undefined;
+}
+
+// The section an address hash names, or null for any other hash such as a confirmation link.
+export function sectionOfHash(hash: string): ShownSection | null {
+  let text = hash.startsWith('#') ? hash.slice(1) : hash;
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+  const [id, sub] = text.split('/');
+  const section = SECTIONS.find((candidate) => candidate.id === id);
+  if (!section) return null;
+  const first = section.subs?.[0]?.id;
+  const known = section.subs?.some((candidate) => candidate.id === sub) === true;
+  return { section, sub: known ? sub : first };
+}
+
+// Every word of the query is part of one of the texts, in any order and case.
+function matches(texts: readonly string[], query: string): boolean {
+  const haystack = texts.join(' ').toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
+}
+
+export function subPageMatches(sub: SettingsSubPage, query: string): boolean {
+  return matches([sub.label, sub.hint, ...sub.keywords], query);
+}
+
+export function sectionMatches(section: SettingsSectionDef, query: string): boolean {
+  return matches(
+    [
+      section.title,
+      section.hint,
+      ...section.keywords,
+      ...(section.subs ?? []).map((sub) => `${sub.label} ${sub.hint}`),
+    ],
+    query,
+  );
+}
+
+// The sub-page holding the match, or none when the words are spread over several pages.
+export function subPageOfMatch(section: SettingsSectionDef, query: string): string | undefined {
+  return section.subs?.find((sub) => subPageMatches(sub, query))?.id;
+}

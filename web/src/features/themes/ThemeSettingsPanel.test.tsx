@@ -78,8 +78,8 @@ afterEach(() => {
 describe('ThemeSettingsPanel', () => {
   it('is not shown for a built-in theme', async () => {
     const api = server({ active: 'light' });
-    renderApp('/settings');
-    await screen.findByRole('combobox', { name: 'Theme' });
+    renderApp('/settings#appearance');
+    await screen.findByRole('radiogroup', { name: 'Theme' });
     await waitFor(() => {
       expect(api.requests('GET /api/v1/themes').length).toBeGreaterThan(0);
     });
@@ -89,14 +89,14 @@ describe('ThemeSettingsPanel', () => {
 
   it('is not shown for a theme that declares no settings', async () => {
     server({ theme: theme({ settings: [] }) });
-    renderApp('/settings');
-    await screen.findByRole('heading', { name: 'Installed themes' });
+    renderApp('/settings#appearance');
+    await screen.findByRole('heading', { name: 'Claude theme' });
     expect(screen.queryByRole('heading', { name: /Settings of/ })).not.toBeInTheDocument();
   });
 
   it('shows the defaults of the manifest and then the saved values', async () => {
     server({ saved: { values: { dim: false, mode: 'bold' }, version: 3 } });
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const dim = await screen.findByRole('checkbox', { name: 'Dim the sky' });
     await waitFor(() => {
       expect(dim).not.toBeChecked();
@@ -107,7 +107,7 @@ describe('ThemeSettingsPanel', () => {
 
   it('shows the defaults while nothing is saved and keeps reset disabled', async () => {
     server();
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const dim = await screen.findByRole('checkbox', { name: 'Dim the sky' });
     await waitFor(() => {
       expect(dim).toBeEnabled();
@@ -119,7 +119,7 @@ describe('ThemeSettingsPanel', () => {
 
   it('saves only the values the person set, each change on top of the last', async () => {
     const api = server();
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const dim = await screen.findByRole('checkbox', { name: 'Dim the sky' });
     await waitFor(() => {
       expect(dim).toBeEnabled();
@@ -148,7 +148,7 @@ describe('ThemeSettingsPanel', () => {
 
   it('resets to the defaults with the saved version', async () => {
     const api = server({ saved: { values: { dim: false, mode: 'bold' }, version: 2 } });
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const reset = await screen.findByRole('button', { name: 'Reset to defaults' });
     await waitFor(() => {
       expect(reset).toBeEnabled();
@@ -180,7 +180,7 @@ describe('ThemeSettingsPanel', () => {
           { status: 422, headers: { 'content-type': 'application/problem+json' } },
         ),
     );
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const dim = await screen.findByRole('checkbox', { name: 'Dim the sky' });
     await waitFor(() => {
       expect(dim).toBeEnabled();
@@ -188,13 +188,13 @@ describe('ThemeSettingsPanel', () => {
     await userEvent.click(dim);
     const alert = await screen.findByText('the value is none of the options');
     const mode = screen.getByRole('combobox', { name: 'Mode' });
-    expect(mode.closest('.theme-setting')).toContainElement(alert);
-    expect(dim.closest('.theme-setting')).not.toContainElement(alert);
+    expect(mode.closest('.setting-row')).toContainElement(alert);
+    expect(dim.closest('.setting-row')).not.toContainElement(alert);
   });
 
   it('tells about a stale version and shows the current values again', async () => {
     const api = server();
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     const dim = await screen.findByRole('checkbox', { name: 'Dim the sky' });
     await waitFor(() => {
       expect(dim).toBeEnabled();
@@ -213,11 +213,11 @@ describe('ThemeSettingsPanel', () => {
   it('follows the choice of the theme', async () => {
     window.localStorage.setItem(THEME_STORAGE_KEY, 'night-blue');
     server({ active: 'night-blue' });
-    renderApp('/settings');
+    renderApp('/settings#appearance');
     expect(
       await screen.findByRole('heading', { name: 'Settings of Night Blue' }),
     ).toBeInTheDocument();
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Theme' }), 'light');
+    await userEvent.click(await screen.findByRole('radio', { name: 'Light' }));
     await waitFor(() => {
       expect(screen.queryByRole('heading', { name: /Settings of/ })).not.toBeInTheDocument();
     });

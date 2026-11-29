@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { CUSTOMIZATION_LABEL } from './labels';
+import { useSectionLabel } from '../settings/sectionContext';
+import { useUnsavedChanges } from '../settings/unsaved';
 import { useState, type SubmitEvent } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
@@ -40,6 +43,7 @@ function CreateForm() {
   const [point, setPoint] = useState<ExtensionPoint>('skill');
   const [name, setName] = useState('');
   const [content, setContent] = useState('');
+  useUnsavedChanges(name !== '' || content !== '');
   const create = useCreateCustomization();
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -59,7 +63,7 @@ function CreateForm() {
     <form className="customization-create" aria-label="New customization" onSubmit={submit}>
       <div className="form-row">
         <label className="field">
-          <span>Kind</span>
+          <span>{CUSTOMIZATION_LABEL.kind}</span>
           <select
             value={point}
             onChange={(event) => {
@@ -71,7 +75,7 @@ function CreateForm() {
           </select>
         </label>
         <label className="field">
-          <span>Name</span>
+          <span>{CUSTOMIZATION_LABEL.name}</span>
           <input
             className="mono"
             value={name}
@@ -85,7 +89,7 @@ function CreateForm() {
         </label>
       </div>
       <label className="field">
-        <span>Text</span>
+        <span>{CUSTOMIZATION_LABEL.text}</span>
         <Input
           multiline
           className="customization-content"
@@ -108,6 +112,7 @@ function CreateForm() {
 
 function EditForm({ item, onDone }: { item: Customization; onDone: () => void }) {
   const [content, setContent] = useState(item.content);
+  useUnsavedChanges(content !== item.content);
   const update = useUpdateCustomization();
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -249,9 +254,9 @@ function Row({ item }: { item: Customization }) {
 export function CustomizationsSection() {
   const customizations = useQuery(customizationsQuery());
   const items = customizations.data ?? [];
+  const label = useSectionLabel('Customizations');
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby="customizations-heading">
-      <h2 id="customizations-heading">Customizations</h2>
+    <Panel as="section" className="panel page-section settings-card" {...label}>
       <p className="muted">
         Your own skills and output styles. They replace a shipped one of the same name or come on
         top; a text with problems leaves the shipped file in charge.

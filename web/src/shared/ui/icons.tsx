@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-function LineIcon({ children }: { children: ReactNode }) {
+export function LineIcon({ children }: { children: ReactNode }) {
   return (
     <svg
       className="nav-icon"
@@ -15,6 +15,25 @@ function LineIcon({ children }: { children: ReactNode }) {
       aria-hidden="true"
     >
       {children}
+    </svg>
+  );
+}
+
+// A pencil for a button; a theme keeps it as it is no navigation icon.
+export function EditIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />
     </svg>
   );
 }

@@ -1,41 +1,11 @@
-import { useId, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Button } from '../../shared/ui/Button';
+import { SettingRow } from '../settings/SettingRow';
 
 interface Common {
   label: string;
   hint?: string;
   error?: string | undefined;
-}
-
-function Notes({
-  id,
-  hint,
-  error,
-}: {
-  id: string;
-  hint?: string | undefined;
-  error?: string | undefined;
-}) {
-  return (
-    <>
-      {hint !== undefined && (
-        <p id={`${id}-hint`} className="field-hint muted">
-          {hint}
-        </p>
-      )}
-      {error !== undefined && (
-        <p id={`${id}-error`} className="form-error" role="alert">
-          {error}
-        </p>
-      )}
-    </>
-  );
-}
-
-function describedBy(id: string, hint?: string, error?: string): string | undefined {
-  const ids = [hint !== undefined ? `${id}-hint` : '', error !== undefined ? `${id}-error` : ''];
-  const used = ids.filter((part) => part !== '').join(' ');
-  return used === '' ? undefined : used;
 }
 
 export function TextSetting(
@@ -47,74 +17,65 @@ export function TextSetting(
     mono?: boolean;
   },
 ) {
-  const id = useId();
   const classes = [props.short === true ? 'short' : '', props.mono === true ? 'mono' : ''];
   return (
-    <div className="setting">
-      <label htmlFor={id}>{props.label}</label>
-      <input
-        id={id}
-        className={classes.join(' ').trim()}
-        value={props.value}
-        placeholder={props.placeholder}
-        autoComplete="off"
-        spellCheck={false}
-        aria-invalid={props.error !== undefined}
-        aria-describedby={describedBy(id, props.hint, props.error)}
-        onChange={(event) => {
-          props.onChange(event.target.value);
-        }}
-      />
-      <Notes id={id} hint={props.hint} error={props.error} />
-    </div>
+    <SettingRow label={props.label} hint={props.hint} error={props.error}>
+      {(control) => (
+        <input
+          {...control}
+          className={classes.join(' ').trim()}
+          value={props.value}
+          placeholder={props.placeholder}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => {
+            props.onChange(event.target.value);
+          }}
+        />
+      )}
+    </SettingRow>
   );
 }
 
 export function NumberSetting(
   props: Common & { value: string; onChange: (value: string) => void },
 ) {
-  const id = useId();
   return (
-    <div className="setting">
-      <label htmlFor={id}>{props.label}</label>
-      <input
-        id={id}
-        className="short"
-        inputMode="numeric"
-        value={props.value}
-        autoComplete="off"
-        aria-invalid={props.error !== undefined}
-        aria-describedby={describedBy(id, props.hint, props.error)}
-        onChange={(event) => {
-          props.onChange(event.target.value);
-        }}
-      />
-      <Notes id={id} hint={props.hint} error={props.error} />
-    </div>
+    <SettingRow label={props.label} hint={props.hint} error={props.error}>
+      {(control) => (
+        <input
+          {...control}
+          className="short"
+          inputMode="numeric"
+          value={props.value}
+          autoComplete="off"
+          onChange={(event) => {
+            props.onChange(event.target.value);
+          }}
+        />
+      )}
+    </SettingRow>
   );
 }
 
+// A checkbox styled as a switch; its role is still the checkbox role.
 export function CheckSetting(
   props: Common & { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean },
 ) {
-  const id = useId();
   return (
-    <div className="setting setting-check">
-      <label htmlFor={id}>
+    <SettingRow label={props.label} hint={props.hint} error={props.error}>
+      {(control) => (
         <input
-          id={id}
+          {...control}
           type="checkbox"
           checked={props.checked}
           disabled={props.disabled}
-          aria-describedby={describedBy(id, props.hint, props.error)}
           onChange={(event) => {
             props.onChange(event.target.checked);
           }}
         />
-        <span>{props.label}</span>
-      </label>
-      <Notes id={id} hint={props.hint} error={props.error} />
-    </div>
+      )}
+    </SettingRow>
   );
 }
 
@@ -125,45 +86,40 @@ export function SelectSetting(
     children: ReactNode;
   },
 ) {
-  const id = useId();
   return (
-    <div className="setting">
-      <label htmlFor={id}>{props.label}</label>
-      <select
-        id={id}
-        value={props.value}
-        aria-invalid={props.error !== undefined}
-        aria-describedby={describedBy(id, props.hint, props.error)}
-        onChange={(event) => {
-          props.onChange(event.target.value);
-        }}
-      >
-        {props.children}
-      </select>
-      <Notes id={id} hint={props.hint} error={props.error} />
-    </div>
+    <SettingRow label={props.label} hint={props.hint} error={props.error}>
+      {(control) => (
+        <select
+          {...control}
+          value={props.value}
+          onChange={(event) => {
+            props.onChange(event.target.value);
+          }}
+        >
+          {props.children}
+        </select>
+      )}
+    </SettingRow>
   );
 }
 
 export function AreaSetting(
   props: Common & { value: string; onChange: (value: string) => void; rows?: number },
 ) {
-  const id = useId();
   return (
-    <div className="setting wide">
-      <label htmlFor={id}>{props.label}</label>
-      <textarea
-        id={id}
-        rows={props.rows ?? 4}
-        value={props.value}
-        spellCheck={false}
-        aria-describedby={describedBy(id, props.hint, props.error)}
-        onChange={(event) => {
-          props.onChange(event.target.value);
-        }}
-      />
-      <Notes id={id} hint={props.hint} error={props.error} />
-    </div>
+    <SettingRow label={props.label} hint={props.hint} error={props.error} wide>
+      {(control) => (
+        <textarea
+          {...control}
+          rows={props.rows ?? 4}
+          value={props.value}
+          spellCheck={false}
+          onChange={(event) => {
+            props.onChange(event.target.value);
+          }}
+        />
+      )}
+    </SettingRow>
   );
 }
 
