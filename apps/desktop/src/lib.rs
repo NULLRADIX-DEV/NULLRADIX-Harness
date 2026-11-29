@@ -1,9 +1,11 @@
 //! The desktop shell: starts or finds the daemon, signs its window in and stays in the tray.
 
 mod launch;
+mod picker;
 mod tray;
 mod update;
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{env, fs, thread};
@@ -16,7 +18,7 @@ use url::Url;
 
 use crate::launch::{LaunchError, Setup};
 
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 /// Passed by the login entry the daemon writes; a login does not open the window.
 const HIDDEN: &str = "--hidden";
 /// Release builds only; a development shell never takes over the installed one.
@@ -28,6 +30,8 @@ struct Shell {
     /// The daemon the window is signed in to; the only remote origin it may show.
     daemon: Mutex<Option<Url>>,
     signing_in: AtomicBool,
+    /// Capabilities of the folder dialog already granted, by origin.
+    granted: Mutex<HashSet<String>>,
     has_tray: AtomicBool,
 }
 
@@ -39,6 +43,21 @@ impl Shell {
             .clone()
     }
 
+    /// Whether `id` was not granted before; a grant is noted at once.
+    fn first_grant(&self, id: &str) -> bool {
+        self.granted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned())
+    }
+
+    fn revoke_grant(&self, id: &str) {
+        self.granted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+    }
+
     fn set_daemon(&self, origin: Option<Url>) {
         *self.daemon.lock().unwrap_or_else(PoisonError::into_inner) = origin;
     }
@@ -46,7 +65,7 @@ impl Shell {
 
 pub fn run() -> Result<(), tauri::Error> {
     let shell = Arc::new(Shell::default());
-    let mut builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     if INSTALLED {
         builder = builder
             .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
@@ -54,6 +73,7 @@ pub fn run() -> Result<(), tauri::Error> {
     }
     let window_shell = Arc::clone(&shell);
     builder
+        .invoke_handler(tauri::generate_handler![picker::pick_folder])
         .manage(Arc::clone(&shell))
         .manage(Arc::new(update::Updates::new(INSTALLED)))
         .setup(move |app| {
@@ -170,6 +190,10 @@ fn sign_in(app: &AppHandle, shell: &Shell) {
     let url = match target {
         Ok(url) => {
             let origin = Url::parse(&url.origin().ascii_serialization()).ok();
+            // the grant comes first: the page may ask as soon as it loads
+            if let Some(origin) = &origin {
+                picker::grant(app, shell, origin);
+            }
             shell.set_daemon(origin);
             Some(url)
         }
@@ -187,7 +211,7 @@ fn sign_in(app: &AppHandle, shell: &Shell) {
 
 /// Whether the window may be handed a confirmation code.
 #[derive(Debug, PartialEq, Eq)]
-enum ConfirmTarget {
+pub(crate) enum ConfirmTarget {
     /// The window shows the daemon it was signed in to.
     Deliver,
     /// The window shows the local page or another origin.
@@ -195,7 +219,7 @@ enum ConfirmTarget {
 }
 
 /// Only a window still showing the signed-in daemon gets a code, never another page.
-fn confirm_target(shown: Option<&Url>, daemon: Option<&Url>) -> ConfirmTarget {
+pub(crate) fn confirm_target(shown: Option<&Url>, daemon: Option<&Url>) -> ConfirmTarget {
     match (shown, daemon) {
         (Some(shown), Some(daemon)) if !is_local(shown) && shown.origin() == daemon.origin() => {
             ConfirmTarget::Deliver
@@ -204,7 +228,7 @@ fn confirm_target(shown: Option<&Url>, daemon: Option<&Url>) -> ConfirmTarget {
     }
 }
 
-const NOT_SIGNED_IN: &str =
+pub(crate) const NOT_SIGNED_IN: &str =
     "This window is not signed in. Choose Reconnect in the tray menu, then confirm again.";
 
 /// Brings the window to the front, also from the tray or when it is minimized.
