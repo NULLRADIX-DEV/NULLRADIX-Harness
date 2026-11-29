@@ -12,7 +12,7 @@ use nullradix_domain::RunnerOs;
 /// Claude Code keeps the transcripts of a config folder in this subfolder.
 const PROJECTS: &str = "projects";
 
-/// Config folders that may be read, shared with whoever keeps them current.
+/// Config folders allowed to be read, shared with whoever keeps them current.
 #[derive(Debug, Clone, Default)]
 pub struct TranscriptRoots(Arc<RwLock<Vec<PathBuf>>>);
 
@@ -22,7 +22,7 @@ impl TranscriptRoots {
         Self(Arc::new(RwLock::new(roots)))
     }
 
-    /// Replaces the folders; guards that share this handle see them at once.
+    /// Replaces the folders; guards sharing this handle see them at once.
     pub fn replace(&self, roots: Vec<PathBuf>) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = roots;
     }
@@ -98,7 +98,7 @@ impl TranscriptGuard {
         Self::shared(TranscriptRoots::new(roots))
     }
 
-    /// Like `new`, with folders that change while the guard lives.
+    /// Like `new`, with folders changing while the guard lives.
     pub(crate) fn shared(roots: TranscriptRoots) -> Self {
         Self {
             roots,

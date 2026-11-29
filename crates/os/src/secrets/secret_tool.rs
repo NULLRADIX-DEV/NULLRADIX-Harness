@@ -15,7 +15,7 @@ const PROGRAM: &str = "secret-tool";
 const LIMIT: Duration = Duration::from_secs(10);
 const PROBE_KEY: &str = "nullradix-probe";
 
-/// Whether the Secret Service can be used, and if not, whether that is only because it is absent.
+/// Whether the Secret Service can be used, and if not, whether it is only absent.
 pub(super) enum Detection {
     Ready(SecretTool),
     /// `secret-tool` is not installed.

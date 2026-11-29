@@ -156,7 +156,7 @@ impl LocalLoginRenewal {
         let Some(oauth) = document.get("claudeAiOauth") else {
             return Renewal::NeedsLogin;
         };
-        // renewed by Claude Code, or by an earlier caller that held the lock
+        // renewed by Claude Code, or by an earlier caller holding the lock
         if expires_at(oauth).is_some_and(|at| at > now) {
             return Renewal::Renewed;
         }
@@ -175,7 +175,7 @@ impl LocalLoginRenewal {
         if let Some((_, grant)) = pending {
             let stale = grant.expires_at <= now;
             let stored = self.store(file, grant, refresh_token).await;
-            // a kept grant that is already over is renewed with its own refresh token
+            // a kept grant already over is renewed with its own refresh token
             if stale && matches!(stored, Renewal::Renewed) {
                 return Box::pin(self.renew_file(file)).await;
             }

@@ -26,7 +26,7 @@ enum Base {
 struct FileState {
     base: Base,
     current: Option<String>,
-    /// Replacements that applied to no known state.
+    /// Replacements applied to no known state.
     fragments: Vec<(String, String)>,
 }
 
@@ -68,7 +68,7 @@ impl TranscriptChanges {
         list
     }
 
-    /// Diff of a changed file; `None` for a path that did not change.
+    /// Diff of a changed file; `None` for a path unchanged.
     pub(crate) fn diff(&self, path: &str) -> Option<FileDiff> {
         let state = self.files.get(path)?;
         changed(path, state)?;

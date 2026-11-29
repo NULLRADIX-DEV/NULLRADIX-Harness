@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 const SUFFIX: &str = "bin";
 const STAGING_SUFFIX: &str = "tmp";
 
-/// A staging file this old belongs to a writer that died.
+/// A staging file this old belongs to a dead writer.
 const STAGING_MAX_AGE: Duration = Duration::from_hours(1);
 
 fn invalid(what: &str) -> io::Error {
@@ -99,7 +99,7 @@ pub fn cache_clear(dir: &Path, owner: &str) -> io::Result<()> {
     }
 }
 
-/// Removes a staging file that no writer can still be filling.
+/// Removes a staging file no writer can still be filling.
 fn drop_stale_staging(path: &Path, metadata: &fs::Metadata) {
     let stale = metadata.is_file()
         && path
@@ -124,7 +124,7 @@ fn evict(folder: &Path, keep: &Path, budget: CacheBudget) -> io::Result<()> {
         let Ok(metadata) = child.metadata() else {
             continue;
         };
-        // staging files of writers that are not done are not kept files yet
+        // staging files of writers not done are not kept files yet
         if child
             .path()
             .extension()

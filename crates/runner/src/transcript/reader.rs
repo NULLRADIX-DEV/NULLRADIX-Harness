@@ -23,7 +23,7 @@ pub(crate) fn parse_file(path: &Path, base: u64, limit: usize) -> io::Result<Tra
     parse_lines(&mut jsonl::open_lines(path, base)?, limit)
 }
 
-/// Reads `bytes` that start at offset `base` of the file, about `limit` entries at most.
+/// Reads `bytes` starting at offset `base` of the file, about `limit` entries at most.
 #[cfg(test)]
 pub(crate) fn parse(bytes: &[u8], base: u64, limit: usize) -> TranscriptChunk {
     let mut lines = LineReader::new(io::Cursor::new(bytes), base);

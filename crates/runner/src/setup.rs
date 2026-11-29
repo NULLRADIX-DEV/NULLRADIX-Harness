@@ -14,7 +14,7 @@ use nullradix_domain::{NetworkShares, WorktreeSetupStep};
 use nullradix_os::ProcessTree;
 use tokio_util::sync::CancellationToken;
 
-/// Characters of a step's output that are kept, from the end.
+/// Characters of a step's output kept, from the end.
 const OUTPUT_KEPT: usize = 20_000;
 const POLL: Duration = Duration::from_millis(25);
 

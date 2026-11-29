@@ -1032,7 +1032,7 @@ mod tests {
                 }
             }
         };
-        // a first apply that stops after some files
+        // a first apply stopping after some files
         let first = apply_with(
             config.path(),
             source.path(),
@@ -1044,7 +1044,7 @@ mod tests {
         assert!(clear(config.path()).unwrap());
         assert!(!slot_of(&config).exists());
 
-        // an update that adds files and stops halfway
+        // an update adding files and stopping halfway
         apply(config.path(), source.path(), &theme(&values), LIMITS).unwrap();
         fs::write(source.path().join("a.ts"), "a").unwrap();
         fs::write(source.path().join("z.ts"), "z").unwrap();

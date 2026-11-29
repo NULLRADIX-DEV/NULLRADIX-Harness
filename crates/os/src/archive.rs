@@ -104,7 +104,7 @@ fn safe_relative(path: &str) -> Option<PathBuf> {
         }
         safe.push(part);
     }
-    // a path that Windows would read as rooted or with a drive has no plain names only
+    // a path Windows would read as rooted or with a drive has no plain names only
     safe.components()
         .all(|component| matches!(component, Component::Normal(_)))
         .then_some(safe)
@@ -202,7 +202,7 @@ pub fn read_zip_entry(archive: &[u8], path: &str, max: u64) -> Result<Vec<u8>, A
     if file.size() > max {
         return Err(too_large());
     }
-    // the stated size can lie; one byte past the limit catches a reader that does not stop
+    // the stated size can lie; one byte past the limit catches a reader not stopping
     let mut data = Vec::new();
     (&mut file)
         .take(max + 1)
@@ -384,7 +384,7 @@ pub fn replace_dir(parent: &Path, name: &str, entries: &[Entry]) -> Result<(), A
     Ok(())
 }
 
-/// Moves the displaced folder back; when that fails it is kept, not deleted with `old`.
+/// Moves the displaced folder back; if this fails it is kept, not deleted with `old`.
 fn restore_previous(old: tempfile::TempDir, target: &Path) -> io::Result<()> {
     let kept = old.keep();
     fs::rename(kept.join("previous"), target)?;

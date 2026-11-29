@@ -48,7 +48,7 @@ pub(crate) async fn locate(path: &str, shares: &NetworkShares) -> Result<Located
     Ok(Located { root, key, name })
 }
 
-/// Turns away the first of `paths` that reaches an unlisted machine, before any file call.
+/// Turns away the first of `paths` reaching an unlisted machine, before any file call.
 pub(crate) fn refuse_networks(shares: &NetworkShares, paths: &[&str]) -> Result<(), AppError> {
     match paths.iter().find(|path| shares.refuses(path)) {
         Some(path) => Err(network_path_refused(path)),

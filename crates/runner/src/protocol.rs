@@ -232,7 +232,7 @@ impl ClaudeFile {
 
     fn into_report(self) -> ClaudeReport {
         let usage = self.usage.map(|usage| {
-            // the main model is the one that cost the most, first on a tie
+            // the main model is the costliest one, first on a tie
             let mut main: Option<&ModelFile> = None;
             for model in &usage.models {
                 if main.is_none_or(|best| {
@@ -328,7 +328,7 @@ impl ResultFile {
     }
 }
 
-/// A result that cannot be read still ends the run, as a failure that says why.
+/// A result not readable still ends the run, as a failure saying why.
 fn unreadable(reason: &str) -> RunReport {
     RunReport {
         outcome: RunOutcome::Failed,
