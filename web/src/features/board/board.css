@@ -619,6 +619,12 @@
   gap: 12px;
 }
 
+.db-work-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .db-work-list dt {
   color: var(--muted);
 }

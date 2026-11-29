@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { TicketMerges } from '../merge/TicketMerges';
 import { ticketRunsQuery } from '../runs/dispatchQueries';
 import { TicketRuns } from '../runs/TicketRuns';
@@ -12,7 +12,7 @@ import { TicketHistory } from './TicketHistory';
 import { TicketSteps } from './TicketSteps';
 import type { TicketActions } from './useTicketActions';
 
-type TabKey = TextField | 'steps' | 'comments' | 'review' | 'merges' | 'runs' | 'history';
+export type TabKey = TextField | 'steps' | 'comments' | 'review' | 'merges' | 'runs' | 'history';
 
 interface Tab {
   key: TabKey;
@@ -29,10 +29,19 @@ const TEXTS: Readonly<Record<TextField, { label: string; empty: string }>> = {
 };
 
 // Content of a ticket in tabs; every panel stays mounted so open drafts survive a switch.
-export function TicketTabs({ detail, actions }: { detail: TicketDetail; actions: TicketActions }) {
+export function TicketTabs({
+  detail,
+  actions,
+  active,
+  onActive: setActive,
+}: {
+  detail: TicketDetail;
+  actions: TicketActions;
+  active: TabKey;
+  onActive: (key: TabKey) => void;
+}) {
   const { ticket, steps, history, comments } = detail;
   const { data: runs = [] } = useQuery(ticketRunsQuery(ticket.key));
-  const [active, setActive] = useState<TabKey>('description');
   const buttons = useRef(new Map<TabKey, HTMLButtonElement>());
   const id = useId();
 

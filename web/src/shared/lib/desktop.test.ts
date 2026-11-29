@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FolderPickError, FolderUnavailableError, canPickFolder, pickFolder } from './desktop';
+import {
+  FolderPickError,
+  FolderUnavailableError,
+  WorktreeOpenError,
+  WorktreeUnavailableError,
+  canOpenWorktree,
+  canPickFolder,
+  openWorktree,
+  pickFolder,
+} from './desktop';
 
 function shellReplies(
   invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>,
@@ -57,5 +66,40 @@ describe('the folder dialog of the desktop shell', () => {
   it('refuses an answer that is no folder name', async () => {
     shellReplies(() => Promise.resolve(42));
     await expect(pickFolder(null)).rejects.toThrow('The folder dialog gave no folder.');
+  });
+});
+
+describe('opening a worktree through the desktop shell', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+  });
+
+  it('is not there in a plain browser', async () => {
+    expect(canOpenWorktree()).toBe(false);
+    await expect(openWorktree('ARC-0001', 'code')).rejects.toThrow(WorktreeUnavailableError);
+  });
+
+  it('names only the ticket and the place', async () => {
+    const invoke = vi.fn(() => Promise.resolve(null));
+    shellReplies(invoke);
+    expect(canOpenWorktree()).toBe(true);
+    await openWorktree('ARC-0001', 'terminal');
+    expect(invoke).toHaveBeenCalledWith('open_worktree', {
+      ticket: 'ARC-0001',
+      target: 'terminal',
+    });
+  });
+
+  it('passes on the message the shell gives with its code', async () => {
+    shellReplies(vi.fn().mockRejectedValue({ code: 'not-opened', message: 'The folder is gone.' }));
+    const failure = await openWorktree('ARC-0001', 'folder').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(WorktreeOpenError);
+    expect(failure).not.toBeInstanceOf(WorktreeUnavailableError);
+    expect(failure).toHaveProperty('message', 'The folder is gone.');
+  });
+
+  it('reads a refusal without a code as the window not being allowed to ask', async () => {
+    shellReplies(vi.fn().mockRejectedValue('open_worktree not allowed on window main'));
+    await expect(openWorktree('ARC-0001', 'code')).rejects.toThrow(WorktreeUnavailableError);
   });
 });
