@@ -1,14 +1,16 @@
 //! Questions on a project: asked with options, answered by a person, holding tickets back.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
     Actor, ActorKind, AnswerInput, Comment, CommentBody, CommentOn, DecisionError, HistoryEntry,
-    Id, OptionDraft, Project, Question, QuestionDraft, QuestionError, QuestionKey, QuestionOption,
-    QuestionRef, QuestionState, QuestionTitle, Research, ResearchError, RuleError, Run,
-    SystemMarker, Ticket, TicketKey, TicketStatus, Timestamp, Version, describe, normalize_labels,
-    number_options, occasion, reopen_note, research_context, session, ticket_note,
+    Id, OptionDraft, Project, Question, QuestionDraft, QuestionEdit, QuestionError, QuestionKey,
+    QuestionOption, QuestionRef, QuestionState, QuestionTitle, Research, ResearchError, RuleError,
+    Run, SystemMarker, Ticket, TicketKey, TicketStatus, Timestamp, Version, describe,
+    normalize_labels, number_options, occasion, reopen_note, research_context, session,
+    ticket_note, validate_question_dependencies,
 };
 
 use crate::authors::{self, Author};
@@ -162,12 +164,16 @@ pub trait QuestionWrite: Send {
     async fn question(&mut self, key: &QuestionKey) -> Result<Option<Question>, AppError>;
     /// Stores the question with its tags, tickets and dependencies.
     async fn insert_question(&mut self, question: &Question) -> Result<Change, AppError>;
-    /// Stores state, decision and version if still at `expected`; the lists stay.
+    /// Stores the fields, state, decision and version if still at `expected`; the lists stay.
     async fn update_question(
         &mut self,
         question: &Question,
         expected: Version,
     ) -> Result<Change, AppError>;
+    /// Replaces tags, tickets and dependencies with those of the question.
+    async fn update_question_lists(&mut self, question: &Question) -> Result<(), AppError>;
+    /// The questions every question waits for, across all projects.
+    async fn question_edges(&mut self) -> Result<HashMap<QuestionKey, Vec<QuestionKey>>, AppError>;
     async fn insert_research(&mut self, research: &Research) -> Result<(), AppError>;
     /// Rounds of the question, oldest first.
     async fn research(&mut self, question: Id<Question>) -> Result<Vec<Research>, AppError>;
@@ -214,6 +220,50 @@ pub struct NewQuestion {
     pub depends_on: Vec<String>,
     /// The first round of options; none leaves the question without one.
     pub options: Vec<OptionDraft>,
+}
+
+/// A change of fields as typed; left out fields stay and a null occasion clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionChanges {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub occasion: Option<Option<String>>,
+    pub tags: Option<Vec<String>>,
+}
+
+impl QuestionChanges {
+    fn checked(&self) -> Result<QuestionEdit, AppError> {
+        let title = self
+            .title
+            .as_deref()
+            .map(QuestionTitle::parse)
+            .transpose()
+            .map_err(|error| invalid(&error))?;
+        let occasion = match &self.occasion {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(text)) => Some(occasion(text).map_err(|error| invalid(&error))?),
+        };
+        let tags = self
+            .tags
+            .as_deref()
+            .map(normalize_labels)
+            .transpose()
+            .map_err(|error| tags_invalid(&error))?;
+        let edit = QuestionEdit {
+            title,
+            description: self.description.clone(),
+            occasion,
+            tags,
+        };
+        if edit.is_empty() {
+            return Err(AppError::invalid(
+                "nothing-changed",
+                "the change names no field",
+            ));
+        }
+        Ok(edit)
+    }
 }
 
 /// Which questions a list keeps; every given criterion must hold.
@@ -327,6 +377,8 @@ pub fn invalid(error: &QuestionError) -> AppError {
         QuestionError::Occasion(text) | QuestionError::Session(text) => {
             AppError::text(*text, "value-too-long", message)
         }
+        QuestionError::SelfDependency(_) => AppError::invalid("dependency-self", message),
+        QuestionError::DependencyCycle(_) => AppError::invalid("dependency-cycle", message),
     }
 }
 
@@ -519,6 +571,90 @@ impl QuestionService {
         write.commit().await?;
         self.signal.notify(&change);
         self.read(&key).await
+    }
+
+    /// Changes title, description, occasion or tags; an edit without a change writes nothing.
+    pub async fn update(
+        &self,
+        key: &str,
+        changes: &QuestionChanges,
+        expected: Version,
+    ) -> Result<QuestionDetail, AppError> {
+        let key = QuestionKey::parse(key).map_err(|error| invalid(&error))?;
+        let edit = changes.checked()?;
+        let tags = edit.tags.is_some();
+        let mut write = self.tickets.begin().await?;
+        let before = load(write.as_mut(), &key, Some(expected)).await?;
+        let after = before.edited(edit, self.clock.now());
+        self.store(write, &before, after, tags).await?;
+        self.read(&key).await
+    }
+
+    /// Sets the tickets the question is about; an agent may not let a held ticket go.
+    pub async fn set_tickets(
+        &self,
+        key: &str,
+        tickets: &[String],
+        expected: Version,
+        from_agent: bool,
+    ) -> Result<QuestionDetail, AppError> {
+        let key = QuestionKey::parse(key).map_err(|error| invalid(&error))?;
+        let keys = ticket_keys(tickets)?;
+        let mut write = self.tickets.begin().await?;
+        let before = load(write.as_mut(), &key, Some(expected)).await?;
+        let released = before.released(&keys);
+        if from_agent && !released.is_empty() {
+            let names: Vec<String> = released.iter().map(ToString::to_string).collect();
+            return Err(crate::auth::decision_needs_person(&format!(
+                "letting {} go from the open question {key}",
+                names.join(", ")
+            )));
+        }
+        check_tickets(write.as_mut(), before.record().project, &keys).await?;
+        let after = before.linked(keys, self.clock.now());
+        self.store(write, &before, after, true).await?;
+        self.read(&key).await
+    }
+
+    /// Sets what the answer waits for; refuses unknown targets, the question itself and circles.
+    pub async fn set_dependencies(
+        &self,
+        key: &str,
+        depends_on: &[String],
+        expected: Version,
+    ) -> Result<QuestionDetail, AppError> {
+        let key = QuestionKey::parse(key).map_err(|error| invalid(&error))?;
+        let targets = references(depends_on)?;
+        let mut write = self.tickets.begin().await?;
+        let before = load(write.as_mut(), &key, Some(expected)).await?;
+        check_dependencies(write.as_mut(), &targets).await?;
+        let edges = write.question_edges().await?;
+        validate_question_dependencies(&key, &targets, &edges).map_err(|error| invalid(&error))?;
+        let after = before.depending(targets, self.clock.now());
+        self.store(write, &before, after, true).await?;
+        self.read(&key).await
+    }
+
+    /// Writes the next state of an edit; with none the write rolls back untouched.
+    async fn store(
+        &self,
+        mut write: Box<dyn TicketWrite>,
+        before: &Question,
+        after: Option<Question>,
+        lists: bool,
+    ) -> Result<(), AppError> {
+        let Some(after) = after else {
+            return Ok(());
+        };
+        let change = write
+            .update_question(&after, before.record().version)
+            .await?;
+        if lists {
+            write.update_question_lists(&after).await?;
+        }
+        write.commit().await?;
+        self.signal.notify(&change);
+        Ok(())
     }
 
     /// Questions of the project: ready ones first, oldest first within, with counts per state.
@@ -876,7 +1012,7 @@ async fn check_tickets(
     Ok(())
 }
 
-/// A new question cannot be a dependency yet; only unknown targets are refused.
+/// Every target must exist; circles are checked by the caller where they can arise.
 async fn check_dependencies(
     write: &mut dyn TicketWrite,
     references: &[QuestionRef],
@@ -970,6 +1106,18 @@ mod tests {
             (
                 refused(&DecisionError::AutopilotReasonReserved),
                 "autopilot-reason-reserved",
+            ),
+            (
+                invalid(&QuestionError::SelfDependency(key.clone())),
+                "dependency-self",
+            ),
+            (
+                invalid(&QuestionError::DependencyCycle(vec![key.clone()])),
+                "dependency-cycle",
+            ),
+            (
+                QuestionChanges::default().checked().unwrap_err(),
+                "nothing-changed",
             ),
             (not_found(&key), "question-not-found"),
             (

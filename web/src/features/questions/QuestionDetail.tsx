@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { useNow } from '../../shared/lib/useNow';
 import { dayLabel } from '../board/TicketHistory';
@@ -13,12 +13,15 @@ import {
   useDiscardQuestion,
   useReopenQuestion,
   useStartResearch,
+  useUpdateQuestion,
   type QuestionDetail as Detail,
   type QuestionOption,
 } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
+import { splitList } from '../tickets/labels';
+import { QuestionRail } from './QuestionRail';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
@@ -38,6 +41,7 @@ const MESSAGES: ProblemMessages = {
   'autopilot-reason-reserved':
     'A reason starting with "Autopilot:" is kept for the dispatcher. Write it another way.',
   'comment-empty': 'A comment needs a text.',
+  'title-empty': 'The question needs a title.',
   'question-not-found': 'This question no longer exists.',
   'question-not-open': 'Only open questions are researched.',
   'research-running': 'A research of this question is running already.',
@@ -341,8 +345,86 @@ function Comments({ detail }: { detail: Detail }) {
   );
 }
 
+// Title, description, occasion and tags of the question; saving sends them all at its version.
+function EditForm({ detail, onDone }: { detail: Detail; onDone: () => void }) {
+  const question = detail.question;
+  const [title, setTitle] = useState(question.title);
+  const [description, setDescription] = useState(question.description);
+  const [occasion, setOccasion] = useState(question.occasion ?? '');
+  const [tags, setTags] = useState(question.tags.join(', '));
+  const update = useUpdateQuestion();
+  const error = message(update.error, 'Could not save the question.');
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (title.trim() === '' || update.isPending) return;
+    const trimmed = occasion.trim();
+    update.mutate(
+      {
+        key: question.key,
+        version: question.version,
+        patch: {
+          title: title.trim(),
+          description,
+          occasion: trimmed === '' ? null : trimmed,
+          tags: splitList(tags),
+        },
+      },
+      { onSuccess: onDone },
+    );
+  }
+
+  return (
+    <form className="qx-edit" aria-label="Edit the question" onSubmit={submit}>
+      <label className="field">
+        <span>Title</span>
+        <Input value={title} onChange={setTitle} />
+      </label>
+      <label className="field">
+        <span>Description</span>
+        <Input multiline rows={4} value={description} onChange={setDescription} />
+      </label>
+      <label className="field">
+        <span>Occasion</span>
+        <Input value={occasion} onChange={setOccasion} />
+      </label>
+      <label className="field">
+        <span>Tags</span>
+        <Input value={tags} placeholder="comma separated" onChange={setTags} />
+      </label>
+      {error !== null && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="qx-actions">
+        <Button type="button" className="small" disabled={update.isPending} onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          variant="primary"
+          className="small"
+          disabled={update.isPending || title.trim() === ''}
+        >
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 // One question with what it is about, its options, the decision and the comments.
-export function QuestionDetail({ questionKey }: { questionKey: string }) {
+export function QuestionDetail({
+  questionKey,
+  railOpen,
+  onToggleRail,
+}: {
+  questionKey: string;
+  railOpen: boolean;
+  onToggleRail: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
   const detail = useQuery(questionQuery(questionKey));
   if (detail.status === 'pending') return <p className="muted">Loading the question...</p>;
   if (detail.status === 'error') {
@@ -351,70 +433,89 @@ export function QuestionDetail({ questionKey }: { questionKey: string }) {
   const data = detail.data;
   const question = data.question;
   return (
-    <Panel as="article" className="panel qx-detail" aria-label={`Question ${question.key}`}>
-      <header className="qx-detail-head">
-        <span className="card-id">{question.key}</span>
-        <span className={`badge qx-state-${question.state}`}>{STATE_LABELS[question.state]}</span>
-        {question.ready && <span className="badge waiting">Ready</span>}
-        {question.state === 'open' && <ResearchButton questionKey={question.key} />}
-      </header>
-      <h2 className="qx-title">{question.title}</h2>
-      <dl className="qx-facts">
-        <dt>Asked by</dt>
-        <dd>
-          {question.originName}
-          {question.originKind === 'human' ? '' : ' (agent)'}
-        </dd>
-        {question.occasion != null && (
-          <>
-            <dt>Occasion</dt>
-            <dd>{question.occasion}</dd>
-          </>
-        )}
-        {question.tickets.length > 0 && (
-          <>
-            <dt>About</dt>
-            <dd>{question.tickets.map((ticket) => `${ticket.key} ${ticket.title}`).join(', ')}</dd>
-          </>
-        )}
-        {question.waitingOn.length > 0 && (
-          <>
-            <dt>Waits on</dt>
-            <dd>{question.waitingOn.map((w) => `${w.key} (${w.state})`).join(', ')}</dd>
-          </>
-        )}
-        {question.tags.length > 0 && (
-          <>
-            <dt>Tags</dt>
-            <dd>{question.tags.join(', ')}</dd>
-          </>
-        )}
-      </dl>
-      {question.description.trim() !== '' && (
-        <p className="qx-description">{question.description}</p>
-      )}
-      {question.state === 'open' ? (
-        // a comment bumps the version; the draft stays and the newest version is sent
-        <Decide detail={data} />
-      ) : (
-        <>
-          <Decided detail={data} />
-          {data.research.length > 0 && (
-            <ul className="qx-options readonly" aria-label="Options">
-              {data.research
-                .flatMap((round) => round.options)
-                .map((option) => (
-                  <li key={option.key} className="qx-option">
-                    <span className="qx-option-main">
-                      <OptionCard option={option} />
-                    </span>
-                  </li>
-                ))}
-            </ul>
+    <div className="qx-main">
+      <Panel as="article" className="panel qx-detail" aria-label={`Question ${question.key}`}>
+        <header className="qx-detail-head">
+          <span className="card-id">{question.key}</span>
+          <span className={`badge qx-state-${question.state}`}>{STATE_LABELS[question.state]}</span>
+          {question.ready && <span className="badge waiting">Ready</span>}
+          {!editing && (
+            <Button
+              type="button"
+              className="small"
+              onClick={() => {
+                setEditing(true);
+              }}
+            >
+              Edit
+            </Button>
           )}
-        </>
-      )}
-      <Comments detail={data} />
-    </Panel>
+          {question.state === 'open' && <ResearchButton questionKey={question.key} />}
+        </header>
+        {editing ? (
+          <EditForm
+            detail={data}
+            onDone={() => {
+              setEditing(false);
+            }}
+          />
+        ) : (
+          <>
+            <h2 className="qx-title">{question.title}</h2>
+            <dl className="qx-facts">
+              <dt>Asked by</dt>
+              <dd>
+                {question.originName}
+                {question.originKind === 'human' ? '' : ' (agent)'}
+              </dd>
+              {question.occasion != null && (
+                <>
+                  <dt>Occasion</dt>
+                  <dd>{question.occasion}</dd>
+                </>
+              )}
+              {question.waitingOn.length > 0 && (
+                <>
+                  <dt>Waits on</dt>
+                  <dd>{question.waitingOn.map((w) => `${w.key} (${w.state})`).join(', ')}</dd>
+                </>
+              )}
+              {question.tags.length > 0 && (
+                <>
+                  <dt>Tags</dt>
+                  <dd>{question.tags.join(', ')}</dd>
+                </>
+              )}
+            </dl>
+            {question.description.trim() !== '' && (
+              <p className="qx-description">{question.description}</p>
+            )}
+          </>
+        )}
+        {question.state === 'open' ? (
+          // a comment bumps the version; the draft stays and the newest version is sent
+          <Decide detail={data} />
+        ) : (
+          <>
+            <Decided detail={data} />
+            {data.research.length > 0 && (
+              <ul className="qx-options readonly" aria-label="Options">
+                {data.research
+                  .flatMap((round) => round.options)
+                  .map((option) => (
+                    <li key={option.key} className="qx-option">
+                      <span className="qx-option-main">
+                        <OptionCard option={option} />
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </>
+        )}
+        <Comments detail={data} />
+      </Panel>
+      <QuestionRail detail={data} open={railOpen} onToggle={onToggleRail} />
+    </div>
   );
 }

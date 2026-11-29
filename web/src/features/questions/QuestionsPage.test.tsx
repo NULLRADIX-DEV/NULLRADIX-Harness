@@ -313,3 +313,216 @@ describe('QuestionsPage', () => {
     expect(panel.queryByRole('button', { name: /Research/ })).not.toBeInTheDocument();
   });
 });
+
+describe('QuestionsPage editing and links', () => {
+  it('asks a new question and opens it', async () => {
+    const api = server();
+    api.set(`POST ${LIST}`, () =>
+      json(201, { ...detail({ key: 'ARC-Q0002', title: 'Which host?' }), research: [] }),
+    );
+    api.set('GET /api/v1/questions/ARC-Q0002', () =>
+      json(200, { ...detail({ key: 'ARC-Q0002', title: 'Which host?' }), research: [] }),
+    );
+    renderApp('/questions');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'New question' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), ' Which host? ');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Tickets' }), 'ARC-0001, arc-2');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Tags' }), 'ops, ');
+    await userEvent.click(dialog.getByRole('button', { name: 'Ask' }));
+
+    const [sent] = api.requests(`POST ${LIST}`);
+    expect(await sent?.json()).toEqual({
+      title: 'Which host?',
+      tags: ['ops'],
+      tickets: ['ARC-0001', 'arc-2'],
+    });
+    expect(await screen.findByRole('article', { name: 'Question ARC-Q0002' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows a refused ticket at the tickets field and keeps the dialog', async () => {
+    const api = server();
+    api.set(`POST ${LIST}`, () =>
+      problem(422, 'question-ticket-other-project', 'ticket ZED-1 belongs to another project'),
+    );
+    renderApp('/questions');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'New question' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Why?');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Tickets' }), 'ZED-1');
+    await userEvent.click(dialog.getByRole('button', { name: 'Ask' }));
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'A question is only about tickets of its own project.',
+    );
+    expect(dialog.getByRole('textbox', { name: 'Tickets' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+  });
+
+  it('edits title, description, occasion and tags at the version it read', async () => {
+    let current = detail({ occasion: 'planning' });
+    const api = server(current);
+    api.set(`GET ${DETAIL}`, () => json(200, current));
+    api.set(`PATCH ${DETAIL}`, () => {
+      current = detail({ title: 'Which database?', tags: ['data'], version: 2 });
+      return json(200, current);
+    });
+    renderApp('/questions?question=ARC-Q0001');
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    const form = within(panel.getByRole('form', { name: 'Edit the question' }));
+    const title = form.getByRole('textbox', { name: 'Title' });
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Which database?');
+    await userEvent.clear(form.getByRole('textbox', { name: 'Occasion' }));
+    const tags = form.getByRole('textbox', { name: 'Tags' });
+    await userEvent.clear(tags);
+    await userEvent.type(tags, 'data');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+
+    const [sent] = api.requests(`PATCH ${DETAIL}`);
+    expect(await sent?.json()).toEqual({
+      version: 1,
+      title: 'Which database?',
+      description: 'Files or a database',
+      occasion: null,
+      tags: ['data'],
+    });
+    expect(await panel.findByRole('heading', { name: 'Which database?' })).toBeInTheDocument();
+    expect(panel.queryByRole('form', { name: 'Edit the question' })).not.toBeInTheDocument();
+  });
+
+  it('adds and removes tickets and dependencies in the rail', async () => {
+    const api = server(
+      detail({ dependsOn: ['ARC-Q0002'], waitingOn: [{ key: 'ARC-Q0002', state: 'open' }] }),
+    );
+    api.set(`PUT ${DETAIL}/tickets`, () => json(200, detail({ version: 2 })));
+    api.set(`PUT ${DETAIL}/depends`, () => json(200, detail({ version: 2 })));
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    expect(rail.getByText('still open')).toBeInTheDocument();
+    await userEvent.type(rail.getByRole('textbox', { name: 'Add a ticket' }), 'arc-2');
+    const tickets = within(rail.getByRole('region', { name: 'Tickets' }));
+    await userEvent.click(tickets.getByRole('button', { name: 'Add' }));
+    const [linked] = api.requests(`PUT ${DETAIL}/tickets`);
+    expect(await linked?.json()).toEqual({ version: 1, tickets: ['ARC-0001', 'ARC-2'] });
+    await vi.waitFor(() => {
+      expect(rail.getByRole('textbox', { name: 'Add a ticket' })).toHaveValue('');
+    });
+
+    await userEvent.click(rail.getByRole('button', { name: 'Remove ARC-Q0002' }));
+    const [depends] = api.requests(`PUT ${DETAIL}/depends`);
+    expect(await depends?.json()).toEqual({ version: 1, dependsOn: [] });
+  });
+
+  it('shows a refused circle and why an agent may not let a ticket go', async () => {
+    const api = server();
+    api.set(`PUT ${DETAIL}/depends`, () =>
+      problem(
+        422,
+        'dependency-cycle',
+        'dependencies would run in a circle: ARC-Q0001 -> ARC-Q0002 -> ARC-Q0001',
+      ),
+    );
+    api.set(`PUT ${DETAIL}/tickets`, () =>
+      problem(403, 'decision-needs-person', 'letting ARC-0001 go stays with the person'),
+    );
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    await userEvent.type(rail.getByRole('textbox', { name: 'Add a dependency' }), 'ARC-Q0002');
+    const depends = within(rail.getByRole('region', { name: 'Depends on' }));
+    await userEvent.click(depends.getByRole('button', { name: 'Add' }));
+    expect(await rail.findByRole('alert')).toHaveTextContent('ARC-Q0001 -> ARC-Q0002 -> ARC-Q0001');
+    expect(rail.getByRole('textbox', { name: 'Add a dependency' })).toHaveValue('ARC-Q0002');
+
+    await userEvent.click(rail.getByRole('button', { name: 'Remove ARC-0001' }));
+    await vi.waitFor(() => {
+      expect(rail.getByRole('alert')).toHaveTextContent(
+        'Only a person lets a ticket go from an open question.',
+      );
+    });
+  });
+
+  it('folds the rail and the list and remembers it', async () => {
+    server();
+    const { unmount } = renderApp('/questions?question=ARC-Q0001');
+
+    const rail = await screen.findByRole('complementary', { name: 'Links and details' });
+    await userEvent.click(within(rail).getByRole('button', { name: /Hide links and details/ }));
+    expect(
+      await screen.findByRole('button', { name: 'Show links and details, 1 ticket waits' }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(screen.getByRole('button', { name: /Hide the list/ }));
+    expect(
+      screen.getByRole('button', { name: 'Show the question list, 1 question' }),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderApp('/questions?question=ARC-Q0001');
+    const show = await screen.findByRole('button', { name: 'Show the question list, 1 question' });
+    await userEvent.click(show);
+    await userEvent.click(await screen.findByRole('button', { name: /Show links and details/ }));
+    expect(await screen.findByRole('textbox', { name: 'Add a ticket' })).toBeInTheDocument();
+  });
+
+  it('searches and filters by tag, ticket and origin', async () => {
+    const api = server();
+    const other = question({
+      key: 'ARC-Q0002',
+      id: '0190a0b0-0000-7000-8000-00000000f002',
+      title: 'Which host?',
+      tags: ['ops'],
+      tickets: [],
+      originKind: 'human',
+    });
+    api.set(`GET ${LIST}`, () =>
+      json(200, { items: [question(), other], counts: { open: 2, answered: 0, discarded: 0 } }),
+    );
+    renderApp('/questions');
+
+    const list = within(await screen.findByRole('region', { name: 'Question list' }));
+    await list.findByRole('button', { name: /ARC-Q0002/ });
+    const search = screen.getByRole('searchbox', { name: 'Search questions' });
+    await userEvent.type(search, 'host');
+    expect(list.queryByRole('button', { name: /ARC-Q0001/ })).not.toBeInTheDocument();
+    await userEvent.clear(search);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    const filters = within(screen.getByRole('group', { name: 'Filters' }));
+    await userEvent.selectOptions(filters.getByRole('combobox', { name: 'Tag' }), 'storage');
+    expect(list.queryByRole('button', { name: /ARC-Q0002/ })).not.toBeInTheDocument();
+    expect(list.getByRole('button', { name: /ARC-Q0001/ })).toBeInTheDocument();
+    await userEvent.selectOptions(filters.getByRole('combobox', { name: 'Origin' }), 'human');
+    expect(list.getByText('No questions match these filters.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    expect(list.getByRole('button', { name: /ARC-Q0002/ })).toBeInTheDocument();
+    await userEvent.selectOptions(filters.getByRole('combobox', { name: 'Ticket' }), 'ARC-0001');
+    expect(list.queryByRole('button', { name: /ARC-Q0002/ })).not.toBeInTheDocument();
+  });
+
+  it('opens on the questions about a ticket', async () => {
+    const api = server();
+    const other = question({
+      key: 'ARC-Q0002',
+      id: '0190a0b0-0000-7000-8000-00000000f002',
+      tickets: [],
+    });
+    api.set(`GET ${LIST}`, () =>
+      json(200, { items: [question(), other], counts: { open: 2, answered: 0, discarded: 0 } }),
+    );
+    renderApp('/questions?ticket=ARC-0001');
+
+    const list = within(await screen.findByRole('region', { name: 'Question list' }));
+    expect(await list.findByRole('button', { name: /ARC-Q0001/ })).toBeInTheDocument();
+    expect(list.queryByRole('button', { name: /ARC-Q0002/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Ticket' })).toHaveValue('ARC-0001');
+  });
+});

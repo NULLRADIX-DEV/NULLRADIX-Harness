@@ -588,10 +588,13 @@ impl QuestionWrite for Write {
         let version = record.version.value();
         let expected = expected.value();
         let updated = sqlx::query!(
-            "UPDATE questions SET state = ?, decision_option = ?, decision_text = ?,
-                                  decision_reason = ?, decided_by = ?, decided_at = ?,
-                                  updated_at = ?, version = ?
+            "UPDATE questions SET title = ?, description = ?, occasion = ?, state = ?,
+                                  decision_option = ?, decision_text = ?, decision_reason = ?,
+                                  decided_by = ?, decided_at = ?, updated_at = ?, version = ?
              WHERE id = ? AND version = ?",
+            record.title.as_str(),
+            record.description,
+            record.occasion,
             state,
             columns.option,
             columns.text,
@@ -624,6 +627,53 @@ impl QuestionWrite for Write {
             record.updated_at,
         )
         .await?)
+    }
+
+    async fn update_question_lists(&mut self, question: &Question) -> Result<(), AppError> {
+        let record = question.record();
+        let id = record.id.as_uuid();
+        sqlx::query!("DELETE FROM question_tags WHERE question_id = ?", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
+        sqlx::query!("DELETE FROM question_tickets WHERE question_id = ?", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
+        sqlx::query!(
+            "DELETE FROM question_dependencies WHERE question_id = ?",
+            id
+        )
+        .execute(&mut *self.0)
+        .await
+        .map_err(database)?;
+        insert_lists(&mut self.0, record).await
+    }
+
+    async fn question_edges(&mut self) -> Result<HashMap<QuestionKey, Vec<QuestionKey>>, AppError> {
+        let rows = sqlx::query!(
+            r#"SELECT p.key AS "project_key!", q.number AS "number!",
+                      dp.key AS "target_project?", dq.number AS "target_number?"
+               FROM questions q
+               JOIN projects p ON p.id = q.project_id
+               LEFT JOIN question_dependencies d ON d.question_id = q.id
+               LEFT JOIN questions dq ON dq.id = d.depends_on_question_id
+               LEFT JOIN projects dp ON dp.id = dq.project_id
+               ORDER BY q.rid, d.position"#,
+        )
+        .fetch_all(&mut *self.0)
+        .await
+        .map_err(database)?;
+        let mut edges: HashMap<QuestionKey, Vec<QuestionKey>> = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let targets = edges
+                .entry(question_key(&row.project_key, row.number)?)
+                .or_default();
+            if let (Some(project), Some(number)) = (row.target_project, row.target_number) {
+                targets.push(question_key(&project, number)?);
+            }
+        }
+        Ok(edges)
     }
 
     async fn insert_research(&mut self, research: &Research) -> Result<(), AppError> {

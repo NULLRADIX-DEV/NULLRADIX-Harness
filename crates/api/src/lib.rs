@@ -157,7 +157,7 @@ pub use questions::{
     AddQuestionComment, AnswerQuestion, CreateQuestion, DecideQuestion, DecisionDto, NewOption,
     OpenQuestionDto, OptionDto, QuestionCommentDto, QuestionCommentList, QuestionCounts,
     QuestionDetailDto, QuestionDto, QuestionList, QuestionStateDto, QuestionTicketDto, ResearchDto,
-    SubmitResearch, WaitingDto,
+    SetQuestionDependencies, SetQuestionTickets, SubmitResearch, UpdateQuestion, WaitingDto,
 };
 pub use repositories::{
     CheckoutDto, RepositoryDto, RepositoryList, RunnerDto, RunnerList, RunnerOsDto,
@@ -458,7 +458,9 @@ fn routes() -> OpenApiRouter<ApiState> {
             questions::list_questions,
             questions::create_question
         ))
-        .routes(routes!(questions::get_question))
+        .routes(routes!(questions::get_question, questions::update_question))
+        .routes(routes!(questions::set_question_tickets))
+        .routes(routes!(questions::set_question_dependencies))
         .routes(routes!(questions::answer_question))
         .routes(routes!(questions::discard_question))
         .routes(routes!(questions::reopen_question))

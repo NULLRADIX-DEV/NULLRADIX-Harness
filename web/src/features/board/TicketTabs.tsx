@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { TicketMerges } from '../merge/TicketMerges';
+import { TicketQuestions } from '../questions/TicketQuestions';
 import { ticketRunsQuery } from '../runs/dispatchQueries';
 import { TicketRuns } from '../runs/TicketRuns';
 import { waitsForReview } from '../review/reason';
@@ -12,7 +13,8 @@ import { TicketHistory } from './TicketHistory';
 import { TicketSteps } from './TicketSteps';
 import type { TicketActions } from './useTicketActions';
 
-type TabKey = TextField | 'steps' | 'comments' | 'review' | 'merges' | 'runs' | 'history';
+type TabKey =
+  TextField | 'steps' | 'comments' | 'questions' | 'review' | 'merges' | 'runs' | 'history';
 
 interface Tab {
   key: TabKey;
@@ -66,6 +68,15 @@ export function TicketTabs({ detail, actions }: { detail: TicketDetail; actions:
       label: `Comments (${String(comments.length)})`,
       filled: false,
       content: <TicketComments comments={comments} actions={actions} />,
+    },
+    {
+      key: 'questions',
+      label:
+        ticket.openQuestions.length > 0
+          ? `Questions (${String(ticket.openQuestions.length)})`
+          : 'Questions',
+      filled: false,
+      content: <TicketQuestions ticket={ticket} />,
     },
     ...(ticket.branch
       ? [

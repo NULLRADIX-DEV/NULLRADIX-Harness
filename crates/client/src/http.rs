@@ -18,10 +18,11 @@ use nullradix_api::{
     RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject, RepositoryList, RetryMerge,
     ReturnReview, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings,
     SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository,
-    SetPrompt, SetRunToken, StartLogin, StartRun, StartTicket, StartedTicket, StepUpCode,
-    SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto,
-    TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount, UpdateCustomization,
-    UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket, WritePlan,
+    SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun,
+    StartTicket, StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto,
+    ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode,
+    UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket,
+    WritePlan,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1151,6 +1152,36 @@ impl Client {
         let mut response = self
             .agent
             .post(&self.url(&format!("/questions/{key}/{step}")))
+            .header("Authorization", &self.authorization()?)
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 200)
+    }
+
+    /// Replaces the tickets the question is about.
+    pub fn set_question_tickets(
+        &self,
+        key: &str,
+        input: &SetQuestionTickets,
+    ) -> Result<QuestionDetailDto, ClientError> {
+        let mut response = self
+            .agent
+            .put(&self.url(&format!("/questions/{key}/tickets")))
+            .header("Authorization", &self.authorization()?)
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 200)
+    }
+
+    /// Replaces what the answer to the question waits for.
+    pub fn set_question_dependencies(
+        &self,
+        key: &str,
+        input: &SetQuestionDependencies,
+    ) -> Result<QuestionDetailDto, ClientError> {
+        let mut response = self
+            .agent
+            .put(&self.url(&format!("/questions/{key}/depends")))
             .header("Authorization", &self.authorization()?)
             .send_json(input)
             .map_err(|source| self.unreachable(source))?;

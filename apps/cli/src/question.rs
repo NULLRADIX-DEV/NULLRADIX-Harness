@@ -1,13 +1,14 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Subcommand;
+use anyhow::Context;
+use clap::{ArgGroup, Subcommand};
 use nullradix_api::{
     ActorKindDto, AddQuestionComment, AnswerQuestion, CreateQuestion, DecideQuestion, NewOption,
-    QuestionDetailDto, QuestionDto, QuestionStateDto,
+    QuestionDetailDto, QuestionDto, QuestionStateDto, SetQuestionDependencies, SetQuestionTickets,
 };
 use nullradix_client::Client;
-use nullradix_domain::Timestamp;
+use nullradix_domain::{QuestionRef, TicketKey, Timestamp};
 use uuid::Uuid;
 
 use crate::comment::{agent_session, body};
@@ -36,6 +37,26 @@ pub(crate) enum QuestionCommand {
     Discard(DecideArgs),
     /// Open an answered or discarded question again; people only
     Reopen(DecideArgs),
+    /// Add or remove tickets the question is about; only a person lets one go from an open question
+    Link(ChangeArgs),
+    /// Add or remove questions or tickets the answer waits for; circles are refused
+    Depends(ChangeArgs),
+}
+
+#[derive(clap::Args)]
+#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["add", "remove"])))]
+pub(crate) struct ChangeArgs {
+    /// Question key such as ARC-Q7
+    key: String,
+    /// A key to add; repeat for more
+    #[arg(long)]
+    add: Vec<String>,
+    /// A key to remove; repeat for more
+    #[arg(long)]
+    remove: Vec<String>,
+    /// Print JSON instead of text
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -194,8 +215,82 @@ pub(crate) fn run(
             let detail = decide(client, "reopen", args)?;
             println!("{} reopened.", detail.question.key);
         }
+        QuestionCommand::Link(args) => {
+            let current = client.get_question(args.key.trim())?;
+            let removed = canonical(&args.remove, |key| {
+                TicketKey::parse(key).map(|key| key.to_string()).ok()
+            })?;
+            let known: Vec<String> = current
+                .question
+                .tickets
+                .iter()
+                .map(|t| t.key.clone())
+                .collect();
+            let input = SetQuestionTickets {
+                version: current.question.version,
+                tickets: merged(&known, &removed, &args.add),
+            };
+            let detail = client.set_question_tickets(&current.question.key, &input)?;
+            let keys: Vec<String> = detail
+                .question
+                .tickets
+                .iter()
+                .map(|t| t.key.clone())
+                .collect();
+            report(
+                &detail,
+                args.json,
+                &format!("Tickets of {}: {}", detail.question.key, or_dash(&keys)),
+            )?;
+        }
+        QuestionCommand::Depends(args) => {
+            let current = client.get_question(args.key.trim())?;
+            let removed = canonical(&args.remove, |key| {
+                QuestionRef::parse(key).map(|key| key.to_string()).ok()
+            })?;
+            let input = SetQuestionDependencies {
+                version: current.question.version,
+                depends_on: merged(&current.question.depends_on, &removed, &args.add),
+            };
+            let detail = client.set_question_dependencies(&current.question.key, &input)?;
+            let line = format!(
+                "Dependencies of {}: {}",
+                detail.question.key,
+                or_dash(&detail.question.depends_on)
+            );
+            report(&detail, args.json, &line)?;
+        }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The keys to remove spelled as the daemon prints them; anything else is refused.
+fn canonical(
+    keys: &[String],
+    parse: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<Vec<String>> {
+    keys.iter()
+        .map(|key| parse(key).with_context(|| format!("{} is no key to remove", key.trim())))
+        .collect()
+}
+
+/// The earlier entries without the removed ones, then the added ones; the daemon checks them.
+fn merged(current: &[String], removed: &[String], added: &[String]) -> Vec<String> {
+    current
+        .iter()
+        .filter(|key| !removed.contains(key))
+        .chain(added)
+        .cloned()
+        .collect()
+}
+
+fn report(detail: &QuestionDetailDto, json: bool, line: &str) -> anyhow::Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(detail)?);
+    } else {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 fn decide(client: &Client, step: &str, args: DecideArgs) -> anyhow::Result<QuestionDetailDto> {
@@ -524,6 +619,36 @@ mod tests {
         let list = Cli::try_parse_from(["question", "list"]).unwrap();
         assert!(
             matches!(list.command, QuestionCommand::List(ListArgs { ref state, .. }) if state == "open")
+        );
+    }
+
+    #[test]
+    fn link_and_depends_need_a_key_to_add_or_remove() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args);
+        for command in ["link", "depends"] {
+            let none = parse(&["question", command, "ARC-Q1"]).err().unwrap();
+            assert_eq!(none.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+            let both = parse(&["question", command, "ARC-Q1", "--add", "A", "--remove", "B"]);
+            assert!(both.is_ok(), "{command}");
+        }
+    }
+
+    #[test]
+    fn removals_are_matched_as_the_daemon_prints_keys_and_additions_come_last() {
+        let ticket = |key: &str| TicketKey::parse(key).map(|key| key.to_string()).ok();
+        let removed = canonical(&[String::from("arc-2")], ticket).unwrap();
+        assert_eq!(removed, ["ARC-0002"]);
+        let current = [String::from("ARC-0001"), String::from("ARC-0002")];
+        assert_eq!(
+            merged(&current, &removed, &[String::from("arc-3")]),
+            ["ARC-0001", "arc-3"]
+        );
+        let error = canonical(&[String::from(" what ")], ticket).unwrap_err();
+        assert_eq!(error.to_string(), "what is no key to remove");
+        let reference = |key: &str| QuestionRef::parse(key).map(|key| key.to_string()).ok();
+        assert_eq!(
+            canonical(&[String::from("arc-q1")], reference).unwrap(),
+            ["ARC-Q0001"]
         );
     }
 

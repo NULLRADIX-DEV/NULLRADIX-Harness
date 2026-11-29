@@ -1,0 +1,228 @@
+{
+  "title": "A question is edited, linked to tickets and given dependencies; an agent never lets a held ticket go",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "the board to work on",
+      "cli": {
+        "args": ["board", "use", "{{board}}"]
+      }
+    },
+    {
+      "name": "first ticket",
+      "cli": {
+        "args": ["ticket", "create", "Login page", "--acceptance", "Users can log in"]
+      }
+    },
+    {
+      "name": "second ticket",
+      "cli": {
+        "args": ["ticket", "create", "Logout", "--acceptance", "Users can log out"]
+      }
+    },
+    {
+      "name": "ask a question",
+      "cli": {
+        "args": [
+          "question",
+          "add",
+          "Which store?",
+          "--occasion",
+          "planning ARC-0001",
+          "--author",
+          "claude"
+        ]
+      }
+    },
+    {
+      "name": "ask a second question",
+      "cli": {
+        "args": ["question", "add", "Which host?", "--author", "claude"]
+      }
+    },
+    {
+      "name": "edit the question in the app",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/questions/ARC-Q1",
+        "body": {
+          "version": 1,
+          "title": "Which database?",
+          "description": "SQLite or files",
+          "occasion": null,
+          "tags": ["storage", "Storage", "data"]
+        },
+        "auth": "session",
+        "keep": [
+          "question.title",
+          "question.description",
+          "question.occasion",
+          "question.tags",
+          "question.version"
+        ]
+      }
+    },
+    {
+      "name": "an edit from an old version is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/questions/ARC-Q1",
+        "body": {
+          "version": 1,
+          "title": "Which host?"
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "an edit without a field is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/questions/ARC-Q1",
+        "body": {
+          "version": 2
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "link the first ticket in the app",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/questions/ARC-Q1/tickets",
+        "body": {
+          "version": 2,
+          "tickets": ["arc-1"]
+        },
+        "auth": "session",
+        "keep": ["question.tickets", "question.version"]
+      }
+    },
+    {
+      "name": "an agent links the second ticket",
+      "cli": {
+        "args": ["question", "link", "ARC-Q1", "--add", "ARC-2"],
+        "env": {
+          "NULLRADIX_SESSION": "session-1"
+        }
+      }
+    },
+    {
+      "name": "the second ticket waits for the question",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-2",
+        "keep": ["ticket.key", "ticket.openQuestions"]
+      }
+    },
+    {
+      "name": "an agent cannot let a ticket go",
+      "cli": {
+        "args": ["question", "link", "ARC-Q1", "--remove", "arc-2"],
+        "env": {
+          "NULLRADIX_RUN": "run-1"
+        }
+      }
+    },
+    {
+      "name": "the person lets the second ticket go at a terminal",
+      "cli": {
+        "args": ["question", "link", "ARC-Q1", "--remove", "arc-2"]
+      }
+    },
+    {
+      "name": "an unknown ticket is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/questions/ARC-Q1/tickets",
+        "body": {
+          "version": 5,
+          "tickets": ["ARC-9"]
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "the second question waits for the first",
+      "cli": {
+        "args": ["question", "depends", "ARC-Q2", "--add", "ARC-Q1", "--add", "ARC-2"]
+      }
+    },
+    {
+      "name": "the first cannot wait for the second",
+      "cli": {
+        "args": ["question", "depends", "ARC-Q1", "--add", "ARC-Q2"]
+      }
+    },
+    {
+      "name": "a question cannot wait for itself",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/questions/ARC-Q1/depends",
+        "body": {
+          "version": 5,
+          "dependsOn": ["ARC-Q1"]
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "an unknown dependency is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/questions/ARC-Q1/depends",
+        "body": {
+          "version": 5,
+          "dependsOn": ["ARC-Q9"]
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "the second question is not ready",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/questions/ARC-Q2",
+        "keep": ["question.dependsOn", "question.waitingOn", "question.ready"]
+      }
+    },
+    {
+      "name": "drop the dependency on the first question",
+      "cli": {
+        "args": ["question", "depends", "ARC-Q2", "--remove", "arc-q1"]
+      }
+    },
+    {
+      "name": "the list shows the edited question with its ticket and tags",
+      "cli": {
+        "args": ["question", "list"]
+      }
+    }
+  ]
+}

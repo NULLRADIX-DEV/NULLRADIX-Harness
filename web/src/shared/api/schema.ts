@@ -850,7 +850,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["update_question"];
         trace?: never;
     };
     "/api/v1/questions/{questionKey}/answer": {
@@ -879,6 +879,22 @@ export interface paths {
         get: operations["list_question_comments"];
         put?: never;
         post: operations["add_question_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/questions/{questionKey}/depends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_question_dependencies"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -943,6 +959,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["start_research_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/questions/{questionKey}/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_question_tickets"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3918,6 +3950,20 @@ export interface components {
              */
             version: number;
         };
+        /** @description What the answer waits for; the list replaces the earlier one and may be empty. */
+        SetQuestionDependencies: {
+            /** @description Question or ticket keys, in the order to keep. */
+            dependsOn: string[];
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description The tickets a question is about; the list replaces the earlier one and may be empty. */
+        SetQuestionTickets: {
+            /** @description Ticket keys of the question's project, such as `ARC-0007`. */
+            tickets: string[];
+            /** Format: int64 */
+            version: number;
+        };
         /** @description The long-lived token of `claude setup-token`; it is only ever sent, never returned. */
         SetRunToken: {
             /**
@@ -4508,6 +4554,19 @@ export interface components {
             /**
              * Format: int64
              * @description Version the change is based on; a newer stored version fails with `version-conflict`.
+             */
+            version: number;
+        };
+        /** @description A change of fields; left out fields stay, `null` clears the occasion. */
+        UpdateQuestion: {
+            description?: string | null;
+            occasion?: string | null;
+            /** @description Replaces the tags. */
+            tags?: string[] | null;
+            title?: string | null;
+            /**
+             * Format: int64
+             * @description Version the change is based on.
              */
             version: number;
         };
@@ -8234,6 +8293,66 @@ export interface operations {
             };
         };
     };
+    update_question: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Question key such as `ARC-Q0007`; case and padding do not matter. */
+                questionKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateQuestion"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionDetailDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No field, an empty title or a value too long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     answer_question: {
         parameters: {
             query?: never;
@@ -8390,6 +8509,66 @@ export interface operations {
                 };
             };
             /** @description Empty body or an invalid author name */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_question_dependencies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Question key such as `ARC-Q0007`; case and padding do not matter. */
+                questionKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetQuestionDependencies"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionDetailDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An unknown target, the question itself or a circle */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8656,6 +8835,75 @@ export interface operations {
             };
             /** @description The runner could not start it */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_question_tickets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Question key such as `ARC-Q0007`; case and padding do not matter. */
+                questionKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetQuestionTickets"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionDetailDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: a run or session of an agent would let a ticket go that the open question holds back */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A ticket unknown or of another project */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM question_tickets WHERE question_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "150537077d88350b8a3416616251f93d554f00528c42ebc7566938f25d9022d9"
+}

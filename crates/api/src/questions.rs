@@ -5,8 +5,8 @@ use nullradix_app::AppError;
 use nullradix_app::auth::{Principal, decision_needs_person};
 use nullradix_app::comments::Author;
 use nullradix_app::questions::{
-    Answer, DependencyState, NewQuestion, NewResearch, OpenQuestion, QuestionComment,
-    QuestionDetail, QuestionFilter, QuestionView,
+    Answer, DependencyState, NewQuestion, NewResearch, OpenQuestion, QuestionChanges,
+    QuestionComment, QuestionDetail, QuestionFilter, QuestionView,
 };
 use nullradix_domain::{Choice, Id, OptionDraft, QuestionOption, QuestionState, Research};
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::{AgentContext, refuse_agent};
 use crate::comments::ActorKindDto;
-use crate::tickets::TicketStatusDto;
+use crate::tickets::{TicketStatusDto, present};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -388,6 +388,46 @@ pub struct SubmitResearch {
     pub session: Option<String>,
 }
 
+/// A change of fields; left out fields stay, `null` clears the occasion.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateQuestion {
+    /// Version the change is based on.
+    pub version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable)]
+    pub occasion: Option<Option<String>>,
+    /// Replaces the tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+}
+
+/// The tickets a question is about; the list replaces the earlier one and may be empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetQuestionTickets {
+    pub version: i64,
+    /// Ticket keys of the question's project, such as `ARC-0007`.
+    pub tickets: Vec<String>,
+}
+
+/// What the answer waits for; the list replaces the earlier one and may be empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetQuestionDependencies {
+    pub version: i64,
+    /// Question or ticket keys, in the order to keep.
+    pub depends_on: Vec<String>,
+}
+
 /// A new comment on a question; leading and trailing whitespace is dropped.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -562,6 +602,100 @@ pub(crate) async fn get_question(
     ApiPath(path): ApiPath<QuestionPath>,
 ) -> Result<Json<QuestionDetailDto>, ApiError> {
     Ok(Json(state.questions.get(&path.question_key).await?.into()))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/questions/{questionKey}",
+    tag = "questions",
+    params(QuestionPath),
+    request_body = UpdateQuestion,
+    responses(
+        (status = 200, body = QuestionDetailDto),
+        (status = 401, body = Problem),
+        (status = 404, body = Problem),
+        (status = 409, description = "Stale version", body = Problem),
+        (status = 422, description = "No field, an empty title or a value too long", body = Problem),
+    )
+)]
+pub(crate) async fn update_question(
+    State(state): State<ApiState>,
+    ApiPath(path): ApiPath<QuestionPath>,
+    ApiJson(input): ApiJson<UpdateQuestion>,
+) -> Result<Json<QuestionDetailDto>, ApiError> {
+    let expected = AppError::client_version(input.version)?;
+    let changes = QuestionChanges {
+        title: input.title,
+        description: input.description,
+        occasion: input.occasion,
+        tags: input.tags,
+    };
+    let detail = state
+        .questions
+        .update(&path.question_key, &changes, expected)
+        .await?;
+    Ok(Json(detail.into()))
+}
+
+#[utoipa::path(
+    put,
+    path = "/questions/{questionKey}/tickets",
+    tag = "questions",
+    params(QuestionPath),
+    request_body = SetQuestionTickets,
+    responses(
+        (status = 200, body = QuestionDetailDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: a run or session of an agent would let a ticket go that the open question holds back", body = Problem),
+        (status = 404, body = Problem),
+        (status = 409, description = "Stale version", body = Problem),
+        (status = 422, description = "A ticket unknown or of another project", body = Problem),
+    )
+)]
+pub(crate) async fn set_question_tickets(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<QuestionPath>,
+    ApiJson(input): ApiJson<SetQuestionTickets>,
+) -> Result<Json<QuestionDetailDto>, ApiError> {
+    let expected = AppError::client_version(input.version)?;
+    let detail = state
+        .questions
+        .set_tickets(
+            &path.question_key,
+            &input.tickets,
+            expected,
+            context.is_agent(),
+        )
+        .await?;
+    Ok(Json(detail.into()))
+}
+
+#[utoipa::path(
+    put,
+    path = "/questions/{questionKey}/depends",
+    tag = "questions",
+    params(QuestionPath),
+    request_body = SetQuestionDependencies,
+    responses(
+        (status = 200, body = QuestionDetailDto),
+        (status = 401, body = Problem),
+        (status = 404, body = Problem),
+        (status = 409, description = "Stale version", body = Problem),
+        (status = 422, description = "An unknown target, the question itself or a circle", body = Problem),
+    )
+)]
+pub(crate) async fn set_question_dependencies(
+    State(state): State<ApiState>,
+    ApiPath(path): ApiPath<QuestionPath>,
+    ApiJson(input): ApiJson<SetQuestionDependencies>,
+) -> Result<Json<QuestionDetailDto>, ApiError> {
+    let expected = AppError::client_version(input.version)?;
+    let detail = state
+        .questions
+        .set_dependencies(&path.question_key, &input.depends_on, expected)
+        .await?;
+    Ok(Json(detail.into()))
 }
 
 #[utoipa::path(
@@ -805,6 +939,7 @@ pub(crate) async fn add_question_comment(
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
+    use axum::http::request::Builder;
     use axum::http::{Request, StatusCode};
     use serde_json::{Value, json};
 
@@ -989,6 +1124,156 @@ mod tests {
             post_as_person("discard", json!({ "reason": "not needed" })).await;
         assert_eq!(status, StatusCode::OK, "{discarded}");
         assert_eq!(discarded["question"]["state"], "discarded");
+    }
+
+    #[tokio::test]
+    async fn a_question_is_edited_linked_and_given_dependencies() {
+        let (api, questions) = with_ticket().await;
+        let asked = json!({ "title": "Which store?", "occasion": "planning" });
+        assert_eq!(call(&api, "POST", &questions, Some(asked)).await.0, 201);
+        let other = json!({ "title": "Which host?" });
+        assert_eq!(call(&api, "POST", &questions, Some(other)).await.0, 201);
+
+        let edit = json!({
+            "version": 1,
+            "title": "Which database?",
+            "description": "SQLite or files",
+            "occasion": null,
+            "tags": ["storage"],
+        });
+        let (status, edited) = call(&api, "PATCH", "/api/v1/questions/arc-q1", Some(edit)).await;
+        assert_eq!(status, 200, "{edited}");
+        let question = &edited["question"];
+        assert_eq!(question["title"], "Which database?");
+        assert_eq!(question["description"], "SQLite or files");
+        assert_eq!(question["occasion"], Value::Null);
+        assert_eq!(question["tags"], json!(["storage"]));
+        assert_eq!(question["version"], 2);
+
+        let link = json!({ "version": 2, "tickets": ["arc-1"] });
+        let (status, linked) =
+            call(&api, "PUT", "/api/v1/questions/ARC-Q1/tickets", Some(link)).await;
+        assert_eq!(status, 200, "{linked}");
+        assert_eq!(linked["question"]["tickets"][0]["key"], "ARC-0001");
+        let (_, ticket) = call(&api, "GET", "/api/v1/tickets/ARC-1", None).await;
+        assert_eq!(ticket["ticket"]["openQuestions"][0]["key"], "ARC-Q0001");
+
+        let depends = json!({ "version": 3, "dependsOn": ["arc-q2", "ARC-1"] });
+        let (status, depending) = call(
+            &api,
+            "PUT",
+            "/api/v1/questions/ARC-Q1/depends",
+            Some(depends),
+        )
+        .await;
+        assert_eq!(status, 200, "{depending}");
+        assert_eq!(
+            depending["question"]["dependsOn"],
+            json!(["ARC-Q0002", "ARC-0001"])
+        );
+        assert_eq!(depending["question"]["ready"], false);
+
+        let circle = json!({ "version": 1, "dependsOn": ["ARC-Q1"] });
+        let (status, problem) = call(
+            &api,
+            "PUT",
+            "/api/v1/questions/ARC-Q2/depends",
+            Some(circle),
+        )
+        .await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("dependency-cycle"))
+        );
+        let cases = [
+            ("PATCH", "", json!({ "version": 4 }), 422, "nothing-changed"),
+            (
+                "PATCH",
+                "",
+                json!({ "version": 1, "title": "x" }),
+                409,
+                "version-conflict",
+            ),
+            ("PATCH", "", json!({ "title": "x" }), 422, "input-invalid"),
+            (
+                "PATCH",
+                "",
+                json!({ "version": 4, "title": " " }),
+                422,
+                "title-empty",
+            ),
+            (
+                "PUT",
+                "/tickets",
+                json!({ "version": 4, "tickets": ["ARC-9"] }),
+                422,
+                "question-ticket-unknown",
+            ),
+            (
+                "PUT",
+                "/depends",
+                json!({ "version": 4, "dependsOn": ["ARC-Q1"] }),
+                422,
+                "dependency-self",
+            ),
+            (
+                "PUT",
+                "/depends",
+                json!({ "version": 4, "dependsOn": ["ARC-Q9"] }),
+                422,
+                "dependency-unknown",
+            ),
+        ];
+        for (method, suffix, body, expected, code) in cases {
+            let path = format!("/api/v1/questions/ARC-Q1{suffix}");
+            let (status, problem) = call(&api, method, &path, Some(body)).await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (expected, Some(code)),
+                "{path}"
+            );
+        }
+        let missing = json!({ "version": 1, "tickets": [] });
+        let (status, problem) = call(
+            &api,
+            "PUT",
+            "/api/v1/questions/ARC-Q9/tickets",
+            Some(missing),
+        )
+        .await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (404, Some("question-not-found"))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_links_tickets_but_never_lets_one_go_from_an_open_question() {
+        let (api, questions) = with_ticket().await;
+        let asked = json!({ "title": "Which store?" });
+        assert_eq!(call(&api, "POST", &questions, Some(asked)).await.0, 201);
+        let put = |body: Value, mark: fn(Builder) -> Builder| {
+            let request = mark(bearer(
+                Request::put("/api/v1/questions/ARC-Q1/tickets"),
+                &api.token,
+            ))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+            send(&api.router, request)
+        };
+        let (status, _, linked) = put(json!({ "version": 1, "tickets": ["ARC-1"] }), in_run).await;
+        assert_eq!(status, StatusCode::OK, "{linked}");
+        for mark in [in_run, in_session] {
+            let (status, _, problem) = put(json!({ "version": 2, "tickets": [] }), mark).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+            assert_eq!(problem["code"], "decision-needs-person");
+        }
+        let (_, ticket) = call(&api, "GET", "/api/v1/tickets/ARC-1", None).await;
+        assert_eq!(ticket["ticket"]["openQuestions"][0]["key"], "ARC-Q0001");
+        let freed = json!({ "version": 2, "tickets": [] });
+        let (status, _) = call(&api, "PUT", "/api/v1/questions/ARC-Q1/tickets", Some(freed)).await;
+        assert_eq!(status, 200);
     }
 
     #[tokio::test]

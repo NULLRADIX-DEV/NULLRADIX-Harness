@@ -2168,6 +2168,14 @@ impl QuestionWrite for Counting {
     ) -> Result<Change, AppError> {
         self.inner.update_question(question, expected).await
     }
+    async fn update_question_lists(&mut self, question: &Question) -> Result<(), AppError> {
+        self.inner.update_question_lists(question).await
+    }
+    async fn question_edges(
+        &mut self,
+    ) -> Result<std::collections::HashMap<QuestionKey, Vec<QuestionKey>>, AppError> {
+        self.inner.question_edges().await
+    }
     async fn insert_research(&mut self, research: &Research) -> Result<(), AppError> {
         self.inner.insert_research(research).await
     }

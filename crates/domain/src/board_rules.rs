@@ -1,7 +1,7 @@
 //! Rules for ticket labels, dependencies and text limits, ported 1:1 from the legacy board.
 
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hash};
 
 use crate::{Column, Priority, TicketKey, TicketStatus, utf16_len, utf16_prefix};
 
@@ -177,12 +177,12 @@ pub fn validate_dependencies<S: BuildHasher>(
 }
 
 /// The way from `from` along dependencies to `target`, walked with a stack instead of recursion.
-fn path_back<'a, S: BuildHasher>(
-    from: &'a TicketKey,
-    target: &TicketKey,
-    edges: &'a HashMap<TicketKey, Vec<TicketKey>, S>,
-    visited: &mut HashSet<TicketKey>,
-) -> Option<Vec<TicketKey>> {
+pub(crate) fn path_back<'a, K: Eq + Hash + Clone, S: BuildHasher>(
+    from: &'a K,
+    target: &K,
+    edges: &'a HashMap<K, Vec<K>, S>,
+    visited: &mut HashSet<K>,
+) -> Option<Vec<K>> {
     if from == target {
         return Some(vec![from.clone()]);
     }
@@ -190,7 +190,7 @@ fn path_back<'a, S: BuildHasher>(
         return None;
     }
     // each entry is a node on the current path and the index of its next dependency to try
-    let mut stack: Vec<(&TicketKey, usize)> = vec![(from, 0)];
+    let mut stack: Vec<(&K, usize)> = vec![(from, 0)];
     while let Some(top) = stack.len().checked_sub(1) {
         let (node, next) = stack[top];
         let Some(child) = edges.get(node).and_then(|children| children.get(next)) else {
@@ -199,7 +199,7 @@ fn path_back<'a, S: BuildHasher>(
         };
         stack[top].1 += 1;
         if child == target {
-            let mut path: Vec<TicketKey> = stack.iter().map(|(key, _)| (*key).clone()).collect();
+            let mut path: Vec<K> = stack.iter().map(|(key, _)| (*key).clone()).collect();
             path.push(child.clone());
             return Some(path);
         }

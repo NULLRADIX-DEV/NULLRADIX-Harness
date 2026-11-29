@@ -1,9 +1,12 @@
 //! Questions to a person: asked on a project, answered or discarded by a person only.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::BuildHasher;
 
 use strum::{EnumIter, EnumString, IntoStaticStr};
 
+use crate::board_rules::path_back;
 use crate::{
     Actor, ActorKind, Id, Project, ProjectKey, TextError, TicketKey, Timestamp, Version,
     optional_text, required_text, utf16_len, utf16_prefix,
@@ -40,6 +43,17 @@ pub enum QuestionError {
     Occasion(TextError),
     #[error("the session id {0}")]
     Session(TextError),
+    #[error("{0} cannot depend on itself")]
+    SelfDependency(QuestionKey),
+    #[error("dependencies would run in a circle: {}", path(.0))]
+    DependencyCycle(Vec<QuestionKey>),
+}
+
+fn path(keys: &[QuestionKey]) -> String {
+    keys.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" -> ")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -405,6 +419,25 @@ pub struct QuestionDraft {
     pub origin_session: Option<String>,
 }
 
+/// The checked fields an edit sets; left out fields stay and a null occasion clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionEdit {
+    pub title: Option<QuestionTitle>,
+    pub description: Option<String>,
+    pub occasion: Option<Option<String>>,
+    pub tags: Option<Vec<String>>,
+}
+
+impl QuestionEdit {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.description.is_none()
+            && self.occasion.is_none()
+            && self.tags.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question(QuestionRecord);
 
@@ -468,6 +501,76 @@ impl Question {
     #[must_use]
     pub fn touched(&self, now: Timestamp) -> Self {
         self.with(self.0.state, self.0.decision.clone(), now)
+    }
+
+    /// The question with the edit applied; `None` when every given field stays as it is.
+    #[must_use]
+    pub fn edited(&self, edit: QuestionEdit, now: Timestamp) -> Option<Self> {
+        let mut next = self.0.clone();
+        if let Some(title) = edit.title {
+            next.title = title;
+        }
+        if let Some(description) = edit.description {
+            next.description = description;
+        }
+        if let Some(occasion) = edit.occasion {
+            next.occasion = occasion;
+        }
+        if let Some(tags) = edit.tags {
+            next.tags = tags;
+        }
+        self.changed(next, now)
+    }
+
+    /// The question about these tickets, sorted; `None` when they are the ones it has.
+    #[must_use]
+    pub fn linked(&self, mut tickets: Vec<TicketKey>, now: Timestamp) -> Option<Self> {
+        tickets.sort();
+        tickets.dedup();
+        self.changed(
+            QuestionRecord {
+                tickets,
+                ..self.0.clone()
+            },
+            now,
+        )
+    }
+
+    /// Tickets this open question holds back and `tickets` leaves out; a decided one holds none.
+    #[must_use]
+    pub fn released(&self, tickets: &[TicketKey]) -> Vec<TicketKey> {
+        if self.0.state != QuestionState::Open {
+            return Vec::new();
+        }
+        self.0
+            .tickets
+            .iter()
+            .filter(|key| !tickets.contains(key))
+            .cloned()
+            .collect()
+    }
+
+    /// The question waiting for these, in the order given; `None` when nothing changes.
+    #[must_use]
+    pub fn depending(&self, depends_on: Vec<QuestionRef>, now: Timestamp) -> Option<Self> {
+        self.changed(
+            QuestionRecord {
+                depends_on,
+                ..self.0.clone()
+            },
+            now,
+        )
+    }
+
+    fn changed(&self, next: QuestionRecord, now: Timestamp) -> Option<Self> {
+        if next == self.0 {
+            return None;
+        }
+        Some(Self(QuestionRecord {
+            updated_at: now,
+            version: self.0.version.next(),
+            ..next
+        }))
     }
 
     fn with(&self, state: QuestionState, decision: Option<Decision>, now: Timestamp) -> Self {
@@ -553,6 +656,34 @@ impl Question {
         }
         Ok(self.with(QuestionState::Open, None, now))
     }
+}
+
+/// Checks new dependencies of `question`; `edges` maps each question to the questions it waits for.
+pub fn validate_question_dependencies<S: BuildHasher>(
+    question: &QuestionKey,
+    depends_on: &[QuestionRef],
+    edges: &HashMap<QuestionKey, Vec<QuestionKey>, S>,
+) -> Result<(), QuestionError> {
+    let targets: Vec<&QuestionKey> = depends_on
+        .iter()
+        .filter_map(|target| match target {
+            QuestionRef::Question(key) => Some(key),
+            QuestionRef::Ticket(_) => None,
+        })
+        .collect();
+    if targets.contains(&question) {
+        return Err(QuestionError::SelfDependency(question.clone()));
+    }
+    // tickets never wait for questions; only question edges close a circle
+    let mut visited = HashSet::new();
+    for target in targets {
+        if let Some(path) = path_back(target, question, edges, &mut visited) {
+            let mut trail = vec![question.clone()];
+            trail.extend(path);
+            return Err(QuestionError::DependencyCycle(trail));
+        }
+    }
+    Ok(())
 }
 
 fn require_person(by: &Actor) -> Result<(), DecisionError> {
@@ -1013,5 +1144,127 @@ mod tests {
         let note = ticket_note("question answered", &key, &long, None);
         assert_eq!(utf16_len(&note), 200);
         assert!(note.ends_with("..."));
+    }
+
+    #[test]
+    fn an_edit_bumps_the_version_only_when_a_field_changes() {
+        let now = Timestamp::from_millis(9);
+        let base = question();
+        assert!(QuestionEdit::default().is_empty());
+        let same = QuestionEdit {
+            title: Some(QuestionTitle::parse("Which store?").unwrap()),
+            description: Some(String::new()),
+            occasion: Some(None),
+            tags: Some(Vec::new()),
+        };
+        assert!(!same.is_empty());
+        assert_eq!(base.edited(same, now), None);
+        let edit = QuestionEdit {
+            title: Some(QuestionTitle::parse("Which database?").unwrap()),
+            occasion: Some(Some(String::from("planning"))),
+            tags: Some(vec![String::from("storage")]),
+            ..QuestionEdit::default()
+        };
+        let edited = base.edited(edit, now).unwrap();
+        let record = edited.record();
+        assert_eq!(record.title.as_str(), "Which database?");
+        assert_eq!(record.occasion.as_deref(), Some("planning"));
+        assert_eq!(record.tags, ["storage"]);
+        assert_eq!(record.description, "");
+        assert_eq!((record.version.value(), record.updated_at), (2, now));
+        let cleared = QuestionEdit {
+            occasion: Some(None),
+            ..QuestionEdit::default()
+        };
+        assert_eq!(edited.edited(cleared, now).unwrap().record().occasion, None);
+    }
+
+    #[test]
+    fn links_are_sorted_and_unchanged_lists_are_no_change() {
+        let now = Timestamp::from_millis(9);
+        let key = |text| TicketKey::parse(text).unwrap();
+        let linked = question()
+            .linked(vec![key("ARC-2"), key("ARC-1"), key("ARC-2")], now)
+            .unwrap();
+        assert_eq!(linked.record().tickets, [key("ARC-1"), key("ARC-2")]);
+        assert_eq!(linked.record().version.value(), 2);
+        assert_eq!(linked.linked(vec![key("ARC-2"), key("ARC-1")], now), None);
+        let depends = vec![
+            QuestionRef::parse("ARC-Q2").unwrap(),
+            QuestionRef::parse("ARC-1").unwrap(),
+        ];
+        let depending = question().depending(depends.clone(), now).unwrap();
+        assert_eq!(depending.record().depends_on, depends);
+        assert_eq!(depending.depending(depends, now), None);
+        assert!(question().depending(Vec::new(), now).is_none());
+    }
+
+    #[test]
+    fn only_an_open_question_releases_the_tickets_it_drops() {
+        let now = Timestamp::from_millis(9);
+        let key = |text| TicketKey::parse(text).unwrap();
+        let open = question()
+            .linked(vec![key("ARC-1"), key("ARC-2")], now)
+            .unwrap();
+        assert_eq!(open.released(&[key("ARC-2"), key("ARC-3")]), [key("ARC-1")]);
+        assert!(open.released(&[key("ARC-1"), key("ARC-2")]).is_empty());
+        let person = actor(ActorKind::Human);
+        let discarded = open.discarded(Some("moot"), &person, now).unwrap();
+        assert!(discarded.released(&[]).is_empty());
+    }
+
+    #[test]
+    fn dependencies_refuse_the_question_itself_and_circles() {
+        let key = |text| QuestionKey::parse(text).unwrap();
+        let target = |text| QuestionRef::parse(text).unwrap();
+        let mut edges = HashMap::new();
+        edges.insert(key("ARC-Q2"), vec![key("ARC-Q3")]);
+        edges.insert(key("ARC-Q3"), vec![key("ARC-Q1")]);
+        assert_eq!(
+            validate_question_dependencies(&key("ARC-Q1"), &[target("ARC-Q1")], &edges),
+            Err(QuestionError::SelfDependency(key("ARC-Q1")))
+        );
+        let circle = validate_question_dependencies(
+            &key("ARC-Q1"),
+            &[target("ARC-1"), target("ARC-Q2")],
+            &edges,
+        )
+        .unwrap_err();
+        assert_eq!(
+            circle,
+            QuestionError::DependencyCycle(vec![
+                key("ARC-Q1"),
+                key("ARC-Q2"),
+                key("ARC-Q3"),
+                key("ARC-Q1")
+            ])
+        );
+        assert_eq!(
+            circle.to_string(),
+            "dependencies would run in a circle: ARC-Q0001 -> ARC-Q0002 -> ARC-Q0003 -> ARC-Q0001"
+        );
+        assert_eq!(
+            validate_question_dependencies(
+                &key("ARC-Q4"),
+                &[target("ARC-Q2"), target("ARC-1")],
+                &edges
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_long_chain_of_questions_is_walked_without_recursion() {
+        let key = |number| QuestionKey::new(ProjectKey::parse("ARC").unwrap(), number);
+        let edges: HashMap<QuestionKey, Vec<QuestionKey>> = (2..100_000)
+            .map(|number| (key(number), vec![key(number + 1)]))
+            .collect();
+        let mut edges = edges;
+        edges.insert(key(100_000), vec![key(1)]);
+        let result =
+            validate_question_dependencies(&key(1), &[QuestionRef::Question(key(2))], &edges);
+        assert!(
+            matches!(&result, Err(QuestionError::DependencyCycle(path)) if path.len() == 100_001)
+        );
     }
 }

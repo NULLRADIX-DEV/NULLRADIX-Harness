@@ -7,7 +7,9 @@ use std::sync::Arc;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::{Author, CommentService};
 use nullradix_app::projects::ProjectService;
-use nullradix_app::questions::{Answer, NewQuestion, QuestionFilter, QuestionService};
+use nullradix_app::questions::{
+    Answer, NewQuestion, QuestionChanges, QuestionDetail, QuestionFilter, QuestionService,
+};
 use nullradix_app::tickets::{NewTicket, TicketScope, TicketService, WriteOptions};
 use nullradix_app::{ChangeFeed, ChangeSignal, Entity, SystemClock, UuidV7Generator};
 use nullradix_domain::{
@@ -616,4 +618,296 @@ async fn a_session_caller_without_a_name_asks_as_a_session_and_never_decides() {
         ..Answer::default()
     };
     assert_eq!(f.answer(&key, &text, Author::default()).await, Ok(()));
+}
+
+fn version(detail: &QuestionDetail) -> Version {
+    detail.view.row.question.record().version
+}
+
+fn code<T>(result: Result<T, nullradix_app::AppError>) -> String {
+    result
+        .err()
+        .map(|error| error.code().to_owned())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn an_edit_changes_the_given_fields_and_writes_nothing_without_a_change() {
+    let f = fixture().await;
+    let key = f
+        .ask(&NewQuestion {
+            occasion: Some(String::from("planning")),
+            ..titled("Which store?")
+        })
+        .await
+        .unwrap();
+    let before = f.questions.get(&key).await.unwrap();
+    let seq = f.store.changes_since(0, 1000).await.unwrap().len();
+    let changes = QuestionChanges {
+        title: Some(String::from(" Which database? ")),
+        description: Some(String::from("SQLite or files")),
+        occasion: Some(None),
+        tags: Some(vec![String::from("storage, data"), String::from("Data")]),
+    };
+    let edited = f
+        .questions
+        .update(&key, &changes, version(&before))
+        .await
+        .unwrap();
+    let record = edited.view.row.question.record();
+    assert_eq!(record.title.as_str(), "Which database?");
+    assert_eq!(record.description, "SQLite or files");
+    assert_eq!(record.occasion, None);
+    assert_eq!(record.tags, ["storage", "data"]);
+    assert_eq!(record.version.value(), 2);
+    let feed = f.store.changes_since(0, 1000).await.unwrap();
+    assert_eq!(feed.len(), seq + 1);
+    assert_eq!(
+        feed.last().map(|change| change.entity),
+        Some(Entity::Question)
+    );
+
+    // the same values again change nothing and keep the version
+    let again = f
+        .questions
+        .update(&key, &changes, version(&edited))
+        .await
+        .unwrap();
+    assert_eq!(version(&again).value(), 2);
+    assert_eq!(f.store.changes_since(0, 1000).await.unwrap().len(), seq + 1);
+
+    let stale = f.questions.update(&key, &changes, version(&before)).await;
+    assert_eq!(code(stale), "version-conflict");
+    let none = f
+        .questions
+        .update(&key, &QuestionChanges::default(), version(&edited))
+        .await;
+    assert_eq!(code(none), "nothing-changed");
+    let blank = QuestionChanges {
+        title: Some(String::from(" ")),
+        ..QuestionChanges::default()
+    };
+    assert_eq!(
+        code(f.questions.update(&key, &blank, version(&edited)).await),
+        "title-empty"
+    );
+    let long = QuestionChanges {
+        occasion: Some(Some("o".repeat(401))),
+        ..QuestionChanges::default()
+    };
+    assert_eq!(
+        code(f.questions.update(&key, &long, version(&edited)).await),
+        "value-too-long"
+    );
+    let tag = QuestionChanges {
+        tags: Some(vec!["t".repeat(101)]),
+        ..QuestionChanges::default()
+    };
+    assert_eq!(
+        code(f.questions.update(&key, &tag, version(&edited)).await),
+        "value-too-long"
+    );
+    assert_eq!(
+        code(
+            f.questions
+                .update("ARC-Q9", &changes, version(&edited))
+                .await
+        ),
+        "question-not-found"
+    );
+    assert_eq!(
+        code(f.questions.update("nope", &changes, version(&edited)).await),
+        "question-id-invalid"
+    );
+    // a refused edit leaves the question as it was
+    assert_eq!(f.questions.get(&key).await.unwrap(), again);
+}
+
+#[tokio::test]
+async fn linking_a_ticket_holds_it_back_and_unlinking_lets_it_go() {
+    let f = fixture().await;
+    let first = f.ticket(&f.board, "Login").await;
+    let second = f.ticket(&f.board, "Logout").await;
+    let foreign = f.ticket(&f.other, "Elsewhere").await;
+    let key = f
+        .ask(&NewQuestion {
+            tickets: vec![first.clone()],
+            ..titled("Which store?")
+        })
+        .await
+        .unwrap();
+    let before = f.questions.get(&key).await.unwrap();
+    let linked = f
+        .questions
+        .set_tickets(
+            &key,
+            &[second.to_lowercase(), first.clone(), String::new()],
+            version(&before),
+            true,
+        )
+        .await
+        .unwrap();
+    let tickets: Vec<String> = linked
+        .view
+        .row
+        .question
+        .record()
+        .tickets
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(tickets, ["ARC-0001", "ARC-0002"]);
+    assert_eq!(linked.view.row.tickets[1].title, "Logout");
+    assert_eq!(version(&linked).value(), 2);
+    let held = f.tickets.get(&second).await.unwrap().view;
+    assert_eq!(held.open_questions[0].key.to_string(), key);
+    assert_eq!(
+        f.start(&second, false).await,
+        Err(String::from("question-open"))
+    );
+
+    let same = f
+        .questions
+        .set_tickets(
+            &key,
+            &[second.clone(), first.clone()],
+            version(&linked),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(version(&same).value(), 2);
+
+    for (list, expected) in [
+        (vec![foreign.clone()], "question-ticket-other-project"),
+        (vec![String::from("ARC-99")], "question-ticket-unknown"),
+        (vec![String::from("nope")], "ticket-id-invalid"),
+    ] {
+        let refused = f
+            .questions
+            .set_tickets(&key, &list, version(&linked), false)
+            .await;
+        assert_eq!(code(refused), expected);
+    }
+    assert_eq!(
+        code(
+            f.questions
+                .set_tickets(&key, &[], version(&before), false)
+                .await
+        ),
+        "version-conflict"
+    );
+
+    // an agent may add tickets but never let a held one go
+    let agent = f
+        .questions
+        .set_tickets(&key, &[first.clone()], version(&linked), true)
+        .await
+        .unwrap_err();
+    assert_eq!(agent.code(), "decision-needs-person");
+    assert!(agent.to_string().contains("letting ARC-0002 go"));
+    let freed = f
+        .questions
+        .set_tickets(&key, &[first.clone()], version(&linked), false)
+        .await
+        .unwrap();
+    assert_eq!(freed.view.row.tickets.len(), 1);
+    assert!(
+        f.tickets
+            .get(&second)
+            .await
+            .unwrap()
+            .view
+            .open_questions
+            .is_empty()
+    );
+    assert_eq!(f.start(&second, false).await, Ok(()));
+    let cleared = f
+        .questions
+        .set_tickets(&key, &[], version(&freed), false)
+        .await
+        .unwrap();
+    assert!(cleared.view.row.question.record().tickets.is_empty());
+}
+
+#[tokio::test]
+async fn dependencies_are_set_in_order_and_refuse_unknown_targets_and_circles() {
+    let f = fixture().await;
+    let ticket = f.ticket(&f.board, "Login").await;
+    let first = f.ask(&titled("First")).await.unwrap();
+    let second = f
+        .ask(&NewQuestion {
+            tags: vec![String::from("kept")],
+            depends_on: vec![first.clone()],
+            ..titled("Second")
+        })
+        .await
+        .unwrap();
+    let third = f.ask(&titled("Third")).await.unwrap();
+    let before = f.questions.get(&third).await.unwrap();
+    assert!(before.view.ready);
+    let set = f
+        .questions
+        .set_dependencies(
+            &third,
+            &[second.to_lowercase(), ticket.clone(), second.clone()],
+            version(&before),
+        )
+        .await
+        .unwrap();
+    let record = set.view.row.question.record();
+    let targets: Vec<String> = record.depends_on.iter().map(ToString::to_string).collect();
+    assert_eq!(targets, ["ARC-Q0002", "ARC-0001"]);
+    assert!(!set.view.ready);
+    assert_eq!(set.view.waiting_on.len(), 2);
+
+    // first waits on third would close first -> third -> second -> first
+    let first_detail = f.questions.get(&first).await.unwrap();
+    let circle = f
+        .questions
+        .set_dependencies(&first, &[third.clone()], version(&first_detail))
+        .await
+        .unwrap_err();
+    assert_eq!(circle.code(), "dependency-cycle");
+    assert!(
+        circle
+            .to_string()
+            .contains("ARC-Q0001 -> ARC-Q0003 -> ARC-Q0002 -> ARC-Q0001")
+    );
+    for (list, expected) in [
+        (vec![first.clone()], "dependency-self"),
+        (vec![String::from("ARC-Q9")], "dependency-unknown"),
+        (vec![String::from("ARC-99")], "dependency-unknown"),
+        (vec![String::from("what")], "reference-invalid"),
+    ] {
+        let refused = f
+            .questions
+            .set_dependencies(&first, &list, version(&first_detail))
+            .await;
+        assert_eq!(code(refused), expected);
+    }
+    assert_eq!(
+        code(
+            f.questions
+                .set_dependencies(&third, &[], version(&before))
+                .await
+        ),
+        "version-conflict"
+    );
+
+    // replacing the list of second keeps its tags and allows the edge again
+    let second_detail = f.questions.get(&second).await.unwrap();
+    let freed = f
+        .questions
+        .set_dependencies(&second, &[], version(&second_detail))
+        .await
+        .unwrap();
+    assert!(freed.view.ready);
+    assert_eq!(freed.view.row.question.record().tags, ["kept"]);
+    let allowed = f
+        .questions
+        .set_dependencies(&first, &[third.clone()], version(&first_detail))
+        .await
+        .unwrap();
+    assert_eq!(allowed.view.row.question.record().depends_on.len(), 1);
 }
