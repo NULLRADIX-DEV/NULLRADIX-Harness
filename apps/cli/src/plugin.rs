@@ -1,4 +1,5 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -70,6 +71,8 @@ const FILES: &[(&str, &str)] = &[
 const MANIFEST: &str = ".claude-plugin/plugin.json";
 const HOOKS: &str = "hooks/hooks.json";
 const STATE_FILE: &str = ".nullradix-stage.json";
+/// Suffix of a program renamed away while it ran.
+const ASIDE: &str = ".old";
 const BINARY: &str = if cfg!(windows) {
     "nullradix.exe"
 } else {
@@ -242,11 +245,18 @@ fn marketplace(profile: Profile, version: &str) -> anyhow::Result<String> {
     }))
 }
 
+/// What the last staging left behind; it marks a plugin we installed.
 #[derive(Debug, Serialize, Deserialize)]
-struct State {
+pub(crate) struct State {
     hash: u64,
-    version: String,
+    pub(crate) version: String,
+    /// Version of the staging program; older builds wrote none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) binary: Option<String>,
 }
+
+/// The version of this program, recorded by `stage`.
+pub(crate) const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What staging did, or would do without `dry_run`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -286,8 +296,83 @@ fn content_hash(files: &[(String, String)], binary: &Path) -> anyhow::Result<u64
     Ok(fnv(hash, &bytes))
 }
 
-fn read_state(root: &Path) -> Option<State> {
+/// The state of the plugin staged below `root`; none when we never staged one there.
+pub(crate) fn read_state(root: &Path) -> Option<State> {
     serde_json::from_slice(&fs::read(root.join(STATE_FILE)).ok()?).ok()
+}
+
+/// Whether the plugin folder of `profile` below `root` was laid out by `stage`.
+pub(crate) fn staged_by_us(root: &Path, profile: Profile) -> Option<State> {
+    let state = read_state(root)?;
+    root.join(profile.plugin_name())
+        .join(MANIFEST)
+        .is_file()
+        .then_some(state)
+}
+
+/// Takes the staging lock; `on_wait` runs once if another process holds it.
+pub(crate) fn lock(data: &Path, on_wait: impl FnOnce()) -> anyhow::Result<fs::File> {
+    nullradix_os::create_data_dir(data)
+        .with_context(|| format!("cannot create {}", data.display()))?;
+    let path = data.join("plugin.lock");
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => return Ok(file),
+        Err(fs::TryLockError::WouldBlock) => on_wait(),
+        Err(fs::TryLockError::Error(error)) => {
+            return Err(error).with_context(|| format!("cannot lock {}", path.display()));
+        }
+    }
+    file.lock()
+        .with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(file)
+}
+
+/// How the staged copy compares with this program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StagedAge {
+    Older,
+    Current,
+    Newer,
+    /// No order can be told; it stays.
+    Unreadable,
+}
+
+fn parse(version: &str) -> Option<semver::Version> {
+    let mut parsed = semver::Version::parse(version).ok()?;
+    parsed.build = semver::BuildMetadata::EMPTY;
+    Some(parsed)
+}
+
+/// A copy without a recorded version counts as older.
+pub(crate) fn compare_copy(own: &str, staged: Option<&str>) -> StagedAge {
+    let Some(own) = parse(own) else {
+        return StagedAge::Unreadable;
+    };
+    let Some(staged) = staged else {
+        return StagedAge::Older;
+    };
+    match parse(staged) {
+        None => StagedAge::Unreadable,
+        Some(staged) => match own.cmp(&staged) {
+            std::cmp::Ordering::Greater => StagedAge::Older,
+            std::cmp::Ordering::Equal => StagedAge::Current,
+            std::cmp::Ordering::Less => StagedAge::Newer,
+        },
+    }
+}
+
+/// Whether an update from `installed` to `staged` would go backwards.
+pub(crate) fn is_after(installed: &str, staged: &str) -> bool {
+    matches!(
+        (parse(installed), parse(staged)),
+        (Some(installed), Some(staged)) if installed > staged
+    )
 }
 
 /// The version of a new content: the workspace version with the staging time as patch.
@@ -319,6 +404,46 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// A running program cannot be overwritten on Windows, but it can be renamed.
+fn replace_file(staging: &Path, to: &Path) -> io::Result<()> {
+    let Err(error) = fs::rename(staging, to) else {
+        return Ok(());
+    };
+    if !to.exists() {
+        return Err(error);
+    }
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let aside = (0..100)
+        .map(|n| to.with_file_name(format!("{name}{ASIDE}{n}")))
+        .find(|path| !path.exists())
+        .ok_or(error)?;
+    fs::rename(to, &aside)?;
+    fs::rename(staging, to).inspect_err(|_| {
+        let _ = fs::rename(&aside, to);
+    })
+}
+
+/// Removes what an earlier replacement set aside.
+fn sweep_aside(to: &Path) {
+    let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}{ASIDE}", name.to_string_lossy());
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Removes the programs set aside next to the staged copy, as far as nothing runs them.
+pub(crate) fn sweep_staged(root: &Path, profile: Profile) {
+    sweep_aside(&root.join(profile.plugin_name()).join("bin").join(BINARY));
+}
+
 fn copy_binary(from: &Path, to: &Path, dry_run: bool) -> anyhow::Result<bool> {
     if same_file(from, to) {
         return Ok(false);
@@ -327,6 +452,7 @@ fn copy_binary(from: &Path, to: &Path, dry_run: bool) -> anyhow::Result<bool> {
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
         }
+        sweep_aside(to);
         let staging = to.with_extension("staging");
         let placed = fs::copy(from, &staging).and_then(|_| {
             #[cfg(unix)]
@@ -334,7 +460,7 @@ fn copy_binary(from: &Path, to: &Path, dry_run: bool) -> anyhow::Result<bool> {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))?;
             }
-            fs::rename(&staging, to)
+            replace_file(&staging, to)
         });
         if let Err(error) = placed {
             let _ = fs::remove_file(&staging);
@@ -424,7 +550,11 @@ pub(crate) fn stage(
         marketplace(profile, &version)?.as_bytes(),
         dry_run,
     )?);
-    let state = serde_json::to_vec(&State { hash, version })?;
+    let state = serde_json::to_vec(&State {
+        hash,
+        version,
+        binary: Some(String::from(OWN_VERSION)),
+    })?;
     write_if_changed(&root.join(STATE_FILE), &state, dry_run)?;
     Ok(staged)
 }
@@ -816,5 +946,155 @@ mod tests {
             content_hash(&one, &binary).unwrap(),
             content_hash(&two, &binary).unwrap()
         );
+    }
+
+    #[test]
+    fn the_staged_copy_is_compared_with_this_program_by_version_not_by_text() {
+        let age = |own, staged| compare_copy(own, staged);
+        assert_eq!(age("0.4.0", Some("0.3.9")), StagedAge::Older);
+        assert_eq!(age("0.10.0", Some("0.9.0")), StagedAge::Older);
+        assert_eq!(age("0.4.0", Some("0.4.0")), StagedAge::Current);
+        assert_eq!(age("0.4.0", Some("0.4.0+build.5")), StagedAge::Current);
+        assert_eq!(age("0.4.0", Some("0.4.1")), StagedAge::Newer);
+        assert_eq!(age("0.4.0", Some("0.4.0-rc.1")), StagedAge::Older);
+        assert_eq!(age("0.4.0-rc.1", Some("0.4.0")), StagedAge::Newer);
+        assert_eq!(age("0.4.0", None), StagedAge::Older);
+        assert_eq!(age("0.4.0", Some("nope")), StagedAge::Unreadable);
+        assert_eq!(age("nope", Some("0.4.0")), StagedAge::Unreadable);
+    }
+
+    #[test]
+    fn an_installed_plugin_version_after_the_staged_one_is_never_replaced() {
+        assert!(is_after("0.3.2000", "0.3.1000"));
+        assert!(is_after("99.0.0", "0.3.1000"));
+        assert!(!is_after("0.3.1000", "0.3.1000"));
+        assert!(!is_after("0.3.500", "0.3.1000"));
+        assert!(!is_after("", "0.3.1000"));
+    }
+
+    #[test]
+    fn the_state_of_an_older_build_has_no_version_and_staging_records_this_one() {
+        let old: State = serde_json::from_str(r#"{"hash":1,"version":"0.3.5"}"#).unwrap();
+        assert_eq!(old.binary, None);
+
+        let temp = tempfile::tempdir().unwrap();
+        let binary = binary(temp.path(), b"binary one");
+        let root = temp.path().join("plugin");
+        stage(&root, Profile::Release, &binary, None, &[], 1000, false).unwrap();
+
+        let state = read_state(&root).unwrap();
+        assert_eq!(state.binary.as_deref(), Some(OWN_VERSION));
+    }
+
+    #[test]
+    fn a_plugin_counts_as_ours_only_with_the_state_and_the_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let binary = binary(temp.path(), b"binary one");
+        let root = temp.path().join("plugin");
+        assert!(staged_by_us(&root, Profile::Release).is_none());
+
+        stage(&root, Profile::Release, &binary, None, &[], 1000, false).unwrap();
+        assert!(staged_by_us(&root, Profile::Release).is_some());
+        assert!(staged_by_us(&root, Profile::Dev).is_none());
+
+        fs::remove_dir_all(root.join("nullradix")).unwrap();
+        assert!(staged_by_us(&root, Profile::Release).is_none());
+    }
+
+    #[test]
+    fn only_one_staging_holds_the_lock_at_a_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let held = lock(temp.path(), || {}).unwrap();
+        let other = fs::File::options()
+            .write(true)
+            .open(temp.path().join("plugin.lock"))
+            .unwrap();
+        assert!(matches!(
+            other.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+
+        drop(held);
+
+        assert!(other.try_lock().is_ok());
+    }
+
+    #[test]
+    fn a_replacement_sweeps_the_leftovers_of_its_own_program_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let to = temp.path().join(BINARY);
+        let new = binary(temp.path(), b"new");
+        fs::write(&to, b"old").unwrap();
+        fs::write(temp.path().join(format!("{BINARY}{ASIDE}0")), b"left").unwrap();
+        fs::write(temp.path().join("other.old0"), b"mine").unwrap();
+
+        assert!(copy_binary(&new, &to, false).unwrap());
+
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+        assert!(!temp.path().join(format!("{BINARY}{ASIDE}0")).exists());
+        assert!(temp.path().join("other.old0").exists());
+        assert!(!to.with_extension("staging").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_runs_is_renamed_aside_and_swept_once_it_ends() {
+        let temp = tempfile::tempdir().unwrap();
+        let to = temp.path().join(BINARY);
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let program = Path::new(&system).join("System32").join("sort.exe");
+        fs::copy(program, &to).unwrap();
+        // sort holds its image until its input closes
+        let mut running = std::process::Command::new(&to)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let new = binary(temp.path(), b"new");
+        let open = fs::OpenOptions::new().write(true).open(&to);
+        assert!(open.is_err(), "the image should be locked");
+
+        assert!(copy_binary(&new, &to, false).unwrap());
+
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+        let aside = temp.path().join(format!("{BINARY}{ASIDE}0"));
+        assert!(aside.is_file());
+        drop(running.stdin.take());
+        running.wait().unwrap();
+        fs::write(&new, b"newer").unwrap();
+        assert!(copy_binary(&new, &to, false).unwrap());
+        assert_eq!(fs::read(&to).unwrap(), b"newer");
+        assert!(!aside.exists());
+    }
+
+    #[test]
+    fn a_busy_lock_is_announced_once_and_then_waited_for() {
+        let temp = tempfile::tempdir().unwrap();
+        let held = lock(temp.path(), || panic!("nobody held it")).unwrap();
+        let (told, wait) = std::sync::mpsc::channel();
+        let data = temp.path().to_path_buf();
+        let waiter = std::thread::spawn(move || {
+            lock(&data, || told.send(()).unwrap()).unwrap();
+        });
+
+        wait.recv().unwrap();
+        drop(held);
+
+        waiter.join().unwrap();
+    }
+
+    #[test]
+    fn the_sweep_of_the_staged_folder_removes_what_was_set_aside() {
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("nullradix/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let leftover = bin.join(format!("{BINARY}{ASIDE}3"));
+        fs::write(&leftover, b"old").unwrap();
+        fs::write(bin.join(BINARY), b"live").unwrap();
+
+        sweep_staged(temp.path(), Profile::Release);
+
+        assert!(!leftover.exists());
+        assert!(bin.join(BINARY).exists());
     }
 }

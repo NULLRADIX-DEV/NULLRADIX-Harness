@@ -106,7 +106,7 @@ pub(crate) struct TargetReport {
 }
 
 /// Version of the plugin Claude installed in `dir`, empty when the entry names none.
-fn installed_version(dir: &Path, id: &str) -> Option<String> {
+pub(crate) fn installed_version(dir: &Path, id: &str) -> Option<String> {
     let text = fs::read_to_string(dir.join("plugins").join("installed_plugins.json")).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     let entries = value.get("plugins")?.get(id)?.as_array()?;
@@ -245,7 +245,7 @@ fn other_install(id: &str, market: &str, dir: &Path) -> String {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Summary {
+pub(crate) struct Summary {
     dry_run: bool,
     plugin: Staged,
     targets: Vec<TargetReport>,
@@ -296,14 +296,14 @@ fn plan_lines(summary: &Summary) -> Vec<String> {
     lines
 }
 
-fn now_seconds() -> u64 {
+pub(crate) fn now_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// The daemon's home for `~` and the default folder: its data folder when isolated.
-fn claude_base<'a>(home: Option<&Path>, paths: &'a Paths) -> Option<&'a Path> {
+pub(crate) fn claude_base<'a>(home: Option<&Path>, paths: &'a Paths) -> Option<&'a Path> {
     home.map(|_| paths.data.as_path())
 }
 
@@ -405,7 +405,7 @@ pub(crate) fn run(
         customs: &customs,
         dry_run: args.dry_run,
     };
-    let summary = install(&claude, targets, note, &plan)?;
+    let summary = locked_install(&claude, targets, note, &plan)?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
@@ -425,13 +425,30 @@ pub(crate) fn run(
 }
 
 /// What one install run works with.
-struct Plan<'a> {
-    profile: Profile,
-    paths: &'a Paths,
-    binary: &'a Path,
-    home: Option<&'a Path>,
-    customs: &'a [Custom],
-    dry_run: bool,
+pub(crate) struct Plan<'a> {
+    pub(crate) profile: Profile,
+    pub(crate) paths: &'a Paths,
+    pub(crate) binary: &'a Path,
+    pub(crate) home: Option<&'a Path>,
+    pub(crate) customs: &'a [Custom],
+    pub(crate) dry_run: bool,
+}
+
+/// Installs under the staging lock, as the daemon's plugin refresh does.
+pub(crate) fn locked_install(
+    claude: &dyn ClaudeCli,
+    targets: Targets,
+    note: Option<String>,
+    plan: &Plan<'_>,
+) -> anyhow::Result<Summary> {
+    let _lock = if plan.dry_run {
+        None
+    } else {
+        Some(plugin::lock(&plan.paths.data, || {
+            println!("waiting for the daemon's plugin refresh");
+        })?)
+    };
+    install(claude, targets, note, plan)
 }
 
 fn install(
@@ -474,45 +491,25 @@ fn install(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
     use std::cell::RefCell;
 
     use super::*;
     use crate::claude::Answer;
 
-    fn account(name: &str, dir: Option<&str>) -> AccountDto {
-        serde_json::from_value(serde_json::json!({
-            "id": uuid::Uuid::now_v7(),
-            "slug": name.to_lowercase(),
-            "name": name,
-            "configDir": dir,
-            "enabled": true,
-            "fallback": false,
-            "limitFiveHour": null,
-            "limitWeek": null,
-            "hasRunToken": false,
-            "pausedUntil": null,
-            "pauseReason": null,
-            "createdAt": 0,
-            "updatedAt": 0,
-            "version": 1,
-        }))
-        .unwrap()
-    }
-
     /// A Claude remembering the marketplace it was given and installing what it serves.
     #[derive(Default)]
-    struct FakeClaude {
-        calls: RefCell<Vec<(String, Vec<String>)>>,
-        root: RefCell<Option<PathBuf>>,
-        listing: RefCell<String>,
+    pub(crate) struct FakeClaude {
+        pub(crate) calls: RefCell<Vec<(String, Vec<String>)>>,
+        pub(crate) root: RefCell<Option<PathBuf>>,
+        pub(crate) listing: RefCell<String>,
         /// Version written instead of the served one, as an older install would keep.
-        keeps: Option<&'static str>,
-        broken: Vec<&'static str>,
+        pub(crate) keeps: Option<&'static str>,
+        pub(crate) broken: Vec<&'static str>,
     }
 
     impl FakeClaude {
-        fn calls(&self) -> Vec<String> {
+        pub(crate) fn calls(&self) -> Vec<String> {
             self.calls
                 .borrow()
                 .iter()
@@ -553,7 +550,39 @@ mod tests {
         }
     }
 
-    fn setup() -> (tempfile::TempDir, Paths, PathBuf) {
+    /// A Claude stopping at its first call until released.
+    pub(crate) struct Gate {
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        first: std::cell::Cell<bool>,
+        pub(crate) inner: FakeClaude,
+    }
+
+    impl Gate {
+        pub(crate) fn new(
+            entered: std::sync::mpsc::Sender<()>,
+            release: std::sync::mpsc::Receiver<()>,
+        ) -> Self {
+            Self {
+                entered,
+                release,
+                first: std::cell::Cell::new(true),
+                inner: FakeClaude::default(),
+            }
+        }
+    }
+
+    impl ClaudeCli for Gate {
+        fn run(&self, config_dir: Option<&Path>, args: &[&str]) -> Answer {
+            if self.first.replace(false) {
+                self.entered.send(()).unwrap();
+                self.release.recv().unwrap();
+            }
+            self.inner.run(config_dir, args)
+        }
+    }
+
+    pub(crate) fn setup() -> (tempfile::TempDir, Paths, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
         let paths = Paths::below(temp.path());
         let binary = temp.path().join("binary");
@@ -561,7 +590,7 @@ mod tests {
         (temp, paths, binary)
     }
 
-    fn mark_installed(dir: &Path, version: &str) {
+    pub(crate) fn mark_installed(dir: &Path, version: &str) {
         fs::create_dir_all(dir.join("plugins")).unwrap();
         fs::write(
             dir.join("plugins/installed_plugins.json"),
@@ -572,11 +601,37 @@ mod tests {
         .unwrap();
     }
 
-    fn target(label: &str, dir: PathBuf) -> Target {
+    pub(crate) fn target(label: &str, dir: PathBuf) -> Target {
         Target {
             label: label.into(),
             dir,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{FakeClaude, mark_installed, setup, target};
+    use super::*;
+
+    fn account(name: &str, dir: Option<&str>) -> AccountDto {
+        serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::now_v7(),
+            "slug": name.to_lowercase(),
+            "name": name,
+            "configDir": dir,
+            "enabled": true,
+            "fallback": false,
+            "limitFiveHour": null,
+            "limitWeek": null,
+            "hasRunToken": false,
+            "pausedUntil": null,
+            "pauseReason": null,
+            "createdAt": 0,
+            "updatedAt": 0,
+            "version": 1,
+        }))
+        .unwrap()
     }
 
     fn run_install(
@@ -908,5 +963,46 @@ Connection: close
         let chain = format!("{error:#}");
         assert!(chain.contains("cannot read the customizations"), "{chain}");
         assert!(chain.contains("500"), "{chain}");
+    }
+
+    #[test]
+    fn an_install_holds_the_staging_lock_across_its_claude_calls() {
+        use std::sync::mpsc;
+
+        let (temp, paths, binary) = setup();
+        let data = paths.data.clone();
+        let work = temp.path().join("work");
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let claude = testing::Gate::new(entered_tx, release_rx);
+            let plan = Plan {
+                profile: Profile::Release,
+                paths: &paths,
+                binary: &binary,
+                home: None,
+                customs: &[],
+                dry_run: false,
+            };
+            let targets = Targets {
+                found: vec![target("Work", work)],
+                rejected: Vec::new(),
+            };
+            locked_install(&claude, targets, None, &plan).unwrap();
+        });
+        entered_rx.recv().unwrap();
+
+        let other = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(data.join("plugin.lock"))
+            .unwrap();
+        let busy = matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock));
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+
+        assert!(busy, "the install ran claude without the lock");
+        assert!(other.try_lock().is_ok(), "the lock was never released");
     }
 }

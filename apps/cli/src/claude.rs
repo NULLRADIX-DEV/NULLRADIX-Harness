@@ -39,15 +39,20 @@ pub(crate) trait ClaudeCli {
 
 /// The program `claude` names in the absolute folders of `path`.
 pub(crate) fn resolve(path: Option<&OsStr>, extensions: &[String]) -> Option<PathBuf> {
-    resolve_in(None, path, extensions)
+    resolve_in(None, "claude", path, extensions)
 }
 
-/// Like `resolve`; a relative entry would count against `base`, but none ever does.
-fn resolve_in(base: Option<&Path>, path: Option<&OsStr>, extensions: &[String]) -> Option<PathBuf> {
+/// Like `resolve` for any name; a relative entry would count against `base`.
+fn resolve_in(
+    base: Option<&Path>,
+    name: &str,
+    path: Option<&OsStr>,
+    extensions: &[String],
+) -> Option<PathBuf> {
     let path = path?;
     for dir in env::split_paths(path).filter(|dir| dir.is_absolute()) {
         for extension in extensions {
-            let candidate = dir.join(format!("claude{extension}"));
+            let candidate = dir.join(format!("{name}{extension}"));
             let checked = base.map_or_else(|| candidate.clone(), |base| base.join(&candidate));
             if checked.is_file() {
                 return Some(candidate);
@@ -69,6 +74,22 @@ fn path_extensions() -> Vec<String> {
         .collect()
 }
 
+/// Login and run variables Claude must not inherit.
+const REMOVED: [&str; 6] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDECODE",
+    "CLAUDE_ENV_FILE",
+    "NULLRADIX_RUN",
+    "NULLRADIX_TICKET",
+];
+
+fn strip_environment(command: &mut std::process::Command) {
+    for name in REMOVED {
+        command.env_remove(name);
+    }
+}
+
 /// The installed Claude Code, started directly so no shell reads its arguments.
 pub(crate) struct SystemClaude {
     program: Option<PathBuf>,
@@ -80,6 +101,28 @@ impl SystemClaude {
         Self {
             program: resolve(env::var_os("PATH").as_deref(), &path_extensions()),
             timeout: TIMEOUT,
+        }
+    }
+
+    /// The program a configured command names: a file, a bare name on the path, else `claude`.
+    pub(crate) fn for_command(command: &str) -> Self {
+        let command = command.trim();
+        let named = Path::new(command);
+        let plain = !command.is_empty() && !command.contains(char::is_whitespace);
+        let program = if plain && named.is_absolute() {
+            named.is_file().then(|| named.to_path_buf())
+        } else if plain && !command.contains(['/', '\\']) {
+            let path = env::var_os("PATH");
+            resolve_in(None, command, path.as_deref(), &path_extensions())
+        } else {
+            None
+        };
+        match program {
+            Some(program) => Self {
+                program: Some(program),
+                timeout: TIMEOUT,
+            },
+            None => Self::find(),
         }
     }
 }
@@ -130,6 +173,7 @@ fn run_program(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    strip_environment(&mut command);
     if let Some(dir) = config_dir {
         command.env("CLAUDE_CONFIG_DIR", dir);
     }
@@ -216,9 +260,12 @@ mod tests {
             env::join_paths([PathBuf::new(), PathBuf::from("."), PathBuf::from("sub")]).unwrap();
         let list = extensions(&[".cmd", ""]);
 
-        assert_eq!(resolve_in(Some(cwd.path()), Some(&path), &list), None);
+        assert_eq!(
+            resolve_in(Some(cwd.path()), "claude", Some(&path), &list),
+            None
+        );
         let absolute = env::join_paths([cwd.path()]).unwrap();
-        assert!(resolve_in(Some(cwd.path()), Some(&absolute), &list).is_some());
+        assert!(resolve_in(Some(cwd.path()), "claude", Some(&absolute), &list).is_some());
     }
 
     #[test]
@@ -323,5 +370,40 @@ mod tests {
 
         assert_eq!(kept, "[output not collected]");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_child_of_claude_loses_the_variables_of_a_login_and_of_a_run() {
+        let mut command = std::process::Command::new("claude");
+
+        strip_environment(&mut command);
+
+        let envs: Vec<_> = command.get_envs().collect();
+        for name in [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDECODE",
+            "CLAUDE_ENV_FILE",
+            "NULLRADIX_RUN",
+            "NULLRADIX_TICKET",
+        ] {
+            assert!(envs.contains(&(OsStr::new(name), None)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_configured_command_names_a_file_or_a_program_on_the_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let tool = temp.path().join("my-claude.exe");
+        fs::write(&tool, "").unwrap();
+
+        let by_file = SystemClaude::for_command(&tool.display().to_string());
+        let missing = temp.path().join("gone.exe");
+        let absent = SystemClaude::for_command(&missing.display().to_string());
+
+        assert_eq!(by_file.program, Some(tool));
+        assert_eq!(absent.program, SystemClaude::find().program);
+        let spaced = SystemClaude::for_command("claude --bare");
+        assert_eq!(spaced.program, SystemClaude::find().program);
     }
 }

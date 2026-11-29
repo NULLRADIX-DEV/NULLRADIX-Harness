@@ -31,7 +31,22 @@ pub(crate) struct Daemon(Child);
 
 impl Daemon {
     pub(crate) fn start(home: &Path) -> Self {
-        let child = nullradix(home)
+        Self::launch(home, nullradix(home))
+    }
+
+    /// Starts the daemon with `first` ahead of the real path, as a fake `claude` needs.
+    pub(crate) fn start_with_path_first(home: &Path, first: &Path) -> Self {
+        let mut folders = vec![first.to_path_buf()];
+        folders.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let mut command = nullradix(home);
+        command.env("PATH", std::env::join_paths(folders).unwrap());
+        Self::launch(home, command)
+    }
+
+    fn launch(home: &Path, mut command: Command) -> Self {
+        let child = command
             .args(["serve", "--port", "0"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
