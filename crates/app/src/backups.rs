@@ -55,7 +55,7 @@ pub struct FoundBackup {
 /// Copies of the database and the files holding them; paths are absolute.
 #[async_trait]
 pub trait BackupFiles: Send + Sync {
-    /// Writes a consistent copy of the live database as `folder/name`, kept only when its check passes.
+    /// Writes a consistent copy of the live database as `folder/name`, kept if its check passes.
     async fn snapshot(&self, folder: &Path, name: &str) -> Result<Verdict, AppError>;
     /// Copies `source` to `staged` and checks the copy, which is removed when unusable.
     async fn stage(&self, source: &Path, staged: &Path) -> Result<Verdict, AppError>;
@@ -347,7 +347,16 @@ pub struct BackupService {
     parts: BackupParts,
     /// Held while a backup is written and pruned, so two never share a name or prune each other.
     writing: tokio::sync::Mutex<()>,
-    pending: Mutex<Option<RestoreRequest>>,
+    restore: Mutex<Restore>,
+}
+
+/// Where a restore stands until the daemon stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Restore {
+    Idle,
+    /// A request checks and copies its file; no second one may touch the staged copy.
+    Staging,
+    Ready(RestoreRequest),
 }
 
 impl BackupService {
@@ -356,7 +365,7 @@ impl BackupService {
         Self {
             parts,
             writing: tokio::sync::Mutex::new(()),
-            pending: Mutex::new(None),
+            restore: Mutex::new(Restore::Idle),
         }
     }
 
@@ -404,7 +413,7 @@ impl BackupService {
             folder,
             backups,
             last_restore: self.parts.settings.last_restore().await?,
-            restoring: self.pending.lock().is_some(),
+            restoring: *self.restore.lock() != Restore::Idle,
         })
     }
 
@@ -571,37 +580,52 @@ impl BackupService {
                 "confirm",
             ));
         }
-        if self.pending.lock().is_some() {
-            return Err(restore_pending());
+        {
+            let mut restore = self.restore.lock();
+            if *restore != Restore::Idle {
+                return Err(restore_pending());
+            }
+            *restore = Restore::Staging;
         }
+        let staged = self.stage_restore(&path, shown).await;
+        let mut restore = self.restore.lock();
+        *restore = match &staged {
+            Ok(request) => Restore::Ready(request.clone()),
+            Err(_) => Restore::Idle,
+        };
+        staged
+    }
+
+    async fn stage_restore(&self, path: &Path, shown: String) -> Result<RestoreRequest, AppError> {
         let active = self.parts.runs.active_runs().await?;
         if active > 0 {
             return Err(runs_active(active));
         }
-        if !self.parts.files.exists(&path).await? {
+        if !self.parts.files.exists(path).await? {
             return Err(field(backup_not_found(&shown), "file"));
         }
         let staged = self.parts.staging.join("restore.db");
-        let schema = match self.parts.files.stage(&path, &staged).await? {
+        let schema = match self.parts.files.stage(path, &staged).await? {
             Verdict::Usable { schema, .. } => schema,
             Verdict::Unusable(unusable) => return Err(unusable_error(&shown, &unusable)),
         };
-        let request = RestoreRequest {
+        Ok(RestoreRequest {
             staged,
             source: shown,
             schema,
-        };
-        let mut pending = self.pending.lock();
-        if pending.is_some() {
-            return Err(restore_pending());
-        }
-        *pending = Some(request.clone());
-        Ok(request)
+        })
     }
 
     /// The restore the daemon swaps in once it stopped, if one waits.
     pub fn take_restore(&self) -> Option<RestoreRequest> {
-        self.pending.lock().take()
+        let mut restore = self.restore.lock();
+        match std::mem::replace(&mut *restore, Restore::Idle) {
+            Restore::Ready(request) => Some(request),
+            other => {
+                *restore = other;
+                None
+            }
+        }
     }
 
     pub async fn record_restore(&self, restore: &LastRestore) -> Result<(), AppError> {
@@ -638,7 +662,7 @@ pub fn spawn_schedule(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
     use super::*;
     use crate::{ChangeOp, Entity, ErrorKind};
@@ -656,6 +680,10 @@ mod tests {
     struct MemoryFiles {
         files: Mutex<BTreeMap<PathBuf, u64>>,
         verdicts: Mutex<Vec<Verdict>>,
+        /// When set, the next staging tells `staging` it started and waits for `release`.
+        hold: AtomicBool,
+        staging: tokio::sync::Notify,
+        release: tokio::sync::Notify,
     }
 
     impl MemoryFiles {
@@ -688,6 +716,10 @@ mod tests {
         }
 
         async fn stage(&self, source: &Path, staged: &Path) -> Result<Verdict, AppError> {
+            if self.hold.swap(false, Ordering::SeqCst) {
+                self.staging.notify_one();
+                self.release.notified().await;
+            }
             let size = self.files.lock().get(source).copied();
             let size = size.ok_or_else(|| AppError::not_found("missing", "missing"))?;
             let verdict = self.verdict();
@@ -1086,6 +1118,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_second_request_waits_out_the_one_still_staging() {
+        let fixture = fixture();
+        let name = made(&fixture).await;
+        let text = name.to_string();
+        fixture.files.hold.store(true, Ordering::SeqCst);
+        let first = fixture
+            .service
+            .request_restore(RestoreSource::Name(name.clone()), &text);
+        let second = async {
+            fixture.files.staging.notified().await;
+            assert!(fixture.service.overview().await.unwrap().restoring);
+            let refused = fixture
+                .service
+                .request_restore(RestoreSource::Name(name.clone()), &text)
+                .await
+                .unwrap_err();
+            assert!(fixture.service.take_restore().is_none());
+            fixture.files.release.notify_one();
+            refused
+        };
+        let (first, refused) = tokio::join!(first, second);
+        assert_eq!(refused.code(), "backup-restore-pending");
+        assert_eq!(fixture.service.take_restore(), Some(first.unwrap()));
+    }
+
+    #[tokio::test]
     async fn unusable_files_are_refused_with_their_reason() {
         let fixture = fixture();
         let name = made(&fixture).await;
@@ -1113,6 +1171,13 @@ mod tests {
             assert_eq!(error.fields()[0].field, "file");
         }
         assert!(fixture.service.take_restore().is_none());
+        // a refused copy frees the staging for the next request
+        let request = fixture
+            .service
+            .request_restore(RestoreSource::Name(name), &text)
+            .await
+            .unwrap();
+        assert_eq!(fixture.service.take_restore(), Some(request));
     }
 
     #[tokio::test]

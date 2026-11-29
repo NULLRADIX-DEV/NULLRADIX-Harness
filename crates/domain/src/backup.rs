@@ -6,6 +6,7 @@ use std::path::Path;
 use strum::{EnumString, IntoStaticStr};
 
 use crate::Timestamp;
+use crate::timestamp::{civil_date, days_from_civil};
 
 /// Hours between scheduled backups when nothing else is set.
 pub const DEFAULT_INTERVAL_HOURS: u32 = 24;
@@ -76,19 +77,10 @@ impl BackupName {
         let (year, month, day) = (digits(0..4)?, digits(4..6)?, digits(6..8)?);
         let (hour, minute, second) = (digits(9..11)?, digits(11..13)?, digits(13..15)?);
         let millis = digits(16..19)?;
-        if !(1..=12).contains(&month)
-            || day < 1
-            || day > days_in_month(year, month)
-            || hour > 23
-            || minute > 59
-            || second > 59
-        {
-            return None;
-        }
         let days = days_from_civil(year, month, day);
         let at = ((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis;
         let name = Self::new(Timestamp::from_millis(at), reason);
-        // a round trip rules out every second spelling of the same name
+        // a round trip rules out impossible dates and every second spelling of a name
         (name.to_string() == text).then_some(name)
     }
 
@@ -108,7 +100,7 @@ impl fmt::Display for BackupName {
         let millis = self.at.as_millis();
         let days = millis.div_euclid(86_400_000);
         let of_day = millis.rem_euclid(86_400_000);
-        let (year, month, day) = civil_from_days(days);
+        let (year, month, day) = civil_date(days);
         let (hour, minute) = (of_day / MILLIS_PER_HOUR, of_day / 60_000 % 60);
         let (second, milli) = (of_day / 1000 % 60, of_day % 1000);
         write!(
@@ -117,47 +109,6 @@ impl fmt::Display for BackupName {
             self.reason.as_str()
         )
     }
-}
-
-const fn is_leap(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-const fn days_in_month(year: i64, month: i64) -> i64 {
-    match month {
-        2 if is_leap(year) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date.
-const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year - era * 400;
-    let shifted = (month + 9) % 12;
-    let of_year = (153 * shifted + 2) / 5 + day - 1;
-    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
-    era * 146_097 + of_cycle - 719_468
-}
-
-const fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let of_era = shifted - era * 146_097;
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + if month <= 2 { 1 } else { 0 };
-    (year, month, day)
 }
 
 /// Why backup settings were refused, naming the field.
@@ -256,6 +207,15 @@ impl BackupSettings {
         self.folder.as_deref()
     }
 
+    /// The same settings with the default folder.
+    #[must_use]
+    pub fn in_default_folder(&self) -> Self {
+        Self {
+            folder: None,
+            ..self.clone()
+        }
+    }
+
     /// When the next scheduled backup is due, counted from the newest backup of any kind.
     #[must_use]
     pub fn next_due(&self, newest: Option<Timestamp>, now: Timestamp) -> Option<Timestamp> {
@@ -308,7 +268,7 @@ mod tests {
             day += 1;
         }
         assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_date(0), (1970, 1, 1));
     }
 
     #[test]
@@ -363,6 +323,13 @@ mod tests {
         );
         let blank = BackupSettings::new(true, 24, 7, Some("  ")).unwrap();
         assert_eq!(blank.folder(), None);
+        let absolute = std::env::temp_dir().join("backups");
+        let elsewhere =
+            BackupSettings::new(false, 6, 3, Some(&absolute.to_string_lossy())).unwrap();
+        assert_eq!(
+            elsewhere.in_default_folder(),
+            BackupSettings::new(false, 6, 3, None).unwrap()
+        );
         assert_eq!(BackupSettings::default().keep(), DEFAULT_KEEP);
         assert_eq!(
             BackupSettings::default().interval_hours(),

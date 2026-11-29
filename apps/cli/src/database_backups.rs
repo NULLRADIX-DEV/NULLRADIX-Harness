@@ -1,5 +1,6 @@
 //! Database backups around the daemon: before migrations, on a schedule and the swap of a restore.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -78,21 +79,14 @@ struct DefaultFolder(Store);
 #[async_trait]
 impl BackupSettingsRepository for DefaultFolder {
     async fn backup_settings(&self) -> Result<Option<StoredBackupSettings>, AppError> {
-        let stored = self.0.backup_settings().await?;
-        Ok(stored.and_then(|stored| {
-            let settings = stored.settings;
-            BackupSettings::new(
-                settings.enabled(),
-                settings.interval_hours(),
-                settings.keep(),
-                None,
-            )
-            .ok()
-            .map(|settings| StoredBackupSettings {
-                settings,
+        Ok(self
+            .0
+            .backup_settings()
+            .await?
+            .map(|stored| StoredBackupSettings {
+                settings: stored.settings.in_default_folder(),
                 version: stored.version,
-            })
-        }))
+            }))
     }
 
     async fn put_backup_settings(
@@ -129,8 +123,10 @@ pub(crate) async fn before_open(config: &Config) -> anyhow::Result<()> {
         Interrupted::PutBack => {
             tracing::warn!("a restore was cut short, the previous database is back")
         }
-        // the restored database only needs to open now
-        Interrupted::Swapped => return Ok(()),
+        Interrupted::Swapped => {
+            tracing::warn!("a restore was cut short after the swap, opening the restored database");
+            open_swapped(&database).await?;
+        }
     }
     let Some(old) = Store::open_unmigrated(&database)
         .await
@@ -226,81 +222,86 @@ pub(crate) async fn prepare(
     };
     if let Prepared::Refused(_) = &prepared {
         let staged = request.staged.clone();
-        if let Err(error) = task::spawn_blocking(move || std::fs::remove_file(staged)).await {
-            tracing::warn!(%error, "cannot remove the staged restore");
+        // the next restore stages over it, so a leftover copy only costs disk space
+        if let Err(error) = on_files("cannot remove the staged restore", move || {
+            std::fs::remove_file(staged)
+        })
+        .await
+        {
+            tracing::warn!(error = %format!("{error:#}"), "the staged copy stays until the next restore");
         }
     }
     prepared
 }
 
+/// Blocking file work off the runtime, failing with `what` when it fails or cannot run.
+async fn on_files(
+    what: &'static str,
+    work: impl FnOnce() -> io::Result<()> + Send + 'static,
+) -> anyhow::Result<()> {
+    task::spawn_blocking(work)
+        .await
+        .context(what)?
+        .context(what)
+}
+
 /// Puts the staged database in place of the closed one and opens it, migrating an older schema.
 pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: String) -> LastRestore {
     let database = database_path(config);
-    let outcome = |outcome, detail: String| LastRestore {
-        at: SystemClock.now(),
-        source: request.source.clone(),
-        outcome,
-        detail,
-        safety: Some(safety.clone()),
-    };
     let (path, staged) = (database.clone(), request.staged.clone());
-    match task::spawn_blocking(move || swap_in(&path, &staged)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            return back_out(
-                &database,
-                outcome(
-                    RestoreOutcome::Failed,
-                    format!("cannot swap the files: {error}"),
-                ),
-            )
-            .await;
-        }
-        Err(error) => {
-            return back_out(
-                &database,
-                outcome(
-                    RestoreOutcome::Failed,
-                    format!("cannot swap the files: {error}"),
-                ),
-            )
-            .await;
-        }
-    }
-    match open_restored(&database).await {
+    let swapped = on_files("cannot swap the files", move || swap_in(&path, &staged)).await;
+    let result = match swapped {
+        Ok(()) => open_swapped(&database).await,
+        Err(error) => Err(error),
+    };
+    let (outcome, detail) = match result {
         Ok(()) => {
-            let path = database.clone();
-            if let Err(error) = task::spawn_blocking(move || finish_swap(&path)).await {
-                tracing::warn!(%error, "cannot remove the replaced database");
-            }
             tracing::info!(source = %request.source, "database restored");
-            outcome(
+            (
                 RestoreOutcome::Restored,
                 String::from("restored; the dispatcher stays off until you turn it on"),
             )
         }
         Err(error) => {
-            back_out(
-                &database,
-                outcome(
-                    RestoreOutcome::Failed,
-                    format!("the restored database did not open: {error:#}"),
-                ),
-            )
-            .await
+            tracing::error!(error = %format!("{error:#}"), "restore failed");
+            (RestoreOutcome::Failed, format!("{error:#}"))
         }
+    };
+    LastRestore {
+        at: SystemClock.now(),
+        source: request.source,
+        outcome,
+        detail,
+        safety: Some(safety),
     }
 }
 
-async fn back_out(database: &Path, failed: LastRestore) -> LastRestore {
-    tracing::error!(detail = %failed.detail, "restore failed, the previous database is back");
-    let path = database.to_path_buf();
-    match task::spawn_blocking(move || swap_back(&path)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::error!(%error, "cannot put the previous database back"),
-        Err(error) => tracing::error!(%error, "cannot put the previous database back"),
+/// Opens the database a swap put in place; a failed open brings the replaced one back.
+async fn open_swapped(database: &Path) -> anyhow::Result<()> {
+    if let Err(error) = open_restored(database).await {
+        let path = database.to_path_buf();
+        let failed = error.context("the restored database did not open");
+        return Err(
+            match on_files("cannot put the previous database back", move || {
+                swap_back(&path)
+            })
+            .await
+            {
+                Ok(()) => failed.context("the previous database is back"),
+                Err(back) => failed.context(format!("{back:#}")),
+            },
+        );
     }
-    failed
+    let path = database.to_path_buf();
+    // a replaced file left behind is dropped at the next start, which opens it as swapped
+    if let Err(error) = on_files("cannot remove the replaced database", move || {
+        finish_swap(&path)
+    })
+    .await
+    {
+        tracing::warn!(error = %format!("{error:#}"), "restore done, the replaced file stays until the next start");
+    }
+    Ok(())
 }
 
 /// Opens the swapped database once, which migrates it, and switches the dispatcher off in it.
