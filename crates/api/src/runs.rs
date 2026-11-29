@@ -110,17 +110,16 @@ pub enum OutputStreamDto {
     Stderr,
 }
 
-impl OutputStreamDto {
-    const fn is_stdout(&self) -> bool {
-        matches!(self, Self::Stdout)
-    }
+/// Whether a field holds its default, so serde leaves it out.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct OutputLineDto {
     pub seq: i64,
     /// Left out for standard output, the stream of nearly every line.
-    #[serde(default, skip_serializing_if = "OutputStreamDto::is_stdout")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub stream: OutputStreamDto,
     pub text: String,
 }

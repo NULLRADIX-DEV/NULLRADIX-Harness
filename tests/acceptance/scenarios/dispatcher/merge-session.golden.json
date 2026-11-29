@@ -1082,17 +1082,14 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "Merge ARC-0001 \"Build the discount\" (ticket/ARC-0001-build-the-discount)"
           },
           {
             "seq": 2,
-            "stream": "stdout",
             "text": "Double the price on main"
           },
           {
             "seq": 3,
-            "stream": "stdout",
             "text": "init"
           }
         ]
@@ -1152,7 +1149,6 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "resolved"
           }
         ]

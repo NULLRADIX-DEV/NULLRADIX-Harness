@@ -357,7 +357,6 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "cwd=<WORK>/arches-worktrees/ARC-0001"
           }
         ]

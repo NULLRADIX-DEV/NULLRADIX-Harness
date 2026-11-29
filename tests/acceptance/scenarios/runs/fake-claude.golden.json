@@ -80,22 +80,18 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "{\"model\":\"fake-opus\",\"subtype\":\"init\",\"type\":\"system\"}"
           },
           {
             "seq": 2,
-            "stream": "stdout",
             "text": "{\"message\":{\"content\":[{\"text\":\"Reading the ticket.\",\"type\":\"text\"},{\"input\":{\"command\":\"nullradix ticket show ARC-0007\"},\"name\":\"Bash\",\"type\":\"tool_use\"}]},\"type\":\"assistant\"}"
           },
           {
             "seq": 3,
-            "stream": "stdout",
             "text": "{\"message\":{\"content\":[{\"content\":\"denied\",\"is_error\":true,\"type\":\"tool_result\"}]},\"type\":\"user\"}"
           },
           {
             "seq": 4,
-            "stream": "stdout",
             "text": "{\"duration_ms\":60000,\"is_error\":false,\"num_turns\":3,\"permission_denials\":[{\"tool_input\":{\"command\":\"git push\"},\"tool_name\":\"Bash\"}],\"result\":\"done\",\"subtype\":\"success\",\"type\":\"result\"}"
           }
         ]
@@ -115,7 +111,6 @@
         "lines": [
           {
             "seq": 3,
-            "stream": "stdout",
             "text": "{\"message\":{\"content\":[{\"content\":\"denied\",\"is_error\":true,\"type\":\"tool_result\"}]},\"type\":\"user\"}"
           }
         ]

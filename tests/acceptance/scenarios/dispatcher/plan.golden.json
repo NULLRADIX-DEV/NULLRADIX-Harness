@@ -915,22 +915,18 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "worktree <WORK>/arches"
           },
           {
             "seq": 2,
-            "stream": "stdout",
             "text": "HEAD <COMMIT>"
           },
           {
             "seq": 3,
-            "stream": "stdout",
             "text": "branch refs/heads/main"
           },
           {
             "seq": 4,
-            "stream": "stdout",
             "text": ""
           }
         ]

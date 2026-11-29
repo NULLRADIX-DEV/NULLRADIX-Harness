@@ -995,7 +995,6 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "* main"
           }
         ]
@@ -1056,22 +1055,18 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "worktree <WORK>/arches"
           },
           {
             "seq": 2,
-            "stream": "stdout",
             "text": "HEAD <COMMIT>"
           },
           {
             "seq": 3,
-            "stream": "stdout",
             "text": "branch refs/heads/main"
           },
           {
             "seq": 4,
-            "stream": "stdout",
             "text": ""
           }
         ]
@@ -1133,7 +1128,6 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "Merge ARC-0001 \"Build the discount\" (ticket/ARC-0001-build-the-discount)"
           }
         ]
@@ -1192,27 +1186,22 @@
         "lines": [
           {
             "seq": 1,
-            "stream": "stdout",
             "text": "README.md"
           },
           {
             "seq": 2,
-            "stream": "stdout",
             "text": "docs/hint.md"
           },
           {
             "seq": 3,
-            "stream": "stdout",
             "text": "logo.bin"
           },
           {
             "seq": 4,
-            "stream": "stdout",
             "text": "src/discount.ts"
           },
           {
             "seq": 5,
-            "stream": "stdout",
             "text": "src/price.ts"
           }
         ]

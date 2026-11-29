@@ -27,7 +27,7 @@ use nullradix_domain::{
 };
 use nullradix_domain::{
     Comment, DependencyIndex, HistoryEntry, ProjectKey, Question, QuestionKey, Repository,
-    Research, Runner, Ticket, TicketTitle, Tombstone, Worktree, WorktreeBranch,
+    Research, Runner, Ticket, Tombstone, Worktree, WorktreeBranch,
 };
 use nullradix_store::Store;
 use tokio::sync::watch::Receiver;
