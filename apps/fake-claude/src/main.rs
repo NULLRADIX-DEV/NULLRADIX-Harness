@@ -37,7 +37,7 @@ fn main() -> ExitCode {
         }
         "edit" => edit(),
         "review" => review(),
-        // a stream that starts and never ends, for timeouts
+        // a stream starting and never ending, for timeouts
         "hang" => {
             write(lines(&[init_event()]).as_bytes());
             sleep_forever()
@@ -137,7 +137,7 @@ fn init_event() -> Value {
     json!({ "type": "system", "subtype": "init", "model": "fake-opus", "session_id": "fake-session-1" })
 }
 
-/// The result event of a run that cost money; tokens and costs are fixed so tests can name them.
+/// The result event of a run with cost; tokens and costs are fixed so tests can name them.
 fn usage_result(subtype: &str, is_error: bool, denials: &Value) -> Value {
     json!({
         "type": "result", "subtype": subtype, "is_error": is_error, "num_turns": 7,
@@ -185,7 +185,7 @@ fn usage_run(ticket: &str) {
     write(lines(&events).as_bytes());
 }
 
-/// Claude Code stops at the usage limit: an error result that says so and exit 1.
+/// Claude Code stops at the usage limit: an error result saying so and exit 1.
 fn usage_limit() -> ExitCode {
     let mut events = vec![init_event()];
     events.push(json!({
@@ -203,7 +203,7 @@ fn max_turns() -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// A clean run that Claude Code refused two tool calls in.
+/// A clean run with two tool calls refused by Claude Code.
 fn denied() {
     let denials = json!([
         { "tool_name": "Bash", "tool_input": { "command": "git push origin main" } },

@@ -137,7 +137,7 @@ impl Setup {
         Paths::resolve(app_name(self.profile), self.home.as_deref())
     }
 
-    /// Arguments that select the same data.
+    /// Arguments selecting the same data.
     #[must_use]
     pub(crate) fn data_args(&self) -> Vec<OsString> {
         let mut args = vec![OsString::from("--profile"), OsString::from(self.profile)];
@@ -364,7 +364,7 @@ mod tests {
 
     use super::*;
 
-    /// Tests that start a daemon or flip the hold take turns.
+    /// Tests starting a daemon or flipping the hold take turns.
     static HELD_FLAG: Mutex<()> = Mutex::new(());
 
     fn args(text: &[&str]) -> Vec<OsString> {

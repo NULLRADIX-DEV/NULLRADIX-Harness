@@ -28,7 +28,7 @@ pub(crate) enum ThemeCommand {
     },
     /// Choose the theme the web UI shows
     Use {
-        /// A built-in theme (nullradix, system, light, dark) or an installed id
+        /// One of the built-in themes nullradix, system, light and dark, or an installed id
         id: String,
     },
     /// Show the Claude part of the chosen theme in the Claude folders, or take it out
@@ -136,7 +136,7 @@ fn added_text(added: &AddedDto) -> String {
     }
 }
 
-/// Code that came with an install stays off until the person turns it on in the app.
+/// Code from an install stays off until the person turns it on in the app.
 pub(crate) fn note_code_is_off(theme: &ThemeDto) {
     if theme.has_code && !theme.code_enabled {
         println!("its code is off; turn it on in the app");
@@ -256,7 +256,7 @@ fn shown(value: &ThemeSettingValueDto) -> String {
     }
 }
 
-/// Keeps the values that still fit a declared setting.
+/// Keeps the values still fitting a declared setting.
 fn fitting(
     declared: &[ThemeSettingDto],
     values: BTreeMap<String, ThemeSettingValueDto>,

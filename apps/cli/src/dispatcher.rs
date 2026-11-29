@@ -52,7 +52,7 @@ pub(crate) struct SetArgs {
     /// JSON with the fields to change, or `-` for standard input; other fields stay
     #[arg(long, value_name = "PATH")]
     file: Option<PathBuf>,
-    /// Start new runs, or not (true or false)
+    /// Start new runs, or not: true or false
     #[arg(long, value_name = "BOOL")]
     enabled: Option<bool>,
     /// Tickets worked on at the same time

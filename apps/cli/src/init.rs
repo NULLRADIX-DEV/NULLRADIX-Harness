@@ -241,7 +241,7 @@ enum Lookup {
     Offline(String),
 }
 
-/// A board that exists and the daemon that will bind it, checked before any file is written.
+/// An existing board and the daemon binding it, checked before any file is written.
 struct Bind {
     client: Client,
     board: BoardDto,

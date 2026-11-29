@@ -80,7 +80,7 @@ fn place(item: &InboxItemDto) -> String {
     format!("{}{board}{waiting}", item.project_key)
 }
 
-/// The command that moves the entry on.
+/// The command moving the entry on.
 fn action(item: &InboxItemDto) -> String {
     match item.kind {
         InboxKindDto::Accept => format!("nullradix ticket accept {}", item.key),

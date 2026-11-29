@@ -1,4 +1,4 @@
-//! The tray item that looks for an update and installs one on a click, never on its own.
+//! The tray item looking for an update and installing one on a click, never on its own.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -19,7 +19,7 @@ pub(crate) enum UpdateState {
     UpToDate,
     Found(String),
     Installing(String),
-    /// A process holds the daemon program that the installer must replace.
+    /// A process holds the daemon program the installer must replace.
     Waiting {
         version: String,
     },
@@ -82,7 +82,7 @@ impl UpdateState {
         }
     }
 
-    /// What a click does here, and the state it moves to while that works.
+    /// What a click does here, and the state it moves to while it works.
     pub(crate) fn press(&self) -> Option<(Action, Self)> {
         match self {
             Self::Idle | Self::UpToDate | Self::Failed(_) => Some((Action::Check, Self::Checking)),
@@ -98,7 +98,7 @@ impl UpdateState {
     }
 }
 
-/// Only a check the person asked for says that nothing was found or that it failed.
+/// Only a check the person asked for reports nothing found or a failure.
 pub(crate) fn after_check(checked: Checked, asked: bool) -> UpdateState {
     match checked {
         Checked::Newer(version) => UpdateState::Found(version),

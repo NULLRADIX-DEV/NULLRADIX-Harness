@@ -170,7 +170,7 @@ fn cancels_runs_and_stops_them_at_the_timeout() {
 
 #[test]
 fn a_run_outlives_a_daemon_restart() {
-    // the space checks that the supervisor gets its run dir intact
+    // the space checks the supervisor gets its run dir intact
     let home = tempfile::Builder::new()
         .prefix("nullradix home")
         .tempdir()

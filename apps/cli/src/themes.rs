@@ -32,7 +32,7 @@ impl FolderThemes {
         self
     }
 
-    /// The cache is only a copy; a folder that cannot be emptied is logged and left.
+    /// The cache is only a copy; a folder failing to empty is logged and left.
     async fn clear_cache(&self, id: &ThemeId) {
         let Some(cache) = self.cache.clone() else {
             return;

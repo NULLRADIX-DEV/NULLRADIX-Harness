@@ -25,7 +25,7 @@ use crate::config::Profile;
 const SHELL: &str = "nullradix-desktop";
 /// Passed to the shell so a login does not open its window.
 const HIDDEN: &str = "--hidden";
-/// Toasts that run or wait at once; a notice beyond that is dropped.
+/// Toasts running or waiting at once; a notice beyond the limit is dropped.
 const IN_FLIGHT: usize = 4;
 
 type Show = dyn Fn(&str, &str) -> io::Result<()> + Send + Sync;
@@ -160,7 +160,7 @@ fn entry_for(
         args.extend(profile_args.clone());
         (program, args)
     };
-    // the daemon of an image runs from a mount that is gone after the next start
+    // the daemon of an image runs from a mount gone after the next start
     let (program, args) = if let Some(image) = appimage {
         hidden(image.to_path_buf())
     } else if exists(&shell) {
@@ -181,7 +181,7 @@ fn entry_for(
     }
 }
 
-/// `$APPIMAGE` reaches every child of an image; it counts only for a daemon that runs inside it.
+/// `$APPIMAGE` reaches every child of an image; it counts only for a daemon running inside it.
 fn trusted_appimage(
     exe: &Path,
     appimage: Option<&OsStr>,
@@ -238,7 +238,7 @@ impl Autostart for LoginEntry {
 
     async fn set(&self, enabled: bool) -> Result<(), String> {
         let entry = self.entry();
-        // turning it on points the entry at the program that runs now
+        // turning it on points the entry at the program running now
         blocking(move || {
             if enabled {
                 autostart_enable(&entry)
@@ -439,7 +439,7 @@ mod tests {
         assert!(!refresh_wanted(current, cargo, exists));
         let build = Path::new("/src/target/debug/nullradix");
         assert!(!refresh_wanted(current, build, exists));
-        // a program that is gone, or no program known, is replaced
+        // a gone program, or no program known, is replaced
         assert!(refresh_wanted(
             Some(Path::new("/gone/x")),
             Path::new("/a/b"),
@@ -468,7 +468,7 @@ mod tests {
         assert!(same_folder(&real, &real));
         assert!(same_folder(&real, &real.join("..").join("bin")));
         assert!(!same_folder(&real, dir.path()));
-        // folders that do not exist are compared by their text
+        // folders missing on disk are compared by their text
         assert!(same_folder(
             Path::new("/no/such/bin"),
             Path::new("/no/such/bin")

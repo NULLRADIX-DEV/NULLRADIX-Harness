@@ -1,4 +1,4 @@
-//! Takes in hooks that were spooled while the daemon could not answer.
+//! Takes in hooks spooled while the daemon could not answer.
 
 use std::io;
 use std::path::PathBuf;
@@ -16,9 +16,9 @@ const BATCH: usize = 500;
 /// Hook events received longer ago are forgotten.
 const RETENTION: Duration = Duration::from_hours(24 * 30);
 const PRUNE_EVERY: Duration = Duration::from_hours(24);
-/// Staging files this old belong to hooks that were stopped while spooling.
+/// Staging files this old belong to hooks stopped while spooling.
 const STALE_STAGING: Duration = Duration::from_secs(60);
-/// Failures in a row that mean the store itself is down rather than one file is odd.
+/// Failures in a row meaning the store itself is down rather than one file being odd.
 const FAILURES_IN_A_ROW: usize = 3;
 
 enum Verdict {

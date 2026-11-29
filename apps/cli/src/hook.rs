@@ -233,11 +233,11 @@ fn deliver(paths: &Paths, kind: HookKindDto, event: &HookEventDto, deadline: Ins
     let client = Client::new(discovery.address, CONNECT_TIMEOUT, timeout).with_token(token);
     match client.post_hook(kind, event) {
         Ok(reply) => Delivery::Answered(reply),
-        // an older daemon that does not know this hook may take it from the spool once updated
+        // an older daemon not knowing this hook may take it from the spool once updated
         Err(ClientError::Refused { code, .. }) if code == "path-invalid" => {
             Delivery::Unreachable(String::from("the daemon does not know this hook"))
         }
-        // the daemon judged the event itself, sending it again would not change that
+        // the daemon judged the event itself, sending it again would change nothing
         Err(
             error @ ClientError::Refused {
                 status: 400 | 403 | 422,
