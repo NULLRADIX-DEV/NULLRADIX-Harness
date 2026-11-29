@@ -245,7 +245,7 @@ fn other_install(id: &str, market: &str, dir: &Path) -> String {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Summary {
+pub(crate) struct Summary {
     dry_run: bool,
     plugin: Staged,
     targets: Vec<TargetReport>,
@@ -405,13 +405,7 @@ pub(crate) fn run(
         customs: &customs,
         dry_run: args.dry_run,
     };
-    // the daemon may refresh the plugin at the same moment
-    let _lock = if args.dry_run {
-        None
-    } else {
-        Some(plugin::lock(&paths.data)?)
-    };
-    let summary = install(&claude, targets, note, &plan)?;
+    let summary = locked_install(&claude, targets, note, &plan)?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
@@ -438,6 +432,23 @@ pub(crate) struct Plan<'a> {
     pub(crate) home: Option<&'a Path>,
     pub(crate) customs: &'a [Custom],
     pub(crate) dry_run: bool,
+}
+
+/// Installs under the staging lock, as the daemon's plugin refresh does.
+pub(crate) fn locked_install(
+    claude: &dyn ClaudeCli,
+    targets: Targets,
+    note: Option<String>,
+    plan: &Plan<'_>,
+) -> anyhow::Result<Summary> {
+    let _lock = if plan.dry_run {
+        None
+    } else {
+        Some(plugin::lock(&plan.paths.data, || {
+            println!("waiting for the daemon's plugin refresh");
+        })?)
+    };
+    install(claude, targets, note, plan)
 }
 
 fn install(
@@ -536,6 +547,38 @@ pub(crate) mod testing {
                 mark_installed(config_dir.unwrap(), &version);
             }
             Answer { ok, text }
+        }
+    }
+
+    /// A Claude stopping at its first call until released.
+    pub(crate) struct Gate {
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        first: std::cell::Cell<bool>,
+        pub(crate) inner: FakeClaude,
+    }
+
+    impl Gate {
+        pub(crate) fn new(
+            entered: std::sync::mpsc::Sender<()>,
+            release: std::sync::mpsc::Receiver<()>,
+        ) -> Self {
+            Self {
+                entered,
+                release,
+                first: std::cell::Cell::new(true),
+                inner: FakeClaude::default(),
+            }
+        }
+    }
+
+    impl ClaudeCli for Gate {
+        fn run(&self, config_dir: Option<&Path>, args: &[&str]) -> Answer {
+            if self.first.replace(false) {
+                self.entered.send(()).unwrap();
+                self.release.recv().unwrap();
+            }
+            self.inner.run(config_dir, args)
         }
     }
 
@@ -920,5 +963,46 @@ Connection: close
         let chain = format!("{error:#}");
         assert!(chain.contains("cannot read the customizations"), "{chain}");
         assert!(chain.contains("500"), "{chain}");
+    }
+
+    #[test]
+    fn an_install_holds_the_staging_lock_across_its_claude_calls() {
+        use std::sync::mpsc;
+
+        let (temp, paths, binary) = setup();
+        let data = paths.data.clone();
+        let work = temp.path().join("work");
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let claude = testing::Gate::new(entered_tx, release_rx);
+            let plan = Plan {
+                profile: Profile::Release,
+                paths: &paths,
+                binary: &binary,
+                home: None,
+                customs: &[],
+                dry_run: false,
+            };
+            let targets = Targets {
+                found: vec![target("Work", work)],
+                rejected: Vec::new(),
+            };
+            locked_install(&claude, targets, None, &plan).unwrap();
+        });
+        entered_rx.recv().unwrap();
+
+        let other = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(data.join("plugin.lock"))
+            .unwrap();
+        let busy = matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock));
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+
+        assert!(busy, "the install ran claude without the lock");
+        assert!(other.try_lock().is_ok(), "the lock was never released");
     }
 }

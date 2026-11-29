@@ -1,4 +1,4 @@
-//! Brings the plugin we installed up to this program, so an update never leaves stale hooks.
+//! Brings the plugin we installed up to this program after an update.
 
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -13,15 +13,20 @@ use crate::config::{Config, Profile};
 use crate::install::{self, Outcome, Plan, Target, TargetReport};
 use crate::plugin::{self, Custom, OWN_VERSION, Staged, StagedAge};
 
+/// Cap on a problem text in the log.
+const PROBLEM_LOG_BYTES: usize = 4096;
+
 /// Why the plugin stayed as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Left {
-    /// We never staged a plugin here, so it is not ours to change.
+    /// We never staged a plugin here.
     NotOurs,
-    /// A newer program staged it; replacing it would downgrade.
+    /// A newer program staged it.
     Newer(String),
-    /// The recorded version does not parse, so nothing proves it is older.
+    /// The recorded version does not parse.
     Unreadable(String),
+    /// Claude Code did not answer `--version`; the text is what it said.
+    NoClaude(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,12 +35,20 @@ pub(crate) enum Refresh {
     Ran {
         plugin: Staged,
         targets: Vec<TargetReport>,
-        /// Folders whose installed plugin is after the staged one; they are left alone.
+        /// Folders with a plugin after the staged one; they stay as they are.
         newer: Vec<String>,
     },
 }
 
-/// Stages an older plugin again, then updates the folders that have it.
+/// Whether a folder holds a plugin of ours behind `staged`, not ahead of it.
+fn lags(found: &[Target], id: &str, staged: &str) -> bool {
+    found.iter().any(|target| {
+        install::installed_version(&target.dir, id)
+            .is_some_and(|version| version != staged && !plugin::is_after(&version, staged))
+    })
+}
+
+/// Stages an older plugin again, then updates the folders with it.
 pub(crate) fn refresh(
     claude: &dyn ClaudeCli,
     found: &[Target],
@@ -47,16 +60,27 @@ pub(crate) fn refresh(
     let Some(state) = plugin::staged_by_us(&root, plan.profile) else {
         return Ok(Refresh::Left(Left::NotOurs));
     };
-    let staged = match plugin::compare_copy(own, state.binary.as_deref()) {
+    let id = plan.profile.plugin_id();
+    let age = plugin::compare_copy(own, state.binary.as_deref());
+    match age {
         StagedAge::Newer => {
-            let newer = state.binary.unwrap_or_default();
-            return Ok(Refresh::Left(Left::Newer(newer)));
+            return Ok(Refresh::Left(Left::Newer(state.binary.unwrap_or_default())));
         }
         StagedAge::Unreadable => {
-            let text = state.binary.unwrap_or_default();
-            return Ok(Refresh::Left(Left::Unreadable(text)));
+            return Ok(Refresh::Left(Left::Unreadable(
+                state.binary.unwrap_or_default(),
+            )));
         }
-        StagedAge::Older => plugin::stage(
+        StagedAge::Older | StagedAge::Current => {}
+    }
+    if age == StagedAge::Older || lags(found, &id, &state.version) {
+        let probe = claude.run(None, &["--version"]);
+        if !probe.ok {
+            return Ok(Refresh::Left(Left::NoClaude(probe.text)));
+        }
+    }
+    let staged = if age == StagedAge::Older {
+        plugin::stage(
             &root,
             plan.profile,
             plan.binary,
@@ -64,16 +88,18 @@ pub(crate) fn refresh(
             plan.customs,
             now_seconds,
             false,
-        )?,
-        // folders may still lag behind a copy that an earlier refresh could not hand on
-        StagedAge::Current => Staged {
+        )?
+    } else {
+        // folders may still lag behind a copy an earlier refresh could not hand on
+        Staged {
             version: state.version,
             written: 0,
             removed: 0,
             binary_copied: false,
-        },
+        }
     };
-    let id = plan.profile.plugin_id();
+    // Claude copies the whole folder; leftovers go first
+    plugin::sweep_staged(&root, plan.profile);
     let mut targets = Vec::new();
     let mut newer = Vec::new();
     for target in found {
@@ -101,39 +127,70 @@ pub(crate) fn refresh(
     })
 }
 
-/// What the background job needs; it owns everything because it outlives the caller.
+/// What the daemon reads from its services for a refresh.
+pub(crate) struct Inputs {
+    pub(crate) accounts: Vec<AccountDto>,
+    pub(crate) customs: Vec<Custom>,
+    /// The `claude.command` of the dispatcher configuration.
+    pub(crate) claude_command: String,
+}
+
+/// What the background job owns; it outlives the caller.
 struct Job {
     profile: Profile,
     paths: Paths,
     home: Option<PathBuf>,
-    accounts: Vec<AccountDto>,
-    customs: Vec<Custom>,
+    inputs: Inputs,
 }
 
 impl Job {
-    fn run(&self) -> anyhow::Result<Refresh> {
-        let binary = std::env::current_exe().context("cannot find the running program")?;
+    fn run(&self, claude: &dyn ClaudeCli, binary: &Path) -> anyhow::Result<Refresh> {
         let home = self.home.as_deref();
         let base = install::claude_base(home, &self.paths);
         let default_dir = default_claude_dir(base);
         let home_dir = base.map(Path::to_path_buf).or_else(nullradix_os::home_dir);
-        let found = install::targets(&self.accounts, default_dir.as_deref(), home_dir.as_deref());
+        let found = install::targets(
+            &self.inputs.accounts,
+            default_dir.as_deref(),
+            home_dir.as_deref(),
+        );
+        warn_rejected(&found.rejected);
         let plan = Plan {
             profile: self.profile,
             paths: &self.paths,
-            binary: &binary,
+            binary,
             home,
-            customs: &self.customs,
+            customs: &self.inputs.customs,
             dry_run: false,
         };
-        let _lock = plugin::lock(&self.paths.data)?;
+        let _lock = plugin::lock(&self.paths.data, || {})?;
         refresh(
-            &SystemClaude::find(),
+            claude,
             &found.found,
             &plan,
             OWN_VERSION,
             install::now_seconds(),
         )
+    }
+}
+
+/// The last `PROBLEM_LOG_BYTES` of a text, cut at a character.
+fn tail(text: &str) -> &str {
+    let mut start = text.len().saturating_sub(PROBLEM_LOG_BYTES);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+fn warn_rejected(rejected: &[TargetReport]) {
+    for account in rejected {
+        tracing::warn!(
+            account = %account.name,
+            dir = %account.dir,
+            problem = tail(account.problem.as_deref().unwrap_or_default()),
+            "the plugin refresh skips this account"
+        );
     }
 }
 
@@ -145,23 +202,31 @@ fn report(result: &anyhow::Result<Refresh>) {
             tracing::info!(%version, "the plugin comes from a newer program, left as it is");
         }
         Ok(Refresh::Left(Left::Unreadable(version))) => {
-            tracing::warn!(%version, "the plugin records a version that does not parse, left as it is");
+            tracing::warn!(%version, "the plugin records an unreadable version, left as it is");
+        }
+        Ok(Refresh::Left(Left::NoClaude(text))) => {
+            tracing::warn!(
+                answer = tail(text),
+                "claude does not run, so the plugin refresh is skipped"
+            );
         }
         Ok(Refresh::Ran {
             plugin,
             targets,
             newer,
         }) => {
-            tracing::info!(
-                version = %plugin.version,
-                binary_copied = plugin.binary_copied,
-                "plugin staged"
-            );
+            if plugin.changed() {
+                tracing::info!(
+                    version = %plugin.version,
+                    binary_copied = plugin.binary_copied,
+                    "plugin staged"
+                );
+            }
             for target in targets {
                 match target.outcome {
                     Outcome::Failed => tracing::warn!(
                         account = %target.name,
-                        problem = target.problem.as_deref().unwrap_or_default(),
+                        problem = tail(target.problem.as_deref().unwrap_or_default()),
                         "cannot refresh the plugin of this account"
                     ),
                     Outcome::Updated => {
@@ -177,19 +242,26 @@ fn report(result: &anyhow::Result<Refresh>) {
     }
 }
 
-/// Refreshes the plugin in the background; the daemon does not wait for `claude`.
-pub(crate) fn start(config: &Config, accounts: Vec<AccountDto>, customs: Vec<Custom>) {
+/// Refreshes the plugin in the background; the daemon never waits for `claude`.
+pub(crate) fn start(config: &Config, inputs: Inputs) {
     let job = Job {
         profile: config.profile,
         paths: config.paths.clone(),
         home: config.home().map(Path::to_path_buf),
-        accounts,
-        customs,
+        inputs,
     };
-    // a plain thread, so a stop of the daemon never waits for a slow claude
+    // a plain thread dies with the process, a blocking task would delay the stop
     let started = thread::Builder::new()
         .name(String::from("plugin-refresh"))
-        .spawn(move || report(&job.run()));
+        .spawn(move || {
+            let result = std::env::current_exe()
+                .context("cannot find the running program")
+                .and_then(|binary| {
+                    let claude = SystemClaude::for_command(&job.inputs.claude_command);
+                    job.run(&claude, &binary)
+                });
+            report(&result);
+        });
     if let Err(error) = started {
         tracing::warn!(%error, "cannot start the plugin refresh");
     }
@@ -198,11 +270,14 @@ pub(crate) fn start(config: &Config, accounts: Vec<AccountDto>, customs: Vec<Cus
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io;
+    use std::sync::{Arc, Mutex, mpsc};
 
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::install::testing::{FakeClaude, mark_installed, setup, target};
+    use crate::claude::Answer;
+    use crate::install::testing::{FakeClaude, Gate, mark_installed, setup, target};
 
     const STATE: &str = ".nullradix-stage.json";
 
@@ -406,7 +481,14 @@ mod tests {
         assert_eq!(targets[0].outcome, Outcome::Updated, "{targets:?}");
         assert_eq!(targets[1].outcome, Outcome::UpToDate, "{targets:?}");
         let only = lagging.dir.display().to_string();
-        assert!(claude.calls().iter().all(|c| c.starts_with(&only)));
+        let calls = claude.calls();
+        let probes = calls.iter().filter(|c| c.as_str() == "|--version");
+        assert_eq!(probes.count(), 1);
+        assert!(
+            calls
+                .iter()
+                .all(|c| c.starts_with(&only) || c == "|--version")
+        );
     }
 
     #[test]
@@ -476,5 +558,222 @@ mod tests {
 
         let skill = machine.root().join("nullradix/skills/mine/SKILL.md");
         assert_eq!(fs::read_to_string(skill).unwrap(), "own");
+    }
+
+    #[test]
+    fn a_claude_that_does_not_run_skips_the_whole_refresh() {
+        let machine = Machine::new();
+        machine.staged_by(Some("0.0.1"));
+        fs::write(&machine.binary, b"binary two").unwrap();
+        let claude = FakeClaude {
+            broken: vec!["--version"],
+            ..FakeClaude::default()
+        };
+
+        let result = machine.refresh(&claude, &[], &[]).unwrap();
+
+        assert!(
+            matches!(result, Refresh::Left(Left::NoClaude(_))),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(machine.placed()).unwrap(), b"binary");
+        assert_eq!(claude.calls(), ["|--version"]);
+    }
+
+    /// Notes whether the program left aside still exists at each call.
+    struct Seen {
+        leftover: PathBuf,
+        exists: std::cell::RefCell<Vec<bool>>,
+    }
+
+    impl ClaudeCli for Seen {
+        fn run(&self, _config_dir: Option<&Path>, args: &[&str]) -> Answer {
+            // the probe comes before the sweep and copies nothing
+            if args != ["--version"] {
+                self.exists.borrow_mut().push(self.leftover.exists());
+            }
+            Answer {
+                ok: true,
+                text: String::new(),
+            }
+        }
+    }
+
+    #[test]
+    fn leftovers_next_to_the_staged_program_go_before_claude_copies_the_folder() {
+        let machine = Machine::new();
+        machine.staged_by(Some(OWN_VERSION));
+        let placed = machine.placed();
+        let name = placed.file_name().unwrap().to_string_lossy().into_owned();
+        let leftover = placed.with_file_name(format!("{name}.old0"));
+        fs::write(&leftover, b"old").unwrap();
+        let lagging = target("Lagging", machine.temp.path().join("lagging"));
+        mark_installed(&lagging.dir, "0.0.1");
+        let seen = Seen {
+            leftover,
+            exists: std::cell::RefCell::new(Vec::new()),
+        };
+        let plan = Plan {
+            profile: Profile::Release,
+            paths: &machine.paths,
+            binary: &machine.binary,
+            home: None,
+            customs: &[],
+            dry_run: false,
+        };
+
+        refresh(&seen, &[lagging], &plan, OWN_VERSION, 5000).unwrap();
+
+        let exists = seen.exists.borrow();
+        assert!(exists.len() > 1, "{exists:?}");
+        assert!(exists.iter().all(|found| !found), "{exists:?}");
+    }
+
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Buf {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl tracing_subscriber::fmt::MakeWriter<'_> for Buf {
+        type Writer = Self;
+
+        fn make_writer(&self) -> Self {
+            self.clone()
+        }
+    }
+
+    fn logged(run: impl FnOnce()) -> String {
+        let buf = Buf::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buf.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, run);
+        let bytes = buf.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    fn ran(changed: bool, targets: Vec<TargetReport>) -> Refresh {
+        Refresh::Ran {
+            plugin: Staged {
+                version: String::from("0.3.1"),
+                written: usize::from(changed),
+                removed: 0,
+                binary_copied: false,
+            },
+            targets,
+            newer: Vec::new(),
+        }
+    }
+
+    fn report_of(name: &str, outcome: Outcome, problem: Option<String>) -> TargetReport {
+        TargetReport {
+            name: name.to_owned(),
+            dir: String::from("/claude"),
+            outcome,
+            problem,
+        }
+    }
+
+    #[test]
+    fn the_log_says_plugin_staged_only_when_something_changed() {
+        let updated = || vec![report_of("Work", Outcome::Updated, None)];
+
+        let quiet = logged(|| report(&Ok(ran(false, updated()))));
+        let busy = logged(|| report(&Ok(ran(true, updated()))));
+
+        assert!(!quiet.contains("plugin staged"), "{quiet}");
+        assert!(quiet.contains("plugin updated"), "{quiet}");
+        assert!(busy.contains("plugin staged"), "{busy}");
+    }
+
+    #[test]
+    fn a_long_problem_is_logged_by_its_last_4096_bytes() {
+        let long = format!("{}END", "x".repeat(10_000));
+        let failed = vec![report_of("Work", Outcome::Failed, Some(long))];
+
+        let text = logged(|| report(&Ok(ran(false, failed))));
+
+        assert!(text.contains("END"), "{text}");
+        assert!(!text.contains(&"x".repeat(PROBLEM_LOG_BYTES + 1)));
+        let wide = "\u{e9}".repeat(PROBLEM_LOG_BYTES);
+        let cut = tail(&wide);
+        assert!(cut.len() <= PROBLEM_LOG_BYTES && cut.starts_with('\u{e9}'));
+        assert_eq!(tail("short"), "short");
+    }
+
+    fn account(name: &str, dir: &str) -> AccountDto {
+        serde_json::from_value(json!({
+            "id": uuid::Uuid::now_v7(), "slug": name.to_lowercase(), "name": name,
+            "configDir": dir, "enabled": true, "fallback": false, "limitFiveHour": null,
+            "limitWeek": null, "hasRunToken": false, "pausedUntil": null, "pauseReason": null,
+            "createdAt": 0, "updatedAt": 0, "version": 1,
+        }))
+        .unwrap()
+    }
+
+    fn job(machine: &Machine, accounts: Vec<AccountDto>) -> Job {
+        Job {
+            profile: Profile::Release,
+            paths: machine.paths.clone(),
+            home: None,
+            inputs: Inputs {
+                accounts,
+                customs: Vec::new(),
+                claude_command: String::from("claude"),
+            },
+        }
+    }
+
+    #[test]
+    fn an_account_with_an_unusable_folder_is_named_once_in_the_log() {
+        let machine = Machine::new();
+        let job = job(&machine, vec![account("Odd", "relative/dir")]);
+
+        let text = logged(|| {
+            job.run(&FakeClaude::default(), &machine.binary).unwrap();
+        });
+
+        assert_eq!(text.matches("Odd").count(), 1, "{text}");
+        assert!(text.contains("not an absolute path"), "{text}");
+    }
+
+    #[test]
+    fn a_refresh_holds_the_staging_lock_across_its_claude_calls() {
+        let machine = Machine::new();
+        machine.staged_by(Some("0.0.1"));
+        let data = machine.paths.data.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let seen = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let claude = Gate::new(entered_tx, release_rx);
+                job(&machine, Vec::new())
+                    .run(&claude, &machine.binary)
+                    .unwrap();
+            });
+            entered_rx.recv().unwrap();
+            let other = fs::File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(data.join("plugin.lock"))
+                .unwrap();
+            let busy = matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock));
+            release_tx.send(()).unwrap();
+            worker.join().unwrap();
+            (busy, other.try_lock().is_ok())
+        });
+
+        assert_eq!(seen, (true, true));
     }
 }

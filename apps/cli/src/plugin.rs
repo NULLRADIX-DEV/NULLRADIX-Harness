@@ -71,7 +71,7 @@ const FILES: &[(&str, &str)] = &[
 const MANIFEST: &str = ".claude-plugin/plugin.json";
 const HOOKS: &str = "hooks/hooks.json";
 const STATE_FILE: &str = ".nullradix-stage.json";
-/// Suffix of a program that was renamed out of the way while it ran.
+/// Suffix of a program renamed away while it ran.
 const ASIDE: &str = ".old";
 const BINARY: &str = if cfg!(windows) {
     "nullradix.exe"
@@ -245,17 +245,17 @@ fn marketplace(profile: Profile, version: &str) -> anyhow::Result<String> {
     }))
 }
 
-/// What the last staging left behind; its presence marks a plugin installed through us.
+/// What the last staging left behind; it marks a plugin we installed.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct State {
     hash: u64,
     pub(crate) version: String,
-    /// Version of the program that staged its copy; older builds wrote none.
+    /// Version of the staging program; older builds wrote none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) binary: Option<String>,
 }
 
-/// The version of this program, which is the one `stage` records for the copy it places.
+/// The version of this program, recorded by `stage`.
 pub(crate) const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What staging did, or would do without `dry_run`.
@@ -310,8 +310,8 @@ pub(crate) fn staged_by_us(root: &Path, profile: Profile) -> Option<State> {
         .then_some(state)
 }
 
-/// Held while the plugin is staged, so two stagings never interleave.
-pub(crate) fn lock(data: &Path) -> anyhow::Result<fs::File> {
+/// Takes the staging lock; `on_wait` runs once if another process holds it.
+pub(crate) fn lock(data: &Path, on_wait: impl FnOnce()) -> anyhow::Result<fs::File> {
     nullradix_os::create_data_dir(data)
         .with_context(|| format!("cannot create {}", data.display()))?;
     let path = data.join("plugin.lock");
@@ -321,18 +321,25 @@ pub(crate) fn lock(data: &Path) -> anyhow::Result<fs::File> {
         .write(true)
         .open(&path)
         .with_context(|| format!("cannot open {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => return Ok(file),
+        Err(fs::TryLockError::WouldBlock) => on_wait(),
+        Err(fs::TryLockError::Error(error)) => {
+            return Err(error).with_context(|| format!("cannot lock {}", path.display()));
+        }
+    }
     file.lock()
         .with_context(|| format!("cannot lock {}", path.display()))?;
     Ok(file)
 }
 
-/// How the copy that was staged compares with this program.
+/// How the staged copy compares with this program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StagedAge {
     Older,
     Current,
     Newer,
-    /// A version that does not parse is never replaced.
+    /// No order can be told; it stays.
     Unreadable,
 }
 
@@ -342,7 +349,7 @@ fn parse(version: &str) -> Option<semver::Version> {
     Some(parsed)
 }
 
-/// A copy staged by a build that recorded no version is older than any build that does.
+/// A copy without a recorded version counts as older.
 pub(crate) fn compare_copy(own: &str, staged: Option<&str>) -> StagedAge {
     let Some(own) = parse(own) else {
         return StagedAge::Unreadable;
@@ -360,7 +367,7 @@ pub(crate) fn compare_copy(own: &str, staged: Option<&str>) -> StagedAge {
     }
 }
 
-/// Whether `installed` is a plugin version after `staged`, so an update would go backwards.
+/// Whether an update from `installed` to `staged` would go backwards.
 pub(crate) fn is_after(installed: &str, staged: &str) -> bool {
     matches!(
         (parse(installed), parse(staged)),
@@ -416,7 +423,7 @@ fn replace_file(staging: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
-/// Removes what an earlier replacement set aside, as far as no process still runs it.
+/// Removes what an earlier replacement set aside.
 fn sweep_aside(to: &Path) {
     let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
         return;
@@ -430,6 +437,11 @@ fn sweep_aside(to: &Path) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Removes the programs set aside next to the staged copy, as far as nothing runs them.
+pub(crate) fn sweep_staged(root: &Path, profile: Profile) {
+    sweep_aside(&root.join(profile.plugin_name()).join("bin").join(BINARY));
 }
 
 fn copy_binary(from: &Path, to: &Path, dry_run: bool) -> anyhow::Result<bool> {
@@ -992,7 +1004,7 @@ mod tests {
     #[test]
     fn only_one_staging_holds_the_lock_at_a_time() {
         let temp = tempfile::tempdir().unwrap();
-        let held = lock(temp.path()).unwrap();
+        let held = lock(temp.path(), || {}).unwrap();
         let other = fs::File::options()
             .write(true)
             .open(temp.path().join("plugin.lock"))
@@ -1032,7 +1044,7 @@ mod tests {
         let system = std::env::var_os("SystemRoot").unwrap();
         let program = Path::new(&system).join("System32").join("sort.exe");
         fs::copy(program, &to).unwrap();
-        // sort waits for its input, so it holds its image until we close the pipe
+        // sort holds its image until its input closes
         let mut running = std::process::Command::new(&to)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
@@ -1053,5 +1065,36 @@ mod tests {
         assert!(copy_binary(&new, &to, false).unwrap());
         assert_eq!(fs::read(&to).unwrap(), b"newer");
         assert!(!aside.exists());
+    }
+
+    #[test]
+    fn a_busy_lock_is_announced_once_and_then_waited_for() {
+        let temp = tempfile::tempdir().unwrap();
+        let held = lock(temp.path(), || panic!("nobody held it")).unwrap();
+        let (told, wait) = std::sync::mpsc::channel();
+        let data = temp.path().to_path_buf();
+        let waiter = std::thread::spawn(move || {
+            lock(&data, || told.send(()).unwrap()).unwrap();
+        });
+
+        wait.recv().unwrap();
+        drop(held);
+
+        waiter.join().unwrap();
+    }
+
+    #[test]
+    fn the_sweep_of_the_staged_folder_removes_what_was_set_aside() {
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("nullradix/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let leftover = bin.join(format!("{BINARY}{ASIDE}3"));
+        fs::write(&leftover, b"old").unwrap();
+        fs::write(bin.join(BINARY), b"live").unwrap();
+
+        sweep_staged(temp.path(), Profile::Release);
+
+        assert!(!leftover.exists());
+        assert!(bin.join(BINARY).exists());
     }
 }

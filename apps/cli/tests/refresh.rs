@@ -64,7 +64,7 @@ fn a_daemon_of_a_newer_version_refreshes_the_copy_an_older_one_staged() {
     let _daemon = Daemon::start(&home);
 
     let state_file = marketplace(&home).join(".nullradix-stage.json");
-    // the state is written last, so it tells that the staging is complete
+    // the state is written last
     wait_until("the staged plugin was never refreshed", || {
         fs::read_to_string(&state_file).is_ok_and(|text| text.contains(env!("CARGO_PKG_VERSION")))
     });

@@ -192,7 +192,13 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
     )
     .await?;
     let (themes, catalog, customizations, snippets) = start_extensions(config, &store, &signal);
-    start_plugin_refresh(config, &account_services.accounts, &customizations).await;
+    start_plugin_refresh(
+        config,
+        &account_services.accounts,
+        &customizations,
+        &dispatcher_config,
+    )
+    .await;
     let theme_assets = start_theme_assets(config, &themes);
     let theme_previews = start_theme_previews(config, &catalog).await;
     let claude_theme = start_claude_theme(config, &store, &themes, &signal);
@@ -701,26 +707,41 @@ fn start_extensions(
     (themes, catalog, customizations, snippets)
 }
 
-/// Brings the plugin we installed up to this program; skipped when the lists cannot be read.
+/// What the plugin refresh needs; none when a list cannot be read.
+async fn plugin_refresh_inputs(
+    accounts: &AccountService,
+    customizations: &CustomizationService,
+    dispatcher: &DispatcherConfigService,
+) -> Option<crate::refresh::Inputs> {
+    // staging without the customizations would drop them from the plugin
+    let read = tokio::try_join!(accounts.list(), customizations.list(), dispatcher.get());
+    let (accounts, lines, configuration) = match read {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::warn!(%error, "cannot read what the plugin refresh needs");
+            return None;
+        }
+    };
+    Some(crate::refresh::Inputs {
+        accounts: accounts.into_iter().map(AccountDto::from).collect(),
+        customs: lines
+            .iter()
+            .filter_map(|line| crate::plugin::Custom::of(&CustomizationDto::from(line)))
+            .collect(),
+        claude_command: configuration.config.claude.command,
+    })
+}
+
+/// Brings the plugin we installed up to this program, in the background.
 async fn start_plugin_refresh(
     config: &Config,
     accounts: &AccountService,
     customizations: &CustomizationService,
+    dispatcher: &DispatcherConfigService,
 ) {
-    // staging without the customizations would drop them from the plugin
-    let (accounts, lines) = match tokio::try_join!(accounts.list(), customizations.list()) {
-        Ok(found) => found,
-        Err(error) => {
-            tracing::warn!(%error, "cannot read what the plugin refresh needs");
-            return;
-        }
-    };
-    let accounts = accounts.into_iter().map(AccountDto::from).collect();
-    let customs = lines
-        .iter()
-        .filter_map(|line| crate::plugin::Custom::of(&CustomizationDto::from(line)))
-        .collect();
-    crate::refresh::start(config, accounts, customs);
+    if let Some(inputs) = plugin_refresh_inputs(accounts, customizations, dispatcher).await {
+        crate::refresh::start(config, inputs);
+    }
 }
 
 /// Toasts for notices; a home override, as tests use, shows none.
@@ -1261,5 +1282,39 @@ mod tests {
             assert_eq!(mode_of(file), 0o600, "{}", file.display());
         }
         store.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_plugin_refresh_gets_the_accounts_the_customizations_and_the_claude_command() {
+        let temp = tempfile::tempdir().unwrap();
+        let signal = ChangeSignal::new();
+        let accounts = accounts(temp.path(), &signal).await;
+        accounts.create("Max", None, None).await.unwrap();
+        let store = Store::in_memory().await.unwrap();
+        let customizations = CustomizationService::new(
+            Arc::new(store.clone()),
+            Arc::new(crate::plugin::ShippedStandards),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        );
+        customizations
+            .create(
+                nullradix_domain::ExtensionPoint::Skill,
+                "mine",
+                Some("---\nname: mine\ndescription: Own\n---\nOwn\n"),
+            )
+            .await
+            .unwrap();
+        let dispatcher = dispatcher_config_service(&store, &signal);
+
+        let inputs = plugin_refresh_inputs(&accounts, &customizations, &dispatcher)
+            .await
+            .unwrap();
+
+        assert!(inputs.accounts.iter().any(|account| account.name == "Max"));
+        assert_eq!(inputs.customs.len(), 1);
+        let configured = dispatcher.get().await.unwrap().config.claude.command;
+        assert_eq!(inputs.claude_command, configured);
     }
 }
