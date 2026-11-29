@@ -52,9 +52,7 @@ fn check_pick(shown: Option<&Url>, daemon: Option<&Url>) -> Result<(), PickError
     }
 }
 
-/// The folder the dialog opens in: a local path of sane length, never a share or a device.
-///
-/// The dialog would reach out to a share, and Windows sends the login hash with it.
+/// The folder the dialog opens in: a local path of sane length; a share would get the login hash.
 fn dialog_start(start: Option<&str>) -> Option<PathBuf> {
     let text = start?;
     let usable = !text.trim().is_empty()
