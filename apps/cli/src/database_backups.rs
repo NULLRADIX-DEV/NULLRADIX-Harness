@@ -400,9 +400,7 @@ pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: Strin
     }
 }
 
-/// Opens the database a swap put in place and records `restored` in it before the swap ends.
-///
-/// A failed open brings the replaced one back. Returns where a replaced database is kept.
+/// Opens and records the swapped database, then ends the swap; a failed open puts the old one back.
 async fn open_swapped(database: &Path, restored: &LastRestore) -> anyhow::Result<Option<PathBuf>> {
     if let Err(error) = open_restored(database, restored).await {
         let path = database.to_path_buf();
@@ -434,7 +432,7 @@ async fn open_swapped(database: &Path, restored: &LastRestore) -> anyhow::Result
     }
 }
 
-/// Opens the swapped database once to migrate it, switches the dispatcher off and records the restore.
+/// Migrates the swapped database, switches the dispatcher off in it and records the restore.
 async fn open_restored(database: &Path, restored: &LastRestore) -> anyhow::Result<()> {
     let store = Store::open(database).await?;
     let state = DispatcherStateService::new(

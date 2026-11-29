@@ -114,11 +114,7 @@ fn put_back(database: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Puts `staged` in place of the closed `database`; the old file and its log stay aside.
-///
-/// Refused while a marker of an earlier swap exists. `note` stays in the marker until
-/// [`finish_swap`] or [`swap_back`]; with `keep_old` the old database is kept as
-/// `<database>.replaced` at the end instead of removed. Any failure puts the old one back.
+/// Puts `staged` in place of `database` under a marker holding `note`; refused over an earlier one.
 pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io::Result<()> {
     let marker = marker_of(database);
     if present(&marker)? {
@@ -175,8 +171,7 @@ fn free_replaced(database: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Ends the swap once the new database opened: the old one goes, or is kept when the marker
-/// says so, which returns where.
+/// Ends the swap once the new database opened; returns where a kept old database now lies.
 pub fn finish_swap(database: &Path) -> io::Result<Option<PathBuf>> {
     let marker = marker_of(database);
     let keep = fs::read_to_string(&marker)
