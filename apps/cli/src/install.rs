@@ -106,7 +106,7 @@ pub(crate) struct TargetReport {
 }
 
 /// Version of the plugin Claude installed in `dir`, empty when the entry names none.
-fn installed_version(dir: &Path, id: &str) -> Option<String> {
+pub(crate) fn installed_version(dir: &Path, id: &str) -> Option<String> {
     let text = fs::read_to_string(dir.join("plugins").join("installed_plugins.json")).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     let entries = value.get("plugins")?.get(id)?.as_array()?;
@@ -296,14 +296,14 @@ fn plan_lines(summary: &Summary) -> Vec<String> {
     lines
 }
 
-fn now_seconds() -> u64 {
+pub(crate) fn now_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// The daemon's home for `~` and the default folder: its data folder when isolated.
-fn claude_base<'a>(home: Option<&Path>, paths: &'a Paths) -> Option<&'a Path> {
+pub(crate) fn claude_base<'a>(home: Option<&Path>, paths: &'a Paths) -> Option<&'a Path> {
     home.map(|_| paths.data.as_path())
 }
 
@@ -405,6 +405,12 @@ pub(crate) fn run(
         customs: &customs,
         dry_run: args.dry_run,
     };
+    // the daemon may refresh the plugin at the same moment
+    let _lock = if args.dry_run {
+        None
+    } else {
+        Some(plugin::lock(&paths.data)?)
+    };
     let summary = install(&claude, targets, note, &plan)?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -425,13 +431,13 @@ pub(crate) fn run(
 }
 
 /// What one install run works with.
-struct Plan<'a> {
-    profile: Profile,
-    paths: &'a Paths,
-    binary: &'a Path,
-    home: Option<&'a Path>,
-    customs: &'a [Custom],
-    dry_run: bool,
+pub(crate) struct Plan<'a> {
+    pub(crate) profile: Profile,
+    pub(crate) paths: &'a Paths,
+    pub(crate) binary: &'a Path,
+    pub(crate) home: Option<&'a Path>,
+    pub(crate) customs: &'a [Custom],
+    pub(crate) dry_run: bool,
 }
 
 fn install(
@@ -474,45 +480,25 @@ fn install(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
     use std::cell::RefCell;
 
     use super::*;
     use crate::claude::Answer;
 
-    fn account(name: &str, dir: Option<&str>) -> AccountDto {
-        serde_json::from_value(serde_json::json!({
-            "id": uuid::Uuid::now_v7(),
-            "slug": name.to_lowercase(),
-            "name": name,
-            "configDir": dir,
-            "enabled": true,
-            "fallback": false,
-            "limitFiveHour": null,
-            "limitWeek": null,
-            "hasRunToken": false,
-            "pausedUntil": null,
-            "pauseReason": null,
-            "createdAt": 0,
-            "updatedAt": 0,
-            "version": 1,
-        }))
-        .unwrap()
-    }
-
     /// A Claude remembering the marketplace it was given and installing what it serves.
     #[derive(Default)]
-    struct FakeClaude {
-        calls: RefCell<Vec<(String, Vec<String>)>>,
-        root: RefCell<Option<PathBuf>>,
-        listing: RefCell<String>,
+    pub(crate) struct FakeClaude {
+        pub(crate) calls: RefCell<Vec<(String, Vec<String>)>>,
+        pub(crate) root: RefCell<Option<PathBuf>>,
+        pub(crate) listing: RefCell<String>,
         /// Version written instead of the served one, as an older install would keep.
-        keeps: Option<&'static str>,
-        broken: Vec<&'static str>,
+        pub(crate) keeps: Option<&'static str>,
+        pub(crate) broken: Vec<&'static str>,
     }
 
     impl FakeClaude {
-        fn calls(&self) -> Vec<String> {
+        pub(crate) fn calls(&self) -> Vec<String> {
             self.calls
                 .borrow()
                 .iter()
@@ -553,7 +539,7 @@ mod tests {
         }
     }
 
-    fn setup() -> (tempfile::TempDir, Paths, PathBuf) {
+    pub(crate) fn setup() -> (tempfile::TempDir, Paths, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
         let paths = Paths::below(temp.path());
         let binary = temp.path().join("binary");
@@ -561,7 +547,7 @@ mod tests {
         (temp, paths, binary)
     }
 
-    fn mark_installed(dir: &Path, version: &str) {
+    pub(crate) fn mark_installed(dir: &Path, version: &str) {
         fs::create_dir_all(dir.join("plugins")).unwrap();
         fs::write(
             dir.join("plugins/installed_plugins.json"),
@@ -572,11 +558,37 @@ mod tests {
         .unwrap();
     }
 
-    fn target(label: &str, dir: PathBuf) -> Target {
+    pub(crate) fn target(label: &str, dir: PathBuf) -> Target {
         Target {
             label: label.into(),
             dir,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{FakeClaude, mark_installed, setup, target};
+    use super::*;
+
+    fn account(name: &str, dir: Option<&str>) -> AccountDto {
+        serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::now_v7(),
+            "slug": name.to_lowercase(),
+            "name": name,
+            "configDir": dir,
+            "enabled": true,
+            "fallback": false,
+            "limitFiveHour": null,
+            "limitWeek": null,
+            "hasRunToken": false,
+            "pausedUntil": null,
+            "pauseReason": null,
+            "createdAt": 0,
+            "updatedAt": 0,
+            "version": 1,
+        }))
+        .unwrap()
     }
 
     fn run_install(

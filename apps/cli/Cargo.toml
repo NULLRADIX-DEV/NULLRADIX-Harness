@@ -22,6 +22,7 @@ nullradix-domain.workspace = true
 nullradix-os.workspace = true
 nullradix-runner.workspace = true
 nullradix-store.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

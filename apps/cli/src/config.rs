@@ -145,6 +145,11 @@ pub(crate) enum ConfigError {
 }
 
 impl Config {
+    /// The folder a home override names; `Paths::below` puts the data folder right in it.
+    pub(crate) fn home(&self) -> Option<&Path> {
+        self.isolated.then(|| self.paths.data.parent()).flatten()
+    }
+
     pub(crate) fn load(
         profile: Profile,
         home: Option<&Path>,

@@ -25,6 +25,7 @@ mod plan;
 mod plugin;
 mod project;
 mod question;
+mod refresh;
 mod research;
 mod run;
 mod secrets;

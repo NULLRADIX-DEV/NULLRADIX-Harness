@@ -1500,6 +1500,7 @@ dependencies = [
  "nullradix-os",
  "nullradix-runner",
  "nullradix-store",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nullradix_api::{API_VERSION, AllowedHosts, ApiState, Limits};
+use nullradix_api::{API_VERSION, AccountDto, AllowedHosts, ApiState, CustomizationDto, Limits};
 use nullradix_app::accounts::AccountService;
 use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::{Autostart, AutostartService, NoAutostart};
@@ -192,6 +192,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
     )
     .await?;
     let (themes, catalog, customizations, snippets) = start_extensions(config, &store, &signal);
+    start_plugin_refresh(config, &account_services.accounts, &customizations).await;
     let theme_assets = start_theme_assets(config, &themes);
     let theme_previews = start_theme_previews(config, &catalog).await;
     let claude_theme = start_claude_theme(config, &store, &themes, &signal);
@@ -698,6 +699,28 @@ fn start_extensions(
         signal.clone(),
     ));
     (themes, catalog, customizations, snippets)
+}
+
+/// Brings the plugin we installed up to this program; skipped when the lists cannot be read.
+async fn start_plugin_refresh(
+    config: &Config,
+    accounts: &AccountService,
+    customizations: &CustomizationService,
+) {
+    // staging without the customizations would drop them from the plugin
+    let (accounts, lines) = match tokio::try_join!(accounts.list(), customizations.list()) {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::warn!(%error, "cannot read what the plugin refresh needs");
+            return;
+        }
+    };
+    let accounts = accounts.into_iter().map(AccountDto::from).collect();
+    let customs = lines
+        .iter()
+        .filter_map(|line| crate::plugin::Custom::of(&CustomizationDto::from(line)))
+        .collect();
+    crate::refresh::start(config, accounts, customs);
 }
 
 /// Toasts for notices; a home override, as tests use, shows none.
