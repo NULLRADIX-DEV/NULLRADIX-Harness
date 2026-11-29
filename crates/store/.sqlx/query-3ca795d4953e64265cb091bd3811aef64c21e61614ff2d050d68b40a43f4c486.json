@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.project_id AS \"project_id: Uuid\",\n                  t.board_id AS \"board_id: Uuid\", t.number, t.title, t.description, t.acceptance,\n                  t.plan, t.handbook, t.diagram, t.status, t.priority, t.assignee,\n                  t.needs_planning, t.blocked_reason, t.target_branch, t.spec, t.spec_task,\n                  t.touches, t.consumes, t.produces,\n                  w.branch AS \"branch?\", w.path AS \"worktree?\", t.planned_by,\n                  t.planned_at, t.planning_claim_by, t.planning_claim_at,\n                  t.created_by AS \"created_by: Uuid\", a.name AS created_by_name, t.created_at,\n                  t.updated_at, t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           JOIN actors a ON a.id = t.created_by\n           LEFT JOIN worktree_tickets l ON l.ticket_id = t.id AND l.released_at IS NULL\n           LEFT JOIN worktrees w ON w.id = l.worktree_id\n           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)\n             AND (?3 IS NULL OR t.id = ?3)",
+  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.project_id AS \"project_id: Uuid\",\n                  t.board_id AS \"board_id: Uuid\", t.number, t.title, t.description, t.acceptance,\n                  t.plan, t.handbook, t.diagram, t.status, t.priority, t.assignee,\n                  t.needs_planning, t.blocked_reason, t.target_branch, t.spec, t.spec_task,\n                  t.touches, t.consumes, t.produces,\n                  w.branch AS \"branch?\", w.path AS \"worktree?\", t.planned_by,\n                  t.planned_at, t.planning_claim_by, t.planning_claim_at,\n                  t.created_by AS \"created_by: Uuid\", a.name AS created_by_name, t.created_at,\n                  t.updated_at, t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           JOIN actors a ON a.id = t.created_by\n           LEFT JOIN worktree_tickets l ON l.ticket_id = t.id AND l.released_at IS NULL\n           LEFT JOIN worktrees w ON w.id = l.worktree_id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))",
   "describe": {
     "columns": [
       {
@@ -368,7 +368,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       false,
@@ -406,5 +406,5 @@
       false
     ]
   },
-  "hash": "aa4da872d2b7031271e3aba2ec3f0a1b409829144a237ac9aef3c042b983ee6f"
+  "hash": "3ca795d4953e64265cb091bd3811aef64c21e61614ff2d050d68b40a43f4c486"
 }

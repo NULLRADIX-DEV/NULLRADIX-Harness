@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT rid AS \"rid!\" FROM tickets",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "rid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7d6c751b059d3a076b6871cc6a58d97d2bd8006d1b585a4a27b831be98ae05c5"
+}

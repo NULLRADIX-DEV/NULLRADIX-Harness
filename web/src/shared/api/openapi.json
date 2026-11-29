@@ -14683,7 +14683,6 @@
         "type": "object",
         "required": [
           "seq",
-          "stream",
           "text"
         ],
         "properties": {
@@ -14692,7 +14691,8 @@
             "format": "int64"
           },
           "stream": {
-            "$ref": "#/components/schemas/OutputStreamDto"
+            "$ref": "#/components/schemas/OutputStreamDto",
+            "description": "Left out for standard output, the stream of nearly every line."
           },
           "text": {
             "type": "string"

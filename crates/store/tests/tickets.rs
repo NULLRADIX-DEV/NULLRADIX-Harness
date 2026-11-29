@@ -371,6 +371,37 @@ async fn open_tickets_with_the_same_title_are_refused_unless_allowed() {
             .is_ok()
     );
     assert!(fx.create(&other, titled("Login page"), AGENT).await.is_ok());
+    // with two open twins the lowest number is named; case folds beyond ASCII too
+    let again = fx
+        .tickets
+        .create(
+            board.project(),
+            board.id(),
+            &titled("login PAGE"),
+            &fx.person,
+            AGENT,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(again.existing(), Some("ARC-0001"));
+    fx.create(&board, titled("\u{c4}rger im \u{d6}l"), AGENT)
+        .await
+        .unwrap();
+    let folded = fx
+        .tickets
+        .create(
+            board.project(),
+            board.id(),
+            &titled("\u{e4}RGER IM \u{f6}L"),
+            &fx.person,
+            AGENT,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (folded.code(), folded.existing()),
+        ("ticket-duplicate", Some("ARC-0003"))
+    );
 
     let done = NewTicket {
         status: Some(String::from("done")),
@@ -2191,15 +2222,19 @@ impl TicketWrite for Counting {
     async fn board(&mut self, id: Id<Board>) -> Result<Option<(Board, ProjectKey)>, AppError> {
         self.inner.board(id).await
     }
-    async fn open_titles(
+    async fn open_title(
         &mut self,
         board: Id<Board>,
-    ) -> Result<Vec<(TicketKey, TicketTitle)>, AppError> {
-        self.inner.open_titles(board).await
+        folded: &str,
+    ) -> Result<Option<TicketKey>, AppError> {
+        self.inner.open_title(board, folded).await
     }
-    async fn dependency_index(&mut self) -> Result<DependencyIndex, AppError> {
+    async fn dependency_index(
+        &mut self,
+        tickets: &[TicketKey],
+    ) -> Result<DependencyIndex, AppError> {
         self.reads.lock().unwrap().push("dependency_index");
-        self.inner.dependency_index().await
+        self.inner.dependency_index(tickets).await
     }
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError> {
         self.inner.autopilot_keep_label().await
@@ -2660,4 +2695,203 @@ async fn a_blocked_reason_belongs_to_blocked_and_blocked_needs_none() {
         .await
         .unwrap();
     assert_eq!(cleared.view.ticket.record().blocked_reason, None);
+}
+
+/// Two boards in two projects whose dependencies cross: ARC-3 needs ARC-2 and WEB-1.
+async fn crossing_boards(fx: &Fixture) -> (Board, Board) {
+    let (_, arc) = fx.board("ARC").await;
+    let (_, web) = fx.board("WEB").await;
+    let ticket = |title: &str, depends_on: &[&str]| NewTicket {
+        acceptance: Some(String::from("It works.")),
+        depends_on: depends_on.iter().map(|key| (*key).to_owned()).collect(),
+        ..titled(title)
+    };
+    let placed = [
+        (&arc, ticket("Base", &[])),
+        (&arc, ticket("Middle", &["ARC-1"])),
+        (&web, ticket("Elsewhere", &[])),
+        (&arc, ticket("Joined", &["ARC-2", "WEB-1"])),
+        (&arc, ticket("Last", &["ARC-3"])),
+        (&arc, ticket("Alone", &[])),
+        (&web, ticket("Follower", &["ARC-3"])),
+        (&web, ticket("Apart", &[])),
+    ];
+    for (board, input) in placed {
+        fx.create(board, input, PERSON).await.unwrap();
+    }
+    for key in ["ARC-1", "WEB-1"] {
+        let done = TicketPatch {
+            status: Some(String::from("done")),
+            ..patch()
+        };
+        fx.update(key, done, 1, PERSON).await.unwrap();
+    }
+    (arc, web)
+}
+
+#[tokio::test]
+async fn the_index_around_tickets_answers_like_one_over_all_tickets() {
+    let fx = fixture().await;
+    let (arc, web) = crossing_boards(&fx).await;
+    let all = fx.tickets.list(&TicketFilter::default()).await.unwrap();
+    let whole = DependencyIndex::new(all.iter().map(|view| {
+        let record = view.ticket.record();
+        (record.key.clone(), record.status, record.depends_on.clone())
+    }));
+    let expect = |key: &TicketKey, depends_on: &[TicketKey]| {
+        (
+            whole.open_dependencies(depends_on),
+            whole.dependents(key).to_vec(),
+            whole.unlocks(key),
+        )
+    };
+    let mut views = Vec::new();
+    for board in [&arc, &web] {
+        let filter = TicketFilter {
+            scope: TicketScope {
+                project: None,
+                board: Some(board.id()),
+            },
+            ..TicketFilter::default()
+        };
+        views.extend(fx.tickets.list(&filter).await.unwrap());
+    }
+    for view in &all {
+        views.push(
+            fx.tickets
+                .get(&view.ticket.key().to_string())
+                .await
+                .unwrap()
+                .view,
+        );
+    }
+    assert_eq!(views.len(), 16);
+    for view in views {
+        let record = view.ticket.record();
+        assert_eq!(
+            (view.depends_open, view.dependents, view.unlocks),
+            expect(&record.key, &record.depends_on),
+            "{}",
+            record.key
+        );
+    }
+    let joined = fx.tickets.get("ARC-3").await.unwrap().view;
+    assert_eq!(joined.depends_open, [TicketKey::parse("ARC-2").unwrap()]);
+    assert_eq!(
+        joined.dependents,
+        [
+            TicketKey::parse("ARC-4").unwrap(),
+            TicketKey::parse("WEB-2").unwrap()
+        ]
+    );
+    let middle = fx.tickets.get("ARC-2").await.unwrap().view;
+    assert_eq!(middle.unlocks, [TicketKey::parse("ARC-3").unwrap()]);
+}
+
+#[tokio::test]
+async fn the_index_reads_only_the_tickets_around_the_asked_ones() {
+    let fx = fixture().await;
+    crossing_boards(&fx).await;
+    let mut write = TicketRepository::begin(fx.store.as_ref()).await.unwrap();
+    let around = [TicketKey::parse("ARC-3").unwrap()];
+    let index = write.dependency_index(&around).await.unwrap();
+    let mut read: Vec<String> = index.edges().keys().map(ToString::to_string).collect();
+    read.sort();
+    // what it reaches, its dependents and what those depend on; never ARC-6 or WEB-3
+    assert_eq!(
+        read,
+        [
+            "ARC-0001", "ARC-0002", "ARC-0003", "ARC-0004", "WEB-0001", "WEB-0002"
+        ]
+    );
+    let nothing = write.dependency_index(&[]).await.unwrap();
+    assert!(nothing.edges().is_empty());
+    let unknown = [TicketKey::parse("ARC-99").unwrap()];
+    assert!(
+        write
+            .dependency_index(&unknown)
+            .await
+            .unwrap()
+            .edges()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn cycles_across_boards_and_projects_are_refused_with_their_path() {
+    let fx = fixture().await;
+    crossing_boards(&fx).await;
+    let all = fx.tickets.list(&TicketFilter::default()).await.unwrap();
+    let whole = DependencyIndex::new(all.iter().map(|view| {
+        let record = view.ticket.record();
+        (record.key.clone(), record.status, record.depends_on.clone())
+    }));
+    let closing = [
+        TicketKey::parse("WEB-2").unwrap(),
+        TicketKey::parse("ARC-4").unwrap(),
+    ];
+    let first = TicketKey::parse("ARC-1").unwrap();
+    let expected = nullradix_domain::validate_dependencies(&first, &closing, whole.edges())
+        .unwrap_err()
+        .to_string();
+    let patch = TicketPatch {
+        depends_on: Some(closing.iter().map(ToString::to_string).collect()),
+        ..patch()
+    };
+    let version = fx
+        .tickets
+        .get("ARC-1")
+        .await
+        .unwrap()
+        .view
+        .ticket
+        .record()
+        .version;
+    let refused = fx
+        .tickets
+        .update("ARC-1", &patch, &fx.person, version, AGENT)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (refused.code(), refused.message()),
+        ("dependency-cycle", expected.as_str())
+    );
+    assert!(expected.contains("WEB-0002"), "{expected}");
+    let unknown = TicketPatch {
+        depends_on_add: Some(vec![String::from("WEB-9")]),
+        ..TicketPatch::default()
+    };
+    let refused = fx
+        .tickets
+        .update("ARC-1", &unknown, &fx.person, version, AGENT)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "dependency-unknown");
+}
+
+#[tokio::test]
+async fn two_writes_closing_a_cycle_at_once_leave_one_of_them_refused() {
+    let fx = fixture().await;
+    let (_, arc) = fx.board("ARC").await;
+    let (_, web) = fx.board("WEB").await;
+    fx.create(&arc, titled("Here"), AGENT).await.unwrap();
+    fx.create(&web, titled("There"), AGENT).await.unwrap();
+    let towards = |key: &str| TicketPatch {
+        depends_on: Some(vec![key.to_owned()]),
+        ..TicketPatch::default()
+    };
+    let version = Version::parse(1).unwrap();
+    let (here, there) = (towards("WEB-1"), towards("ARC-1"));
+    let (first, second) = tokio::join!(
+        fx.tickets
+            .update("ARC-1", &here, &fx.person, version, AGENT),
+        fx.tickets
+            .update("WEB-1", &there, &fx.person, version, AGENT),
+    );
+    let mut codes: Vec<&str> = [&first, &second]
+        .iter()
+        .map(|result| result.as_ref().map_or_else(AppError::code, |_| "ok"))
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(codes, ["dependency-cycle", "ok"]);
 }

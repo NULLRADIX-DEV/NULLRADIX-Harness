@@ -536,7 +536,7 @@ async fn fresh(
 ) -> Result<Ticket, AppError> {
     let ticket = tickets::load(write, key, None).await?;
     refuse_started(&ticket)?;
-    let index = write.dependency_index().await?;
+    let index = write.dependency_index(&ticket.record().depends_on).await?;
     let questions = tickets::open_question_keys(write, ticket.id()).await?;
     check_start(
         &ticket,

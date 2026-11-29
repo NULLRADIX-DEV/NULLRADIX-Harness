@@ -210,7 +210,7 @@ fn path_back<'a, S: BuildHasher>(
     None
 }
 
-/// Status, dependencies and dependents of every ticket, to tell what waits on what.
+/// Status, dependencies and dependents of tickets, to tell what waits on what about them.
 #[derive(Debug, Clone, Default)]
 pub struct DependencyIndex {
     statuses: HashMap<TicketKey, TicketStatus>,

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", dp.key AS project_key, d.number\n           FROM ticket_dependencies e\n           JOIN tickets t ON t.id = e.ticket_id\n           JOIN tickets d ON d.id = e.depends_on_id\n           JOIN projects dp ON dp.id = d.project_id\n           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)\n             AND (?3 IS NULL OR t.id = ?3)\n           ORDER BY e.ticket_id, e.position",
+  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", dp.key AS project_key, d.number\n           FROM tickets t\n           JOIN ticket_dependencies e ON e.ticket_id = t.id\n           JOIN tickets d ON d.id = e.depends_on_id\n           JOIN projects dp ON dp.id = d.project_id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY e.ticket_id, e.position",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       false,
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "916bd635070ef3b858e9962b7571d6956f0f310a8b35b23510120532a8305dbd"
+  "hash": "6c15592f3d1874f5056f536d37756d7e36e0d36160da799f5ec753cffb00d9a5"
 }

@@ -7,7 +7,7 @@ use nullradix_domain::{
     Timestamp, Version,
 };
 use serde_json::{Map, Value, json};
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
@@ -265,6 +265,91 @@ fn changed_at(run: &Run) -> Timestamp {
         .unwrap_or_else(|| run.created_at())
 }
 
+/// Runs about a ticket or question, newest first, through `ix_runs_subject`.
+async fn by_subject(
+    reader: &SqlitePool,
+    subject: &str,
+    kind: Option<&str>,
+    session: Option<&str>,
+    run: Option<Uuid>,
+    limit: u32,
+) -> Result<Vec<Row>, sqlx::Error> {
+    sqlx::query_as!(
+        Row,
+        r#"SELECT id AS "id: Uuid", label, status, pid, exit_code, error, created_at,
+                  started_at, finished_at, version, kind, triggered_by, subject_key,
+                  profile_id AS "profile_id: Uuid", profile_name, model, effort, max_turns,
+                  timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
+                  command_args, prompt, claude_session_id, abort_category, abort_reason,
+                  num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
+                  cache_write_tokens, model_usage, denied_count, outcome, agent
+           FROM runs WHERE subject_key = ?1
+             AND (?2 IS NULL OR kind = ?2)
+             AND (?3 IS NULL OR claude_session_id = ?3 OR id = ?4)
+           ORDER BY created_at DESC, id DESC LIMIT ?5"#,
+        subject,
+        kind,
+        session,
+        run,
+        limit,
+    )
+    .fetch_all(reader)
+    .await
+}
+
+/// Runs of a Claude session or with the run id, newest first.
+async fn by_session(
+    reader: &SqlitePool,
+    session: &str,
+    run: Option<Uuid>,
+    kind: Option<&str>,
+    limit: u32,
+) -> Result<Vec<Row>, sqlx::Error> {
+    sqlx::query_as!(
+        Row,
+        r#"SELECT id AS "id: Uuid", label, status, pid, exit_code, error, created_at,
+                  started_at, finished_at, version, kind, triggered_by, subject_key,
+                  profile_id AS "profile_id: Uuid", profile_name, model, effort, max_turns,
+                  timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
+                  command_args, prompt, claude_session_id, abort_category, abort_reason,
+                  num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
+                  cache_write_tokens, model_usage, denied_count, outcome, agent
+           FROM runs WHERE (claude_session_id = ?1 OR id = ?2)
+             AND (?3 IS NULL OR kind = ?3)
+           ORDER BY created_at DESC, id DESC LIMIT ?4"#,
+        session,
+        run,
+        kind,
+        limit,
+    )
+    .fetch_all(reader)
+    .await
+}
+
+/// The newest runs, read in the order of `ix_runs_created_at` up to the limit.
+async fn newest(
+    reader: &SqlitePool,
+    kind: Option<&str>,
+    limit: u32,
+) -> Result<Vec<Row>, sqlx::Error> {
+    sqlx::query_as!(
+        Row,
+        r#"SELECT id AS "id: Uuid", label, status, pid, exit_code, error, created_at,
+                  started_at, finished_at, version, kind, triggered_by, subject_key,
+                  profile_id AS "profile_id: Uuid", profile_name, model, effort, max_turns,
+                  timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
+                  command_args, prompt, claude_session_id, abort_category, abort_reason,
+                  num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
+                  cache_write_tokens, model_usage, denied_count, outcome, agent
+           FROM runs WHERE ?1 IS NULL OR kind = ?1
+           ORDER BY created_at DESC, id DESC LIMIT ?2"#,
+        kind,
+        limit,
+    )
+    .fetch_all(reader)
+    .await
+}
+
 fn runs_of(rows: Vec<Row>) -> Result<Vec<Run>, AppError> {
     Ok(rows
         .into_iter()
@@ -508,28 +593,15 @@ impl RunRepository for Store {
             .as_ref()
             .and_then(|link| link.run)
             .map(|run| run.as_uuid());
-        let rows = sqlx::query_as!(
-            Row,
-            r#"SELECT id AS "id: Uuid", label, status, pid, exit_code, error, created_at,
-                      started_at, finished_at, version, kind, triggered_by, subject_key,
-                      profile_id AS "profile_id: Uuid", profile_name, model, effort, max_turns,
-                      timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
-                      command_args, prompt, claude_session_id, abort_category, abort_reason,
-                      num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-                      cache_write_tokens, model_usage, denied_count, outcome, agent
-               FROM runs WHERE (?1 IS NULL OR subject_key = ?1)
-                  AND (?2 IS NULL OR kind = ?2)
-                  AND (?3 IS NULL OR claude_session_id = ?3 OR id = ?4)
-                ORDER BY created_at DESC, id DESC LIMIT ?5"#,
-            subject,
-            kind,
-            session,
-            run,
-            limit,
-        )
-        .fetch_all(&self.reader)
-        .await
-        .map_err(database)?;
+        // one query per leading filter, so each takes its index instead of a scan
+        let found = match (subject, session) {
+            (Some(subject), _) => {
+                by_subject(&self.reader, subject, kind, session, run, limit).await
+            }
+            (None, Some(session)) => by_session(&self.reader, session, run, kind, limit).await,
+            (None, None) => newest(&self.reader, kind, limit).await,
+        };
+        let rows = found.map_err(database)?;
         runs_of(rows)
     }
 

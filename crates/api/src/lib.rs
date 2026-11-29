@@ -87,6 +87,8 @@ use nullradix_app::worktrees::WorktreeService;
 use nullradix_app::{AppError, ChangeFeed, ChangeSignal};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceBuilder;
+use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
@@ -524,6 +526,9 @@ pub(crate) const APP_CSP: &str = concat!(
     "style-src 'self'; connect-src 'self'; media-src 'self'"
 );
 
+/// Smaller bodies fit in one packet, so compressing them only costs time.
+const COMPRESS_ABOVE: u64 = 1400;
+
 pub fn router(state: ApiState) -> Router {
     let (router, _) = routes().split_for_parts();
     router
@@ -536,6 +541,7 @@ pub fn router(state: ApiState) -> Router {
         .layer(middleware::from_fn(body_guard::buffer_small_body))
         .layer(
             ServiceBuilder::new()
+                .layer(compression())
                 .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
                 .layer(TraceLayer::new_for_http().make_span_with(request_span))
                 .layer(PropagateRequestIdLayer::x_request_id())
@@ -554,6 +560,17 @@ pub fn router(state: ApiState) -> Router {
                 )),
         )
         .with_state(state)
+}
+
+/// Bodies above a few kilobytes go out compressed at the fastest level; the event stream never.
+fn compression() -> CompressionLayer<impl Predicate> {
+    let worth_it = SizeAbove::new(COMPRESS_ABOVE)
+        .and(NotForContentType::GRPC)
+        .and(NotForContentType::IMAGES)
+        .and(NotForContentType::SSE);
+    CompressionLayer::new()
+        .quality(CompressionLevel::Fastest)
+        .compress_when(worth_it)
 }
 
 fn security_header(
@@ -1268,6 +1285,52 @@ pub(crate) mod tests {
         let (status, _, json) = send(&api.router, request).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(json["code"], "host-not-allowed");
+    }
+
+    #[tokio::test]
+    async fn large_bodies_go_out_compressed_when_asked_and_the_event_stream_never() {
+        use std::io::Read;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>shell</html>").unwrap();
+        std::fs::create_dir(dir.path().join("assets")).unwrap();
+        let script = "console.log('a line the browser downloads');\n".repeat(200);
+        std::fs::write(dir.path().join("assets").join("app.js"), &script).unwrap();
+        let api = test_api_with_web(Some(dir.path().to_path_buf())).await;
+        let fetch = async |path: &str, encoding: Option<&str>| {
+            let mut request = bearer(Request::get(path), &api.token);
+            if let Some(encoding) = encoding {
+                request = request.header(header::ACCEPT_ENCODING, encoding);
+            }
+            let mut request = request.body(Body::empty()).unwrap();
+            stamp_key(&mut request);
+            let response = api.router.clone().oneshot(request).await.unwrap();
+            let headers = response.headers().clone();
+            let encoded = headers.get(header::CONTENT_ENCODING).cloned();
+            (headers, encoded, response.into_body())
+        };
+
+        let (headers, encoded, body) = fetch("/assets/app.js", Some("gzip")).await;
+        assert_eq!(encoded.unwrap(), "gzip");
+        assert_eq!(headers[header::VARY], "accept-encoding");
+        let packed = to_bytes(body, 64 * 1024).await.unwrap();
+        assert!(packed.len() * 10 < script.len(), "{} bytes", packed.len());
+        let mut unpacked = String::new();
+        flate2::read::GzDecoder::new(packed.as_ref())
+            .read_to_string(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, script);
+
+        let (_, encoded, _) = fetch("/assets/app.js", Some("br;q=1, gzip;q=0.5")).await;
+        assert_eq!(encoded.unwrap(), "br");
+        let (_, encoded, body) = fetch("/assets/app.js", None).await;
+        assert_eq!(encoded, None);
+        assert_eq!(to_bytes(body, 64 * 1024).await.unwrap(), script.as_bytes());
+        let (_, encoded, _) = fetch("/", Some("gzip")).await;
+        assert_eq!(encoded, None, "a body of one packet stays as it is");
+        let (headers, encoded, _) = fetch("/api/v1/events", Some("gzip, br")).await;
+        assert_eq!(headers[header::CONTENT_TYPE], "text/event-stream");
+        assert_eq!(encoded, None, "events must reach the page as they happen");
     }
 
     #[test]
