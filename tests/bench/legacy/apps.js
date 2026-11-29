@@ -25,7 +25,15 @@ const SCRUBBED = [
   'ANTHROPIC_API_KEY',
 ];
 
+// Keeps a process away from the real Claude config and profile of the person running it.
+export const sandbox = (home) => ({
+  CLAUDE_CONFIG_DIR: join(home, 'cc'),
+  HOME: join(home, 'profile'),
+  USERPROFILE: join(home, 'profile'),
+});
+
 class App {
+  sandbox = sandbox;
   child = undefined;
   spawnedAt = 0;
   baseUrl = '';
@@ -35,13 +43,14 @@ class App {
   async start(home, { webDir = true } = {}) {
     this.home = home;
     mkdirSync(join(home, 'cc'), { recursive: true });
+    mkdirSync(join(home, 'profile'), { recursive: true });
     const env = { ...process.env };
     for (const name of SCRUBBED) Reflect.deleteProperty(env, name);
     const port = await this.reservePort();
     const begin = now();
     this.spawnedAt = begin;
     this.child = spawnQuiet(this.binary, this.serveArgs(port, webDir), {
-      env: { ...env, ...this.env(home, port) },
+      env: { ...env, ...sandbox(home), ...this.env(home, port) },
     });
     const deadline = begin + START_TIMEOUT_MS;
     for (;;) {
@@ -83,11 +92,17 @@ class App {
   // One request with the whole body read; returns the time, size and parsed body.
   async call(method, path, body) {
     const begin = now();
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: this.headers(body !== undefined || method !== 'GET'),
-      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-      signal: AbortSignal.timeout(120_000),
+    const send = () =>
+      fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: this.headers(body !== undefined || method !== 'GET'),
+        body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+        signal: AbortSignal.timeout(120_000),
+      });
+    // a connection the server closed while idle fails once; the request itself never ran
+    const response = await send().catch((error) => {
+      if (error.cause?.code !== 'ECONNRESET') throw error;
+      return send();
     });
     const bytes = new Uint8Array(await response.arrayBuffer());
     const ms = now() - begin;
@@ -268,7 +283,9 @@ export class Main extends App {
     await page.locator('.db-board-picker select').selectOption({ label: name });
   }
 
-  async uiAfterSwitch() {}
+  async uiAfterSwitch() {
+    await Promise.resolve();
+  }
 
   // Log and transcript of one big run: first page, whole thing, and how much came back.
   async measureBigRun(big, runs) {
@@ -401,10 +418,11 @@ export class Legacy extends App {
         '-m',
         'init',
       ]);
+      mkdirSync(join(this.home, 'profile'), { recursive: true });
       execFileSync(this.binary, ['--json', 'init'], {
         cwd: repo,
         windowsHide: true,
-        env: { ...process.env, NULLRADIX_HOME: this.home },
+        env: { ...process.env, ...this.sandbox(this.home), NULLRADIX_HOME: this.home },
       });
     }
     const real = git(['rev-parse', '--show-toplevel']);

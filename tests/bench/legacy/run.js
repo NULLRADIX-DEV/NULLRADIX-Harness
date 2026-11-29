@@ -63,6 +63,7 @@ async function prepare(app, size) {
   if (values.reseed) rmSync(home, { recursive: true, force: true });
   if (existsSync(seedFile)) return { home, seed: JSON.parse(readFileSync(seedFile, 'utf8')) };
   log(`seeding ${app.name} with ${String(size)} tickets`);
+  rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
   await app.start(home);
   const seed = await seedBoards(app, size, log);

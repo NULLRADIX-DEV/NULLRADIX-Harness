@@ -1,3 +1,4 @@
+/* global window, document, requestAnimationFrame */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -8,6 +9,7 @@ const SETTLE_MS = 500;
 
 // Runs before page scripts and records card times, the end of the start overlay and React commits.
 function probe() {
+  const noop = () => undefined;
   const state = {
     first: null,
     last: 0,
@@ -20,8 +22,9 @@ function probe() {
   window.__bench = state;
   // the heading of the column a card sits in, to see a ticket change its status
   state.headingOf = (key) => {
-    const card = [...document.getElementsByTagName('article')].find((article) =>
-      article.textContent.includes(key),
+    const card = [...document.getElementsByTagName('article')].find(
+      (article) =>
+        article.dataset.id === key || article.querySelector('.card-id')?.textContent === key,
     );
     return card?.closest('section, .column')?.querySelector('h2')?.textContent ?? null;
   };
@@ -31,12 +34,12 @@ function probe() {
     inject() {
       return 1;
     },
-    onScheduleFiberRoot() {},
+    onScheduleFiberRoot: noop,
     onCommitFiberRoot() {
       state.commits += 1;
     },
-    onCommitFiberUnmount() {},
-    checkDCE() {},
+    onCommitFiberUnmount: noop,
+    checkDCE: noop,
   };
   const cards = document.getElementsByTagName('article');
   const tick = () => {
@@ -176,8 +179,10 @@ async function interactions(app, seed, runs, log) {
     await page.goto(app.baseUrl + entry.path, { waitUntil: 'commit' });
     await settled(page);
     const mainCards = await page.evaluate(() => window.__bench.count);
-    const ticket = seed.tickets.find((candidate) => candidate.status === 'planned').key;
-    const card = page.locator('article', { hasText: ticket }).first();
+    const ticket = seed.tickets.filter((candidate) => candidate.status === 'planned')[1].key;
+    const card = page
+      .locator(`article[data-id="${ticket}"], article:has(.card-id:text-is("${ticket}"))`)
+      .first();
     const panel = page.locator('aside.db-panel');
     for (let i = -1; i < runs; i += 1) {
       const begin = now();
