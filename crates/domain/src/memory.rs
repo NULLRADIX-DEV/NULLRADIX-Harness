@@ -317,10 +317,7 @@ pub fn memory_proposer(run: Option<&str>, session: Option<&str>) -> Option<Strin
 const READ_TOOLS: [&str; 2] = ["memory_search", "memory_get"];
 const PROPOSE_TOOL: &str = "memory_propose";
 
-/// The memory tools a run of `kind` gets from the plugin named `plugin`, by full name.
-///
-/// Plan and research runs only read; work and merge runs may also propose, unless the person
-/// changed their tool list (`allowed`), which then stays exactly as set.
+/// Memory tools of `plugin` for a run of `kind`; a changed `allowed` list gets none added.
 #[must_use]
 pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<String> {
     let server: String = plugin

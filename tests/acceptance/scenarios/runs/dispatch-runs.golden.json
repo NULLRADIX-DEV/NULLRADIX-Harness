@@ -343,7 +343,9 @@
           "Bash(git branch:*)",
           "Bash(git add:*)",
           "Bash(git commit:*)",
-          "mcp__plugin_nullradix-dev_memory"
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get",
+          "mcp__plugin_nullradix-dev_memory__memory_propose"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
@@ -544,7 +546,9 @@
           "Bash(git commit:*)",
           "Bash(git merge:*)",
           "Bash(git checkout:*)",
-          "mcp__plugin_nullradix-dev_memory"
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get",
+          "mcp__plugin_nullradix-dev_memory__memory_propose"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
@@ -704,7 +708,8 @@
           "Bash(git log:*)",
           "Bash(git show:*)",
           "Bash(git diff:*)",
-          "mcp__plugin_nullradix-dev_memory"
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
@@ -900,7 +905,8 @@
           "Bash(git log:*)",
           "Bash(git show:*)",
           "Bash(git diff:*)",
-          "mcp__plugin_nullradix-dev_memory"
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get"
         ],
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
