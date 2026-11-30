@@ -24,12 +24,16 @@ describe('sanitizeHtml', () => {
       [
         'Hello <script>alert(1)</script>',
         '<iframe src="https://evil.example"></iframe>',
-        '<form action="/api/v1/boards"><button>Go</button></form>',
+        '<form action="/api/v1/boards"><button formaction="/api/v1/boards">Go</button></form>',
+        '<select><option>pick</option></select><textarea>typed</textarea>',
+        '<a action="/api/v1/boards" formaction="/api/v1/boards">plain</a>',
         '<style>body { display: none }</style>',
         '<p style="position: fixed">styled</p>',
       ].join('\n\n'),
     );
-    expect(out).not.toMatch(/<script|<iframe|<form|<button|<style|style=/i);
+    expect(out).not.toMatch(
+      /<script|<iframe|<form|<button|<select|<option|<textarea|<style|style=|action=/i,
+    );
     expect(out).toContain('Hello');
     expect(out).toContain('styled');
   });

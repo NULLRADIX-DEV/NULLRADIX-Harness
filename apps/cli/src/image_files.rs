@@ -76,7 +76,7 @@ fn usage(dir: &Path) -> std::io::Result<(u64, usize)> {
         if !meta.is_file() {
             continue;
         }
-        // the caller holds the write lock: a part left now is from a write that broke off
+        // the caller holds the write lock: a part left now comes from a broken write
         if entry.file_name().to_string_lossy().ends_with(PART) {
             std::fs::remove_file(entry.path())?;
         } else {

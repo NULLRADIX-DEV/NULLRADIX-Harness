@@ -22,7 +22,7 @@ pub(crate) async fn buffer_small_body(request: Request, next: Next) -> Response 
     }
 }
 
-/// The answer to a body that broke off or failed while it was read.
+/// The answer to a request body broken off or unreadable.
 pub(crate) fn unreadable() -> Response {
     problem::response(
         StatusCode::BAD_REQUEST,

@@ -29,6 +29,7 @@ function escape(text: string): string {
 
 // A `#` after a letter or digit is part of a word, such as `x#ARC-3`.
 const REF_START = /(?<![\p{L}\p{N}_])#[A-Z]/u;
+const WORD_END = /[\p{L}\p{N}_]$/u;
 
 function ticketRef(nonce: string): TokenizerExtension & RendererExtension {
   return {
@@ -38,9 +39,11 @@ function ticketRef(nonce: string): TokenizerExtension & RendererExtension {
       const at = source.search(REF_START);
       return at < 0 ? undefined : at;
     },
-    tokenizer(source) {
+    tokenizer(source, tokens) {
       // a link inside link text would break the outer link
       if (this.lexer.state.inLink) return undefined;
+      // marked hands start() the text after a first letter: the word before shows in the tokens
+      if (WORD_END.test(tokens.at(-1)?.raw ?? '')) return undefined;
       const found = TICKET_REF.exec(source);
       if (!found) return undefined;
       const [raw, project = '', number = ''] = found;

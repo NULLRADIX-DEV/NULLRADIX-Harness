@@ -44,7 +44,7 @@ function dropOffset(box: HTMLTextAreaElement, x: number, y: number): number {
   return position?.offsetNode === box ? position.offset : box.selectionStart;
 }
 
-// Image text without brackets, which would end the alt text of the Markdown image early.
+// Image text without brackets; a bracket ends the alt text of the Markdown image early.
 function altText(file: File): string {
   return file.name.replace(/[[\]]/g, '');
 }

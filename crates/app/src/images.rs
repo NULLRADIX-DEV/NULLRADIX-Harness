@@ -34,7 +34,7 @@ pub trait ImageStore: Send + Sync {
     async fn sweep(&self, keep: &BTreeSet<String>, grace: Duration) -> std::io::Result<usize>;
 }
 
-/// The stored texts that may link pasted images.
+/// The stored texts able to link pasted images.
 #[async_trait]
 pub trait ImageTexts: Send + Sync {
     async fn image_texts(&self) -> Result<Vec<String>, AppError>;

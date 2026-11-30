@@ -54,6 +54,20 @@ describe('renderMarkdown', () => {
   });
 });
 
+describe('ticket links after a word', () => {
+  it('links no key glued to a one-letter word or an inline element', () => {
+    for (const text of ['x#ARC-1', '\u00e9#ARC-8', '**b**c#ARC-2', '`c`d#ARC-3', 'say x#ARC-4']) {
+      expect(dom(text).querySelector('a[data-ticket]'), text).toBeNull();
+    }
+  });
+
+  it('still links a key after a space, a bracket or an inline element', () => {
+    const root = dom('#ARC-1 (#ARC-2) **b**#ARC-3 `c` #ARC-4');
+    const links = Array.from(root.querySelectorAll('a[data-ticket]'));
+    expect(links.map((link) => link.textContent)).toEqual(['#ARC-1', '#ARC-2', '#ARC-3', '#ARC-4']);
+  });
+});
+
 describe('task boxes', () => {
   it('maps every box to its line, nested, quoted, numbered and after CR LF', () => {
     const text =

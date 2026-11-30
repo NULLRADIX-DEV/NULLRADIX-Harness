@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { boardServer, comment, entry, ticket } from '../../test/boardServer';
@@ -90,6 +90,25 @@ describe('TicketComments', () => {
 
     expect(await panel.findByRole('alert')).toHaveTextContent('A comment needs a text.');
     expect(box).toHaveValue('Only spaces to the daemon');
+  });
+
+  it('does not send while a pasted image is still uploading', async () => {
+    const { api } = server();
+    api.set('POST /api/v1/images', () => new Promise<Response>(() => undefined));
+    renderApp('/board');
+    const panel = await openComments();
+    const box = await panel.findByRole('textbox', { name: 'New comment' });
+    await userEvent.type(box, 'See the shot ');
+    fireEvent.paste(box, {
+      clipboardData: {
+        files: [new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' })],
+        getData: () => '',
+      },
+    });
+
+    expect(panel.getByRole('button', { name: 'Comment' })).toBeDisabled();
+    await userEvent.type(box, '{Control>}{Enter}{/Control}');
+    expect(api.requests(`POST ${BASE}/comments`)).toHaveLength(0);
   });
 
   it('makes initials from one or two words', () => {
