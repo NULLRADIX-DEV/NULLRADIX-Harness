@@ -1,0 +1,28 @@
+.backup-list {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+}
+
+.backup-list th,
+.backup-list td {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.backup-row-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.backup-confirm {
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  padding: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.backup-confirm p {
+  margin: 0 0 10px;
+}

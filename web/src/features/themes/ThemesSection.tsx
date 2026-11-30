@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { THEME_LABEL } from './labels';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import {
   themesQuery,
@@ -10,6 +10,7 @@ import {
   type Theme,
 } from '../../shared/query/themes';
 import { FormError } from '../../shared/ui/FormError';
+import { FormDialog } from '../settings/FormDialog';
 import { ThemeConfirmDialog, confirmationOf } from './ThemeConfirmDialog';
 import './themes.css';
 
@@ -29,7 +30,7 @@ function CodeSwitch({ theme }: { theme: Theme }) {
   const set = useSetThemeCode();
   return (
     <div className="theme-code">
-      <label className="theme-check">
+      <label className="check">
         <input
           type="checkbox"
           role="switch"
@@ -63,56 +64,114 @@ function RemoveRow({ theme }: { theme: Theme }) {
         </div>
         {theme.hasCode && <CodeSwitch theme={theme} />}
       </div>
-      {asking ? (
-        <span role="group" aria-label={`Remove ${theme.name}`}>
-          <button
-            type="button"
-            className="btn danger"
-            disabled={remove.isPending}
-            onClick={() => {
-              remove.mutate({ id: theme.id, version: theme.version });
-            }}
-          >
-            Remove
-          </button>{' '}
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setAsking(false);
-            }}
-          >
-            Keep
-          </button>
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn"
-          onClick={() => {
-            setAsking(true);
+      <button
+        type="button"
+        className="btn"
+        aria-haspopup="dialog"
+        aria-label={`Remove ${theme.name}`}
+        onClick={() => {
+          setAsking(true);
+        }}
+      >
+        Remove
+      </button>
+      {asking && (
+        <FormDialog
+          title={`Remove ${theme.name}`}
+          hint="The installed package is deleted. This cannot be undone."
+          submitLabel="Remove"
+          danger
+          plain
+          ready
+          pending={remove.isPending}
+          onSubmit={() => {
+            remove.mutate({ id: theme.id, version: theme.version });
+          }}
+          onClose={() => {
+            setAsking(false);
           }}
         >
-          Remove {theme.name}
-        </button>
+          <FormError
+            message={problemMessage(remove.error, MESSAGES, 'Could not remove the theme.')}
+          />
+        </FormDialog>
       )}
-      <FormError message={problemMessage(remove.error, MESSAGES, 'Could not remove the theme.')} />
     </li>
+  );
+}
+
+// Installs a package file; plain like the section and out of reach of theme code.
+function InstallDialog({ onClose }: { onClose: () => void }) {
+  const install = useInstallTheme();
+  const [file, setFile] = useState<File | null>(null);
+  const facts = confirmationOf(install.error);
+  const asked = install.variables;
+  return (
+    <FormDialog
+      title={THEME_LABEL.installPackage}
+      hint={`A ${PACKAGE_EXTENSION} file. The command nullradix theme install FILE does the same.`}
+      submitLabel="Install"
+      plain
+      ready={file !== null}
+      pending={install.isPending}
+      dirty={file !== null}
+      onSubmit={() => {
+        if (file) install.mutate({ file }, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{THEME_LABEL.packageFile}</span>
+        <input
+          type="file"
+          accept={PACKAGE_EXTENSION}
+          disabled={install.isPending}
+          onChange={(event) => {
+            install.reset();
+            setFile(event.target.files?.[0] ?? null);
+          }}
+        />
+      </label>
+      <FormError
+        message={
+          facts ? null : problemMessage(install.error, MESSAGES, 'Could not install the package.')
+        }
+      />
+      {facts && asked && (
+        <ThemeConfirmDialog
+          facts={facts}
+          busy={install.isPending}
+          onConfirm={() => {
+            install.mutate({ file: asked.file, confirmed: true }, { onSuccess: onClose });
+          }}
+          onCancel={install.reset}
+        />
+      )}
+    </FormDialog>
   );
 }
 
 // Plain elements, never slots: the code switch must not depend on theme code.
 export function ThemesSection() {
   const themes = useQuery(themesQuery());
-  const install = useInstallTheme();
-  const input = useRef<HTMLInputElement>(null);
+  const [installing, setInstalling] = useState(false);
   const items = themes.data?.items ?? [];
-  const facts = confirmationOf(install.error);
-  const asked = install.variables;
 
   return (
     <section className="panel page-section settings-card" aria-labelledby="themes-heading">
-      <h3 id="themes-heading">{THEME_LABEL.installed}</h3>
+      <div className="settings-card-head">
+        <h3 id="themes-heading">{THEME_LABEL.installed}</h3>
+        <button
+          type="button"
+          className="btn"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setInstalling(true);
+          }}
+        >
+          {THEME_LABEL.installPackage}
+        </button>
+      </div>
       {themes.isError && <FormError message="Could not load the themes." />}
       {themes.data && items.length === 0 && (
         <p className="muted">
@@ -125,44 +184,13 @@ export function ThemesSection() {
           <RemoveRow key={theme.id} theme={theme} />
         ))}
       </ul>
-      <div className="theme-install">
-        <label className="field">
-          <span>{THEME_LABEL.installPackage}</span>
-          <input
-            ref={input}
-            type="file"
-            accept={PACKAGE_EXTENSION}
-            disabled={install.isPending}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              install.mutate(
-                { file },
-                {
-                  onSettled: () => {
-                    if (input.current) input.current.value = '';
-                  },
-                },
-              );
-            }}
-          />
-        </label>
-        <FormError
-          message={
-            facts ? null : problemMessage(install.error, MESSAGES, 'Could not install the package.')
-          }
+      {installing && (
+        <InstallDialog
+          onClose={() => {
+            setInstalling(false);
+          }}
         />
-        {facts && asked && (
-          <ThemeConfirmDialog
-            facts={facts}
-            busy={install.isPending}
-            onConfirm={() => {
-              install.mutate({ file: asked.file, confirmed: true });
-            }}
-            onCancel={install.reset}
-          />
-        )}
-      </div>
+      )}
     </section>
   );
 }

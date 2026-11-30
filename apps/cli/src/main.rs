@@ -1,6 +1,7 @@
 //! The `nullradix` command line and daemon.
 
 mod account;
+mod backup;
 mod board;
 mod claude;
 mod claude_slots;
@@ -10,6 +11,7 @@ mod confirm;
 mod connect;
 mod customize;
 mod daemon;
+mod database_backups;
 mod desktop;
 mod dispatcher;
 mod dispatcher_prompt;
@@ -36,6 +38,7 @@ mod session;
 mod status;
 mod step;
 mod stop;
+mod stop_signal;
 mod theme;
 mod theme_assets;
 mod theme_catalog;
@@ -134,6 +137,9 @@ enum Command {
     /// Run commands on the daemon's machine
     #[command(subcommand)]
     Run(run::RunCommand),
+    /// Back up the database, list the backups or restore one
+    #[command(subcommand)]
+    Backup(backup::BackupCommand),
     /// Serve the memory tools to Claude Code over stdio; the plugin starts this
     Mcp,
     /// Supervise one run; the daemon starts this, not people
@@ -276,6 +282,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let client = connect::connect(profile, cli.home.as_deref())?;
             run::run(command, &client)
         }
+        Command::Backup(command) => backup::run(command, profile, cli.home.as_deref()),
         Command::RunSupervisor { dir } => {
             nullradix_runner::supervise(&dir)
                 .with_context(|| format!("cannot record the result in {}", dir.display()))?;

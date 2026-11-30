@@ -2,4 +2,5 @@
 export const SNIPPET_LABEL = {
   name: 'Name',
   style: 'Style',
+  create: 'New snippet',
 } as const;

@@ -11,6 +11,14 @@ use crate::token;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Whether a daemon of `profile` is alive by its discovery file.
+pub(crate) fn daemon_running(profile: Profile, home: Option<&Path>) -> anyhow::Result<bool> {
+    let paths = Paths::resolve(profile.app_name(), home)?;
+    Ok(DiscoveryFile::in_dir(&paths.data)
+        .read()?
+        .is_some_and(|discovery| discovery.process_alive()))
+}
+
 /// Client for the running daemon of `profile`, authenticated with the local token.
 pub(crate) fn connect(profile: Profile, home: Option<&Path>) -> anyhow::Result<Client> {
     let paths = Paths::resolve(profile.app_name(), home)?;

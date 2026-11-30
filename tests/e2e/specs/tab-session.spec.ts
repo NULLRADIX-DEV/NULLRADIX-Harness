@@ -66,7 +66,8 @@ test('the link of nullradix confirm confirms the signed-in session from a second
 
 test('an account folder outside the accounts folder needs a confirmation', async ({ page }) => {
   await page.goto('/settings#accounts');
-  const form = page.getByRole('form', { name: 'New account' });
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New account' });
   await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Work');
   await form.getByText('Use an existing Claude folder').click();
   await form.getByRole('textbox', { name: 'Folder' }).fill('/tmp/outside-claude-folder');

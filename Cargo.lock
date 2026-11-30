@@ -1693,6 +1693,7 @@ dependencies = [
  "async-trait",
  "nullradix-app",
  "nullradix-domain",
+ "nullradix-os",
  "serde",
  "serde_json",
  "sqlx",

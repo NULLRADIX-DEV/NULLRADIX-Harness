@@ -90,6 +90,14 @@ function catalogServer(options: Options = {}) {
   return api;
 }
 
+// Opens the dialog for a new source and returns its address field.
+async function addressField() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Add a source' }));
+  return within(screen.getByRole('dialog', { name: 'Add a source' })).getByLabelText(
+    'Index address',
+  );
+}
+
 describe('CatalogSection', () => {
   it('says so when there is no source and offers no theme list', async () => {
     const api = catalogServer();
@@ -99,17 +107,17 @@ describe('CatalogSection', () => {
     expect(api.requests('GET /api/v1/theme-catalog/themes')).toHaveLength(0);
   });
 
-  it('adds a source with the typed address and clears the field', async () => {
+  it('adds a source with the typed address and closes the dialog', async () => {
     const api = catalogServer();
     renderApp('/settings#themes');
-    const input = await screen.findByLabelText('Add a source');
-    await userEvent.type(input, URL_A);
+    await userEvent.type(await addressField(), URL_A);
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     const list = screen.getByRole('list', { name: 'Catalog sources' });
     expect(await within(list).findByText(URL_A)).toBeInTheDocument();
     const [request] = api.requests('POST /api/v1/theme-catalog/sources');
     expect(await request?.json()).toEqual({ url: URL_A });
-    expect(input).toHaveValue('');
+    expect(screen.queryByRole('dialog', { name: 'Add a source' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add a source' })).toHaveFocus();
   });
 
   it('shows why an address was refused and says when it is a repeat', async () => {
@@ -117,7 +125,7 @@ describe('CatalogSection', () => {
       addProblem: problem(422, 'catalog-source-invalid', 'the address must start with https://'),
     });
     renderApp('/settings#themes');
-    await userEvent.type(await screen.findByLabelText('Add a source'), 'http://x.example.com/i');
+    await userEvent.type(await addressField(), 'http://x.example.com/i');
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     expect(await screen.findByText('the address must start with https://')).toBeInTheDocument();
   });
@@ -137,7 +145,7 @@ describe('CatalogSection', () => {
       ),
     });
     renderApp('/settings#themes');
-    await userEvent.type(await screen.findByLabelText('Add a source'), URL_A);
+    await userEvent.type(await addressField(), URL_A);
     await userEvent.type(screen.getByLabelText('Public key (optional)'), ' RWQabc ');
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     expect(await screen.findByText('the public key must be a minisign key')).toBeInTheDocument();
@@ -160,7 +168,7 @@ describe('CatalogSection', () => {
   it('knows a repeated address', async () => {
     catalogServer({ addProblem: problem(409, 'catalog-source-exists', 'exists') });
     renderApp('/settings#themes');
-    await userEvent.type(await screen.findByLabelText('Add a source'), URL_A);
+    await userEvent.type(await addressField(), URL_A);
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     expect(await screen.findByText('This address is already a source.')).toBeInTheDocument();
   });
@@ -206,14 +214,16 @@ describe('CatalogSection', () => {
     renderApp('/settings#themes');
     expect(await screen.findByText('v1.2.0 - Installed v1.0.0 from another source')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Replace Night Blue' }));
-    const confirm = within(screen.getByRole('group', { name: 'Replace Night Blue' }));
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Replace Night Blue' }));
     await userEvent.click(confirm.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('group', { name: 'Replace Night Blue' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('alertdialog', { name: 'Replace Night Blue' }),
+    ).not.toBeInTheDocument();
     const path = 'POST /api/v1/theme-catalog/sources/aaaaaaaaaaaa/themes/night-blue/install';
     expect(api.requests(path)).toHaveLength(0);
 
     await userEvent.click(screen.getByRole('button', { name: 'Replace Night Blue' }));
-    const again = within(screen.getByRole('group', { name: 'Replace Night Blue' }));
+    const again = within(screen.getByRole('alertdialog', { name: 'Replace Night Blue' }));
     await userEvent.click(again.getByRole('button', { name: 'Replace' }));
     await waitFor(() => {
       expect(api.requests(path)).toHaveLength(1);

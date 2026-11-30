@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type SubmitEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type SubmitEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useSlotted } from '../../shared/ui/useSlotted';
 
@@ -50,6 +57,8 @@ export function Modal({
   children,
 }: ModalProps) {
   const ref = useRef<HTMLFormElement>(null);
+  // read while rendering: a field with autofocus inside takes the focus before any effect runs
+  const [opener] = useState(() => document.activeElement);
   const pressedOnBackdrop = useRef(false);
   // the theme styles only the visible shell; role, focus and Escape stay here
   const slotted = useSlotted('Dialog', { labelledBy, role, className, children }, children);
@@ -58,12 +67,12 @@ export function Modal({
 
   useEffect(() => {
     const node = ref.current;
-    const previous = document.activeElement;
     // a field with autofocus took the focus while mounting
     if (node && !node.contains(document.activeElement)) (focusables(node)[0] ?? node).focus();
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) {
-        previous.focus();
+      // the body is what a disabled or removed button leaves focused: no opener to go back to
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
+        opener.focus();
         return;
       }
       // the opening button is gone: the dialog below, if any, takes the focus
@@ -72,7 +81,7 @@ export function Modal({
         .at(-1);
       below?.focus();
     };
-  }, []);
+  }, [opener]);
 
   function onKeyDown(event: KeyboardEvent<HTMLFormElement>) {
     const node = ref.current;
@@ -120,7 +129,11 @@ export function Modal({
         className={className}
         data-slot={replaced ? 'Dialog' : undefined}
         onKeyDown={onKeyDown}
-        onSubmit={onSubmit}
+        onSubmit={(event) => {
+          // the portal keeps React bubbling: a form around the opener must not submit too
+          event.stopPropagation();
+          onSubmit(event);
+        }}
       >
         {content}
       </form>
