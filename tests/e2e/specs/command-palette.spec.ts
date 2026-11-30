@@ -55,14 +55,14 @@ test('the palette enables and pauses the dispatcher and opens a settings page', 
   page,
 }) => {
   await page.goto('/board');
-  await expect(page.getByRole('button', { name: /^Dispatcher:/ })).toBeVisible();
+  const state = page.getByRole('button', { name: /^Dispatcher:/ });
+  await expect(state).toHaveText('Dispatcher: Off');
 
   let field = await openPalette(page);
   await field.fill('enable dispatcher');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: /^Dispatcher:/ })).not.toHaveText(
-    'Dispatcher: Off',
-  );
+  await expect(palette(page)).toBeHidden();
+  await expect(state).not.toHaveText('Dispatcher: Off');
 
   field = await openPalette(page);
   await field.fill('pause dispatcher');

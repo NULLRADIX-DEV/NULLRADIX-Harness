@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { board, boardServer, entry, ticket } from '../../test/boardServer';
+import { BOARD_ID, board, boardServer, entry, ticket } from '../../test/boardServer';
 import { configView, statusDto } from '../../test/dispatcherFixture';
 import { json, problem } from '../../test/fakeApi';
+import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
 
 const OTHER_BOARD = '0190a0b0-0000-7000-8000-0000000000b9';
@@ -265,5 +266,143 @@ describe('CommandPalette', () => {
       await userEvent.keyboard('{Control>}k{/Control}');
     });
     expect(field()).toHaveValue('');
+  });
+
+  it('takes Cmd+K on Apple systems and leaves Ctrl+K to the text field', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh)');
+    server();
+    renderApp('/inbox');
+    const button = await screen.findByRole('button', { name: /^Search/ });
+    expect(button).toHaveAttribute('aria-keyshortcuts', 'Meta+K');
+    expect(button).toHaveTextContent('Cmd K');
+    await userEvent.keyboard('{Control>}k{/Control}');
+    expect(palette()).toBeNull();
+    await openWithKeys('{Meta>}k{/Meta}');
+  });
+
+  it('does not open over another dialog', async () => {
+    server();
+    renderApp('/board');
+    await userEvent.click(await screen.findByRole('button', { name: 'New ticket' }));
+    const dialog = await screen.findByRole('dialog', { name: /New ticket/ });
+    await userEvent.keyboard('{Control>}k{/Control}');
+    expect(palette()).toBeNull();
+    expect(dialog).toBeInTheDocument();
+  });
+
+  it('keeps the highlighted row when tickets arrive later', async () => {
+    const { api } = server();
+    const held = gate();
+    api.set('GET /api/v1/tickets', async (request) => {
+      await held.opened;
+      const shown = new URL(request.url).searchParams.get('boardId') === BOARD_ID;
+      return json(200, { items: shown ? [ticket({ number: 9, title: 'Projects cleanup' })] : [] });
+    });
+    const { router } = renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.type(field(), 'projects');
+    expect(selected()).toHaveTextContent(/^Projects/);
+    await act(async () => {
+      held.open();
+      await held.opened;
+    });
+    expect(await results().findByRole('option', { name: /ARC-0009/ })).toBeInTheDocument();
+    expect(results().getAllByRole('option')[0]).toHaveTextContent('Projects cleanup');
+    expect(selected()).toHaveTextContent(/^Projects/);
+    await userEvent.keyboard('{Enter}');
+    expect(router.state.location.hash).toBe('#projects');
+  });
+
+  it('sends a dispatcher command once while it is still running', async () => {
+    const { api } = server();
+    const held = gate();
+    api.set('POST /api/v1/dispatcher/pause', async () => {
+      await held.opened;
+      return json(200, statusDto({ state: 'paused' }));
+    });
+    renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.type(field(), 'pause');
+    await results().findByRole('option', { name: /Pause the dispatcher/ });
+    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard('{Enter}');
+    held.open();
+    await waitFor(() => {
+      expect(palette()).toBeNull();
+    });
+    expect(api.requests('POST /api/v1/dispatcher/pause')).toHaveLength(1);
+  });
+
+  it('shows the failure of a command sent before the palette closed', async () => {
+    const { api } = server();
+    const held = gate();
+    api.set('POST /api/v1/dispatcher/pause', async () => {
+      await held.opened;
+      return problem(409, 'pause-refused', 'The dispatcher is off.');
+    });
+    renderApp('/board');
+    await screen.findByRole('button', { name: /^Dispatcher:/ });
+    await openWithKeys();
+    await userEvent.type(field(), 'pause');
+    await results().findByRole('option', { name: /Pause the dispatcher/ });
+    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard('{Escape}');
+    expect(palette()).toBeNull();
+    held.open();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The dispatcher is off.');
+  });
+
+  it('scrolls the highlighted row into view', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    server();
+    renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.keyboard('{ArrowUp}');
+    expect(scroll.mock.contexts.at(-1)).toBe(selected());
+    expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' });
+  });
+
+  it('moves the highlight with the pointer', async () => {
+    server();
+    renderApp('/inbox');
+    await openWithKeys();
+    const third = results().getAllByRole('option')[2];
+    if (!third) throw new Error('fewer than three rows');
+    fireEvent.mouseMove(third);
+    expect(selected()).toBe(third);
+    expect(field()).toHaveAttribute('aria-activedescendant', third.id);
+  });
+
+  it('says while the tickets load and when a list fails', async () => {
+    const { api } = server();
+    const held = gate();
+    api.set('GET /api/v1/tickets', async () => {
+      await held.opened;
+      return problem(500, 'internal', 'boom');
+    });
+    renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.type(field(), 'login');
+    expect(await screen.findByText('Loading tickets...')).toBeInTheDocument();
+    held.open();
+    expect(
+      await screen.findByText('Could not load the tickets of every board.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Loading tickets...')).toBeNull();
+  });
+
+  it('tells a screen reader how many rows match', async () => {
+    server();
+    renderApp('/inbox');
+    await openWithKeys();
+    const status = within(palette() ?? document.body).getByRole('status');
+    expect(status).toHaveTextContent(/^$/);
+    await userEvent.type(field(), 'dispatcher overview');
+    await waitFor(() => {
+      expect(status).toHaveTextContent(
+        `${String(results().getAllByRole('option').length)} results`,
+      );
+    });
   });
 });
