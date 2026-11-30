@@ -20,14 +20,19 @@ function probe() {
     longTaskMs: 0,
   };
   window.__bench = state;
-  // the heading of the column a card sits in, to see a ticket change its status
-  state.headingOf = (key) => {
-    const card = [...document.getElementsByTagName('article')].find(
+  state.cardOf = (key) =>
+    [...document.getElementsByTagName('article')].find(
       (article) =>
         article.dataset.id === key || article.querySelector('.card-id')?.textContent === key,
+    ) ?? null;
+  // the heading of the column a card sits in, to see a ticket change its status
+  state.headingOf = (key) =>
+    state.cardOf(key)?.closest('section, .column')?.querySelector('h2')?.textContent ?? null;
+  // columns that scroll; a long one may only put the cards in view into the page
+  state.scrollers = () =>
+    [...document.querySelectorAll('section, .column')].filter(
+      (column) => column.scrollHeight > column.clientHeight,
     );
-    return card?.closest('section, .column')?.querySelector('h2')?.textContent ?? null;
-  };
   window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
     supportsFiber: true,
     renderers: new Map(),
@@ -168,6 +173,41 @@ async function coldLoad(app, seed) {
   }
 }
 
+// Scrolls the columns until the card of the key is in the page and in view, as a user would.
+async function reveal(page, key) {
+  await page.evaluate(async (wanted) => {
+    const state = window.__bench;
+    const frame = () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      });
+    for (const column of state.scrollers()) {
+      if (state.cardOf(wanted) !== null) break;
+      column.scrollTop = 0;
+      await frame();
+      while (
+        state.cardOf(wanted) === null &&
+        column.scrollTop + column.clientHeight < column.scrollHeight
+      ) {
+        column.scrollTop += column.clientHeight / 2;
+        await frame();
+      }
+    }
+    const card = state.cardOf(wanted);
+    if (card === null) throw new Error(`no card ${wanted} on the board`);
+    card.scrollIntoView({ block: 'nearest' });
+    await frame();
+  }, key);
+}
+
+// Scrolls every column back to its top, where a board opens.
+async function toTop(page) {
+  await page.evaluate(() => {
+    for (const column of window.__bench.scrollers()) column.scrollTop = 0;
+  });
+  await sleep(SETTLE_MS);
+}
+
 // Interactions on one loaded board: open a ticket, change its status, switch boards.
 async function interactions(app, seed, runs, log) {
   const browser = await launch();
@@ -175,16 +215,18 @@ async function interactions(app, seed, runs, log) {
   try {
     const page = await browser.context.newPage();
     const entry = await app.uiEntry(seed);
-    if (entry.signIn) await page.goto(app.baseUrl + entry.signIn);
+    // as in the cold load: the sign-in lands on the board once the key is kept, then a reload
+    await page.goto(app.baseUrl + (entry.signIn ?? entry.path), { waitUntil: 'commit' });
+    await settled(page);
     await page.goto(app.baseUrl + entry.path, { waitUntil: 'commit' });
     await settled(page);
-    const mainCards = await page.evaluate(() => window.__bench.count);
     const ticket = seed.tickets.filter((candidate) => candidate.status === 'planned')[1].key;
     const card = page
       .locator(`article[data-id="${ticket}"], article:has(.card-id:text-is("${ticket}"))`)
       .first();
     const panel = page.locator('aside.db-panel');
     for (let i = -1; i < runs; i += 1) {
+      await reveal(page, ticket);
       const begin = now();
       await card.locator('button, .db-card-open').first().click();
       await panel
@@ -197,6 +239,7 @@ async function interactions(app, seed, runs, log) {
       if (i >= 0) out.openTicket.push(took);
     }
     log('  ui: open ticket done');
+    await reveal(page, ticket);
     await card.locator('button, .db-card-open').first().click();
     await panel
       .getByText(/\(\d+\/\d+\)/)
@@ -219,6 +262,9 @@ async function interactions(app, seed, runs, log) {
     }
     await panel.locator('button.db-panel-close').click();
     log('  ui: move ticket done');
+    // a board comes back with its columns at the top: count the cards there
+    await toTop(page);
+    const mainCards = await page.evaluate(() => window.__bench.count);
     for (let i = -1; i < runs; i += 1) {
       const begin = now();
       await app.uiSwitchBoard(page, 'Side');

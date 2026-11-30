@@ -5,8 +5,8 @@ use nullradix_app::AppError;
 use nullradix_app::auth::{Principal, decision_needs_person};
 use nullradix_app::comments::Author;
 use nullradix_app::tickets::{
-    self, HistoryLine, NewTicket, PlanInput, StepGuard, StepPatch, TicketDetail, TicketFilter,
-    TicketPatch, TicketScope, TicketView, WriteOptions,
+    self, CardView, HistoryLine, NewTicket, PlanInput, StepGuard, StepPatch, TicketDetail,
+    TicketFilter, TicketPatch, TicketScope, TicketView, WriteOptions,
 };
 use nullradix_app::worktrees;
 use nullradix_domain::{Column, Id, Priority, TicketKey, TicketStatus, Version};
@@ -246,6 +246,87 @@ impl From<TicketView> for TicketDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct TicketList {
     pub items: Vec<TicketDto>,
+}
+
+/// A long text of a ticket that a card only flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CardTextDto {
+    Plan,
+    Handbook,
+    Diagram,
+}
+
+/// What a board card shows of a ticket; the ticket itself loads when it opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDto {
+    /// Human key such as `ARC-0007`.
+    pub key: String,
+    /// The number in the key, which the search also accepts as `ARC-7`.
+    pub number: u32,
+    pub title: String,
+    pub status: TicketStatusDto,
+    pub priority: PriorityDto,
+    pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    pub needs_planning: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+    /// The long texts that hold more than whitespace.
+    pub texts: Vec<CardTextDto>,
+    /// Version of the ticket, for a change straight from the card.
+    pub version: i64,
+    pub column: ColumnDto,
+    /// Ahead of the work with an open dependency.
+    pub waiting: bool,
+    pub depends_open: Vec<String>,
+    pub steps_done: u32,
+    pub steps_total: u32,
+    /// Keys of the open questions about the ticket.
+    pub open_questions: Vec<String>,
+}
+
+impl From<CardView> for CardDto {
+    fn from(view: CardView) -> Self {
+        let card = view.card;
+        Self {
+            key: card.key.to_string(),
+            number: card.key.number(),
+            title: card.title.as_str().to_owned(),
+            status: card.status.into(),
+            priority: card.priority.into(),
+            labels: card.labels,
+            assignee: card.assignee,
+            needs_planning: card.needs_planning,
+            blocked_reason: card.blocked_reason,
+            texts: [
+                (card.texts.plan, CardTextDto::Plan),
+                (card.texts.handbook, CardTextDto::Handbook),
+                (card.texts.diagram, CardTextDto::Diagram),
+            ]
+            .into_iter()
+            .filter_map(|(present, text)| present.then_some(text))
+            .collect(),
+            version: card.version.value(),
+            column: view.column.into(),
+            waiting: view.column == Column::Waiting,
+            depends_open: keys(&view.depends_open),
+            steps_done: card.steps.done,
+            steps_total: card.steps.total,
+            open_questions: card
+                .open_questions
+                .iter()
+                .map(|question| question.key.to_string())
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CardList {
+    pub items: Vec<CardDto>,
 }
 
 /// One change in a ticket's history.
@@ -758,6 +839,14 @@ pub(crate) struct TicketPath {
     pub(crate) ticket_key: String,
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
+pub(crate) struct CardQuery {
+    /// The board whose cards to read.
+    board_id: Uuid,
+}
+
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query, rename_all = "camelCase")]
@@ -819,6 +908,32 @@ pub(crate) async fn list_tickets(
         .map(TicketDto::from)
         .collect();
     Ok(Json(TicketList { items }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/cards",
+    tag = "tickets",
+    params(CardQuery),
+    responses(
+        (status = 200, description = "Cards of the board in display order", body = CardList),
+        (status = 401, body = Problem),
+        (status = 404, body = Problem),
+        (status = 422, body = Problem),
+    )
+)]
+pub(crate) async fn list_cards(
+    State(state): State<ApiState>,
+    ApiQuery(query): ApiQuery<CardQuery>,
+) -> Result<Json<CardList>, ApiError> {
+    let items = state
+        .tickets
+        .cards(scope(None, Some(query.board_id)))
+        .await?
+        .into_iter()
+        .map(CardDto::from)
+        .collect();
+    Ok(Json(CardList { items }))
 }
 
 #[utoipa::path(

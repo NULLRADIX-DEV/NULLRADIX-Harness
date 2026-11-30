@@ -7,6 +7,7 @@ import { useInvalidate } from '../../shared/query/useInvalidate';
 import { boardKeys } from '../boards/queries';
 
 export type Ticket = components['schemas']['TicketDto'];
+export type TicketCard = components['schemas']['CardDto'];
 export type TicketDetail = components['schemas']['TicketDetailDto'];
 export type Step = components['schemas']['StepDto'];
 export type HistoryLine = components['schemas']['HistoryDto'];
@@ -33,11 +34,12 @@ export const ticketsLive: ChangeRegistry = {
   comment: [ticketKeys.all],
 };
 
-export function ticketsQuery(boardId: string) {
+// The cards of a board; a ticket loads its long texts only when it opens.
+export function cardsQuery(boardId: string) {
   return queryOptions({
     queryKey: ticketKeys.list(boardId),
     queryFn: async () =>
-      unwrap(await api.GET('/api/v1/tickets', { params: { query: { boardId } } })).items,
+      unwrap(await api.GET('/api/v1/cards', { params: { query: { boardId } } })).items,
   });
 }
 
@@ -116,6 +118,28 @@ export interface MoveTicketVars {
   acceptance?: string;
 }
 
+// The card of a moved ticket from the daemon's answer; a move leaves the long texts alone.
+function movedCard(card: TicketCard, ticket: Ticket): TicketCard {
+  return {
+    ...card,
+    title: ticket.title,
+    status: ticket.status,
+    priority: ticket.priority,
+    labels: ticket.labels,
+    assignee: ticket.assignee ?? null,
+    needsPlanning: ticket.needsPlanning,
+    blockedReason: ticket.blockedReason ?? null,
+    version: ticket.version,
+    column: ticket.column,
+    waiting: ticket.waiting,
+    dependsOpen: ticket.dependsOpen,
+    stepsDone: ticket.stepsDone,
+    stepsTotal: ticket.stepsTotal,
+    openQuestions: ticket.openQuestions.map((question) => question.key),
+  };
+}
+
+// The card moves on the answer unless a newer card came first; the refetch settles the rest.
 export function useMoveTicket() {
   const queryClient = useQueryClient();
   const changed = useTicketsChanged();
@@ -131,6 +155,11 @@ export function useMoveTicket() {
       queryClient.setQueryData<TicketDetail>(
         ticketKeys.detail(ticket.key),
         (detail) => detail && { ...detail, ticket },
+      );
+      queryClient.setQueryData<TicketCard[]>(ticketKeys.list(ticket.boardId), (cards) =>
+        cards?.map((card) =>
+          card.key === ticket.key && card.version < ticket.version ? movedCard(card, ticket) : card,
+        ),
       );
     },
     onSettled: changed,

@@ -4,6 +4,7 @@ import type {
   HistoryLine,
   Step,
   Ticket,
+  TicketCard,
   TicketChange,
   TicketDetail,
   TicketStatus,
@@ -79,6 +80,32 @@ export function ticket(overrides: Partial<Ticket> = {}): Ticket {
   };
 }
 
+// A ticket as the card list of the daemon shows it.
+export function cardOf(item: Ticket): TicketCard {
+  const texts = (['plan', 'handbook', 'diagram'] as const).filter(
+    (name) => item[name].trim() !== '',
+  );
+  return {
+    key: item.key,
+    number: item.number,
+    title: item.title,
+    status: item.status,
+    priority: item.priority,
+    labels: item.labels,
+    assignee: item.assignee ?? null,
+    needsPlanning: item.needsPlanning,
+    blockedReason: item.blockedReason ?? null,
+    texts,
+    version: item.version,
+    column: item.column,
+    waiting: item.waiting,
+    dependsOpen: item.dependsOpen,
+    stepsDone: item.stepsDone,
+    stepsTotal: item.stepsTotal,
+    openQuestions: item.openQuestions.map((question) => question.key),
+  };
+}
+
 export interface Entry {
   ticket: Ticket;
   steps: Step[];
@@ -127,11 +154,12 @@ function setup(boards: Board[], initial: Entry[]) {
   const entries = new Map(initial.map((item) => [item.ticket.key, item]));
   const api = fakeApi({
     'GET /api/v1/boards': () => json(200, { items: boards }),
-    'GET /api/v1/tickets': (request) => {
+    'GET /api/v1/cards': (request) => {
       const boardId = urlOf(request).searchParams.get('boardId');
       const items = [...entries.values()]
         .map((item) => item.ticket)
-        .filter((item) => boardId === null || item.boardId === boardId);
+        .filter((item) => item.boardId === boardId)
+        .map(cardOf);
       return json(200, { items });
     },
   });

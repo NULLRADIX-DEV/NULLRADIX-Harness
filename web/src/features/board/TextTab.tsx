@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent } from 'react';
-import { ticketsQuery, type Ticket } from '../tickets/queries';
+import { cardsQuery, type Ticket } from '../tickets/queries';
 import type { TicketActions } from './useTicketActions';
 import { MarkdownEditor, MarkdownView, MermaidBlock } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
@@ -34,7 +34,7 @@ export function TextTab({
   const title = `${ticket.key} ${label}`;
   // the board already holds this list; it only feeds the suggestions after `#`
   const { data: tickets = [] } = useQuery({
-    ...ticketsQuery(ticket.boardId),
+    ...cardsQuery(ticket.boardId),
     enabled: edit !== null && !diagram,
   });
 

@@ -776,6 +776,13 @@ impl TicketRepository for Hooked {
         self.inner.begin().await
     }
 
+    async fn cards(
+        &self,
+        scope: TicketScope,
+    ) -> Result<nullradix_app::tickets::CardSnapshot, AppError> {
+        self.inner.cards(scope).await
+    }
+
     async fn list(&self, scope: TicketScope) -> Result<TicketSnapshot, AppError> {
         let snapshot = self.inner.list(scope).await?;
         let ending = self.finish_on_list.lock().unwrap().take();

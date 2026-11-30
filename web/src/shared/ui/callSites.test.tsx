@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AcceptanceDialog } from '../../features/board/AcceptanceDialog';
 import { TicketCard } from '../../features/board/TicketCard';
 import { renderThemed } from '../../test/renderThemed';
-import { ticket } from '../../test/boardServer';
+import { cardOf, ticket } from '../../test/boardServer';
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -46,15 +46,18 @@ describe('slots at the call sites', () => {
   });
 
   it('styles the board card with the slots Card and Progress', () => {
-    renderThemed(<TicketCard ticket={ticket({ stepsTotal: 4, stepsDone: 1 })} onOpen={vi.fn()} />, {
-      id: 'ocean',
-      slots: {
-        Card: ({ children }) => <div data-testid="card-inside">{children}</div>,
-        Progress: ({ done, total, caption }) => (
-          <output>{`${String(done)} of ${String(total)} ${caption}`}</output>
-        ),
+    renderThemed(
+      <TicketCard ticket={cardOf(ticket({ stepsTotal: 4, stepsDone: 1 }))} onOpen={vi.fn()} />,
+      {
+        id: 'ocean',
+        slots: {
+          Card: ({ children }) => <div data-testid="card-inside">{children}</div>,
+          Progress: ({ done, total, caption }) => (
+            <output>{`${String(done)} of ${String(total)} ${caption}`}</output>
+          ),
+        },
       },
-    });
+    );
     expect(screen.getByRole('status')).toHaveTextContent('1 of 4 steps done');
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(screen.getByTestId('card-inside').closest('article')).toHaveAttribute(

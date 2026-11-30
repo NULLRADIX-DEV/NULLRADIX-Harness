@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent } from 'react';
-import { ticketsQuery, type Comment } from '../tickets/queries';
+import { cardsQuery, type Comment } from '../tickets/queries';
 import { dayLabel } from './TicketHistory';
 import type { TicketActions } from './useTicketActions';
 import { useNow } from '../../shared/lib/useNow';
@@ -27,7 +27,7 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
   const [body, setBody] = useState('');
   const [uploads, setUploads] = useState(0);
   const { data: tickets = [] } = useQuery({
-    ...ticketsQuery(boardId ?? ''),
+    ...cardsQuery(boardId ?? ''),
     enabled: boardId !== undefined && body !== '',
   });
   const empty = body.trim() === '';

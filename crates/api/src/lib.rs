@@ -214,10 +214,10 @@ pub use themes::{
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
 pub use tickets::{
-    AcceptTicket, AddStep, ChangeStep, ClaimPlanning, ClaimTicket, ColumnDto, CreateTicket,
-    HistoryDto, ImportTickets, ImportedTickets, MoveStep, MoveTicket, NextPlanning,
-    NextPlanningClaim, PriorityDto, ReleaseTicket, StepDto, TicketDetailDto, TicketDto, TicketList,
-    TicketStatusDto, UpdateTicket, WritePlan,
+    AcceptTicket, AddStep, CardDto, CardList, CardTextDto, ChangeStep, ClaimPlanning, ClaimTicket,
+    ColumnDto, CreateTicket, HistoryDto, ImportTickets, ImportedTickets, MoveStep, MoveTicket,
+    NextPlanning, NextPlanningClaim, PriorityDto, ReleaseTicket, StepDto, TicketDetailDto,
+    TicketDto, TicketList, TicketStatusDto, UpdateTicket, WritePlan,
 };
 pub use usage::{AccountStatusDto, AccountStatusList, UsageDto, UsageReasonDto, UsageWindowDto};
 pub use worktrees::{
@@ -520,6 +520,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(repositories::list_runners))
         .routes(routes!(repositories::list_repositories))
         .routes(routes!(tickets::list_tickets))
+        .routes(routes!(tickets::list_cards))
         .routes(routes!(tickets::create_ticket))
         .routes(routes!(tickets::import_tickets))
         .routes(routes!(
