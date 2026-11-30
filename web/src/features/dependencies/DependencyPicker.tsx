@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ticketsQuery, type Ticket } from '../tickets/queries';
+import { ticketsQuery } from '../tickets/queries';
 import { dependentsOf } from './graphView';
-import { pickerGroups, type PickerEntry } from './picker';
+import { pickerGroups, type PickerEntry, type PickerTarget } from './picker';
 import { dependencyGraphQuery } from './queries';
 
 export const NO_MATCH = 'No matching open ticket on this board.';
@@ -13,12 +13,12 @@ function optionId(list: string, key: string): string {
 
 // Search field with the open tickets of the board; tickets depending on this one are locked.
 function PickerList({
-  ticket,
+  target,
   busy,
   onPick,
   onClose,
 }: {
-  ticket: Ticket;
+  target: PickerTarget;
   busy: boolean;
   onPick: (key: string) => void;
   onClose: (back: boolean) => void;
@@ -26,20 +26,24 @@ function PickerList({
   const listId = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState<string | null>(null);
-  const board = useQuery(ticketsQuery(ticket.boardId));
-  const graph = useQuery(
-    dependencyGraphQuery(ticket.projectId, { kind: 'ticket', key: ticket.key }, true),
-  );
+  const { key } = target;
+  const board = useQuery(ticketsQuery(target.boardId));
+  // a ticket not yet created has no dependents to close a cycle with
+  const graph = useQuery({
+    ...dependencyGraphQuery(target.projectId, { kind: 'ticket', key: key ?? '' }, true),
+    enabled: key !== null,
+  });
   const dependents = useMemo(
     () =>
-      graph.data
-        ? dependentsOf(ticket.key, [...graph.data.edges, ...graph.data.cycleEdges])
+      key !== null && graph.data
+        ? dependentsOf(key, [...graph.data.edges, ...graph.data.cycleEdges])
         : new Set<string>(),
-    [graph.data, ticket.key],
+    [graph.data, key],
   );
-  const ready = board.data !== undefined && graph.data !== undefined && !graph.isPlaceholderData;
+  const known = key === null || (graph.data !== undefined && !graph.isPlaceholderData);
+  const ready = board.data !== undefined && known;
   const result = ready
-    ? pickerGroups(ticket, board.data, dependents, query)
+    ? pickerGroups(target, board.data, dependents, query)
     : { groups: [], more: 0 };
   const choices: PickerEntry[] = result.groups.flatMap((group) =>
     group.entries.filter((entry) => !entry.disabled),
@@ -64,7 +68,7 @@ function PickerList({
     }
   }
 
-  const failed = board.status === 'error' || graph.status === 'error';
+  const failed = board.status === 'error' || (key !== null && graph.status === 'error');
   return (
     <div className="dep-picker">
       <input
@@ -134,11 +138,11 @@ function PickerList({
 
 // Adds a dependency; the daemon still refuses self and cycle edges with its own rule.
 export function DependencyPicker({
-  ticket,
+  target,
   busy,
   onAdd,
 }: {
-  ticket: Ticket;
+  target: PickerTarget;
   busy: boolean;
   onAdd: (key: string) => Promise<boolean>;
 }) {
@@ -175,7 +179,7 @@ export function DependencyPicker({
   }
   return (
     <PickerList
-      ticket={ticket}
+      target={target}
       busy={busy}
       onClose={close}
       onPick={(key) => {

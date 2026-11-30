@@ -140,7 +140,7 @@ export function TicketDependencies({
         )}
         {editable && (
           <DependencyPicker
-            ticket={ticket}
+            target={ticket}
             busy={actions.busy}
             onAdd={(key) => actions.save({ dependsOnAdd: [key] })}
           />

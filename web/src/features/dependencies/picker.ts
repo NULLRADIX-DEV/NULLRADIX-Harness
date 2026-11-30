@@ -29,6 +29,14 @@ export interface PickerGroup {
   entries: PickerEntry[];
 }
 
+// The ticket getting dependencies; a ticket not yet created has no key.
+export interface PickerTarget {
+  projectId: string;
+  boardId: string;
+  key: string | null;
+  dependsOn: readonly string[];
+}
+
 export interface PickerResult {
   groups: PickerGroup[];
   // Matches left out beyond the limit.
@@ -56,7 +64,7 @@ export function matchesTicket(ticket: { key: string; title: string }, query: str
 
 // Open board tickets but itself and listed ones, by column; cycle candidates stay but are locked.
 export function pickerGroups(
-  ticket: { key: string; dependsOn: readonly string[] },
+  ticket: { key: string | null; dependsOn: readonly string[] },
   candidates: readonly PickerTicket[],
   dependents: ReadonlySet<string>,
   query: string,
