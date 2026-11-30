@@ -141,7 +141,7 @@ pub struct InvocationInput<'a> {
     /// Allowed in addition to the kind's own tools.
     pub extra_tools: &'a [String],
     /// The plugin serving the memory tools; runs get those of their kind.
-    pub memory_plugin: Option<&'a str>,
+    pub memory_plugin: &'a str,
     /// Ticket key for the ticket variable; research runs have none.
     pub ticket_key: Option<&'a str>,
     pub run_id: &'a str,
@@ -191,9 +191,7 @@ fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
             denied
         }
     };
-    if let Some(plugin) = input.memory_plugin {
-        denied.extend(memory_denied_tools(plugin, input.kind));
-    }
+    denied.extend(memory_denied_tools(input.memory_plugin, input.kind));
     denied
 }
 
@@ -208,9 +206,7 @@ fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
             tools
         }
     };
-    let memory = input.memory_plugin.map_or_else(Vec::new, |plugin| {
-        memory_tools(plugin, input.kind, &input.claude.allowed_tools)
-    });
+    let memory = memory_tools(input.memory_plugin, input.kind, &input.claude.allowed_tools);
     for tool in input.extra_tools.iter().chain(&memory) {
         if !tools.contains(tool) {
             tools.push(tool.clone());
@@ -340,7 +336,7 @@ mod tests {
             claude,
             profile,
             extra_tools: &[],
-            memory_plugin: None,
+            memory_plugin: "nullradix",
             ticket_key,
             run_id: "run-1",
             config_dir,
@@ -362,7 +358,7 @@ mod tests {
             claude: &config.claude,
             profile,
             extra_tools: extra,
-            memory_plugin: None,
+            memory_plugin: "nullradix",
             ticket_key: Some("ARC-0001"),
             run_id: "run-1",
             config_dir: None,

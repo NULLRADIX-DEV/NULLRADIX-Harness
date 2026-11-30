@@ -26,8 +26,8 @@ const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2024-11-05"];
 /// Largest message in bytes.
 pub const MCP_MESSAGE_MAX: usize = 1024 * 1024;
 /// Hits one search returns at most.
-const SEARCH_LIMIT_MAX: i64 = 50;
-const SEARCH_LIMIT_DEFAULT: i64 = 10;
+const SEARCH_LIMIT_MAX: u32 = 50;
+const SEARCH_LIMIT_DEFAULT: u32 = 10;
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -245,8 +245,9 @@ async fn search(
         Some(text) => Some(state.memory.board(&text).await?),
         None => None,
     };
+    // a limit beyond the range of u32 is as good as the largest one
     let limit = number_argument(arguments, "limit")?.map_or(SEARCH_LIMIT_DEFAULT, |limit| {
-        limit.clamp(1, SEARCH_LIMIT_MAX)
+        u32::try_from(limit.max(1)).map_or(SEARCH_LIMIT_MAX, |limit| limit.min(SEARCH_LIMIT_MAX))
     });
     let tag = match text_argument(arguments, "tag")? {
         Some(tag) => memory_tags(&[tag])
@@ -272,7 +273,7 @@ async fn search(
         kind,
         tag,
         scope,
-        limit: u32::try_from(limit).map_err(|_| arguments_problem("limit is out of range"))?,
+        limit,
         ..MemoryFilter::default()
     };
     let page = state.memory.list(actor, &filter).await?;
@@ -513,7 +514,7 @@ pub(crate) async fn mcp(
         return Ok((StatusCode::BAD_REQUEST, Json(answer)).into_response());
     };
     // every caller of the memory tools is an agent, headers or not
-    let actor = agent(&headers);
+    let actor = agent(&state, &headers).await?;
     Ok(match answer(&state, &actor, &message).await {
         Some(answer) => Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
@@ -527,19 +528,84 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::MCP_MESSAGE_MAX;
-    use crate::tests::{TestApi, as_person, bearer, in_run, open_session, send, test_api};
+    use crate::RUN_HEADER;
+    use crate::tests::{TestApi, as_person, bearer, open_session, send, test_api};
 
-    async fn post(api: &TestApi, body: String, run: bool) -> (u16, Value) {
+    /// A test daemon with a work run whose agent may propose.
+    struct McpApi {
+        api: TestApi,
+        run: String,
+    }
+
+    impl std::ops::Deref for McpApi {
+        type Target = TestApi;
+
+        fn deref(&self) -> &TestApi {
+            &self.api
+        }
+    }
+
+    async fn mcp_api() -> McpApi {
+        let api = test_api().await;
+        let run = dispatched_run(&api, "work").await;
+        McpApi { api, run }
+    }
+
+    /// A run of `kind` on a ticket of project RUN; the test runner records it as failed at once.
+    async fn dispatched_run(api: &TestApi, kind: &str) -> String {
+        if api
+            .projects
+            .list()
+            .await
+            .unwrap()
+            .iter()
+            .all(|p| p.key().as_str() != "RUN")
+        {
+            let project = api.projects.create("RUN", "Runs").await.unwrap();
+            let board = api
+                .boards
+                .create(project.id(), "Main", &api.person)
+                .await
+                .unwrap()
+                .board;
+            let path = format!(
+                "/api/v1/projects/{}/boards/{}/tickets",
+                project.id().as_uuid(),
+                board.id().as_uuid()
+            );
+            let (status, _) = http(api, "POST", &path, json!({ "title": "Work" })).await;
+            assert_eq!(status, 201);
+        }
+        let start = json!({
+            "kind": kind, "subjectKey": "RUN-1", "prompt": "Go.", "cwd": std::env::temp_dir()
+        });
+        let (status, _) = http(api, "POST", "/api/v1/dispatcher/runs", start).await;
+        assert_eq!(status, 503, "the test runner refuses, the run is kept");
+        let (_, runs) = http(
+            api,
+            "GET",
+            &format!("/api/v1/runs?ticketKey=RUN-1&kind={kind}"),
+            Value::Null,
+        )
+        .await;
+        runs["items"][0]["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn post_as(api: &TestApi, body: String, run: Option<&str>) -> (u16, Value) {
         let mut request = bearer(Request::post("/api/v1/memory/rpc"), &api.token)
             .header(header::CONTENT_TYPE, "application/json");
-        if run {
-            request = in_run(request);
+        if let Some(run) = run {
+            request = request.header(RUN_HEADER, run);
         }
         let (status, _, json) = send(&api.router, request.body(Body::from(body)).unwrap()).await;
         (status.as_u16(), json)
     }
 
-    async fn rpc(api: &TestApi, method: &str, params: Value) -> Value {
+    async fn post(api: &McpApi, body: String, run: bool) -> (u16, Value) {
+        post_as(api, body, run.then_some(api.run.as_str())).await
+    }
+
+    async fn rpc(api: &McpApi, method: &str, params: Value) -> Value {
         let message = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
         let (status, answer) = post(api, message.to_string(), true).await;
         assert_eq!(status, 200, "{answer}");
@@ -548,7 +614,7 @@ mod tests {
         answer
     }
 
-    async fn tool(api: &TestApi, name: &str, arguments: Value) -> Value {
+    async fn tool(api: &McpApi, name: &str, arguments: Value) -> Value {
         let answer = rpc(
             api,
             "tools/call",
@@ -573,10 +639,10 @@ mod tests {
 
     #[tokio::test]
     async fn initialize_echoes_known_versions_and_offers_the_newest_otherwise() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         for (asked, answered) in [
             ("2025-06-18", "2025-06-18"),
-            // 2025-03-26 asks for batches, which are not taken
+            // 2025-03-26 asks for batches; those are not taken
             ("2025-03-26", "2025-06-18"),
             ("2024-11-05", "2024-11-05"),
             ("1999-01-01", "2025-06-18"),
@@ -595,7 +661,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_three_tools_are_listed_and_none_decides() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let tools = rpc(&api, "tools/list", Value::Null).await["result"]["tools"].clone();
         let names: Vec<&str> = tools
             .as_array()
@@ -616,7 +682,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_without_a_run_or_session_is_not_offered_to_propose() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let (_, answer) = post(&api, list.to_string(), false).await;
         let names: Vec<&str> = answer["result"]["tools"]
@@ -634,15 +700,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_known_work_and_merge_runs_propose() {
+        let api = mcp_api().await;
+        let plan = dispatched_run(&api, "plan").await;
+        let missing = String::from("0190a000-0000-7000-8000-000000000000");
+        for run in [
+            Some(plan.as_str()),
+            Some("run-1"),
+            Some(missing.as_str()),
+            None,
+        ] {
+            let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+            let (_, answer) = post_as(&api, list.to_string(), run).await;
+            let names: Vec<&str> = answer["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, ["memory_search", "memory_get"], "{run:?}");
+            let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                "name": "memory_propose",
+                "arguments": { "kind": "experience", "title": "T", "body": "x" }
+            }});
+            let (_, answer) = post_as(&api, call.to_string(), run).await;
+            assert_eq!(
+                answer["result"]["structuredContent"]["code"], "memory-proposer-unknown",
+                "{run:?}"
+            );
+        }
+        let work = Some(api.run.as_str());
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let (_, answer) = post_as(&api, list.to_string(), work).await;
+        assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
     async fn a_get_is_not_allowed() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let (status, _) = http(&api, "GET", "/api/v1/memory/rpc", Value::Null).await;
         assert_eq!(status, 405);
     }
 
     #[tokio::test]
     async fn notifications_and_responses_get_no_answer() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         assert_eq!(
             post(&api, note.to_string(), false).await,
@@ -657,7 +759,7 @@ mod tests {
 
     #[tokio::test]
     async fn protocol_errors_are_json_rpc_errors() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let (status, answer) = post(&api, String::from("{not json"), false).await;
         assert_eq!(
             (status, answer["error"]["code"].as_i64()),
@@ -694,7 +796,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_over_the_cap_is_refused() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let padding = "x".repeat(MCP_MESSAGE_MAX);
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": padding });
         let (status, problem) = post(&api, message.to_string(), false).await;
@@ -704,7 +806,7 @@ mod tests {
 
     #[tokio::test]
     async fn browser_sessions_cannot_use_the_tools() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let cookie = open_session(&api).await;
         let request = as_person(Request::post("/api/v1/memory/rpc"), &cookie)
             .header(header::CONTENT_TYPE, "application/json")
@@ -719,7 +821,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_proposed_rule_waits_and_a_plain_experience_is_found_at_once() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let rule = tool(
             &api,
             "memory_propose",
@@ -749,13 +851,13 @@ mod tests {
         let (status, stored) =
             http(&api, "GET", &format!("/api/v1/memory/{id}"), Value::Null).await;
         assert_eq!(status, 200);
-        assert_eq!(stored["proposedBy"], "run:run-1");
+        assert_eq!(stored["proposedBy"], format!("run:{}", api.run));
         assert_eq!(stored["origin"], "agent");
     }
 
     #[tokio::test]
     async fn a_caller_without_a_run_or_session_cannot_propose() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "memory_propose",
             "arguments": { "kind": "constraint", "title": "Loopback only", "body": "No LAN." }
@@ -770,7 +872,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_shows_entries_in_force_and_own_proposals_only() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let own = tool(
             &api,
             "memory_propose",
@@ -803,7 +905,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_leaves_out_proposals_expired_and_archived_entries() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         tool(
             &api,
             "memory_propose",
@@ -843,7 +945,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_caps_the_limit_and_says_when_more_match() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         for n in 0..3 {
             let body = json!({ "kind": "doc", "title": format!("Doc {n}"), "body": "text" });
             http(&api, "POST", "/api/v1/memory", body).await;
@@ -868,7 +970,7 @@ mod tests {
 
     #[tokio::test]
     async fn bad_arguments_are_tool_errors_naming_the_field() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         for (name, arguments, code) in [
             (
                 "memory_propose",
@@ -926,7 +1028,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_refuses_a_board_of_another_project() {
-        let api = test_api().await;
+        let api = mcp_api().await;
         let mut projects = Vec::new();
         for key in ["ARC", "BOX"] {
             let (status, project) = http(

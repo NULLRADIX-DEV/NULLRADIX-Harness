@@ -216,7 +216,7 @@ impl DispatchRuns {
             claude: &view.config.claude,
             profile,
             extra_tools: &request.extra_tools,
-            memory_plugin: Some(&self.memory_plugin),
+            memory_plugin: &self.memory_plugin,
             ticket_key: (!request.kind.is_about_question()).then_some(subject.as_str()),
             run_id: &run_id,
             config_dir: account

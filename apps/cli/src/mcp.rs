@@ -155,6 +155,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_token_drops_the_client_for_a_new_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = io::BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0_u8; length];
+            request.read_exact(&mut body).unwrap();
+            let problem = json!({
+                "type": "about:blank", "title": "Unauthorized", "status": 401,
+                "detail": "the token is unknown", "code": "token-invalid"
+            })
+            .to_string();
+            let answer = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{problem}",
+                problem.len()
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+        });
+        let client = Client::new(
+            address,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(5),
+        )
+        .with_token(nullradix_app::auth::Secret::parse(&"d".repeat(64)).unwrap());
+        let mut daemon = Daemon {
+            profile: Profile::Release,
+            home: None,
+            client: Some(client),
+        };
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        let error = daemon.forward(&message).unwrap_err();
+        server.join().unwrap();
+        assert_eq!(code_of(&error), UNAUTHORIZED, "{error:#}");
+        assert!(daemon.client.is_none());
+    }
+
+    #[test]
     fn daemon_failures_get_fitting_codes() {
         let refused = |status: u16| {
             anyhow::Error::new(ClientError::Refused {

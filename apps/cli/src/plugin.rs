@@ -652,7 +652,7 @@ mod tests {
             }
             expected.push(json!("mcp"));
             assert_eq!(server["args"], Value::Array(expected));
-            // the run or session reaches the bridge, which names it in its agent headers
+            // the run or session reaches the bridge; it names them in its agent headers
             assert_eq!(
                 server["env"],
                 json!({
