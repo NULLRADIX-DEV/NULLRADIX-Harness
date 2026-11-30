@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
+import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
 import { NotesDialog } from '../notes/NotesDialog';
 import { BoardColumns } from './BoardColumns';
 import { BoardDialogs, type BoardDialogState } from './BoardDialogs';
@@ -24,6 +25,10 @@ export const BOARD_PARAM = 'board';
 export const NOTES_PARAM = 'notes';
 // Opens the new ticket dialog, also on a page already shown; read once, then dropped.
 export const NEW_PARAM = 'new';
+// Open the new board dialog and the dispatcher overview the same way.
+export const NEW_BOARD_PARAM = 'newBoard';
+export const OVERVIEW_PARAM = 'overview';
+const DIALOG_PARAMS = [NEW_PARAM, NOTES_PARAM, NEW_BOARD_PARAM, OVERVIEW_PARAM] as const;
 export const NO_BOARD_NOTICE = 'A ticket needs a board; create a board first.';
 export const NEW_WITHOUT_BOARDS_NOTICE =
   'The boards could not be loaded, so no new ticket was started. Try again.';
@@ -71,29 +76,38 @@ export function BoardPage() {
   // the first board replaces the button of its dialog
   const refocus = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [noting, setNoting] = useState(() => searchParams.get(NOTES_PARAM) === '1');
+  const [noting, setNoting] = useState(false);
+  const [overview, setOverview] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
-  const linkedNotes = searchParams.has(NOTES_PARAM);
-  // a new ticket asked for by link waits until the boards are known
-  const askedNew = searchParams.get(NEW_PARAM) === '1' && boards.data !== undefined;
-  const linkedNew = searchParams.has(NEW_PARAM) && (askedNew || boards.status !== 'pending');
-  if (askedNew && board && !creating) setCreating(true);
-  if (askedNew && !board && notice !== NO_BOARD_NOTICE) setNotice(NO_BOARD_NOTICE);
+  // a dialog asked for by link waits until the boards are known, then opens once per visit
+  const [opened, setOpened] = useState<string | null>(null);
+  const asked = (param: string) => searchParams.get(param) === '1' && boards.data !== undefined;
+  const linked = DIALOG_PARAMS.filter(
+    (param) => searchParams.has(param) && (asked(param) || boards.status !== 'pending'),
+  );
+  if (opened !== location.key && DIALOG_PARAMS.some(asked)) {
+    setOpened(location.key);
+    if (asked(NEW_PARAM) && board) setCreating(true);
+    if (asked(NEW_PARAM) && !board) setNotice(NO_BOARD_NOTICE);
+    if (asked(NOTES_PARAM) && board) setNoting(true);
+    if (asked(NEW_BOARD_PARAM)) setDialog({ kind: 'new', projectId: board?.projectId ?? null });
+    if (asked(OVERVIEW_PARAM)) setOverview(true);
+  }
   const newFailed = searchParams.get(NEW_PARAM) === '1' && boards.status === 'error';
   if (newFailed && notice !== NEW_WITHOUT_BOARDS_NOTICE) setNotice(NEW_WITHOUT_BOARDS_NOTICE);
+  const linkedKey = linked.join(',');
 
   // A link chose the board or a dialog; keep the choice and clear the address.
   useEffect(() => {
-    if (linkedBoard === null && !linkedNotes && !linkedNew) return;
+    if (linkedBoard === null && linkedKey === '') return;
     if (linkedBoard !== null) chooseBoardId(linkedBoard);
     const next = new URLSearchParams(searchParams);
     next.delete(BOARD_PARAM);
-    next.delete(NOTES_PARAM);
-    if (linkedNew) next.delete(NEW_PARAM);
+    for (const param of linkedKey.split(',')) next.delete(param);
     setSearchParams(next, { replace: true });
-  }, [linkedBoard, linkedNotes, linkedNew, searchParams, setSearchParams]);
+  }, [linkedBoard, linkedKey, searchParams, setSearchParams]);
 
   // Another board, chosen here or by a theme shell, ends what was open for the old one.
   const boardId = board?.id;
@@ -233,6 +247,14 @@ export function BoardPage() {
           setNotice(message);
         }}
       />
+      {overview && (
+        <DispatcherOverview
+          boardId={board?.id ?? null}
+          onClose={() => {
+            setOverview(false);
+          }}
+        />
+      )}
       {managing && (
         <BoardManagerDialog
           onClose={() => {

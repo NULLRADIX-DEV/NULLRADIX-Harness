@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import { hasEveryWord, queryWords } from '../../shared/lib/words';
 import { AccountsSection } from '../accounts/AccountsSection';
 import { ACCOUNT_LABEL } from '../accounts/labels';
 import { CustomizationsSection } from '../customizations/CustomizationsSection';
@@ -183,30 +184,28 @@ export function sectionOfHash(hash: string): ShownSection | null {
   return { section, sub: known ? sub : first };
 }
 
-// Every word of the query is part of one of the texts, in any order and case.
-function matches(texts: readonly string[], query: string): boolean {
-  const haystack = texts.join(' ').toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((word) => haystack.includes(word));
+// The lowercase text the filter and the command palette look for words in.
+export function subPageText(sub: SettingsSubPage): string {
+  return [sub.label, sub.hint, ...sub.keywords].join(' ').toLowerCase();
+}
+
+export function sectionText(section: SettingsSectionDef): string {
+  return [
+    section.title,
+    section.hint,
+    ...section.keywords,
+    ...(section.subs ?? []).map((sub) => `${sub.label} ${sub.hint}`),
+  ]
+    .join(' ')
+    .toLowerCase();
 }
 
 export function subPageMatches(sub: SettingsSubPage, query: string): boolean {
-  return matches([sub.label, sub.hint, ...sub.keywords], query);
+  return hasEveryWord(subPageText(sub), queryWords(query));
 }
 
 export function sectionMatches(section: SettingsSectionDef, query: string): boolean {
-  return matches(
-    [
-      section.title,
-      section.hint,
-      ...section.keywords,
-      ...(section.subs ?? []).map((sub) => `${sub.label} ${sub.hint}`),
-    ],
-    query,
-  );
+  return hasEveryWord(sectionText(section), queryWords(query));
 }
 
 // The sub-page holding the match, or none when the words are spread over several pages.
