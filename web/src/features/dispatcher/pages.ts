@@ -42,10 +42,10 @@ export const DISPATCHER_PAGES: readonly [DispatcherPage, ...DispatcherPage[]] = 
     {
       id: 'merging',
       label: 'Merge and worktrees',
-      hint: 'How finished tickets are merged and how a worktree is prepared.',
+      hint: 'How a worktree is prepared, checked and merged.',
       icon: 'M7 4v4a5 5 0 0 0 5 5h0a5 5 0 0 1 5 5v2M17 4v4a5 5 0 0 1-5 5M4 7l3-3 3 3M14 7l3-3 3 3',
     },
-    ['merging', 'worktreeSetup'],
+    ['merging', 'worktreeSetup', 'checks'],
   ),
   page(
     {
@@ -105,7 +105,7 @@ export function pageOfGroup(title: string): string | undefined {
 }
 
 const FIELD_PAGES: readonly [RegExp, string][] = [
-  [/^(worktreeSetup|joinWorktrees|mergeStrategy|reviewBeforeMerge)/, 'merging'],
+  [/^(worktreeSetup|checks|joinWorktrees|mergeStrategy|reviewBeforeMerge)/, 'merging'],
   [/^(profiles|ladder|rules|defaultProfile|escalate|allowFable)/, 'profiles'],
   [/^account/, 'accounts'],
   [/^(research|planning)/, 'research'],

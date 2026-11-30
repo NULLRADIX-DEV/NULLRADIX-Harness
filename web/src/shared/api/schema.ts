@@ -2594,6 +2594,59 @@ export interface components {
             removed: number;
             status: components["schemas"]["FileStatusDto"];
         };
+        /** @description The project checks of one work run, in the configured order. */
+        CheckReportDto: {
+            /** @description A required check failed; the ticket goes back to the agent. */
+            requiredFailed: boolean;
+            results: components["schemas"]["CheckResultDto"][];
+        };
+        /** @description One project check as it ran. */
+        CheckResultDto: {
+            /**
+             * Format: int32
+             * @description Exit code; none when it timed out, was skipped or never started.
+             */
+            code?: number | null;
+            cwd: string;
+            /** Format: int64 */
+            durationMs: number;
+            /** @description The end of what it printed. */
+            output: string;
+            required: boolean;
+            run: string;
+            status: components["schemas"]["CheckStatusDto"];
+        };
+        /**
+         * @description How one project check ended.
+         * @enum {string}
+         */
+        CheckStatusDto: "passed" | "failed" | "timed-out" | "skipped";
+        /** @description Build, test or lint command run in the worktree after a work run, before the review. */
+        CheckStepDto: {
+            /** @description Folder relative to the worktree root; `.` is the root itself. */
+            cwd: string;
+            /** @description A failed required check sends the ticket back to the agent; an advisory one is shown. */
+            required: boolean;
+            run: string;
+            /**
+             * Format: int64
+             * @description From 1 to 240.
+             */
+            timeoutMinutes: number;
+        };
+        /** @description A ticket whose project checks run now, after its work run. */
+        CheckingDto: {
+            /**
+             * Format: uuid
+             * @description The work run the checks belong to.
+             */
+            runId: string;
+            /** Format: int64 */
+            startedAt: number;
+            /** Format: int32 */
+            steps: number;
+            ticket: string;
+        };
         /** @description Where a repository is checked out. */
         CheckoutDto: {
             /** @description Root of the main checkout with forward slashes. */
@@ -2982,6 +3035,8 @@ export interface components {
             agentPrefix: string;
             allowFable: boolean;
             autopilot: components["schemas"]["AutopilotSettingsDto"];
+            /** @description Run in order after a work run finished its ticket, before the review or the merge. */
+            checks: components["schemas"]["CheckStepDto"][];
             claude: components["schemas"]["ClaudeSettingsDto"];
             defaultProfile: string;
             /** @description Off means nothing new starts; running runs are still evaluated. */
@@ -3037,6 +3092,8 @@ export interface components {
             accountPauses: components["schemas"]["AccountPauseDto"][];
             /** @description With `boardId`: whether the dispatcher takes tickets of this board. */
             boardDispatches?: boolean | null;
+            /** @description Tickets whose project checks run now, by key. */
+            checks: components["schemas"]["CheckingDto"][];
             /** @description Merge jobs still to be processed, oldest first. */
             merges: components["schemas"]["QueuedMergeDto"][];
             research: components["schemas"]["ResearchStatusDto"];
@@ -4298,6 +4355,7 @@ export interface components {
         RunDetailDto: components["schemas"]["RunDto"] & {
             /** @description Arguments after the program, as the run was started. */
             args: string[];
+            checks?: components["schemas"]["CheckReportDto"] | null;
             /** @description Working folder of a Claude run. */
             cwd?: string | null;
             deniedTools: components["schemas"]["DeniedToolDto"][];

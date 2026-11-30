@@ -9,6 +9,7 @@ use super::accounts::{
     UsageSampleRepository,
 };
 use super::candidates::Candidates;
+use super::check_port::CheckPort;
 use super::control::{ControlParts, DispatcherService};
 use super::detached::DetachedWorktreePort;
 use super::evaluate::EvaluateRuns;
@@ -56,6 +57,7 @@ pub struct DispatcherDeps {
     pub pauses: Arc<dyn AccountPauseRepository>,
     pub samples: Arc<dyn UsageSampleRepository>,
     pub setup: Arc<dyn WorktreeSetupPort>,
+    pub checks: Arc<dyn CheckPort>,
     pub detached: Arc<dyn DetachedWorktreePort>,
     pub tracking: Arc<dyn AutoRunRepository>,
     pub questions: Arc<QuestionService>,
@@ -160,6 +162,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         accounts: accounts.clone(),
         prompts: deps.prompts.clone(),
         setup: deps.setup,
+        checks: deps.checks,
         actors: deps.actors,
         log: log.clone(),
         aborts: aborts.clone(),

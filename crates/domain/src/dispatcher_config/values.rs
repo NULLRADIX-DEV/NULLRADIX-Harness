@@ -305,3 +305,23 @@ pub struct WorktreeSetupStep {
     pub cwd: String,
     pub run: String,
 }
+
+/// Longest command of a check step, in characters.
+pub const CHECK_COMMAND_MAX: usize = 2000;
+/// Longest folder of a check step, in characters.
+pub const CHECK_FOLDER_MAX: usize = 400;
+/// Most check steps a configuration holds.
+pub const CHECK_STEPS_MAX: usize = 20;
+/// Longest time limit of a check step, in minutes.
+pub const CHECK_TIMEOUT_MAX_MINUTES: i64 = 240;
+
+/// Build, test or lint command run in the worktree after a work run, before the review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckStep {
+    /// Folder relative to the worktree root; `.` is the root itself.
+    pub cwd: String,
+    pub run: String,
+    /// A failed required check sends the ticket back; an advisory one is only shown.
+    pub required: bool,
+    pub timeout_minutes: i64,
+}

@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use nullradix_domain::{
     AnsweredQuestion, Board, DispatcherConfig, Id, MergeRun, PlaceholderInfo, PlanRun, Project,
-    PromptKind, PromptRun, QuestionState, ResearchRun, TicketKey, Version, WorkRun,
+    PromptKind, PromptRun, QuestionState, ResearchRun, TicketKey, Version, WorkRun, check_feedback,
     default_template, describe, missing_parts, pending_feedback, placeholders, render_prompt,
-    required_parts, size_problem, ticket_branch, unknown_placeholders,
+    required_parts, runs_aborted_since_start, size_problem, ticket_branch, unknown_placeholders,
 };
 
+use crate::dispatch::runs::RunFilesPort;
 use crate::dispatcher_config::{ConfigView, DispatcherConfigService};
 use crate::memory::MemoryService;
 use crate::questions::{QuestionFilter, QuestionService};
@@ -149,6 +150,7 @@ pub struct DispatcherPromptService {
     tickets: Arc<TicketService>,
     questions: Arc<QuestionService>,
     memory: Arc<MemoryService>,
+    files: Arc<dyn RunFilesPort>,
 }
 
 impl std::fmt::Debug for DispatcherPromptService {
@@ -165,12 +167,14 @@ impl DispatcherPromptService {
         tickets: Arc<TicketService>,
         questions: Arc<QuestionService>,
         memory: Arc<MemoryService>,
+        files: Arc<dyn RunFilesPort>,
     ) -> Self {
         Self {
             config,
             tickets,
             questions,
             memory,
+            files,
         }
     }
 
@@ -185,6 +189,22 @@ impl DispatcherPromptService {
             Some(section) => format!("{}\n\n{section}", prompt.trim_end()),
             None => prompt,
         })
+    }
+
+    /// The required checks failed since the agent started last, oldest first.
+    async fn check_failures(&self, detail: &TicketDetail) -> Result<Vec<String>, AppError> {
+        let runs = runs_aborted_since_start(detail.comments.iter().map(|line| {
+            let record = line.comment.record();
+            (record.system_marker, record.run)
+        }));
+        let mut failures = Vec::new();
+        for run in runs {
+            let report = self.files.read_checks(run).await?;
+            if let Some(failure) = report.as_ref().and_then(|found| found.required_failure()) {
+                failures.push(check_feedback(failure));
+            }
+        }
+        Ok(failures)
     }
 
     /// Every kind with its default and own template.
@@ -290,6 +310,7 @@ impl DispatcherPromptService {
             answers: self.answers(&record.key, record.project).await?,
             branch: branch.to_owned(),
             feedback,
+            check_failures: self.check_failures(&detail).await?,
             ticket,
         });
         let prompt = render_prompt(&run, &config, config.prompts.get(PromptKind::Work))
@@ -394,6 +415,7 @@ impl DispatcherPromptService {
                     branch,
                     answers,
                     feedback,
+                    check_failures: self.check_failures(&detail).await?,
                 };
                 (PromptRun::Work(run), Vec::new())
             }
@@ -480,6 +502,7 @@ fn sample_run(kind: PromptKind, config: &DispatcherConfig) -> PromptRun {
             feedback: vec![String::from(
                 "Sample feedback from the review: please add a test for the error case.",
             )],
+            check_failures: Vec::new(),
             autopilot: config.autopilot_applies(&[]),
         }),
         PromptKind::Plan => PromptRun::Plan(PlanRun {

@@ -3,6 +3,7 @@
 mod accounts;
 mod branches;
 mod catalog_fetch;
+mod checks;
 mod claude_login;
 mod cleanup;
 mod curl;
@@ -20,6 +21,7 @@ mod plugin;
 mod protocol;
 mod review;
 mod setup;
+mod steps;
 mod supervisor;
 mod transcript;
 mod usage_api;
@@ -27,6 +29,7 @@ mod worktree;
 
 pub use accounts::{LocalAccountFolders, expand_home};
 pub use catalog_fetch::{CurlAssetFetcher, CurlCatalogFetcher};
+pub use checks::LocalChecks;
 pub use claude_login::LocalClaudeLogins;
 pub use detached::LocalDetached;
 pub use local::{LocalRunner, SupervisorCommand};

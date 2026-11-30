@@ -1,22 +1,14 @@
 //! Runs the setup commands of a new worktree on this machine.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::path::Path;
 
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::dispatch::setup::{SetupFailure, SetupOutcome, SetupRequest, WorktreeSetupPort};
-use nullradix_app::repositories::network_path_refused;
 use nullradix_domain::{NetworkShares, WorktreeSetupStep};
-use nullradix_os::ProcessTree;
 use tokio_util::sync::CancellationToken;
 
-/// Characters of a step's output kept, from the end.
-const OUTPUT_KEPT: usize = 20_000;
-const POLL: Duration = Duration::from_millis(25);
+use crate::steps::{StepCommand, StepEnd, run_step};
 
 /// Runs setup commands as child processes of the daemon.
 #[derive(Debug, Clone, Default)]
@@ -55,24 +47,29 @@ fn run_steps(
     cancel: &CancellationToken,
     shares: &NetworkShares,
 ) -> SetupOutcome {
-    let root = PathBuf::from(&request.root);
+    let root = Path::new(&request.root);
     for step in &request.steps {
         if cancel.is_cancelled() {
             return SetupOutcome::Cancelled;
         }
-        match run_step(&root, step, request, cancel, shares) {
-            StepEnd::Done => {}
+        let command = StepCommand {
+            root,
+            cwd: &step.cwd,
+            run: &step.run,
+            timeout: request.timeout,
+            git_bash: request.git_bash.as_deref(),
+        };
+        match run_step(command, cancel, shares) {
+            StepEnd::Done { .. } => {}
             StepEnd::Cancelled => return SetupOutcome::Cancelled,
-            StepEnd::Failed(failure) => return SetupOutcome::Failed(failure),
+            StepEnd::Failed {
+                code,
+                timed_out,
+                output,
+            } => return SetupOutcome::Failed(failure(step, code, timed_out, output)),
         }
     }
     SetupOutcome::Done
-}
-
-enum StepEnd {
-    Done,
-    Cancelled,
-    Failed(SetupFailure),
 }
 
 fn failure(
@@ -90,161 +87,12 @@ fn failure(
     }
 }
 
-/// The folder of a step when it lies inside the worktree, or the text of a refused path.
-fn folder_in(
-    root: &Path,
-    relative: &str,
-    shares: &NetworkShares,
-) -> Result<Option<PathBuf>, String> {
-    // check the name first, resolving a share already sends the login of the user
-    let (Some(root), Some(folder)) = (
-        crate::git::resolve(root, shares)?,
-        crate::git::resolve(&root.join(relative), shares)?,
-    ) else {
-        return Ok(None);
-    };
-    Ok((folder.starts_with(&root) && folder.is_dir()).then_some(folder))
-}
-
-/// The configured Git Bash; it must exist when one is configured.
-#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows runs Git Bash"))]
-fn configured_bash(git_bash: Option<&str>) -> Result<Option<&str>, String> {
-    match git_bash {
-        Some(path) if !Path::new(path).exists() => {
-            Err(format!("The configured Git Bash {path} does not exist."))
-        }
-        other => Ok(other),
-    }
-}
-
-#[cfg(windows)]
-fn shell(run: &str, git_bash: Option<&str>) -> Result<Command, String> {
-    use std::os::windows::process::CommandExt;
-    if let Some(bash) = configured_bash(git_bash)? {
-        let mut command = Command::new(bash);
-        command.arg("-c").arg(run);
-        return Ok(command);
-    }
-    let mut command = Command::new("cmd");
-    command
-        .args(["/d", "/s", "/c"])
-        .raw_arg(format!("\"{run}\""));
-    Ok(command)
-}
-
-#[cfg(not(windows))]
-#[allow(clippy::unnecessary_wraps, reason = "same shape as the Windows shell")]
-fn shell(run: &str, _git_bash: Option<&str>) -> Result<Command, String> {
-    let mut command = ProcessTree::command("/bin/sh");
-    command.arg("-c").arg(run);
-    Ok(command)
-}
-
-/// Reads a pipe to its end and keeps only the last `OUTPUT_KEPT` bytes.
-fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut kept = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let mut chunk = [0_u8; 8192];
-            while let Ok(read) = pipe.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                kept.extend_from_slice(&chunk[..read]);
-                if kept.len() > OUTPUT_KEPT {
-                    kept.drain(..kept.len() - OUTPUT_KEPT);
-                }
-            }
-        }
-        kept
-    })
-}
-
-fn tail(bytes: &[u8]) -> String {
-    // a cut in the middle of a character leaves continuation bytes first
-    let start = bytes
-        .iter()
-        .position(|byte| byte & 0xC0 != 0x80)
-        .unwrap_or(bytes.len());
-    let text = String::from_utf8_lossy(&bytes[start..]);
-    let count = text.chars().count();
-    if count <= OUTPUT_KEPT {
-        return text.into_owned();
-    }
-    text.chars().skip(count - OUTPUT_KEPT).collect()
-}
-
-fn run_step(
-    root: &Path,
-    step: &WorktreeSetupStep,
-    request: &SetupRequest,
-    cancel: &CancellationToken,
-    shares: &NetworkShares,
-) -> StepEnd {
-    let folder = match folder_in(root, &step.cwd, shares) {
-        Ok(Some(folder)) => folder,
-        Ok(None) => {
-            let output = format!("The folder {} does not exist in the worktree.", step.cwd);
-            return StepEnd::Failed(failure(step, None, false, output));
-        }
-        // a failed setup blocks the ticket once, an error would start the attempts over
-        Err(refused) => {
-            let message = network_path_refused(&refused).message().to_owned();
-            return StepEnd::Failed(failure(step, None, false, message));
-        }
-    };
-    let mut command = match shell(&step.run, request.git_bash.as_deref()) {
-        Ok(command) => command,
-        Err(message) => return StepEnd::Failed(failure(step, None, false, message)),
-    };
-    command
-        .current_dir(&folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut tree = match ProcessTree::spawn(&mut command) {
-        Ok(tree) => tree,
-        Err(error) => return StepEnd::Failed(failure(step, None, false, error.to_string())),
-    };
-    let stdout = drain(tree.take_stdout());
-    let stderr = drain(tree.take_stderr());
-    let started = Instant::now();
-    let (code, timed_out) = loop {
-        match tree.try_wait() {
-            Ok(Some(status)) => break (status.code(), false),
-            Ok(None) if cancel.is_cancelled() => {
-                let _ = tree.kill();
-                let _ = tree.wait();
-                return StepEnd::Cancelled;
-            }
-            Ok(None) if started.elapsed() > request.timeout => {
-                let _ = tree.kill();
-                let _ = tree.wait();
-                break (None, true);
-            }
-            Ok(None) => thread::sleep(POLL),
-            Err(error) => {
-                return StepEnd::Failed(failure(step, None, false, error.to_string()));
-            }
-        }
-    };
-    let mut output = tail(&stdout.join().unwrap_or_default());
-    let errors = tail(&stderr.join().unwrap_or_default());
-    if !errors.is_empty() {
-        if !output.is_empty() && !output.ends_with('\n') {
-            output.push('\n');
-        }
-        output.push_str(&errors);
-    }
-    if code != Some(0) || timed_out {
-        return StepEnd::Failed(failure(step, code, timed_out, output));
-    }
-    StepEnd::Done
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::steps::OUTPUT_KEPT;
 
     fn request(root: &Path, steps: &[(&str, &str)], timeout: Duration) -> SetupRequest {
         SetupRequest {
@@ -391,18 +239,6 @@ mod tests {
         assert!(!found.output.contains("line number 1 "));
     }
 
-    #[test]
-    fn a_configured_git_bash_that_is_missing_is_an_error() {
-        let temp = tempfile::tempdir().unwrap();
-        let gone = temp.path().join("no-bash.exe");
-        let gone = gone.to_string_lossy().into_owned();
-        let error = configured_bash(Some(&gone)).unwrap_err();
-        assert!(error.contains("does not exist"), "{error}");
-        assert_eq!(configured_bash(None), Ok(None));
-        let present = temp.path().to_string_lossy().into_owned();
-        assert_eq!(configured_bash(Some(&present)), Ok(Some(present.as_str())));
-    }
-
     #[cfg(windows)]
     #[tokio::test]
     async fn a_missing_git_bash_fails_the_step_instead_of_using_cmd() {
@@ -441,19 +277,6 @@ mod tests {
             .await
             .expect("the step must end once its main process ended");
         assert_eq!(outcome, SetupOutcome::Done);
-    }
-
-    #[test]
-    fn a_cut_in_the_middle_of_a_character_does_not_leave_a_replacement() {
-        let mut bytes = "\u{e9}".as_bytes()[1..].to_vec();
-        bytes.extend_from_slice(b"rest");
-        assert_eq!(tail(&bytes), "rest");
-    }
-
-    #[test]
-    fn a_missing_git_bash_error_names_the_path() {
-        let error = configured_bash(Some("/no/such/bash")).unwrap_err();
-        assert!(error.contains("/no/such/bash"), "{error}");
     }
 
     #[tokio::test]
