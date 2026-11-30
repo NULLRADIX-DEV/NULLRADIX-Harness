@@ -29,6 +29,8 @@ const TICKET_MESSAGES: ProblemMessages = {
   'not-needed-human-only': 'Only a person can mark a ticket as not needed.',
   'question-open': 'An open question holds this ticket back; decide it first.',
   'dependency-open': DEPENDENCY_OPEN_MESSAGE,
+  'dependency-self': 'A ticket cannot depend on itself.',
+  'dependency-unknown': 'That dependency does not exist.',
   'nothing-changed': 'Nothing changed.',
   'title-empty': 'The title must not be empty.',
   'step-empty': 'A step needs a text.',

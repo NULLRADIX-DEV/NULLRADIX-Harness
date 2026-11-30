@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH RECURSIVE\n                         up(id) AS (\n                           SELECT ?1\n                           UNION SELECT e.depends_on_id FROM up u\n                                 JOIN ticket_dependencies e ON e.ticket_id = u.id),\n                         down(id) AS (\n                           SELECT ?1\n                           UNION SELECT e.ticket_id FROM down d\n                                 JOIN ticket_dependencies e ON e.depends_on_id = d.id)\n                       SELECT t.rid AS \"rid!\" FROM tickets t\n                       WHERE t.id IN (SELECT id FROM up UNION SELECT id FROM down)",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "rid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "75bbfaca5ae9e6ae30a202c79cd4096816b944745b47b68a11abf6adc20d5d45"
+}

@@ -8,6 +8,8 @@ import {
   type Priority,
   type Ticket,
 } from '../tickets/queries';
+import { DependencyPicker } from '../dependencies/DependencyPicker';
+import '../dependencies/dependencies.css';
 import { ACCEPTANCE_QUESTION, createProblem, duplicateOf } from './messages';
 import { Modal } from './Modal';
 import { Input } from '../../shared/ui/Input';
@@ -20,7 +22,7 @@ interface Draft {
   priority: Priority;
   labels: string;
   acceptance: string;
-  dependsOn: string;
+  dependsOn: readonly string[];
   needsPlanning: boolean;
 }
 
@@ -30,7 +32,7 @@ const EMPTY: Draft = {
   priority: 'normal',
   labels: '',
   acceptance: '',
-  dependsOn: '',
+  dependsOn: [],
   needsPlanning: true,
 };
 
@@ -41,7 +43,7 @@ function inputOf(draft: Draft, allowDuplicate: boolean): CreateTicketInput {
     title: draft.title.trim(),
     priority: draft.priority,
     labels: splitList(draft.labels),
-    dependsOn: splitList(draft.dependsOn),
+    dependsOn: [...draft.dependsOn],
     needsPlanning: draft.needsPlanning,
     ...(description === '' ? {} : { description: draft.description }),
     ...(acceptance === '' ? {} : { acceptance }),
@@ -63,9 +65,11 @@ export function NewTicketDialog({
   const [asking, setAsking] = useState(false);
   const create = useCreateTicket();
   const titleId = useId();
-  const dirty = [draft.title, draft.description, draft.labels, draft.acceptance, draft.dependsOn]
-    .map((text) => text.trim())
-    .some((text) => text !== '');
+  const dirty =
+    draft.dependsOn.length > 0 ||
+    [draft.title, draft.description, draft.labels, draft.acceptance]
+      .map((text) => text.trim())
+      .some((text) => text !== '');
   const duplicate = duplicateOf(create.error);
 
   function edit(change: Partial<Draft>) {
@@ -149,19 +153,42 @@ export function NewTicketDialog({
             }}
           />
         </label>
-        <label className="field">
+        <div className="field" role="group" aria-label="Depends on">
           <span>Depends on</span>
-          <input
-            className="mono"
-            value={draft.dependsOn}
-            placeholder={`${board.projectKey}-0001, ...`}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => {
-              edit({ dependsOn: event.target.value });
+          {draft.dependsOn.length > 0 && (
+            <div className="dep-row">
+              {draft.dependsOn.map((key) => (
+                <span key={key} className="dep-item">
+                  <span className="dep">{key}</span>
+                  <button
+                    type="button"
+                    className="dep-remove"
+                    aria-label={`Remove ${key}`}
+                    title={`Remove ${key}`}
+                    onClick={() => {
+                      edit({ dependsOn: draft.dependsOn.filter((each) => each !== key) });
+                    }}
+                  >
+                    &times;
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <DependencyPicker
+            target={{
+              projectId: board.projectId,
+              boardId: board.id,
+              key: null,
+              dependsOn: draft.dependsOn,
+            }}
+            busy={create.isPending}
+            onAdd={(key) => {
+              edit({ dependsOn: [...draft.dependsOn, key] });
+              return Promise.resolve(true);
             }}
           />
-        </label>
+        </div>
         <label className="option-row db-field-check wide">
           <input
             type="checkbox"

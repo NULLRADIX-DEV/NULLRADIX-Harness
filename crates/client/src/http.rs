@@ -2116,6 +2116,9 @@ mod tests {
             logins: login_service(&accounts),
             boards,
             tickets,
+            dependency_graph: Arc::new(
+                nullradix_app::dependency_graph::DependencyGraphService::new(store.clone()),
+            ),
             comments,
             questions,
             worktrees,

@@ -9,6 +9,7 @@ mod change_feed;
 mod claude_theme;
 mod comments;
 mod customizations;
+mod dependency_graph;
 mod dispatch_accounts;
 mod dispatch_stats;
 mod dispatch_suggestions;

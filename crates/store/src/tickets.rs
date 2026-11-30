@@ -20,11 +20,11 @@ use crate::boards::missed;
 use crate::error::{database, missed_guard};
 use crate::{Store, StoreError, change_feed, comments, id_list, questions};
 
-fn corrupt(what: &str) -> StoreError {
+pub(crate) fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid {what}"))
 }
 
-fn ticket_key(project: &str, number: i64) -> Result<TicketKey, StoreError> {
+pub(crate) fn ticket_key(project: &str, number: i64) -> Result<TicketKey, StoreError> {
     let project = ProjectKey::parse(project).map_err(|_| corrupt("project key"))?;
     let number = u32::try_from(number).map_err(|_| corrupt("ticket number"))?;
     Ok(TicketKey::new(project, number))
@@ -38,7 +38,7 @@ fn area_json(items: &[String]) -> Result<String, StoreError> {
     serde_json::to_string(items).map_err(|_| corrupt("area list"))
 }
 
-fn status(text: &str) -> Result<TicketStatus, StoreError> {
+pub(crate) fn status(text: &str) -> Result<TicketStatus, StoreError> {
     text.parse().map_err(|_| corrupt("ticket status"))
 }
 

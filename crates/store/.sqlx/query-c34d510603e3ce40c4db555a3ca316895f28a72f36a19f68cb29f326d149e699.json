@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH seed(id) AS (SELECT id FROM tickets WHERE rid IN (SELECT value FROM json_each(?1)))\n           SELECT t.rid AS \"rid!\" FROM tickets t\n           WHERE t.id IN (\n             SELECT id FROM seed\n             UNION SELECT e.depends_on_id FROM seed s\n                   JOIN ticket_dependencies e ON e.ticket_id = s.id\n             UNION SELECT e.ticket_id FROM seed s\n                   JOIN ticket_dependencies e ON e.depends_on_id = s.id)",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "rid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c34d510603e3ce40c4db555a3ca316895f28a72f36a19f68cb29f326d149e699"
+}
