@@ -39,6 +39,16 @@ export interface SetupRow {
   run: string;
 }
 
+export interface CheckRow {
+  key: number;
+  cwd: string;
+  run: string;
+  required: boolean;
+  timeoutMinutes: string;
+}
+
+export const CHECK_TIMEOUT_MAX = 240;
+
 export interface DispatcherForm {
   enabled: boolean;
   wip: string;
@@ -53,6 +63,7 @@ export interface DispatcherForm {
   joinWorktrees: 'none' | 'same-spec';
   worktreeSetup: SetupRow[];
   worktreeSetupTimeoutMinutes: string;
+  checks: CheckRow[];
   profiles: ProfileRow[];
   defaultProfile: string;
   escalate: boolean;
@@ -112,6 +123,13 @@ export function toForm(config: DispatcherConfig): DispatcherForm {
     joinWorktrees: config.joinWorktrees,
     worktreeSetup: config.worktreeSetup.map((step, key) => ({ key, cwd: step.cwd, run: step.run })),
     worktreeSetupTimeoutMinutes: text(config.worktreeSetupTimeoutMinutes),
+    checks: config.checks.map((step, key) => ({
+      key,
+      cwd: step.cwd,
+      run: step.run,
+      required: step.required,
+      timeoutMinutes: text(step.timeoutMinutes),
+    })),
     profiles: config.profiles.map((profile, key) => ({
       key,
       id: profile.id ?? null,
@@ -211,6 +229,12 @@ export function toConfig(form: DispatcherForm, base: DispatcherConfig): Dispatch
       run: row.run.trim(),
     })),
     worktreeSetupTimeoutMinutes: number(form.worktreeSetupTimeoutMinutes),
+    checks: form.checks.map((row) => ({
+      cwd: row.cwd.trim() === '' ? '.' : row.cwd.trim(),
+      run: row.run.trim(),
+      required: row.required,
+      timeoutMinutes: number(row.timeoutMinutes),
+    })),
     claude: {
       ...base.claude,
       command: form.command.trim() === '' ? 'claude' : form.command.trim(),
@@ -316,6 +340,13 @@ export function checkForm(form: DispatcherForm): Record<string, string> {
     if (step.run.trim() === '') errors[`${path}.run`] = 'Enter a command.';
     const problem = folderProblem(step.cwd);
     if (problem !== null) errors[`${path}.cwd`] = problem;
+  });
+  form.checks.forEach((step, at) => {
+    const path = `checks[${String(at)}]`;
+    if (step.run.trim() === '') errors[`${path}.run`] = 'Enter a command.';
+    const problem = folderProblem(step.cwd);
+    if (problem !== null) errors[`${path}.cwd`] = problem;
+    whole(`${path}.timeoutMinutes`, step.timeoutMinutes, 1, CHECK_TIMEOUT_MAX);
   });
   return errors;
 }
@@ -444,4 +475,20 @@ export function addSetupStep(form: DispatcherForm): DispatcherForm {
 
 export function moveSetupStep(form: DispatcherForm, from: number, to: number): DispatcherForm {
   return { ...form, worktreeSetup: moved(form.worktreeSetup, from, to) };
+}
+
+// New checks are required with a quarter of an hour, like a typical test run.
+export function addCheckStep(form: DispatcherForm): DispatcherForm {
+  const row: CheckRow = {
+    key: nextKey(form.checks),
+    cwd: '',
+    run: '',
+    required: true,
+    timeoutMinutes: '15',
+  };
+  return { ...form, checks: [...form.checks, row] };
+}
+
+export function moveCheckStep(form: DispatcherForm, from: number, to: number): DispatcherForm {
+  return { ...form, checks: moved(form.checks, from, to) };
 }

@@ -10,8 +10,8 @@ use nullradix_app::dispatch::runs::{
 };
 use nullradix_app::runs::RunArtifact;
 use nullradix_domain::{
-    Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, Id, ModelUsage, RunKind,
-    RunProfile, RunResult, RunTrigger, RunUsage,
+    Abort, AbortCategory, CheckReport, CheckResult, CheckStatus, DeniedTool, DispatchOutcome,
+    DispatchRun, Id, ModelUsage, RunKind, RunProfile, RunResult, RunTrigger, RunUsage,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -361,6 +361,78 @@ pub struct RunDetailDto {
     pub prompt: Option<String>,
     pub denied_tools: Vec<DeniedToolDto>,
     pub screenshots: Vec<ScreenshotDto>,
+    /// The project checks run after a work run; none while none finished or none were set.
+    pub checks: Option<CheckReportDto>,
+}
+
+/// How one project check ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckStatusDto {
+    Passed,
+    /// Ended with another exit code, or could not start.
+    Failed,
+    TimedOut,
+    /// Not run because a required check before it failed.
+    Skipped,
+}
+
+impl From<CheckStatus> for CheckStatusDto {
+    fn from(status: CheckStatus) -> Self {
+        match status {
+            CheckStatus::Passed => Self::Passed,
+            CheckStatus::Failed => Self::Failed,
+            CheckStatus::TimedOut => Self::TimedOut,
+            CheckStatus::Skipped => Self::Skipped,
+        }
+    }
+}
+
+/// One project check as it ran.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResultDto {
+    pub cwd: String,
+    pub run: String,
+    pub required: bool,
+    pub status: CheckStatusDto,
+    /// Exit code; none when it timed out, was skipped or never started.
+    pub code: Option<i32>,
+    /// The end of what it printed.
+    pub output: String,
+    pub duration_ms: i64,
+}
+
+impl From<CheckResult> for CheckResultDto {
+    fn from(result: CheckResult) -> Self {
+        Self {
+            cwd: result.cwd,
+            run: result.run,
+            required: result.required,
+            status: result.status.into(),
+            code: result.code,
+            output: result.output,
+            duration_ms: result.duration_ms,
+        }
+    }
+}
+
+/// The project checks of one work run, in the configured order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckReportDto {
+    pub results: Vec<CheckResultDto>,
+    /// A required check failed; the ticket goes back to the agent.
+    pub required_failed: bool,
+}
+
+impl From<CheckReport> for CheckReportDto {
+    fn from(report: CheckReport) -> Self {
+        Self {
+            required_failed: report.required_failure().is_some(),
+            results: report.results.into_iter().map(Into::into).collect(),
+        }
+    }
 }
 
 impl From<RunDetail> for RunDetailDto {
@@ -378,6 +450,7 @@ impl From<RunDetail> for RunDetailDto {
                 .into_iter()
                 .map(ScreenshotDto::from)
                 .collect(),
+            checks: detail.checks.map(CheckReportDto::from),
             run: RunDto::from(detail.run),
         }
     }

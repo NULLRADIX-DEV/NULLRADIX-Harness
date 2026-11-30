@@ -119,6 +119,7 @@
     "response": {
       "json": {
         "args": [],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": null,
         "deniedTools": [],

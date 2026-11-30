@@ -130,8 +130,14 @@ impl ReviewGate {
         tests: &[TestRun],
     ) -> Result<(), AppError> {
         let changes = self.review.summary(ticket).await?;
+        let checks = self
+            .starter
+            .dispatch
+            .checks(run.id())
+            .await?
+            .map_or_default(|report| format!(", checks: {}", report.summary()));
         let body = format!(
-            "[dispatch] review: waiting for approval - {changes}, tests: {}.\nAccept it or return it to the agent in the review panel.",
+            "[dispatch] review: waiting for approval - {changes}, tests: {}{checks}.\nAccept it or return it to the agent in the review panel.",
             test_summary(tests)
         );
         let actor = self.starter.actor().await?;

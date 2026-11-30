@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '../../test/dispatcherFixture';
 import {
+  addCheckStep,
   addLadderStep,
   addProfile,
   addRule,
@@ -8,6 +9,7 @@ import {
   changeProfile,
   checkForm,
   folderProblem,
+  moveCheckStep,
   moveLadderStep,
   moveProfile,
   moveRule,
@@ -350,5 +352,60 @@ describe('worktree setup steps', () => {
     expect(folderProblem('web/app')).toBeNull();
     expect(folderProblem('/abs')).not.toBeNull();
     expect(folderProblem('a\\..\\b')).not.toBeNull();
+  });
+});
+
+describe('project checks', () => {
+  const steps = [
+    { cwd: '.', run: 'cargo build', required: true, timeoutMinutes: 20 },
+    { cwd: 'web', run: 'npm run lint', required: false, timeoutMinutes: 5 },
+  ];
+
+  it('are edited as rows and sent in order with their kind and limit', () => {
+    const config = { ...defaultConfig(), checks: steps };
+    const f = toForm(config);
+    expect(f.checks.map((row) => [row.run, row.required, row.timeoutMinutes])).toEqual([
+      ['cargo build', true, '20'],
+      ['npm run lint', false, '5'],
+    ]);
+    expect(toConfig(f, config).checks).toEqual(steps);
+    expect(toConfig(moveCheckStep(f, 1, 0), config).checks).toEqual([steps[1], steps[0]]);
+    expect(moveCheckStep(f, 0, -1).checks).toEqual(f.checks);
+  });
+
+  it('start required in the worktree root and trim what is typed', () => {
+    const added = addCheckStep(form());
+    expect(at(added.checks, 0)).toEqual({
+      key: 0,
+      cwd: '',
+      run: '',
+      required: true,
+      timeoutMinutes: '15',
+    });
+    expect(at(addCheckStep(added).checks, 1).key).toBe(1);
+    const typed = {
+      ...added,
+      checks: [{ key: 0, cwd: ' ', run: '  cargo test  ', required: false, timeoutMinutes: '3' }],
+    };
+    expect(toConfig(typed, defaultConfig()).checks).toEqual([
+      { cwd: '.', run: 'cargo test', required: false, timeoutMinutes: 3 },
+    ]);
+  });
+
+  it('are checked for a command, a folder inside the worktree and a limit up to four hours', () => {
+    const wrong = {
+      ...form(),
+      checks: [
+        { key: 0, cwd: '..', run: '', required: true, timeoutMinutes: '0' },
+        { key: 1, cwd: '.', run: 'ok', required: false, timeoutMinutes: '241' },
+        { key: 2, cwd: 'web', run: 'ok', required: true, timeoutMinutes: '240' },
+      ],
+    };
+    expect(checkForm(wrong)).toEqual({
+      'checks[0].run': 'Enter a command.',
+      'checks[0].cwd': 'The folder must not leave the worktree.',
+      'checks[0].timeoutMinutes': 'Enter a whole number from 1 to 240.',
+      'checks[1].timeoutMinutes': 'Enter a whole number from 1 to 240.',
+    });
   });
 });

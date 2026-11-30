@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     Actor, HOLD_NOTICE_MINUTES, HoldKind, MERGE_REASON, MergeJob, MergePhase, MergeStrategy,
-    SystemMarker, Ticket, TicketRecord, TicketStatus, Timestamp, WorktreePurpose,
+    RunKind, SystemMarker, Ticket, TicketRecord, TicketStatus, Timestamp, WorktreePurpose,
     finished_for_merge, merge_block_reason, merge_message, ready_to_merge,
 };
 
@@ -21,7 +21,7 @@ use crate::comments::CommentService;
 use crate::dispatcher_prompts::DispatcherPromptService;
 use crate::notifier::{NoNotifier, Notice, NoticeKind, Notifier};
 use crate::repositories::{RunnerService, runner_unreachable};
-use crate::runs::RunService;
+use crate::runs::{RunFilter, RunService};
 use crate::tickets::{TicketDetail, TicketFilter, TicketPatch, TicketService, WriteOptions};
 use crate::worktrees::{WorktreeEntry, WorktreeRepository, WorktreeService};
 use crate::{AppError, ChangeSignal, Clock, ErrorKind};
@@ -192,6 +192,12 @@ impl MergeAll {
             .collect();
         if !ready_to_merge(tickets.iter().copied()) {
             return self.wait(job, &branch).await;
+        }
+        // a done ticket whose run is not settled yet still has its checks and its gate ahead
+        for ticket in &tickets {
+            if unsettled(&self.parts.runs, &ticket.record().key.to_string()).await? {
+                return Ok(());
+            }
         }
         // the session ended and nothing settled it: it counts as not resolved
         if record.phase == MergePhase::ConflictSession {
@@ -684,6 +690,19 @@ impl MergeCatchUp {
     }
 }
 
+/// Whether the newest work run of the ticket ended without its outcome; checks may still run.
+async fn unsettled(runs: &RunService, key: &str) -> Result<bool, AppError> {
+    let filter = RunFilter {
+        subject_key: Some(key.to_owned()),
+        kind: Some(RunKind::Work),
+        ..RunFilter::default()
+    };
+    let newest = runs.find(&filter, 1).await?;
+    Ok(newest
+        .first()
+        .is_some_and(|run| !run.status().is_active() && run.outcome().is_none()))
+}
+
 #[async_trait]
 impl PassStep for MergeCatchUp {
     async fn run(&self, context: &PassContext, _report: &mut PassReport) -> Result<(), AppError> {
@@ -715,6 +734,10 @@ impl PassStep for MergeCatchUp {
                 || !context.config.autopilot_applies(&record.labels)
                 || working.contains(&key)
             {
+                continue;
+            }
+            // an ended run not settled yet still has its checks and its gate ahead
+            if unsettled(&self.runs, &key).await? {
                 continue;
             }
             let Some(entry) = self.worktrees.of_ticket(record.id).await? else {

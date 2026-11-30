@@ -1188,18 +1188,22 @@ mod tests {
             "worktreeSetup" => {
                 config["worktreeSetup"] = json!([{ "cwd": ".", "run": "npm ci" }]);
             }
+            "checks" => {
+                config["checks"] = json!([{ "cwd": ".", "run": "cargo test", "required": true, "timeoutMinutes": 10 }]);
+            }
             other => panic!("{other}"),
         }
         json!({ "version": view["version"], "config": config })
     }
 
-    const COMMAND_FIELDS: [&str; 6] = [
+    const COMMAND_FIELDS: [&str; 7] = [
         "claude.command",
         "claude.extraArgs",
         "claude.permissionMode",
         "claude.allowedTools",
         "claude.gitBashPath",
         "worktreeSetup",
+        "checks",
     ];
 
     async fn save(

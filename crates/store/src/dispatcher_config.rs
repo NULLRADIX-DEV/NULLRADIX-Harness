@@ -7,13 +7,14 @@ use nullradix_app::dispatcher_config::{
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity, FieldProblem, IdGenerator};
 use nullradix_domain::{
-    AccountStrategy, AutopilotSettings, ClaudeSettings, DispatcherConfig, Fingerprint,
+    AccountStrategy, AutopilotSettings, CheckStep, ClaudeSettings, DispatcherConfig, Fingerprint,
     JoinWorktrees, MergeStrategy, PlanningSettings, Profile, PromptKind, PromptTemplates,
     ResearchSettings, Rule, RuleCondition, TimeWindow, Timestamp, Version, WorktreeSetupStep,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
+use crate::dispatcher_checks::{read_checks, write_checks};
 use crate::error::database;
 use crate::{Store, StoreError, change_feed};
 
@@ -308,6 +309,7 @@ struct Lists {
     rules: Vec<Rule>,
     ladder: Vec<String>,
     worktree_setup: Vec<WorktreeSetupStep>,
+    checks: Vec<CheckStep>,
     prompts: PromptTemplates,
 }
 
@@ -329,6 +331,7 @@ fn assemble(row: SettingsRow, lists: Lists, names: &Names) -> Result<StoredConfi
         join_worktrees: parsed::<JoinWorktrees>(&row.join_worktrees, "worktree joining")?,
         worktree_setup: lists.worktree_setup,
         worktree_setup_timeout_minutes: row.worktree_setup_timeout_min,
+        checks: lists.checks,
         claude: row.claude()?,
         profiles: lists.profiles,
         default_profile: names.name(row.default_profile_id)?,
@@ -373,6 +376,7 @@ async fn read(connection: &mut SqliteConnection) -> Result<StoredConfig, AppErro
         rules: rules(connection, &names).await?,
         ladder: ladder(connection, &names).await?,
         worktree_setup: setup_steps(connection).await?,
+        checks: read_checks(connection).await?,
         prompts: templates(connection).await?,
         profiles,
     };
@@ -731,6 +735,7 @@ async fn write_lists(
         .await
         .map_err(database)?;
     }
+    write_checks(connection, &config.checks, at).await?;
     write_templates(connection, config, at).await
 }
 

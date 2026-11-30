@@ -14,6 +14,7 @@ use super::accounts::{
     AccountPick, AccountPicker, AccountRequest, PauseReason, PickContext, PickMode,
 };
 use super::candidates::{Candidate, Candidates};
+use super::checks::CheckingTicket;
 use super::local_time::LocalTime;
 use super::merge_jobs::MergeJobRepository;
 use super::pass::{DispatchPass, PassReport, counts_for_wip, idle_message};
@@ -115,6 +116,8 @@ pub struct DispatcherOverview {
     /// Whether the dispatcher takes tickets of the board; none without a board.
     pub board_dispatches: Option<bool>,
     pub research: ResearchOverview,
+    /// Tickets whose project checks run now, by key.
+    pub checks: Vec<CheckingTicket>,
 }
 
 /// The research runs and their automation.
@@ -295,6 +298,7 @@ impl DispatcherService {
             account_pauses,
             board_dispatches,
             research,
+            checks: self.starter.checking(),
         })
     }
 
