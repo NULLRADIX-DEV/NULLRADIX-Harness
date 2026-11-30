@@ -206,6 +206,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                     id={optionId(at)}
                     role="option"
                     aria-selected={at === current}
+                    aria-disabled={entry.target.kind === 'dispatcher' && commands.busy}
                     className={at === current ? 'palette-option active' : 'palette-option'}
                     onMouseMove={() => {
                       if (at !== current) setChosen(entry.id);

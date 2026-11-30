@@ -232,3 +232,21 @@
 .dispatcher-state.is-running {
   border-color: var(--primary);
 }
+
+/* A command failure no open view shows; bottom of every page until dismissed */
+.late-failure {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--blocked-fg);
+  box-shadow: 0 8px 24px var(--sheet-shadow);
+}

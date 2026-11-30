@@ -5,6 +5,7 @@ import { UsageMeter } from '../../features/accounts/UsageMeter';
 import { BoardSwitcher } from '../../features/board/BoardSwitcher';
 import { isModalOpen } from '../../features/board/Modal';
 import { DaemonStatus } from '../../features/daemon/DaemonStatus';
+import { LateCommandFailure, LateFailureProvider } from '../../features/dispatcher/lateFailure';
 import { CommandPalette } from '../../features/palette/CommandPalette';
 import { PaletteButton } from '../../features/palette/PaletteButton';
 import { OpenPaletteContext, usePaletteShortcut } from '../../features/palette/shortcut';
@@ -85,17 +86,20 @@ export function AppLayout() {
   }, []);
   usePaletteShortcut(openSearch);
   return (
-    <OpenPaletteContext value={openSearch}>
-      <NullradixThemeHost parts={parts} openSearch={openSearch}>
-        <Shell parts={parts} />
-        {searching && (
-          <CommandPalette
-            onClose={() => {
-              setSearching(false);
-            }}
-          />
-        )}
-      </NullradixThemeHost>
-    </OpenPaletteContext>
+    <LateFailureProvider>
+      <OpenPaletteContext value={openSearch}>
+        <NullradixThemeHost parts={parts} openSearch={openSearch}>
+          <Shell parts={parts} />
+          {searching && (
+            <CommandPalette
+              onClose={() => {
+                setSearching(false);
+              }}
+            />
+          )}
+          <LateCommandFailure />
+        </NullradixThemeHost>
+      </OpenPaletteContext>
+    </LateFailureProvider>
   );
 }

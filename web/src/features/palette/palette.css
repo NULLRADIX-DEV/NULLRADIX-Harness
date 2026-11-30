@@ -121,3 +121,8 @@
     outline-offset: -2px;
   }
 }
+
+.palette-option[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}

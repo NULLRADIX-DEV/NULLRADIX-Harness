@@ -1,5 +1,6 @@
 import { queryOptions, useIsMutating, useMutation } from '@tanstack/react-query';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef } from 'react';
+import { useLateFailure } from './lateFailure';
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
 import { useInvalidate } from '../../shared/query/useInvalidate';
@@ -34,7 +35,7 @@ export function dispatcherOverviewQuery(boardId: string | null) {
 
 export type DispatcherCommand = 'pause' | 'resume' | 'enable' | 'disable' | 'pass';
 
-// One key for the commands of every view; each reads the state of the last one sent.
+// One key for the commands of every view; a command of any of them makes all busy.
 const COMMAND_KEY = [...dispatcherKeys.all, 'command'] as const;
 
 async function sendCommand(command: DispatcherCommand) {
@@ -60,35 +61,10 @@ export interface CommandCallbacks {
   onError?: (error: Error) => void;
 }
 
-// A failure of a command from a view closed meanwhile; the indicator reports it once.
-let unseen: Error | null = null;
-const unseenListeners = new Set<() => void>();
-
-function setUnseen(error: Error | null): void {
-  if (unseen === error) return;
-  unseen = error;
-  for (const listener of unseenListeners) listener();
-}
-
-function subscribeUnseen(listener: () => void): () => void {
-  unseenListeners.add(listener);
-  return () => {
-    unseenListeners.delete(listener);
-  };
-}
-
-// Tests call it between cases; the failure lives for the whole visit otherwise.
-export function forgetUnseenCommandFailure(): void {
-  setUnseen(null);
-}
-
-export function useUnseenCommandFailure(): Error | null {
-  return useSyncExternalStore(subscribeUnseen, () => unseen);
-}
-
 // The dispatcher buttons of the indicator, the overview and the palette.
 export function useDispatcherCommands() {
   const invalidate = useInvalidate(dispatcherKeys.status());
+  const late = useLateFailure();
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -100,14 +76,14 @@ export function useDispatcherCommands() {
     mutationKey: COMMAND_KEY,
     mutationFn: sendCommand,
     onError: (error) => {
-      if (!mounted.current) setUnseen(error);
+      if (!mounted.current) late.report(error);
     },
     onSettled: invalidate,
   });
   const running = useIsMutating({ mutationKey: COMMAND_KEY });
   return {
     run: (command: DispatcherCommand, callbacks: CommandCallbacks = {}) => {
-      setUnseen(null);
+      late.clear();
       mutation.mutate(command, callbacks);
     },
     // a command of any view is still on its way

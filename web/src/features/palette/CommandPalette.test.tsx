@@ -325,6 +325,7 @@ describe('CommandPalette', () => {
     await userEvent.type(field(), 'pause');
     await results().findByRole('option', { name: /Pause the dispatcher/ });
     await userEvent.keyboard('{Enter}');
+    expect(selected()).toHaveAttribute('aria-disabled', 'true');
     await userEvent.keyboard('{Enter}');
     held.open();
     await waitFor(() => {
@@ -333,15 +334,14 @@ describe('CommandPalette', () => {
     expect(api.requests('POST /api/v1/dispatcher/pause')).toHaveLength(1);
   });
 
-  it('shows the failure of a command sent before the palette closed', async () => {
+  it('shows on any page the failure of a command sent before the palette closed', async () => {
     const { api } = server();
     const held = gate();
     api.set('POST /api/v1/dispatcher/pause', async () => {
       await held.opened;
       return problem(409, 'pause-refused', 'The dispatcher is off.');
     });
-    renderApp('/board');
-    await screen.findByRole('button', { name: /^Dispatcher:/ });
+    const { router } = renderApp('/inbox');
     await openWithKeys();
     await userEvent.type(field(), 'pause');
     await results().findByRole('option', { name: /Pause the dispatcher/ });
@@ -349,7 +349,13 @@ describe('CommandPalette', () => {
     await userEvent.keyboard('{Escape}');
     expect(palette()).toBeNull();
     held.open();
-    expect(await screen.findByRole('alert')).toHaveTextContent('The dispatcher is off.');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The dispatcher is off.');
+    await userEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(() => router.navigate('/board'));
+    await screen.findByRole('button', { name: /^Dispatcher:/ });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('scrolls the highlighted row into view', async () => {
@@ -412,7 +418,7 @@ describe('CommandPalette', () => {
       await held.opened;
       return json(200, { started: [], skipped: [] });
     });
-    const { router } = renderApp('/board');
+    const { router, queryClient } = renderApp('/board');
     await userEvent.click(await screen.findByRole('button', { name: /^Dispatcher:/ }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Run pass now' }));
     await openWithKeys();
@@ -421,6 +427,9 @@ describe('CommandPalette', () => {
     expect(palette()).toBeNull();
     expect(router.state.location.pathname).toBe('/inbox');
     held.open();
+    await waitFor(() => {
+      expect(queryClient.isMutating()).toBe(0);
+    });
   });
 
   it('highlights nothing when the highlighted action goes away', async () => {

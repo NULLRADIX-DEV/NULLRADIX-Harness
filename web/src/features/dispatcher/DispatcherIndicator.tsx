@@ -8,7 +8,6 @@ import { nextEdgeDelay } from './statusEdge';
 import {
   dispatcherStatusQuery,
   useDispatcherCommands,
-  useUnseenCommandFailure,
   type DispatcherCommand,
   type DispatcherStatus,
 } from './statusQueries';
@@ -61,7 +60,6 @@ export function DispatcherIndicator({ boardId = null }: { boardId?: string | nul
   const status = useQuery(dispatcherStatusQuery());
   useRefetchAtEdge(status);
   const commands = useDispatcherCommands();
-  const unseen = useUnseenCommandFailure();
   const [open, setOpen] = useState(false);
   const [overview, setOverview] = useState(false);
   const data = status.data;
@@ -150,9 +148,7 @@ export function DispatcherIndicator({ boardId = null }: { boardId?: string | nul
           </button>
         </div>
       )}
-      <FormError
-        message={problemMessage(commands.error ?? unseen, {}, 'The dispatcher request failed.')}
-      />
+      <FormError message={problemMessage(commands.error, {}, 'The dispatcher request failed.')} />
       {overview && (
         <DispatcherOverview
           boardId={boardId}
