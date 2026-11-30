@@ -1,10 +1,11 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BOARD_ID, board, boardServer, entry, ticket } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
 import { statusDto } from '../../test/dispatcherFixture';
 import { json } from '../../test/fakeApi';
+import { gate } from '../../test/gate';
 import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
 import { boardKeys, type Board } from '../boards/queries';
@@ -212,6 +213,50 @@ describe('BoardPage', () => {
       expect(window.location.search).toBe('');
     });
     expect(window.location.pathname).toBe('/board');
+  });
+
+  it('opens the notes, the new board dialog and the dispatcher overview by link on a shown board', async () => {
+    const { api } = boardServer({ entries: [entry(ticket())] });
+    api.set('GET /api/v1/dispatcher', () => json(200, statusDto()));
+    api.set('GET /api/v1/projects', () => json(200, { items: [] }));
+    const { router } = renderApp('/board', { history: 'browser' });
+    expect(await screen.findByText('Show the board')).toBeInTheDocument();
+
+    await act(() => router.navigate('/board?notes=1'));
+    expect(await screen.findByRole('dialog', { name: 'Notes on Main' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close notes' }));
+
+    await act(() => router.navigate('/board?newBoard=1'));
+    const created = await screen.findByRole('dialog', { name: 'New board' });
+    await userEvent.click(within(created).getByRole('button', { name: 'Cancel' }));
+
+    await act(() => router.navigate('/board?overview=1'));
+    expect(await screen.findByRole('dialog', { name: /^Dispatcher$/ })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+  });
+
+  it('keeps a linked dialog closed while the address still holds the link', async () => {
+    boardServer({ entries: [entry(ticket())] });
+    const { router } = renderApp('/board');
+    expect(await screen.findByText('Show the board')).toBeInTheDocument();
+    const go = router.navigate.bind(router);
+    // the page clears the address through the router; hold that back
+    const held = gate();
+    vi.spyOn(router, 'navigate').mockImplementation(async (...args: Parameters<typeof go>) => {
+      await held.opened;
+      await go(...args);
+    });
+    await act(() => go('/board?notes=1'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Close notes' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(router.state.location.search).toBe('?notes=1');
+    held.open();
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('');
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('opens the new ticket dialog from the address of a fresh page', async () => {

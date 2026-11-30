@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use strum::{EnumString, IntoStaticStr};
+use strum::{EnumString, IntoStaticStr, VariantArray};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
-use crate::{Board, Id, Project, Timestamp, Version, utf16_len};
+use crate::{Board, DEFAULT_ALLOWED_TOOLS, Id, Project, RunKind, Timestamp, Version, utf16_len};
 
 const MEMORY_TITLE_MAX: usize = 200;
 /// Largest body in bytes.
@@ -25,7 +25,19 @@ const MEMORY_SECTION_MAX: usize = 32 * 1024;
 /// Titles named at most when entries do not fit into the prompt section.
 const MEMORY_SECTION_OMITTED_MAX: usize = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, IntoStaticStr, EnumString)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    IntoStaticStr,
+    EnumString,
+    VariantArray,
+)]
 #[strum(serialize_all = "kebab-case")]
 pub enum MemoryKind {
     Rule,
@@ -302,6 +314,53 @@ pub fn memory_proposer(run: Option<&str>, session: Option<&str>) -> Option<Strin
             .map(|value| format!("{prefix}{value}"))
     };
     named("run:", run).or_else(|| named("session:", session))
+}
+
+/// Memory tools every run may use: they only read.
+const READ_TOOLS: [&str; 2] = ["memory_search", "memory_get"];
+const PROPOSE_TOOL: &str = "memory_propose";
+
+/// The full name Claude Code gives `tool` of the memory server of the plugin named `plugin`.
+fn memory_tool(plugin: &str, tool: &str) -> String {
+    let server: String = plugin
+        .chars()
+        .map(|letter| {
+            if letter.is_ascii_alphanumeric() || letter == '-' || letter == '_' {
+                letter
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("mcp__plugin_{server}_memory__{tool}")
+}
+
+/// Memory tools of `plugin` for a run of `kind`; a changed `allowed` list gets none added.
+#[must_use]
+pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<String> {
+    let names: Vec<&str> = match kind {
+        RunKind::Plan | RunKind::Research => READ_TOOLS.to_vec(),
+        RunKind::Work | RunKind::Merge => {
+            let own: BTreeSet<&str> = allowed.iter().map(String::as_str).collect();
+            if own != BTreeSet::from(DEFAULT_ALLOWED_TOOLS) {
+                return Vec::new();
+            }
+            READ_TOOLS.into_iter().chain([PROPOSE_TOOL]).collect()
+        }
+    };
+    names
+        .into_iter()
+        .map(|tool| memory_tool(plugin, tool))
+        .collect()
+}
+
+/// Memory tools a run of `kind` may never use, whatever the person's settings allow.
+#[must_use]
+pub fn memory_denied_tools(plugin: &str, kind: RunKind) -> Vec<String> {
+    match kind {
+        RunKind::Plan | RunKind::Research => vec![memory_tool(plugin, PROPOSE_TOOL)],
+        RunKind::Work | RunKind::Merge => Vec::new(),
+    }
 }
 
 /// When an entry is in force; either end may be open.
@@ -947,6 +1006,56 @@ mod tests {
         );
         assert_eq!(memory_proposer(Some(&format!("{longest}r")), None), None);
     }
+    #[test]
+    fn runs_get_the_memory_tools_of_their_kind_by_name() {
+        let shipped: Vec<String> = DEFAULT_ALLOWED_TOOLS
+            .iter()
+            .map(|tool| (*tool).to_owned())
+            .collect();
+        let read = [
+            "mcp__plugin_nullradix-dev_memory__memory_search",
+            "mcp__plugin_nullradix-dev_memory__memory_get",
+        ];
+        for kind in [RunKind::Plan, RunKind::Research] {
+            assert_eq!(
+                memory_tools("nullradix-dev", kind, &shipped),
+                read,
+                "{kind:?}"
+            );
+            assert_eq!(memory_tools("nullradix-dev", kind, &[]), read, "{kind:?}");
+        }
+        for kind in [RunKind::Work, RunKind::Merge] {
+            assert_eq!(
+                memory_tools("nullradix", kind, &shipped),
+                [
+                    "mcp__plugin_nullradix_memory__memory_search",
+                    "mcp__plugin_nullradix_memory__memory_get",
+                    "mcp__plugin_nullradix_memory__memory_propose",
+                ],
+                "{kind:?}"
+            );
+            let mut own = shipped.clone();
+            own.push(String::from("Bash(cargo test:*)"));
+            assert_eq!(memory_tools("nullradix", kind, &own), Vec::<String>::new());
+            // the same tools in another order or twice are still the shipped list
+            let mut shuffled = shipped.clone();
+            shuffled.reverse();
+            shuffled.push(shipped[0].clone());
+            assert_eq!(memory_tools("nullradix", kind, &shuffled).len(), 3);
+            assert_eq!(memory_denied_tools("nullradix", kind), Vec::<String>::new());
+        }
+        for kind in [RunKind::Plan, RunKind::Research] {
+            assert_eq!(
+                memory_denied_tools("nullradix", kind),
+                ["mcp__plugin_nullradix_memory__memory_propose"]
+            );
+        }
+        assert_eq!(
+            memory_tools("a b@c", RunKind::Plan, &[])[0],
+            "mcp__plugin_a_b_c_memory__memory_search"
+        );
+    }
+
     #[test]
     fn validity_needs_its_start_before_its_end() {
         assert_eq!(

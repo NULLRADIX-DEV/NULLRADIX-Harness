@@ -1,4 +1,5 @@
 {
+  "env": { "FAKE_CLAUDE_MODE": "sleep" },
   "title": "Agents propose, the person confirms or rejects, and always entries reach run prompts",
   "steps": [
     {
@@ -39,6 +40,25 @@
       }
     },
     {
+      "name": "a work run whose agent may propose",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/runs",
+        "body": {
+          "kind": "work",
+          "subjectKey": "arc-1",
+          "prompt": "Port the store.",
+          "cwd": "{{WORK}}"
+        },
+        "keep": ["dispatch.kind"]
+      },
+      "save": { "run": "json.id" }
+    },
+    {
+      "name": "the run is working",
+      "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "running" }
+    },
+    {
       "name": "an agent rule is a proposal",
       "http": {
         "method": "POST",
@@ -50,7 +70,7 @@
           "always": true
         },
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       },
       "save": {
@@ -86,7 +106,7 @@
           "body": "Put zig on PATH for clippy."
         },
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -102,7 +122,7 @@
           "always": true
         },
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -122,7 +142,7 @@
           "version": 1
         },
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -149,7 +169,7 @@
           "version": 1
         },
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -159,7 +179,7 @@
         "method": "DELETE",
         "path": "/api/v1/memory/{{rule}}?version=1",
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -172,7 +192,7 @@
           "version": 1
         },
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -185,7 +205,7 @@
           "version": 1
         },
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -195,7 +215,7 @@
         "method": "GET",
         "path": "/api/v1/memory/{{rule}}",
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -215,7 +235,7 @@
         "method": "GET",
         "path": "/api/v1/memory?state=proposed",
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -229,7 +249,7 @@
         },
         "auth": "session",
         "headers": {
-          "X-Nullradix-Run": "run-7"
+          "X-Nullradix-Run": "{{run}}"
         }
       }
     },
@@ -319,6 +339,14 @@
           "key": "ARC-1"
         }
       }
+    },
+    {
+      "name": "cancel the run",
+      "http": { "method": "POST", "path": "/api/v1/runs/{{run}}/cancel" }
+    },
+    {
+      "name": "the run is over",
+      "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "cancelled" }
     }
   ]
 }

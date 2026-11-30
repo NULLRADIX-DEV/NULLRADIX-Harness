@@ -14,11 +14,13 @@ mod desktop;
 mod dispatcher;
 mod dispatcher_prompt;
 mod hook;
+mod image_files;
 mod inbox;
 mod init;
 mod install;
 mod intake;
 mod logging;
+mod mcp;
 mod note;
 mod open;
 mod plan;
@@ -128,6 +130,8 @@ enum Command {
     /// Run commands on the daemon's machine
     #[command(subcommand)]
     Run(run::RunCommand),
+    /// Serve the memory tools to Claude Code over stdio; the plugin starts this
+    Mcp,
     /// Supervise one run; the daemon starts this, not people
     #[command(hide = true)]
     RunSupervisor { dir: PathBuf },
@@ -201,6 +205,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Status => status::run(profile, cli.home.as_deref()),
+        Command::Mcp => mcp::run(profile, cli.home.as_deref()),
         Command::Init(args) => init::run(&args, profile, cli.home.as_deref()),
         Command::Install(args) => install::run(&args, profile, cli.home.as_deref()),
         Command::Open => open::run(profile, cli.home.as_deref()),

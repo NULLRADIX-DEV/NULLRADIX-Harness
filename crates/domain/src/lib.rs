@@ -15,6 +15,7 @@ mod dispatcher_config;
 mod favorite;
 mod hook;
 mod id;
+mod image;
 mod inbox;
 mod memory;
 mod merge;
@@ -105,6 +106,10 @@ pub use favorite::{
 };
 pub use hook::{HookDetails, HookError, HookEvent, HookKind, SessionRef};
 pub use id::{Id, ParseIdError};
+pub use image::{
+    IMAGE_MAX_BYTES, IMAGE_STORE_MAX_BYTES, IMAGE_STORE_MAX_FILES, ImageError, ImageName,
+    image_names_in,
+};
 pub use inbox::{
     INBOX_DETAIL_MAX, INBOX_ORDER_MAX, INBOX_TITLE_MAX, InboxCounts, InboxError, InboxItem,
     InboxKind, InboxRef, SETUP_REASON, apply_order, clip, compare, note_text, order,
@@ -112,7 +117,8 @@ pub use inbox::{
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
     MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, Validity,
-    memory_body, memory_note, memory_proposer, memory_section, memory_tags, memory_title,
+    memory_body, memory_denied_tools, memory_note, memory_proposer, memory_section, memory_tags,
+    memory_title, memory_tools,
 };
 pub use merge::{
     HOLD_FILES_MAX, HOLD_NOTICE_MINUTES, HoldKind, MERGE_PROBLEM_MAX, MERGE_REASON_MAX, MergeJob,

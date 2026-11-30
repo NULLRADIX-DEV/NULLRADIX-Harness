@@ -21,10 +21,12 @@ mod favorites;
 mod health;
 mod hooks;
 mod host;
+mod images;
 mod inbox;
 mod known_values;
 mod limits;
 mod login;
+mod mcp;
 mod memory;
 mod merge;
 mod notes;
@@ -149,6 +151,7 @@ pub use favorites::{FavoriteDto, FavoriteList, MarkFavorite, ResumptionDto};
 pub use health::Health;
 pub use hooks::{HookEventDto, HookEventList, HookKindDto, HookReplyDto, RecordedHookDto};
 pub use host::AllowedHosts;
+pub use images::ImageDto;
 pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
 };
@@ -159,6 +162,7 @@ pub use limits::Limits;
 pub use login::{
     AccountLoginDto, CreateAccountLogin, LoginCode, LoginDto, LoginStateDto, StartLogin,
 };
+pub use mcp::MCP_MESSAGE_MAX;
 pub use memory::{
     CreateMemory, DecideMemory, MemoryDto, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
@@ -299,6 +303,7 @@ pub struct ApiState {
     pub themes: Arc<ThemeService>,
     pub theme_assets: Arc<ThemeAssets>,
     pub theme_previews: Arc<ThemePreviews>,
+    pub images: Arc<nullradix_app::images::ImageService>,
     pub catalog: Arc<CatalogService>,
     pub claude_theme: Arc<ClaudeThemeService>,
     pub autostart: Arc<AutostartService>,
@@ -343,6 +348,8 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             themes::reset_theme_settings
         ))
         .routes(routes!(themes::theme_file))
+        .routes(routes!(images::upload_image))
+        .routes(routes!(images::image))
         .routes(routes!(theme_fetch::fetch_theme_asset))
         .routes(routes!(themes::choose_theme))
         .routes(routes!(
@@ -391,6 +398,7 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory::reject_memory))
         .routes(routes!(memory::archive_memory))
         .routes(routes!(memory::restore_memory))
+        .routes(routes!(mcp::mcp))
 }
 
 fn run_routes() -> OpenApiRouter<ApiState> {
@@ -1041,6 +1049,7 @@ pub(crate) mod tests {
             store.clone(),
             store.clone(),
             runner,
+            "nullradix",
         ));
         let (sessions, favorites, hooks) = session_services(&store, &runners, &signal);
         let logins = test_logins(&accounts);
@@ -1201,6 +1210,10 @@ pub(crate) mod tests {
             themes: themes.clone(),
             theme_assets,
             theme_previews,
+            images: Arc::new(nullradix_app::images::ImageService::new(
+                Arc::new(nullradix_app::images::MemoryImages::default()),
+                store.clone(),
+            )),
             claude_theme: Arc::new(nullradix_app::claude_theme::ClaudeThemeService::new(
                 store.clone(),
                 themes.clone(),

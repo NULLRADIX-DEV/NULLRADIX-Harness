@@ -103,7 +103,7 @@ describe('TicketPanel', () => {
       'aria-selected',
       'true',
     );
-    expect(panel.getByText('Columns and cards')).toBeInTheDocument();
+    expect(await panel.findByText('Columns and cards')).toBeInTheDocument();
     expect(panel.getByRole('button', { name: 'ARC-0002' })).toHaveClass('is-open');
 
     await userEvent.click(panel.getByRole('tab', { name: 'History' }));
@@ -462,7 +462,7 @@ describe('TicketPanel', () => {
     renderApp('/board');
     const panel = await openTicket();
     await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
-    const editor = panel.getByRole('textbox', { name: 'Description' });
+    const editor = await panel.findByRole('textbox', { name: 'Description' });
     await userEvent.clear(editor);
     await userEvent.type(editor, 'Eight columns');
     await userEvent.click(panel.getByRole('button', { name: /Save/ }));
@@ -626,7 +626,7 @@ describe('TicketPanel', () => {
     renderApp('/board');
     const panel = await openTicket();
     await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
-    const editor = panel.getByRole('textbox', { name: 'Description' });
+    const editor = await panel.findByRole('textbox', { name: 'Description' });
     await userEvent.clear(editor);
     await userEvent.type(editor, 'Mine');
     await changeElsewhere(fake, { description: 'Theirs' });
@@ -649,7 +649,7 @@ describe('TicketPanel', () => {
     renderApp('/board');
     const panel = await openTicket();
     await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
-    await userEvent.type(panel.getByRole('textbox', { name: 'Description' }), ' more');
+    await userEvent.type(await panel.findByRole('textbox', { name: 'Description' }), ' more');
     await userEvent.keyboard('{Escape}');
 
     expect(screen.getByRole('dialog', { name: `Ticket ${KEY}` })).toBeInTheDocument();

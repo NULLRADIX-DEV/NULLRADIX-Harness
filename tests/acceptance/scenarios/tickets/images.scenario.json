@@ -1,0 +1,96 @@
+{
+  "title": "A pasted image is stored once by its checksum and served to a page with the cookie alone; tokens, SVG, odd names and callers without credentials are refused",
+  "steps": [
+    {
+      "name": "the header of a 16 by 8 WebP image",
+      "file": {
+        "path": "{{WORK}}/pasted.webp",
+        "text": "RIFF\u0004\u0000\u0000\u0000WEBPVP8X\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u000f\u0000\u0000\u0007\u0000\u0000"
+      }
+    },
+    {
+      "name": "an SVG with a script",
+      "file": {
+        "path": "{{WORK}}/pasted.svg",
+        "text": "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"
+      }
+    },
+    {
+      "name": "the person pastes the image",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/images",
+        "bodyFile": "{{WORK}}/pasted.webp",
+        "auth": "session"
+      },
+      "save": {
+        "name": "json.name"
+      }
+    },
+    {
+      "name": "the same bytes again keep the name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/images",
+        "bodyFile": "{{WORK}}/pasted.webp",
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a token cannot paste images",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/images",
+        "bodyFile": "{{WORK}}/pasted.webp"
+      }
+    },
+    {
+      "name": "an img tag loads it with the cookie alone",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/images/{{name}}",
+        "auth": "sessionNoKey"
+      }
+    },
+    {
+      "name": "an SVG is no image here",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/images",
+        "bodyFile": "{{WORK}}/pasted.svg",
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a name that climbs out of the folder is refused",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/images/..%2Fdaemon.json"
+      }
+    },
+    {
+      "name": "an unknown checksum is not found",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/images/0000000000000000000000000000000000000000000000000000000000000000.png"
+      }
+    },
+    {
+      "name": "the image needs credentials",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/images/{{name}}",
+        "auth": "none"
+      }
+    },
+    {
+      "name": "an upload needs the key of the tab, not the cookie alone",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/images",
+        "bodyFile": "{{WORK}}/pasted.webp",
+        "auth": "sessionNoKey"
+      }
+    }
+  ]
+}

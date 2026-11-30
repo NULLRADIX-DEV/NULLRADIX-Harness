@@ -18,6 +18,7 @@ pub mod favorites;
 mod flights;
 pub mod hooks;
 mod ids;
+pub mod images;
 pub mod inbox;
 pub mod known_values;
 pub mod login;

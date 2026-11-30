@@ -3,15 +3,15 @@
 use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use nullradix_app::AppError;
 use nullradix_app::memory::{
     MEMORY_PAGE_DEFAULT, MemoryActor, MemoryCursor, MemoryFilter, MemoryInput, MemoryPage,
     MemoryPatch, MemorySummary, MemoryView, ScopeFilter, ScopeInput, memory_invalid, scope_refused,
     tag_filter_invalid,
 };
+use nullradix_app::{AppError, ErrorKind};
 use nullradix_domain::{
-    MemoryError, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope, MemoryState, Timestamp,
-    memory_proposer, memory_tags,
+    Id, MemoryError, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope, MemoryState, Run, RunKind,
+    Timestamp, memory_proposer, memory_tags,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -341,17 +341,45 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
+/// Whether the run a header names is a running work or merge run; only those may propose.
+async fn proposing_run(state: &ApiState, text: &str) -> Result<bool, AppError> {
+    let Ok(id) = text.trim().parse::<Id<Run>>() else {
+        return Ok(false);
+    };
+    match state.runs.get(id).await {
+        // the bridge is a child of the run's Claude: a finished run cannot ask
+        Ok(run) => Ok(run.status().is_active()
+            && run
+                .dispatch()
+                .is_some_and(|dispatch| matches!(dispatch.kind, RunKind::Work | RunKind::Merge))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The agent the headers name; a run proposes only if the daemon knows it as a work or merge run.
+pub(crate) async fn agent(state: &ApiState, headers: &HeaderMap) -> Result<MemoryActor, AppError> {
+    let run = header_value(headers, RUN_HEADER);
+    if let Some(run) = run.filter(|run| !run.trim().is_empty())
+        && !proposing_run(state, run).await?
+    {
+        return Ok(MemoryActor::Agent { proposer: None });
+    }
+    Ok(MemoryActor::Agent {
+        proposer: memory_proposer(run, header_value(headers, SESSION_HEADER)),
+    })
+}
+
 /// The person, or the agent the headers name.
-pub(crate) fn actor(context: AgentContext, headers: &HeaderMap) -> MemoryActor {
+pub(crate) async fn actor(
+    state: &ApiState,
+    context: AgentContext,
+    headers: &HeaderMap,
+) -> Result<MemoryActor, AppError> {
     if context.is_agent() {
-        MemoryActor::Agent {
-            proposer: memory_proposer(
-                header_value(headers, RUN_HEADER),
-                header_value(headers, SESSION_HEADER),
-            ),
-        }
+        agent(state, headers).await
     } else {
-        MemoryActor::Person
+        Ok(MemoryActor::Person)
     }
 }
 
@@ -443,7 +471,7 @@ pub(crate) async fn list_memory(
     let filter = filter(&state, &query).await?;
     let page = state
         .memory
-        .list(&actor(context, &headers), &filter)
+        .list(&actor(&state, context, &headers).await?, &filter)
         .await?;
     Ok(Json(page.into()))
 }
@@ -484,7 +512,7 @@ pub(crate) async fn create_memory(
     };
     let view = state
         .memory
-        .create(&actor(context, &headers), &input)
+        .create(&actor(&state, context, &headers).await?, &input)
         .await?;
     let dto = MemoryDto::from(view);
     let mut response = HeaderMap::new();
@@ -513,7 +541,7 @@ pub(crate) async fn get_memory(
 ) -> Result<Json<MemoryDto>, ApiError> {
     let view = state
         .memory
-        .get(&actor(context, &headers), &path.id)
+        .get(&actor(&state, context, &headers).await?, &path.id)
         .await?;
     Ok(Json(view.into()))
 }
@@ -568,7 +596,7 @@ pub(crate) async fn update_memory(
     let view = state
         .memory
         .update(
-            &actor(context, &headers),
+            &actor(&state, context, &headers).await?,
             &path.id,
             &changes,
             AppError::client_version(input.version)?,
@@ -601,7 +629,7 @@ pub(crate) async fn delete_memory(
     state
         .memory
         .delete(
-            &actor(context, &headers),
+            &actor(&state, context, &headers).await?,
             &path.id,
             AppError::client_version(query.version)?,
         )
@@ -634,7 +662,7 @@ pub(crate) async fn confirm_memory(
     let view = state
         .memory
         .confirm(
-            &actor(context, &headers),
+            &actor(&state, context, &headers).await?,
             &path.id,
             input.note.as_deref(),
             AppError::client_version(input.version)?,
@@ -668,7 +696,7 @@ pub(crate) async fn reject_memory(
     let view = state
         .memory
         .reject(
-            &actor(context, &headers),
+            &actor(&state, context, &headers).await?,
             &path.id,
             input.note.as_deref(),
             AppError::client_version(input.version)?,
@@ -702,7 +730,7 @@ pub(crate) async fn archive_memory(
     let view = state
         .memory
         .archive(
-            &actor(context, &headers),
+            &actor(&state, context, &headers).await?,
             &path.id,
             AppError::client_version(input.version)?,
         )
@@ -735,7 +763,7 @@ pub(crate) async fn restore_memory(
     let view = state
         .memory
         .restore(
-            &actor(context, &headers),
+            &actor(&state, context, &headers).await?,
             &path.id,
             AppError::client_version(input.version)?,
         )
