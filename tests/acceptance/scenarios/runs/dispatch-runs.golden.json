@@ -342,7 +342,10 @@
           "Bash(git log:*)",
           "Bash(git branch:*)",
           "Bash(git add:*)",
-          "Bash(git commit:*)"
+          "Bash(git commit:*)",
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get",
+          "mcp__plugin_nullradix-dev_memory__memory_propose"
         ],
         "checks": null,
         "createdAt": "<TIME>",
@@ -543,7 +546,10 @@
           "Bash(git add:*)",
           "Bash(git commit:*)",
           "Bash(git merge:*)",
-          "Bash(git checkout:*)"
+          "Bash(git checkout:*)",
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get",
+          "mcp__plugin_nullradix-dev_memory__memory_propose"
         ],
         "checks": null,
         "createdAt": "<TIME>",
@@ -691,6 +697,7 @@
           "Bash(nullradix question answer:*)",
           "Bash(nullradix question discard:*)",
           "Bash(nullradix question reopen:*)",
+          "mcp__plugin_nullradix-dev_memory__memory_propose",
           "--allowedTools",
           "Read",
           "Glob",
@@ -703,7 +710,9 @@
           "Bash(nullradix research submit:*)",
           "Bash(git log:*)",
           "Bash(git show:*)",
-          "Bash(git diff:*)"
+          "Bash(git diff:*)",
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get"
         ],
         "checks": null,
         "createdAt": "<TIME>",
@@ -883,6 +892,7 @@
           "Bash(nullradix plan claim:*)",
           "Bash(nullradix plan release:*)",
           "Bash(nullradix plan next:*)",
+          "mcp__plugin_nullradix-dev_memory__memory_propose",
           "--allowedTools",
           "Read",
           "Glob",
@@ -899,7 +909,9 @@
           "Bash(nullradix question add:*)",
           "Bash(git log:*)",
           "Bash(git show:*)",
-          "Bash(git diff:*)"
+          "Bash(git diff:*)",
+          "mcp__plugin_nullradix-dev_memory__memory_search",
+          "mcp__plugin_nullradix-dev_memory__memory_get"
         ],
         "checks": null,
         "createdAt": "<TIME>",

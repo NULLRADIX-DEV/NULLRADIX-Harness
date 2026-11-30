@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Progress } from '../../shared/ui/Progress';
 import type { Step } from '../tickets/queries';
+import { MarkdownView } from '../markdown/lazy';
 import { StepForm } from './StepForm';
 import type { TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
@@ -209,7 +210,7 @@ export function TicketSteps({
                 {step.detail && (
                   <details className="db-step-detail">
                     <summary>Guidance</summary>
-                    <div className="db-text">{step.detail}</div>
+                    <MarkdownView source={step.detail} />
                   </details>
                 )}
               </li>

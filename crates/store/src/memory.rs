@@ -507,6 +507,14 @@ fn push_conditions(builder: &mut QueryBuilder<Sqlite>, filter: &MemoryFilter) {
                 .push(" AND m.board_id = ")
                 .push_bind(board.as_uuid());
         }
+        ScopeFilter::AppliesTo { project, board } => {
+            builder
+                .push(" AND (m.scope = 'global' OR (m.scope = 'project' AND m.project_id = ")
+                .push_bind(project.map(|id| id.as_uuid()))
+                .push(") OR (m.scope = 'board' AND m.board_id = ")
+                .push_bind(board.map(|id| id.as_uuid()))
+                .push("))");
+        }
     }
     if let Some(now) = filter.in_force_at {
         let now = now.as_millis();

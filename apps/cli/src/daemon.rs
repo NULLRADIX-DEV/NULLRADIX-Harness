@@ -28,6 +28,7 @@ use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
+use nullradix_app::images::ImageService;
 use nullradix_app::inbox::InboxService;
 use nullradix_app::login::LoginService;
 use nullradix_app::memory::MemoryService;
@@ -190,6 +191,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         &dispatcher_config,
         &account_services.accounts,
         &signal,
+        config.profile,
     )
     .await?;
     let (themes, catalog, customizations, snippets) = start_extensions(config, &store, &signal);
@@ -279,6 +281,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         themes,
         theme_assets,
         theme_previews,
+        images: start_images(config, &store),
         catalog,
         claude_theme,
         autostart,
@@ -650,6 +653,25 @@ fn start_theme_assets(config: &Config, themes: &Arc<ThemeService>) -> Arc<ThemeA
             config,
         ))),
     ))
+}
+
+/// Pasted images; the ones no text names any more go in the background after the start.
+fn start_images(config: &Config, store: &Store) -> Arc<ImageService> {
+    let images = Arc::new(ImageService::new(
+        Arc::new(crate::image_files::FolderImages::new(
+            config.paths.data.join("images"),
+        )),
+        Arc::new(store.clone()),
+    ));
+    let sweeping = images.clone();
+    tokio::spawn(async move {
+        match sweeping.sweep().await {
+            Ok(0) => {}
+            Ok(removed) => tracing::info!(removed, "removed pasted images no text names"),
+            Err(error) => tracing::warn!(%error, "cannot remove unused pasted images"),
+        }
+    });
+    images
 }
 
 /// Previews are only a copy and live in the cache folder.
@@ -1026,6 +1048,7 @@ async fn start_runs(
     dispatcher_config: &Arc<DispatcherConfigService>,
     accounts: &Arc<AccountService>,
     signal: &ChangeSignal,
+    profile: Profile,
 ) -> anyhow::Result<(Arc<RunService>, Arc<DispatchRuns>)> {
     let runs = RunService::new(
         Arc::new(store.clone()),
@@ -1047,6 +1070,7 @@ async fn start_runs(
         Arc::new(store.clone()),
         Arc::new(store.clone()),
         files,
+        profile.plugin_name(),
     ));
     Ok((runs, dispatch))
 }

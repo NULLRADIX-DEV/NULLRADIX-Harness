@@ -1,0 +1,517 @@
+[
+  {
+    "name": "initialize",
+    "request": {
+      "body": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "capabilities": {},
+          "clientInfo": {
+            "name": "scenario",
+            "version": "<VERSION>"
+          },
+          "protocolVersion": "2025-06-18"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "tools": {
+              "listChanged": false
+            }
+          },
+          "protocolVersion": "2025-06-18",
+          "serverInfo": {
+            "name": "nullradix-memory"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the initialized notification gets no answer",
+    "request": {
+      "body": {
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "status": 202
+    }
+  },
+  {
+    "name": "the tools",
+    "request": {
+      "body": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "tools/list"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": {
+          "tools": [
+            {
+              "annotations": {
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Finds active memory entries whose title, body or tags contain every word of the query. Narrow by kind, tag, project or board; global entries are always included. Returns ids, titles and the text around each hit.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "board": {
+                    "description": "Board id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "Only entries of this kind",
+                    "enum": [
+                      "rule",
+                      "constraint",
+                      "decision",
+                      "knowledge",
+                      "doc",
+                      "experience"
+                    ],
+                    "type": "string"
+                  },
+                  "limit": {
+                    "description": "Hits to return, 10 when left out",
+                    "maximum": 50,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "project": {
+                    "description": "Project key such as ARC, or project id",
+                    "type": "string"
+                  },
+                  "query": {
+                    "description": "Words every hit contains; empty lists the newest entries",
+                    "type": "string"
+                  },
+                  "tag": {
+                    "description": "Only entries with this tag",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "memory_search",
+              "title": "Search memory"
+            },
+            {
+              "annotations": {
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Returns one memory entry in full: an active one or a proposal of your own.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "description": "Id of the entry",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "name": "memory_get",
+              "title": "Read a memory entry"
+            }
+          ]
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person writes an entry",
+    "request": {
+      "body": {
+        "body": "The daemon picks a free loopback port.",
+        "kind": "knowledge",
+        "tags": [
+          "daemon"
+        ],
+        "title": "Ports"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The daemon picks a free loopback port.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "daemon"
+        ],
+        "title": "Ports",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-2>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-3>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-4>",
+        "ownerName": "tester",
+        "projectId": "<ID-2>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>/boards/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "ticket",
+    "request": {
+      "body": {
+        "title": "Port the store"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-2>/boards/<ID-3>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-3>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-4>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-5>",
+        "key": "ARC-0001",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-2>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Port the store",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "a work run whose agent may propose",
+    "request": {
+      "body": {
+        "cwd": "<WORK>",
+        "kind": "work",
+        "prompt": "Port the store.",
+        "subjectKey": "arc-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/dispatcher/runs"
+    },
+    "response": {
+      "json": {
+        "dispatch": {
+          "kind": "work"
+        }
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the run is working",
+    "reached": "running",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "cli": [
+      "mcp"
+    ],
+    "env": {
+      "NULLRADIX_RUN": "<ID-6>"
+    },
+    "exitCode": 0,
+    "name": "a work run lists the tools, proposes a rule and searches through the bridge",
+    "stderr": "",
+    "stdout": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":\"Memory of NULLRADIX: rules, constraints, decisions, knowledge, docs and experiences the person keeps. Search before you decide something the person may have settled and read hits with memory_get. Propose what you learn with memory_propose. Rules, constraints, decisions, knowledge and docs wait for the person; a plain experience counts at once.\",\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"nullradix-memory\",\"version\":\"<VERSION>\"}}}\n{\"id\":9,\"jsonrpc\":\"2.0\",\"result\":{\"tools\":[{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Finds active memory entries whose title, body or tags contain every word of the query. Narrow by kind, tag, project or board; global entries are always included. Returns ids, titles and the text around each hit.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"board\":{\"description\":\"Board id\",\"type\":\"string\"},\"kind\":{\"description\":\"Only entries of this kind\",\"enum\":[\"rule\",\"constraint\",\"decision\",\"knowledge\",\"doc\",\"experience\"],\"type\":\"string\"},\"limit\":{\"description\":\"Hits to return, 10 when left out\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"project\":{\"description\":\"Project key such as ARC, or project id\",\"type\":\"string\"},\"query\":{\"description\":\"Words every hit contains; empty lists the newest entries\",\"type\":\"string\"},\"tag\":{\"description\":\"Only entries with this tag\",\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"memory_search\",\"title\":\"Search memory\"},{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Returns one memory entry in full: an active one or a proposal of your own.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"id\":{\"description\":\"Id of the entry\",\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"},\"name\":\"memory_get\",\"title\":\"Read a memory entry\"},{\"annotations\":{\"destructiveHint\":false,\"idempotentHint\":false,\"openWorldHint\":false,\"readOnlyHint\":false},\"description\":\"Proposes an entry to the person. Rules, constraints, decisions, knowledge and docs wait for their confirmation; an experience counts at once unless it asks for always. Always entries go into every run prompt of their scope.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"always\":{\"description\":\"Ask for it in every run prompt\",\"type\":\"boolean\"},\"board\":{\"description\":\"Board id, for a board scope\",\"type\":\"string\"},\"body\":{\"description\":\"Markdown, at most 256 KiB\",\"type\":\"string\"},\"kind\":{\"description\":\"What the entry is\",\"enum\":[\"rule\",\"constraint\",\"decision\",\"knowledge\",\"doc\",\"experience\"],\"type\":\"string\"},\"project\":{\"description\":\"Project key or id, for a project scope\",\"type\":\"string\"},\"scope\":{\"description\":\"Where it applies, global when left out\",\"enum\":[\"global\",\"project\",\"board\"],\"type\":\"string\"},\"tags\":{\"description\":\"Tags of a-z, 0-9 and - _ . : /\",\"items\":{\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"title\":{\"description\":\"One line, at most 200 characters\",\"type\":\"string\"},\"validFrom\":{\"description\":\"Unix milliseconds\",\"type\":\"integer\"},\"validUntil\":{\"description\":\"Unix milliseconds\",\"type\":\"integer\"}},\"required\":[\"kind\",\"title\",\"body\"],\"type\":\"object\"},\"name\":\"memory_propose\",\"title\":\"Propose a memory entry\"}]}}\n{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"Proposed <ID-7>; it waits for the person to confirm it.\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"always\":false,\"id\":\"<ID-7>\",\"kind\":\"rule\",\"scope\":\"global\",\"state\":\"proposed\",\"tags\":[],\"title\":\"Never skip hooks\"}}}\n{\"id\":3,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"- <ID-1> [knowledge, global] Ports\\n  [Port]s\\n\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"items\":[{\"always\":false,\"excerpt\":\"The daemon picks a free loopback port.\",\"id\":\"<ID-1>\",\"kind\":\"knowledge\",\"scope\":\"global\",\"snippet\":\"[Port]s\",\"state\":\"active\",\"tags\":[\"daemon\"],\"title\":\"Ports\"}],\"more\":false}}}\n{\"error\":{\"code\":-32700,\"message\":\"the message is no JSON\"},\"id\":null,\"jsonrpc\":\"2.0\"}\n{\"id\":4,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"# Ports\\n\\nKind: knowledge. Scope: global. State: active. Tags: daemon.\\n\\nThe daemon picks a free loopback port.\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"always\":false,\"id\":\"<ID-1>\",\"kind\":\"knowledge\",\"scope\":\"global\",\"state\":\"active\",\"tags\":[\"daemon\"],\"title\":\"Ports\"}}}\n"
+  },
+  {
+    "cli": [
+      "mcp"
+    ],
+    "env": {
+      "NULLRADIX_RUN": "run-9"
+    },
+    "exitCode": 0,
+    "name": "a made-up run only reads",
+    "stderr": "",
+    "stdout": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"tools\":[{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Finds active memory entries whose title, body or tags contain every word of the query. Narrow by kind, tag, project or board; global entries are always included. Returns ids, titles and the text around each hit.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"board\":{\"description\":\"Board id\",\"type\":\"string\"},\"kind\":{\"description\":\"Only entries of this kind\",\"enum\":[\"rule\",\"constraint\",\"decision\",\"knowledge\",\"doc\",\"experience\"],\"type\":\"string\"},\"limit\":{\"description\":\"Hits to return, 10 when left out\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"project\":{\"description\":\"Project key such as ARC, or project id\",\"type\":\"string\"},\"query\":{\"description\":\"Words every hit contains; empty lists the newest entries\",\"type\":\"string\"},\"tag\":{\"description\":\"Only entries with this tag\",\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"memory_search\",\"title\":\"Search memory\"},{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Returns one memory entry in full: an active one or a proposal of your own.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"id\":{\"description\":\"Id of the entry\",\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"},\"name\":\"memory_get\",\"title\":\"Read a memory entry\"}]}}\n"
+  },
+  {
+    "name": "the proposal names the run and waits",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?state=proposed"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "Commit with hooks on.",
+            "id": "<ID-7>",
+            "kind": "rule",
+            "origin": "agent",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": "run:<ID-6>",
+            "scope": "global",
+            "state": "proposed",
+            "tags": [],
+            "title": "Never skip hooks",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no tool confirms",
+    "request": {
+      "body": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {},
+          "name": "memory_confirm"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "error": {
+          "code": -32602,
+          "message": "there is no tool memory_confirm"
+        },
+        "id": 5,
+        "jsonrpc": "2.0"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a browser session cannot use the tools",
+    "request": {
+      "auth": "session",
+      "body": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "method": "ping"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "code": "token-required",
+        "detail": "only token holders can use the memory tools",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:token-required"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "no token, no tools",
+    "request": {
+      "auth": "none",
+      "body": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "method": "ping"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "code": "credentials-missing",
+        "detail": "this route needs a token or a session",
+        "status": 401,
+        "title": "Unauthorized",
+        "type": "urn:nullradix:problem:credentials-missing"
+      },
+      "status": 401
+    }
+  },
+  {
+    "name": "cancel the run",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/runs/<ID-6>/cancel"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": {
+          "accountId": null,
+          "configHash": "99addd3c3d25a566",
+          "kind": "work",
+          "profile": {
+            "effort": "high",
+            "id": "<ID-8>",
+            "maxTurns": 80,
+            "model": "opus",
+            "name": "medium",
+            "timeoutMinutes": 90
+          },
+          "subjectKey": "ARC-0001",
+          "trigger": "manual"
+        },
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "work ARC-0001",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "status": 202
+    }
+  },
+  {
+    "field": "status",
+    "name": "the run is over",
+    "reached": "cancelled",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "cli": [
+      "mcp"
+    ],
+    "env": {
+      "NULLRADIX_RUN": "<ID-6>"
+    },
+    "exitCode": 0,
+    "name": "a finished run only reads",
+    "stderr": "",
+    "stdout": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"tools\":[{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Finds active memory entries whose title, body or tags contain every word of the query. Narrow by kind, tag, project or board; global entries are always included. Returns ids, titles and the text around each hit.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"board\":{\"description\":\"Board id\",\"type\":\"string\"},\"kind\":{\"description\":\"Only entries of this kind\",\"enum\":[\"rule\",\"constraint\",\"decision\",\"knowledge\",\"doc\",\"experience\"],\"type\":\"string\"},\"limit\":{\"description\":\"Hits to return, 10 when left out\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"project\":{\"description\":\"Project key such as ARC, or project id\",\"type\":\"string\"},\"query\":{\"description\":\"Words every hit contains; empty lists the newest entries\",\"type\":\"string\"},\"tag\":{\"description\":\"Only entries with this tag\",\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"memory_search\",\"title\":\"Search memory\"},{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Returns one memory entry in full: an active one or a proposal of your own.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"id\":{\"description\":\"Id of the entry\",\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"},\"name\":\"memory_get\",\"title\":\"Read a memory entry\"}]}}\n"
+  }
+]

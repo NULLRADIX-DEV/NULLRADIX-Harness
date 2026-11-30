@@ -18,12 +18,17 @@ pub(crate) async fn buffer_small_body(request: Request, next: Next) -> Response 
     let (parts, body) = request.into_parts();
     match read_prefix(body).await {
         Ok(body) => next.run(Request::from_parts(parts, body)).await,
-        Err(_) => problem::response(
-            StatusCode::BAD_REQUEST,
-            "request-body-unreadable",
-            "the request body could not be read",
-        ),
+        Err(_) => unreadable(),
     }
+}
+
+/// The answer to a request body broken off or unreadable.
+pub(crate) fn unreadable() -> Response {
+    problem::response(
+        StatusCode::BAD_REQUEST,
+        "request-body-unreadable",
+        "the request body could not be read",
+    )
 }
 
 fn should_buffer(request: &Request) -> bool {

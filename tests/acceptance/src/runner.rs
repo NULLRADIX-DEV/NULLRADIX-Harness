@@ -140,6 +140,11 @@ fn http_step(
         (None, Some(bytes)) => Content::Bytes(bytes),
         (None, None) => Content::Nothing,
     };
+    let headers: BTreeMap<String, String> = http
+        .headers
+        .iter()
+        .map(|(name, value)| (name.clone(), fill(value, saved)))
+        .collect();
     let reply = request(
         agent,
         daemon,
@@ -147,7 +152,7 @@ fn http_step(
         &path,
         content,
         http.auth,
-        &http.headers,
+        &headers,
     )?;
     let mut request = Map::new();
     request.insert(String::from("method"), Value::from(http.method.clone()));
@@ -167,8 +172,8 @@ fn http_step(
             request.insert(String::from("auth"), Value::from("none"));
         }
     }
-    if !http.headers.is_empty() {
-        request.insert(String::from("headers"), json!(http.headers));
+    if !headers.is_empty() {
+        request.insert(String::from("headers"), json!(headers));
     }
     if let Some(body) = body {
         request.insert(String::from("body"), body);
@@ -393,6 +398,11 @@ fn cli_step(
     saved: &BTreeMap<String, String>,
 ) -> anyhow::Result<(Value, Value)> {
     let args: Vec<String> = cli.args.iter().map(|arg| fill(arg, saved)).collect();
+    let env: BTreeMap<&String, String> = cli
+        .env
+        .iter()
+        .map(|(name, value)| (name, fill(value, saved)))
+        .collect();
     let mut command = daemon.cli();
     let folder = cli
         .cwd
@@ -400,7 +410,7 @@ fn cli_step(
         .map_or_else(|| daemon.work.clone(), |dir| fill(dir, saved).into());
     command
         .args(&args)
-        .envs(&cli.env)
+        .envs(&env)
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -423,8 +433,8 @@ fn cli_step(
         "stdout": stdout,
         "stderr": stderr,
     });
-    if !cli.env.is_empty() {
-        entry["env"] = json!(cli.env);
+    if !env.is_empty() {
+        entry["env"] = json!(env);
     }
     Ok((entry, json!({ "stdout": stdout })))
 }

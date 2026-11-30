@@ -652,6 +652,23 @@ impl Client {
         decode(&mut response, 202)
     }
 
+    /// Passes one MCP message on; none when the daemon had nothing to answer.
+    pub fn post_mcp(
+        &self,
+        message: &serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, ClientError> {
+        let mut response = self
+            .agent
+            .post(&self.url("/memory/rpc"))
+            .header("Authorization", &self.authorization()?)
+            .send_json(message)
+            .map_err(|source| self.unreachable(source))?;
+        if response.status().as_u16() == 202 {
+            return Ok(None);
+        }
+        decode(&mut response, 200).map(Some)
+    }
+
     pub fn post_hook(
         &self,
         kind: HookKindDto,
@@ -1902,6 +1919,7 @@ mod tests {
             store.clone(),
             store.clone(),
             runner,
+            "nullradix",
         ));
         let (sessions, favorites, hooks) = hook_services(&store, &runners, &signal);
         let boards = Arc::new(nullradix_app::boards::BoardService::new(
@@ -2078,6 +2096,10 @@ mod tests {
                 catalog.clone(),
                 Arc::new(nullradix_app::theme_catalog::NoNetwork),
                 Arc::new(nullradix_app::theme_preview::NoPreviewCache),
+            )),
+            images: Arc::new(nullradix_app::images::ImageService::new(
+                Arc::new(nullradix_app::images::MemoryImages::default()),
+                store.clone(),
             )),
             catalog,
             claude_theme: Arc::new(nullradix_app::claude_theme::ClaudeThemeService::new(

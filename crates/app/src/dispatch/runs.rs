@@ -116,6 +116,8 @@ pub struct DispatchRuns {
     tickets: Arc<dyn TicketRepository>,
     questions: Arc<dyn QuestionRepository>,
     files: Arc<dyn RunFilesPort>,
+    /// The plugin serving the memory tools; runs get those of their kind by name.
+    memory_plugin: String,
 }
 
 impl std::fmt::Debug for DispatchRuns {
@@ -160,6 +162,7 @@ impl DispatchRuns {
         tickets: Arc<dyn TicketRepository>,
         questions: Arc<dyn QuestionRepository>,
         files: Arc<dyn RunFilesPort>,
+        memory_plugin: &str,
     ) -> Self {
         Self {
             runs,
@@ -168,6 +171,7 @@ impl DispatchRuns {
             tickets,
             questions,
             files,
+            memory_plugin: memory_plugin.to_owned(),
         }
     }
 
@@ -218,6 +222,7 @@ impl DispatchRuns {
             claude: &view.config.claude,
             profile,
             extra_tools: &request.extra_tools,
+            memory_plugin: &self.memory_plugin,
             ticket_key: (!request.kind.is_about_question()).then_some(subject.as_str()),
             run_id: &run_id,
             config_dir: account
