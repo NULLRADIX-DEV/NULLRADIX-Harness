@@ -30,6 +30,7 @@ use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::inbox::InboxService;
 use nullradix_app::login::LoginService;
+use nullradix_app::memory::MemoryService;
 use nullradix_app::notes::NoteService;
 use nullradix_app::notifier::{NoNotifier, Notifier};
 use nullradix_app::projects::ProjectService;
@@ -209,7 +210,8 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
     autostart.refresh().await;
     let (favorites, sessions) = start_sessions(&store, &runners, &signal);
     let hooks = start_hooks(config, &store, &sessions, &shutdown);
-    let dispatcher_prompts = dispatcher_prompt_service(&dispatcher_config, &board);
+    let memory = memory_service(&store, &signal);
+    let dispatcher_prompts = dispatcher_prompt_service(&dispatcher_config, &board, &memory);
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
         &store,
         &signal,
@@ -281,6 +283,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         autostart,
         customizations,
         snippets,
+        memory,
         changes: Arc::new(store.clone()),
         signal,
         shutdown: shutdown.clone(),
@@ -496,14 +499,27 @@ fn dispatcher_config_service(store: &Store, signal: &ChangeSignal) -> Arc<Dispat
     ))
 }
 
+fn memory_service(store: &Store, signal: &ChangeSignal) -> Arc<MemoryService> {
+    Arc::new(MemoryService::new(
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ))
+}
+
 fn dispatcher_prompt_service(
     config: &Arc<DispatcherConfigService>,
     board: &BoardServices,
+    memory: &Arc<MemoryService>,
 ) -> Arc<DispatcherPromptService> {
     Arc::new(DispatcherPromptService::new(
         config.clone(),
         board.tickets.clone(),
         board.questions.clone(),
+        memory.clone(),
     ))
 }
 

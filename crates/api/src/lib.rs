@@ -24,6 +24,7 @@ mod host;
 mod inbox;
 mod limits;
 mod login;
+mod memory;
 mod merge;
 mod notes;
 mod problem;
@@ -152,6 +153,10 @@ pub use inbox::{
 pub use limits::Limits;
 pub use login::{
     AccountLoginDto, CreateAccountLogin, LoginCode, LoginDto, LoginStateDto, StartLogin,
+};
+pub use memory::{
+    CreateMemory, DecideMemory, MemoryDto, MemoryKindDto, MemoryList, MemoryOriginDto,
+    MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
 };
 pub use merge::{
     MergeJobDto, MergeJobList, MergeOutcomeDto, MergePhaseDto, MergeRetryDto, RetryMerge,
@@ -293,6 +298,7 @@ pub struct ApiState {
     pub autostart: Arc<AutostartService>,
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
+    pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub changes: Arc<dyn ChangeFeed>,
     pub signal: ChangeSignal,
     /// Cancelled when the daemon stops; long-lived responses end with it.
@@ -364,6 +370,21 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             snippets::delete_snippet
         ))
         .routes(routes!(snippets::active_snippets))
+        .merge(memory_routes())
+}
+
+fn memory_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(memory::list_memory, memory::create_memory))
+        .routes(routes!(
+            memory::get_memory,
+            memory::update_memory,
+            memory::delete_memory
+        ))
+        .routes(routes!(memory::confirm_memory))
+        .routes(routes!(memory::reject_memory))
+        .routes(routes!(memory::archive_memory))
+        .routes(routes!(memory::restore_memory))
 }
 
 fn run_routes() -> OpenApiRouter<ApiState> {
@@ -1062,10 +1083,19 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let memory = Arc::new(nullradix_app::memory::MemoryService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let prompts = Arc::new(DispatcherPromptService::new(
             dispatcher_config.clone(),
             tickets.clone(),
             questions.clone(),
+            memory.clone(),
         ));
         let usage = test_usage();
         let assembled = nullradix_app::dispatch::assemble::assemble(
@@ -1169,6 +1199,7 @@ pub(crate) mod tests {
             catalog,
             customizations,
             snippets,
+            memory,
             changes: changes.clone(),
             signal,
             shutdown: shutdown.clone(),

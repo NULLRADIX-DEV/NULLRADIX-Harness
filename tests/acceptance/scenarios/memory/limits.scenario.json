@@ -1,0 +1,352 @@
+{
+  "title": "Memory fields are checked and named one by one",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "a blank title",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": " ",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "a title of two lines",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "a\nb",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "a title of 200 characters is fine",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+          "body": "x"
+        },
+        "keep": ["title", "state"]
+      }
+    },
+    {
+      "name": "a title of 201 characters",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "a blank body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "T",
+          "body": "\n "
+        }
+      }
+    },
+    {
+      "name": "an unknown kind",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "idea",
+          "title": "T",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "a tag with a space",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "T",
+          "body": "x",
+          "tags": ["two words"]
+        }
+      }
+    },
+    {
+      "name": "a tag of 41 characters",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "T",
+          "body": "x",
+          "tags": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
+        }
+      }
+    },
+    {
+      "name": "21 tags",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "T",
+          "body": "x",
+          "tags": [
+            "t0",
+            "t1",
+            "t2",
+            "t3",
+            "t4",
+            "t5",
+            "t6",
+            "t7",
+            "t8",
+            "t9",
+            "t10",
+            "t11",
+            "t12",
+            "t13",
+            "t14",
+            "t15",
+            "t16",
+            "t17",
+            "t18",
+            "t19",
+            "t20"
+          ]
+        }
+      }
+    },
+    {
+      "name": "validity ending before it starts",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "T",
+          "body": "x",
+          "validFrom": 10,
+          "validUntil": 10
+        }
+      }
+    },
+    {
+      "name": "a project scope without project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "kind": "rule",
+          "title": "T",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "an unknown project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "NOPE",
+          "kind": "rule",
+          "title": "T",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "an unknown board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "board",
+          "board": "0190a000-0000-7000-8000-000000000000",
+          "kind": "rule",
+          "title": "T",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "a global scope naming a project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "global",
+          "project": "ARC",
+          "kind": "rule",
+          "title": "T",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "an unknown scope",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "team",
+          "kind": "rule",
+          "title": "T",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "a search of 21 words",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?q=w0%20w1%20w2%20w3%20w4%20w5%20w6%20w7%20w8%20w9%20w10%20w11%20w12%20w13%20w14%20w15%20w16%20w17%20w18%20w19%20w20"
+      }
+    },
+    {
+      "name": "a search of 501 characters",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?q=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "an unknown state filter",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?state=open"
+      }
+    },
+    {
+      "name": "a project filter without the project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?scope=project"
+      }
+    },
+    {
+      "name": "a board filter without the board",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?scope=board"
+      }
+    },
+    {
+      "name": "a project and a board together",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?project=ARC&board={{board}}"
+      }
+    },
+    {
+      "name": "a global filter naming a project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?scope=global&project=ARC"
+      }
+    },
+    {
+      "name": "a title with a text direction mark",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "safe\u202etxt",
+          "body": "x"
+        }
+      }
+    },
+    {
+      "name": "a body with a control character",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "T",
+          "body": "a\u0007b"
+        }
+      }
+    },
+    {
+      "name": "a tag filter of 41 characters",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?tag=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "a note of 1001 characters",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/0190a000-0000-7000-8000-000000000000/confirm",
+        "body": {
+          "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "an unknown field",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "T",
+          "body": "x",
+          "colour": "red"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,678 @@
+use std::collections::HashMap;
+
+use async_trait::async_trait;
+use nullradix_app::memory::{
+    MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository,
+    MemorySummary, MemoryView, MemoryWrite, ProposalTotals, ScopeFilter, missing,
+};
+use nullradix_app::{AppError, Change, ChangeOp, Entity};
+use nullradix_domain::{
+    Board, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemoryState,
+    Project, Timestamp, Validity, Version,
+};
+use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
+use uuid::Uuid;
+
+use crate::error::{database, missed_guard};
+use crate::{Store, StoreError, change_feed};
+
+/// Characters of a body a list shows.
+const EXCERPT_CHARS: i64 = 300;
+
+fn corrupt(what: &str) -> StoreError {
+    StoreError::Corrupt(format!("invalid memory entry {what}"))
+}
+
+fn scope_of(
+    scope: &str,
+    project: Option<Uuid>,
+    board: Option<Uuid>,
+) -> Result<MemoryScope, StoreError> {
+    match (scope, project, board) {
+        ("global", None, None) => Ok(MemoryScope::Global),
+        ("project", Some(project), None) => Ok(MemoryScope::Project(Id::from_uuid(project))),
+        ("board", Some(project), Some(board)) => Ok(MemoryScope::Board {
+            project: Id::from_uuid(project),
+            board: Id::from_uuid(board),
+        }),
+        _ => Err(corrupt("scope")),
+    }
+}
+
+fn tags_of(tags: &str) -> Vec<String> {
+    tags.split(' ')
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn validity_of(from: Option<i64>, until: Option<i64>) -> Validity {
+    Validity {
+        from: from.map(Timestamp::from_millis),
+        until: until.map(Timestamp::from_millis),
+    }
+}
+
+/// The seqs as the JSON array the reads by seq take.
+fn seq_list(seqs: &[i64]) -> String {
+    let items: Vec<String> = seqs.iter().map(i64::to_string).collect();
+    format!("[{}]", items.join(","))
+}
+
+struct Row {
+    id: Uuid,
+    scope: String,
+    project_id: Option<Uuid>,
+    board_id: Option<Uuid>,
+    kind: String,
+    state: String,
+    title: String,
+    body: String,
+    tags: String,
+    always: i64,
+    origin: String,
+    proposed_by: Option<String>,
+    valid_from: Option<i64>,
+    valid_until: Option<i64>,
+    decided_at: Option<i64>,
+    decision_note: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+    version: i64,
+    project_key: Option<String>,
+}
+
+impl Row {
+    fn into_view(self) -> Result<MemoryView, StoreError> {
+        let entry = MemoryEntry::restore(MemoryRecord {
+            id: Id::from_uuid(self.id),
+            scope: scope_of(&self.scope, self.project_id, self.board_id)?,
+            kind: MemoryKind::parse(&self.kind).map_err(|_| corrupt("kind"))?,
+            state: MemoryState::parse(&self.state).map_err(|_| corrupt("state"))?,
+            title: self.title,
+            body: self.body,
+            tags: tags_of(&self.tags),
+            always: self.always != 0,
+            origin: MemoryOrigin::parse(&self.origin).map_err(|_| corrupt("origin"))?,
+            proposed_by: self.proposed_by,
+            validity: validity_of(self.valid_from, self.valid_until),
+            decided_at: self.decided_at.map(Timestamp::from_millis),
+            decision_note: self.decision_note,
+            created_at: Timestamp::from_millis(self.created_at),
+            updated_at: Timestamp::from_millis(self.updated_at),
+            version: Version::from_stored(self.version),
+        });
+        Ok(MemoryView {
+            entry,
+            project_key: self.project_key,
+        })
+    }
+}
+
+/// Whole entries by seq, in the order given.
+async fn views(
+    connection: &mut SqliteConnection,
+    seqs: &[i64],
+) -> Result<Vec<MemoryView>, StoreError> {
+    let list = seq_list(seqs);
+    let rows = sqlx::query_as!(
+        Row,
+        r#"SELECT m.id AS "id: Uuid", m.scope, m.project_id AS "project_id: Uuid",
+               m.board_id AS "board_id: Uuid", m.kind, m.state, m.title, m.body, m.tags,
+               m.always, m.origin, m.proposed_by, m.valid_from, m.valid_until, m.decided_at,
+               m.decision_note, m.created_at, m.updated_at, m.version,
+               p.key AS "project_key?"
+           FROM json_each(?1) j
+           JOIN memory_entries m ON m.seq = j.value
+           LEFT JOIN projects p ON p.id = m.project_id
+           ORDER BY j.key"#,
+        list,
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    rows.into_iter().map(Row::into_view).collect()
+}
+
+async fn load(
+    connection: &mut SqliteConnection,
+    id: Id<MemoryEntry>,
+) -> Result<Option<MemoryView>, StoreError> {
+    let id = id.as_uuid();
+    let seq = sqlx::query_scalar!("SELECT seq FROM memory_entries WHERE id = ?", id)
+        .fetch_optional(&mut *connection)
+        .await?;
+    match seq {
+        Some(seq) => Ok(views(connection, &[seq]).await?.pop()),
+        None => Ok(None),
+    }
+}
+
+struct SummaryRow {
+    seq: i64,
+    id: Uuid,
+    scope: String,
+    project_id: Option<Uuid>,
+    board_id: Option<Uuid>,
+    kind: String,
+    state: String,
+    title: String,
+    excerpt: String,
+    tags: String,
+    always: i64,
+    origin: String,
+    proposed_by: Option<String>,
+    valid_from: Option<i64>,
+    valid_until: Option<i64>,
+    updated_at: i64,
+    version: i64,
+    project_key: Option<String>,
+}
+
+impl SummaryRow {
+    fn into_summary(self, snippet: Option<String>) -> Result<MemorySummary, StoreError> {
+        Ok(MemorySummary {
+            id: Id::from_uuid(self.id),
+            scope: scope_of(&self.scope, self.project_id, self.board_id)?,
+            project_key: self.project_key,
+            kind: MemoryKind::parse(&self.kind).map_err(|_| corrupt("kind"))?,
+            state: MemoryState::parse(&self.state).map_err(|_| corrupt("state"))?,
+            title: self.title,
+            excerpt: self.excerpt,
+            tags: tags_of(&self.tags),
+            always: self.always != 0,
+            origin: MemoryOrigin::parse(&self.origin).map_err(|_| corrupt("origin"))?,
+            proposed_by: self.proposed_by,
+            validity: validity_of(self.valid_from, self.valid_until),
+            updated_at: Timestamp::from_millis(self.updated_at),
+            version: Version::from_stored(self.version),
+            snippet,
+        })
+    }
+}
+
+/// The page of entries by seq, each with the start of its body.
+async fn summaries(
+    connection: &mut SqliteConnection,
+    seqs: &[i64],
+) -> Result<Vec<SummaryRow>, StoreError> {
+    let list = seq_list(seqs);
+    Ok(sqlx::query_as!(
+        SummaryRow,
+        r#"SELECT m.seq AS "seq!: i64", m.id AS "id: Uuid", m.scope,
+               m.project_id AS "project_id: Uuid", m.board_id AS "board_id: Uuid", m.kind,
+               m.state, m.title, substr(m.body, 1, ?2) AS "excerpt!: String", m.tags,
+               m.always, m.origin, m.proposed_by, m.valid_from, m.valid_until, m.updated_at,
+               m.version, p.key AS "project_key?"
+           FROM json_each(?1) j
+           JOIN memory_entries m ON m.seq = j.value
+           LEFT JOIN projects p ON p.id = m.project_id
+           ORDER BY j.key"#,
+        list,
+        EXCERPT_CHARS,
+    )
+    .fetch_all(&mut *connection)
+    .await?)
+}
+
+/// The text around the hits of `expression` in the entries of the page.
+async fn snippets(
+    connection: &mut SqliteConnection,
+    expression: &str,
+    seqs: &[i64],
+) -> Result<HashMap<i64, String>, StoreError> {
+    let list = seq_list(seqs);
+    let start = MATCH_START.to_string();
+    let end = MATCH_END.to_string();
+    let rows = sqlx::query!(
+        r#"SELECT rowid AS "seq!: i64",
+               snippet(memory_search, -1, ?3, ?4, '...', 16) AS "snippet!: String"
+           FROM memory_search
+           WHERE memory_search MATCH ?1 AND rowid IN (SELECT value FROM json_each(?2))"#,
+        expression,
+        list,
+        start,
+        end,
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.seq, row.snippet)).collect())
+}
+
+/// The stored columns of an entry, in the order the writes bind them.
+struct Columns {
+    scope: &'static str,
+    project: Option<Uuid>,
+    board: Option<Uuid>,
+    kind: &'static str,
+    state: &'static str,
+    tags: String,
+    origin: &'static str,
+    valid_from: Option<i64>,
+    valid_until: Option<i64>,
+    decided_at: Option<i64>,
+}
+
+fn columns(record: &MemoryRecord) -> Columns {
+    Columns {
+        scope: record.scope.name(),
+        project: record.scope.project().map(|id| id.as_uuid()),
+        board: record.scope.board().map(|id| id.as_uuid()),
+        kind: record.kind.as_str(),
+        state: record.state.as_str(),
+        tags: record.tags.join(" "),
+        origin: record.origin.as_str(),
+        valid_from: record.validity.from.map(Timestamp::as_millis),
+        valid_until: record.validity.until.map(Timestamp::as_millis),
+        decided_at: record.decided_at.map(Timestamp::as_millis),
+    }
+}
+
+pub(crate) struct Write(Transaction<'static, Sqlite>);
+
+#[async_trait]
+impl MemoryWrite for Write {
+    async fn entry(&mut self, id: Id<MemoryEntry>) -> Result<Option<MemoryEntry>, AppError> {
+        Ok(load(&mut self.0, id).await?.map(|view| view.entry))
+    }
+
+    async fn proposed_by(&mut self, proposer: &str) -> Result<ProposalTotals, AppError> {
+        let totals = sqlx::query!(
+            r#"SELECT COUNT(*) AS "count!: i64",
+                   COALESCE(SUM(length(CAST(body AS BLOB))), 0) AS "bytes!: i64"
+               FROM memory_entries
+               WHERE proposed_by = ? AND decided_at IS NULL AND state IN ('proposed', 'active')"#,
+            proposer,
+        )
+        .fetch_one(&mut *self.0)
+        .await
+        .map_err(database)?;
+        Ok(ProposalTotals {
+            count: u64::try_from(totals.count).map_err(|_| corrupt("count"))?,
+            bytes: u64::try_from(totals.bytes).map_err(|_| corrupt("size"))?,
+        })
+    }
+
+    async fn insert(&mut self, entry: &MemoryEntry) -> Result<Change, AppError> {
+        let record = entry.record();
+        let id = record.id.as_uuid();
+        let values = columns(record);
+        let created_at = record.created_at.as_millis();
+        let updated_at = record.updated_at.as_millis();
+        let version = record.version.value();
+        sqlx::query!(
+            "INSERT INTO memory_entries (id, scope, project_id, board_id, kind, state, title,
+                 body, tags, always, origin, proposed_by, valid_from, valid_until, decided_at,
+                 decision_note, created_at, updated_at, version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            id,
+            values.scope,
+            values.project,
+            values.board,
+            values.kind,
+            values.state,
+            record.title,
+            record.body,
+            values.tags,
+            record.always,
+            values.origin,
+            record.proposed_by,
+            values.valid_from,
+            values.valid_until,
+            values.decided_at,
+            record.decision_note,
+            created_at,
+            updated_at,
+            version,
+        )
+        .execute(&mut *self.0)
+        .await
+        .map_err(database)?;
+        Ok(change_feed::record(
+            &mut self.0,
+            Entity::Memory,
+            id,
+            ChangeOp::Insert,
+            record.created_at,
+        )
+        .await?)
+    }
+
+    async fn update(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError> {
+        let record = entry.record();
+        let id = record.id.as_uuid();
+        let values = columns(record);
+        let updated_at = record.updated_at.as_millis();
+        let version = record.version.value();
+        let previous = previous.value();
+        let updated = sqlx::query!(
+            "UPDATE memory_entries
+             SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,
+                 body = ?, tags = ?, always = ?, valid_from = ?, valid_until = ?,
+                 decided_at = ?, decision_note = ?, updated_at = ?, version = ?
+             WHERE id = ? AND version = ?",
+            values.scope,
+            values.project,
+            values.board,
+            values.kind,
+            values.state,
+            record.title,
+            record.body,
+            values.tags,
+            record.always,
+            values.valid_from,
+            values.valid_until,
+            values.decided_at,
+            record.decision_note,
+            updated_at,
+            version,
+            id,
+            previous,
+        )
+        .execute(&mut *self.0)
+        .await
+        .map_err(database)?;
+        if updated.rows_affected() == 0 {
+            let present =
+                sqlx::query_scalar!("SELECT version FROM memory_entries WHERE id = ?", id)
+                    .fetch_optional(&mut *self.0)
+                    .await;
+            return Err(missed_guard(
+                present,
+                AppError::version_conflict("memory entry", record.id),
+                missing(record.id),
+            ));
+        }
+        Ok(change_feed::record(
+            &mut self.0,
+            Entity::Memory,
+            id,
+            ChangeOp::Update,
+            record.updated_at,
+        )
+        .await?)
+    }
+
+    async fn delete(
+        &mut self,
+        id: Id<MemoryEntry>,
+        expected: Version,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        let uuid = id.as_uuid();
+        let expected = expected.value();
+        let deleted = sqlx::query!(
+            "DELETE FROM memory_entries WHERE id = ? AND version = ?",
+            uuid,
+            expected,
+        )
+        .execute(&mut *self.0)
+        .await
+        .map_err(database)?;
+        if deleted.rows_affected() == 0 {
+            let present =
+                sqlx::query_scalar!("SELECT version FROM memory_entries WHERE id = ?", uuid)
+                    .fetch_optional(&mut *self.0)
+                    .await
+                    .map_err(database)?;
+            return match present {
+                Some(_) => Err(AppError::version_conflict("memory entry", id)),
+                None => Ok(None),
+            };
+        }
+        Ok(Some(
+            change_feed::record(&mut self.0, Entity::Memory, uuid, ChangeOp::Delete, at).await?,
+        ))
+    }
+
+    async fn commit(self: Box<Self>) -> Result<(), AppError> {
+        self.0.commit().await.map_err(database)
+    }
+}
+
+/// One row of the first step: where it sits in the order of the list.
+struct Placed {
+    seq: i64,
+    /// `updated_at` for lists, the bm25 rank for searches.
+    order: Order,
+}
+
+#[derive(Clone, Copy)]
+enum Order {
+    Changed(i64),
+    Ranked(f64),
+}
+
+impl Placed {
+    fn cursor(&self) -> MemoryCursor {
+        match self.order {
+            Order::Changed(updated_at) => MemoryCursor::Changed {
+                updated_at: Timestamp::from_millis(updated_at),
+                seq: self.seq,
+            },
+            Order::Ranked(rank) => MemoryCursor::Ranked {
+                rank: rank.to_bits(),
+                seq: self.seq,
+            },
+        }
+    }
+}
+
+/// The filter conditions after a `WHERE`; every value is bound.
+fn push_conditions(builder: &mut QueryBuilder<Sqlite>, filter: &MemoryFilter) {
+    for variants in filter.query.short_terms() {
+        builder.push(" AND (");
+        for (n, variant) in variants.into_iter().enumerate() {
+            if n > 0 {
+                builder.push(" OR ");
+            }
+            builder
+                .push("instr(m.title || ' ' || m.body || ' ' || m.tags, ")
+                .push_bind(variant)
+                .push(") > 0");
+        }
+        builder.push(")");
+    }
+    if let Some(kind) = filter.kind {
+        builder.push(" AND m.kind = ").push_bind(kind.as_str());
+    }
+    if let Some(state) = filter.state {
+        builder.push(" AND m.state = ").push_bind(state.as_str());
+    }
+    if let Some(origin) = filter.origin {
+        builder.push(" AND m.origin = ").push_bind(origin.as_str());
+    }
+    if let Some(always) = filter.always {
+        builder
+            .push(" AND m.always = ")
+            .push_bind(i64::from(always));
+    }
+    if let Some(tag) = &filter.tag {
+        builder
+            .push(" AND instr(' ' || m.tags || ' ', ")
+            .push_bind(format!(" {tag} "))
+            .push(") > 0");
+    }
+    match filter.scope {
+        ScopeFilter::Any => {}
+        ScopeFilter::Global => {
+            builder.push(" AND m.scope = 'global'");
+        }
+        ScopeFilter::Project(project) => {
+            builder
+                .push(" AND m.project_id = ")
+                .push_bind(project.as_uuid());
+        }
+        ScopeFilter::Board(board) => {
+            builder
+                .push(" AND m.board_id = ")
+                .push_bind(board.as_uuid());
+        }
+    }
+    if let Some(now) = filter.in_force_at {
+        let now = now.as_millis();
+        builder
+            .push(" AND m.state = 'active' AND (m.valid_from IS NULL OR m.valid_from <= ")
+            .push_bind(now)
+            .push(") AND (m.valid_until IS NULL OR m.valid_until > ")
+            .push_bind(now)
+            .push(")");
+    }
+}
+
+/// The rows of one page and the one after it, in the order of the list.
+async fn page_rows(
+    connection: &mut SqliteConnection,
+    filter: &MemoryFilter,
+    expression: Option<&str>,
+) -> Result<Vec<Placed>, StoreError> {
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT seq, place FROM (SELECT m.seq AS seq, ");
+    if let Some(expression) = expression {
+        builder
+            .push(
+                "bm25(memory_search, 10.0, 1.0, 5.0) AS place
+                 FROM memory_search JOIN memory_entries m ON m.seq = memory_search.rowid
+                 WHERE memory_search MATCH ",
+            )
+            .push_bind(expression.to_owned());
+    } else {
+        builder.push("m.updated_at AS place FROM memory_entries m WHERE 1 = 1");
+    }
+    push_conditions(&mut builder, filter);
+    builder.push(") WHERE 1 = 1");
+    match filter.before {
+        None => {}
+        Some(MemoryCursor::Changed { updated_at, seq }) => {
+            let at = updated_at.as_millis();
+            builder
+                .push(" AND (place < ")
+                .push_bind(at)
+                .push(" OR (place = ")
+                .push_bind(at)
+                .push(" AND seq < ")
+                .push_bind(seq)
+                .push("))");
+        }
+        Some(MemoryCursor::Ranked { rank, seq }) => {
+            let rank = f64::from_bits(rank);
+            builder
+                .push(" AND (place > ")
+                .push_bind(rank)
+                .push(" OR (place = ")
+                .push_bind(rank)
+                .push(" AND seq < ")
+                .push_bind(seq)
+                .push("))");
+        }
+    }
+    if expression.is_some() {
+        builder.push(" ORDER BY place, seq DESC");
+    } else {
+        builder.push(" ORDER BY place DESC, seq DESC");
+    }
+    builder
+        .push(" LIMIT ")
+        .push_bind(i64::from(filter.limit) + 1);
+    let rows = builder.build().fetch_all(&mut *connection).await?;
+    rows.iter()
+        .map(|row| {
+            let seq = row.try_get::<i64, _>(0)?;
+            let order = if expression.is_some() {
+                Order::Ranked(row.try_get::<f64, _>(1)?)
+            } else {
+                Order::Changed(row.try_get::<i64, _>(1)?)
+            };
+            Ok(Placed { seq, order })
+        })
+        .collect()
+}
+
+async fn search(
+    connection: &mut SqliteConnection,
+    filter: &MemoryFilter,
+) -> Result<MemoryPage, StoreError> {
+    let expression = filter.query.fts_match();
+    let mut placed = page_rows(connection, filter, expression.as_deref()).await?;
+    let limit = filter.limit as usize;
+    let more = placed.len() > limit;
+    placed.truncate(limit);
+    let next = placed.last().filter(|_| more).map(Placed::cursor);
+    let seqs: Vec<i64> = placed.iter().map(|row| row.seq).collect();
+    let mut found = match &expression {
+        Some(expression) => snippets(connection, expression, &seqs).await?,
+        None => HashMap::new(),
+    };
+    let mut items = Vec::with_capacity(seqs.len());
+    for row in summaries(connection, &seqs).await? {
+        let snippet = found.remove(&row.seq);
+        let item = row.into_summary(snippet)?;
+        // the same snapshot, checked again so no row of another filter slips in
+        if filter.admits(&item) {
+            items.push(item);
+        }
+    }
+    Ok(MemoryPage { items, next })
+}
+
+#[async_trait]
+impl MemoryRepository for Store {
+    async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError> {
+        Ok(Box::new(Write(self.begin().await?)))
+    }
+
+    async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let view = load(&mut read, id).await?;
+        read.commit().await.map_err(database)?;
+        Ok(view.filter(|view| view.entry.id() == id))
+    }
+
+    async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let page = search(&mut read, filter).await?;
+        read.commit().await.map_err(database)?;
+        Ok(page)
+    }
+
+    async fn always_for(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<Vec<MemoryView>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let project_id = project.map(|id| id.as_uuid());
+        let board_id = board.map(|id| id.as_uuid());
+        let at = now.as_millis();
+        let seqs = sqlx::query_scalar!(
+            r#"SELECT seq AS "seq!: i64" FROM memory_entries
+               WHERE always = 1 AND state = 'active'
+                 AND (valid_from IS NULL OR valid_from <= ?3)
+                 AND (valid_until IS NULL OR valid_until > ?3)
+                 AND (scope = 'global'
+                   OR (scope = 'project' AND project_id = ?1)
+                   OR (scope = 'board' AND board_id = ?2))
+               ORDER BY seq"#,
+            project_id,
+            board_id,
+            at,
+        )
+        .fetch_all(&mut *read)
+        .await
+        .map_err(database)?;
+        let views = views(&mut read, &seqs).await?;
+        read.commit().await.map_err(database)?;
+        // the same snapshot, checked again against the place the prompt is for
+        Ok(views
+            .into_iter()
+            .filter(|view| {
+                let record = view.entry.record();
+                let place = match record.scope {
+                    MemoryScope::Global => true,
+                    MemoryScope::Project(own) => project == Some(own),
+                    MemoryScope::Board { board: own, .. } => board == Some(own),
+                };
+                place && record.always && view.entry.in_force(now)
+            })
+            .collect())
+    }
+}

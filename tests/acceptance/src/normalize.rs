@@ -21,6 +21,8 @@ static MOMENT: LazyLock<Option<Regex>> =
 static CLOCK: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(until|from) (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}").ok());
 static PID: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\bpid \d+").ok());
+/// A memory page cursor of a list without search: it holds the time of a change.
+static CURSOR: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\bc\d+-\d+\b").ok());
 /// The rest of a path behind a placeholder; Windows and Unix record the same separators.
 static PATH_TAIL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"(<[A-Z]+>)((?:[\\/][^\s"'<>]*)+)"#).ok());
@@ -122,6 +124,9 @@ impl Normalizer {
         }
         if let Some(pid) = PID.as_ref() {
             text = pid.replace_all(&text, "pid <PID>").into_owned();
+        }
+        if let Some(cursor) = CURSOR.as_ref() {
+            text = cursor.replace_all(&text, "<CURSOR>").into_owned();
         }
         text
     }
@@ -235,6 +240,10 @@ mod tests {
         assert_eq!(
             normalizer.text("(note of 2026-11-25T03:00:00.123Z, seen at ARC-0001)"),
             "(note of <TIME>, seen at ARC-0001)"
+        );
+        assert_eq!(
+            normalizer.text("/api/v1/memory?before=c1764000000123-3 r3fd0-2 abc1-2"),
+            "/api/v1/memory?before=<CURSOR> r3fd0-2 abc1-2"
         );
         // literals match whole words only, secrets whole words of exactly 64 digits
         assert_eq!(normalizer.text("at 127.0.0.19"), "at 127.0.0.19");
