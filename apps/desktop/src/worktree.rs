@@ -4,10 +4,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
-use std::sync::{Arc, mpsc};
+use std::process::Command;
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use nullradix_domain::{PathTarget, classify_path};
 use serde::Serialize;
@@ -19,8 +18,6 @@ use crate::{ConfirmTarget, Shell, confirm_target, nav};
 
 /// Links followed at most on the way to the worktree; more is a loop.
 const LINK_HOPS: u32 = 40;
-/// A terminal that fails ends within this; a launcher handing over ends with success.
-const QUIT_WINDOW: Duration = Duration::from_secs(1);
 
 /// Where the worktree opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,13 +227,28 @@ fn open(key: &str, target: &str) -> Result<(), OpenError> {
 struct Launch {
     program: &'static str,
     args: Vec<OsString>,
+    kind: Kind,
+}
+
+/// What tells that a terminal opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// It hands the window to another process and ends; its exit status says whether that worked.
+    HandsOver,
+    /// It is the window; its start is the only sign, see decisions.md.
+    #[cfg_attr(
+        all(target_os = "macos", not(test)),
+        expect(dead_code, reason = "macOS opens Terminal through `open`, a launcher")
+    )]
+    IsTheWindow,
 }
 
 impl Launch {
-    fn new(program: &'static str, args: &[&str]) -> Self {
+    fn new(program: &'static str, args: &[&str], kind: Kind) -> Self {
         Self {
             program,
             args: args.iter().map(OsString::from).collect(),
+            kind,
         }
     }
 }
@@ -244,16 +256,18 @@ impl Launch {
 /// Windows Terminal splits its arguments at `;`; the folder is never one of them.
 #[cfg(windows)]
 fn terminals(_folder: &Path) -> Vec<Launch> {
+    // a new console exists once CreateProcess returns; the start of a shell is its window
     vec![
-        Launch::new("wt.exe", &["-d", "."]),
-        Launch::new("powershell.exe", &["-NoExit"]),
-        Launch::new("cmd.exe", &[]),
+        Launch::new("wt.exe", &["-d", "."], Kind::HandsOver),
+        Launch::new("powershell.exe", &["-NoExit"], Kind::IsTheWindow),
+        Launch::new("cmd.exe", &[], Kind::IsTheWindow),
     ]
 }
 
 #[cfg(target_os = "macos")]
 fn terminals(folder: &Path) -> Vec<Launch> {
-    let mut open = Launch::new("/usr/bin/open", &["-a", "Terminal"]);
+    // `open` ends once Terminal has the folder, and fails when it cannot
+    let mut open = Launch::new("/usr/bin/open", &["-a", "Terminal"], Kind::HandsOver);
     open.args.push(folder.as_os_str().to_owned());
     vec![open]
 }
@@ -261,61 +275,58 @@ fn terminals(folder: &Path) -> Vec<Launch> {
 /// Terminals sharing one process ignore the folder they start in and take a flag.
 #[cfg(not(any(windows, target_os = "macos")))]
 fn terminals(folder: &Path) -> Vec<Launch> {
-    let flagged = |program: &'static str, flag: &str| {
+    let flagged = |program: &'static str, flag: &str, kind: Kind| {
         let mut option = OsString::from(flag);
         option.push(folder.as_os_str());
         Launch {
             program,
             args: vec![option],
+            kind,
         }
     };
+    // only gnome-terminal is always a client of its server; the others may be the window
     vec![
-        Launch::new("x-terminal-emulator", &[]),
-        flagged("gnome-terminal", "--working-directory="),
-        flagged("ptyxis", "--working-directory="),
-        flagged("kgx", "--working-directory="),
-        flagged("konsole", "--workdir="),
-        flagged("xfce4-terminal", "--working-directory="),
-        Launch::new("xterm", &[]),
+        Launch::new("x-terminal-emulator", &[], Kind::IsTheWindow),
+        flagged("gnome-terminal", "--working-directory=", Kind::HandsOver),
+        flagged("ptyxis", "--working-directory=", Kind::IsTheWindow),
+        flagged("kgx", "--working-directory=", Kind::IsTheWindow),
+        flagged("konsole", "--workdir=", Kind::IsTheWindow),
+        flagged("xfce4-terminal", "--working-directory=", Kind::IsTheWindow),
+        Launch::new("xterm", &[], Kind::IsTheWindow),
     ]
 }
 
 fn open_terminal(folder: &Path) -> Result<(), OpenError> {
-    start_first(terminals(folder), folder, QUIT_WINDOW)
+    start_first(terminals(folder), folder)
 }
 
-/// The first terminal that starts and does not fail at once wins; each starts in the worktree.
-fn start_first(launches: Vec<Launch>, folder: &Path, window: Duration) -> Result<(), OpenError> {
+/// The first terminal that opens wins; each starts in the worktree.
+fn start_first(launches: Vec<Launch>, folder: &Path) -> Result<(), OpenError> {
     let mut last = io::Error::from(io::ErrorKind::NotFound);
     for launch in launches {
         let mut command = Command::new(launch.program);
         command.args(&launch.args).current_dir(folder);
         own_window(&mut command);
-        match command.spawn() {
-            Ok(child) => match ended(child, window) {
-                Some(Ok(status)) if !status.success() => {
-                    last = io::Error::other(format!("{} ended with {status}", launch.program));
-                }
-                Some(Err(error)) => last = error,
-                // it runs on, or it handed the window to a terminal already open
-                _ => return Ok(()),
+        let opened = command.spawn().and_then(|mut child| match launch.kind {
+            Kind::HandsOver => match child.wait()? {
+                status if status.success() => Ok(()),
+                status => Err(io::Error::other(format!(
+                    "{} ended with {status}",
+                    launch.program
+                ))),
             },
+            Kind::IsTheWindow => {
+                // reaped in the background while the window stays open
+                thread::spawn(move || child.wait());
+                Ok(())
+            }
+        });
+        match opened {
+            Ok(()) => return Ok(()),
             Err(error) => last = error,
         }
     }
     Err(OpenError::Terminal(last))
-}
-
-/// How the child ended if it did within the window; it is reaped either way.
-fn ended(mut child: Child, window: Duration) -> Option<io::Result<ExitStatus>> {
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        // no zombie: this thread waits for as long as the terminal runs
-        let status = child.wait();
-        // once the window has passed, nobody listens any more
-        let _ = sender.send(status);
-    });
-    receiver.recv_timeout(window).ok()
 }
 
 /// A console of its own with its own input and output; a shell without them ends at once.
@@ -496,26 +507,39 @@ mod tests {
         assert_eq!(local_folder(folder.clone()).unwrap(), folder);
     }
 
-    /// The shells below end at once; a busy machine still never takes this long.
-    const ENDS_WITHIN: Duration = Duration::from_secs(60);
-
-    /// A shell that runs this and ends at once.
-    fn quitting(code: &'static str) -> Launch {
+    /// A shell running `code` and ending with its status.
+    fn shell(code: &'static str, kind: Kind) -> Launch {
         #[cfg(windows)]
-        return Launch::new("cmd.exe", &["/c", code]);
+        return Launch::new("cmd.exe", &["/c", code], kind);
         #[cfg(not(windows))]
-        return Launch::new("sh", &["-c", code]);
+        return Launch::new("sh", &["-c", code], kind);
     }
 
     #[test]
-    fn a_terminal_that_fails_at_once_gives_way_to_the_next() {
+    fn a_launcher_that_fails_gives_way_to_the_next() {
         let dir = tempfile::tempdir().unwrap();
         assert!(matches!(
-            start_first(vec![quitting("exit 3")], dir.path(), ENDS_WITHIN),
+            start_first(vec![shell("exit 3", Kind::HandsOver)], dir.path()),
             Err(OpenError::Terminal(error)) if error.to_string().contains("ended with")
         ));
-        let pair = vec![quitting("exit 3"), quitting("exit 0")];
-        assert_eq!(start_first(pair, dir.path(), ENDS_WITHIN).ok(), Some(()));
+        let pair = vec![
+            shell("exit 3", Kind::HandsOver),
+            shell("exit 0", Kind::HandsOver),
+        ];
+        assert_eq!(start_first(pair, dir.path()).ok(), Some(()));
+    }
+
+    #[test]
+    fn a_terminal_that_is_the_window_counts_once_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        // its later end belongs to the window; only a start that fails counts against it
+        let window = vec![shell("exit 3", Kind::IsTheWindow)];
+        assert_eq!(start_first(window, dir.path()).ok(), Some(()));
+        let missing = Launch::new("nullradix-no-such-terminal", &[], Kind::IsTheWindow);
+        assert!(matches!(
+            start_first(vec![missing], dir.path()),
+            Err(OpenError::Terminal(error)) if error.kind() == io::ErrorKind::NotFound
+        ));
     }
 
     #[cfg(windows)]
@@ -543,7 +567,10 @@ mod tests {
     fn a_folder_name_never_reaches_the_arguments_of_a_windows_terminal() {
         let hostile = Path::new(r"C:\wt\x;powershell -c calc #");
         let launches = terminals(hostile);
-        assert_eq!(launches[0], Launch::new("wt.exe", &["-d", "."]));
+        assert_eq!(
+            launches[0],
+            Launch::new("wt.exe", &["-d", "."], Kind::HandsOver)
+        );
         for launch in &launches {
             for arg in &launch.args {
                 assert!(!arg.to_string_lossy().contains("calc"), "{launch:?}");
