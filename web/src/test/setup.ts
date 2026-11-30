@@ -4,6 +4,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { forgetUnsavedBoardChoice } from '../features/board/useBoardChoice';
 import { FakeEventSource } from './eventSource';
 import { mockMatchMedia } from './matchMedia';
+import { FakeResizeObserver } from './resizeObserver';
 
 beforeEach(() => {
   mockMatchMedia(false);
@@ -11,6 +12,8 @@ beforeEach(() => {
   if (typeof Element !== 'undefined') Element.prototype.scrollIntoView = () => undefined;
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
+  FakeResizeObserver.instances.clear();
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
 });
 
 afterEach(() => {

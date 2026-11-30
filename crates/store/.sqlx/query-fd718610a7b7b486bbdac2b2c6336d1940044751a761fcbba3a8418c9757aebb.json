@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT rid AS \"rid!\" FROM tickets WHERE project_id = ? AND spec = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "rid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fd718610a7b7b486bbdac2b2c6336d1940044751a761fcbba3a8418c9757aebb"
+}

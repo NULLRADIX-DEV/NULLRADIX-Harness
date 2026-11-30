@@ -1190,6 +1190,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/dependency-graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["dependency_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/known-values": {
         parameters: {
             query?: never;
@@ -3157,6 +3173,19 @@ export interface components {
             count: number;
             tool: string;
         };
+        DependencyGraphDto: {
+            /** @description Open tickets of the longest chain, from the first dependency to the end. */
+            criticalPath: string[];
+            /** @description Edges closing a cycle in the stored data; they are missing in `edges`. */
+            cycleEdges: components["schemas"]["GraphEdgeDto"][];
+            /** @description Edges free of cycles, by target and then source. */
+            edges: components["schemas"]["GraphEdgeDto"][];
+            /** @description Done and not needed tickets left out. */
+            hiddenDone: number;
+            /** @description Board tickets without any edge, left out of the board scope. */
+            hiddenWithoutEdges: number;
+            nodes: components["schemas"]["GraphNodeDto"][];
+        };
         DiffHunkDto: {
             /** @description Such as `@@ -1,3 +1,4 @@`. */
             header: string;
@@ -3469,6 +3498,28 @@ export interface components {
             /** @description Every ticket still on the branch is finished; nothing was merged. */
             readyToMerge: boolean;
             ticket: components["schemas"]["TicketDto"];
+        };
+        /** @description The edge `to` depends on `from`. */
+        GraphEdgeDto: {
+            from: string;
+            to: string;
+        };
+        /** @description A ticket in a dependency graph. */
+        GraphNodeDto: {
+            /** Format: uuid */
+            boardId: string;
+            boardName: string;
+            column: components["schemas"]["ColumnDto"];
+            /** @description A direct neighbour outside the scope, on another board or in another spec. */
+            external: boolean;
+            key: string;
+            spec?: string | null;
+            status: components["schemas"]["TicketStatusDto"];
+            /** Format: int32 */
+            stepsDone: number;
+            /** Format: int32 */
+            stepsTotal: number;
+            title: string;
         };
         /** @description One-time code opening a browser session. */
         Handoff: {
@@ -10614,6 +10665,63 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dependency_graph: {
+        parameters: {
+            query?: {
+                /** @description The tickets of this board with at least one edge. */
+                boardId?: string;
+                /** @description The tickets of this spec in the project. */
+                spec?: string;
+                /** @description This ticket with everything it needs and everything needing it, across boards. */
+                ticketKey?: string;
+                /** @description Whether done and not needed tickets show; by default off for a board, on otherwise. */
+                includeDone?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DependencyGraphDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The project, board or ticket does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `graph-scope-invalid`: not exactly one scope or a blank spec; `ticket-id-invalid`: no ticket key; `value-too-long`: the spec is too long */
             422: {
                 headers: {
                     [name: string]: unknown;

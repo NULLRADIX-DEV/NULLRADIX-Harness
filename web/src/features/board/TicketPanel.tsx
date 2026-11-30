@@ -191,7 +191,7 @@ function TicketView({
         </div>
         <div className="db-panel-side">
           <TicketPlanning ticket={ticket} />
-          <TicketDependencies ticket={ticket} onOpen={onOpen} />
+          <TicketDependencies ticket={ticket} actions={actions} onOpen={onOpen} />
           <TicketWork
             ticket={ticket}
             onShowDiff={

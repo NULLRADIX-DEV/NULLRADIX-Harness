@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", dp.key AS project_key, d.number, d.status\n           FROM tickets t\n           JOIN ticket_dependencies e ON e.ticket_id = t.id\n           JOIN tickets d ON d.id = e.depends_on_id\n           JOIN projects dp ON dp.id = d.project_id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY e.ticket_id, e.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "ticket_dependencies",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "project_key",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3214626de875a1a44730f5703d78b738b58aca1db3c0841cd7210a1f73ed2b42"
+}

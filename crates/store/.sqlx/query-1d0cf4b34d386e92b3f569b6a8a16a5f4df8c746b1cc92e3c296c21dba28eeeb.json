@@ -1,0 +1,136 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.number, t.title, t.status,\n                  t.project_id AS \"project_id: Uuid\", t.board_id AS \"board_id: Uuid\",\n                  b.name AS board_name, t.spec,\n                  (SELECT count(*) FROM ticket_steps s WHERE s.ticket_id = t.id)\n                    AS \"steps_total!: i64\",\n                  (SELECT coalesce(sum(s.done), 0) FROM ticket_steps s WHERE s.ticket_id = t.id)\n                    AS \"steps_done!: i64\"\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           JOIN boards b ON b.id = t.board_id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "project_key",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "project_id: Uuid",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "board_id: Uuid",
+        "ordinal": 6,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "board_id"
+          }
+        }
+      },
+      {
+        "name": "board_name",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "boards",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "spec",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "spec"
+          }
+        }
+      },
+      {
+        "name": "steps_total!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "steps_done!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "1d0cf4b34d386e92b3f569b6a8a16a5f4df8c746b1cc92e3c296c21dba28eeeb"
+}

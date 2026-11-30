@@ -292,7 +292,12 @@ describe('BoardPage', () => {
     await userEvent.type(form.getByRole('textbox', { name: 'Description' }), 'From the board');
     await userEvent.selectOptions(form.getByRole('combobox', { name: 'Priority' }), 'Urgent');
     await userEvent.type(form.getByRole('combobox', { name: 'Labels' }), 'web, ui');
-    await userEvent.type(form.getByRole('textbox', { name: 'Depends on' }), 'ARC-0001');
+    const depends = within(form.getByRole('group', { name: 'Depends on' }));
+    await userEvent.click(depends.getByRole('button', { name: '+ Dependency' }));
+    await userEvent.type(depends.getByRole('combobox', { name: 'Find a dependency' }), 'arc-1');
+    await depends.findByRole('option', { name: /ARC-0001/ });
+    await userEvent.keyboard('{Enter}');
+    expect(depends.getByRole('button', { name: 'Remove ARC-0001' })).toBeInTheDocument();
     await userEvent.type(form.getByRole('textbox', { name: 'Acceptance' }), 'It shows up');
     await userEvent.click(form.getByRole('checkbox', { name: 'Needs planning' }));
     await userEvent.click(form.getByRole('button', { name: 'Create' }));

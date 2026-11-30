@@ -10,6 +10,7 @@ mod claude_theme;
 mod comments;
 mod customizations;
 mod daemon_stop;
+mod dependency_graph;
 mod dispatch_runs;
 mod dispatch_stats;
 mod dispatcher_config;
@@ -65,6 +66,7 @@ use nullradix_app::boards::BoardService;
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
+use nullradix_app::dependency_graph::DependencyGraphService;
 use nullradix_app::dispatch::accounts::AccountPauses;
 use nullradix_app::dispatch::control::DispatcherService;
 use nullradix_app::dispatch::review_decide::ReviewDecisions;
@@ -123,6 +125,7 @@ pub use customizations::{
     ExtensionPointDto, FindingDto as CustomizationFindingDto, OverlayKindDto, OverlayStateDto,
     RebaseCustomization, SourceDto, UpdateCustomization,
 };
+pub use dependency_graph::{DependencyGraphDto, GraphEdgeDto, GraphNodeDto};
 pub use dispatch_runs::{
     AbortCategoryDto, AbortDto, DeniedToolDto, DispatchDto, LineKindDto, ModelUsageDto,
     RunDetailDto, RunKindDto, RunProfileDto, RunResultDto, RunTriggerDto, RunUsageDto,
@@ -288,6 +291,7 @@ pub struct ApiState {
     pub logins: Arc<LoginService>,
     pub boards: Arc<BoardService>,
     pub tickets: Arc<TicketService>,
+    pub dependency_graph: Arc<DependencyGraphService>,
     pub comments: Arc<CommentService>,
     pub questions: Arc<QuestionService>,
     pub worktrees: Arc<WorktreeService>,
@@ -547,6 +551,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(tickets::accept_ticket))
         .routes(routes!(tickets::write_plan))
         .routes(routes!(tickets::claim_planning, tickets::release_planning))
+        .routes(routes!(dependency_graph::dependency_graph))
         .routes(routes!(tickets::next_planning))
         .routes(routes!(tickets::claim_next_planning))
         .routes(routes!(notes::list_notes, notes::add_note))
@@ -1239,6 +1244,7 @@ pub(crate) mod tests {
             logins: logins.clone(),
             boards: boards.clone(),
             tickets,
+            dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
             comments,
             questions,
             worktrees,
