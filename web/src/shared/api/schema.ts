@@ -694,6 +694,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_memory"];
+        put?: never;
+        post: operations["create_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory"];
+        put?: never;
+        post?: never;
+        delete: operations["delete_memory"];
+        options?: never;
+        head?: never;
+        patch: operations["update_memory"];
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirm_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reject_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notes/{noteNumber}": {
         parameters: {
             query?: never;
@@ -2568,6 +2664,26 @@ export interface components {
             name: string;
             point: components["schemas"]["ExtensionPointDto"];
         };
+        /** @description A new entry; an agent's lands as a proposal unless it is a plain experience. */
+        CreateMemory: {
+            always?: boolean;
+            /** @description Board id, for board scopes. */
+            board?: string | null;
+            /** @description Markdown, at most 256 KiB. */
+            body: string;
+            kind: components["schemas"]["MemoryKindDto"];
+            /** @description Project id or key, for project scopes. */
+            project?: string | null;
+            scope?: components["schemas"]["MemoryScopeDto"] | null;
+            /** @description At most 20 tags of a-z, 0-9 and - _ . : /. */
+            tags?: string[];
+            /** @description One line, at most 200 characters. */
+            title: string;
+            /** Format: int64 */
+            validFrom?: number | null;
+            /** Format: int64 */
+            validUntil?: number | null;
+        };
         /** @description A new note: a self-explaining title and optional details. */
         CreateNote: {
             /** @description Name to note it under, such as `claude`; the acting person when left out. */
@@ -2672,6 +2788,13 @@ export interface components {
         CustomizationList: {
             /** @description Skills first, then output styles, each by name. */
             items: components["schemas"]["CustomizationDto"][];
+        };
+        /** @description A decision on a proposal. */
+        DecideMemory: {
+            /** @description Why, at most 1000 characters. */
+            note?: string | null;
+            /** Format: int64 */
+            version: number;
         };
         /** @description Discarding needs a reason; reopening takes none. */
         DecideQuestion: {
@@ -2912,7 +3035,7 @@ export interface components {
             elevatedUntil: number;
         };
         /** @enum {string} */
-        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "dispatcher-config" | "dispatcher-state";
+        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "dispatcher-config" | "dispatcher-state";
         EvidenceDto: {
             /** Format: int64 */
             hits: number;
@@ -3251,6 +3374,91 @@ export interface components {
              */
             elevatedUntil?: number | null;
             kind: components["schemas"]["PrincipalKind"];
+        };
+        /** @description A memory entry; timestamps are Unix milliseconds. */
+        MemoryDto: {
+            /** @description Goes into every run prompt of its scope. */
+            always: boolean;
+            /** Format: uuid */
+            boardId?: string | null;
+            /** @description Markdown. */
+            body: string;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: int64 */
+            decidedAt?: number | null;
+            decisionNote?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MemoryKindDto"];
+            origin: components["schemas"]["MemoryOriginDto"];
+            /** Format: uuid */
+            projectId?: string | null;
+            projectKey?: string | null;
+            /** @description `run:<id>` or `session:<id>` for entries an agent proposed. */
+            proposedBy?: string | null;
+            scope: components["schemas"]["MemoryScopeDto"];
+            state: components["schemas"]["MemoryStateDto"];
+            tags: string[];
+            title: string;
+            /** Format: int64 */
+            updatedAt: number;
+            /** Format: int64 */
+            validFrom?: number | null;
+            /** Format: int64 */
+            validUntil?: number | null;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @enum {string} */
+        MemoryKindDto: "rule" | "constraint" | "decision" | "knowledge" | "doc" | "experience";
+        MemoryList: {
+            items: components["schemas"]["MemorySummaryDto"][];
+            /** @description Whether another page follows. */
+            more: boolean;
+            /** @description Pass as `before` for the next page; none on the last page. */
+            next?: string | null;
+        };
+        /** @enum {string} */
+        MemoryOriginDto: "person" | "agent";
+        /** @enum {string} */
+        MemoryScopeDto: "global" | "project" | "board";
+        /** @enum {string} */
+        MemoryStateDto: "proposed" | "active" | "rejected" | "archived";
+        /** @description An entry in a list: the start of its body instead of all of it. */
+        MemorySummaryDto: {
+            always: boolean;
+            /** Format: uuid */
+            boardId?: string | null;
+            /** @description The first 300 characters of the body. */
+            excerpt: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MemoryKindDto"];
+            origin: components["schemas"]["MemoryOriginDto"];
+            /** Format: uuid */
+            projectId?: string | null;
+            projectKey?: string | null;
+            proposedBy?: string | null;
+            scope: components["schemas"]["MemoryScopeDto"];
+            /** @description Text around a search hit; each match runs from U+0002 to U+0003. */
+            snippet?: string | null;
+            state: components["schemas"]["MemoryStateDto"];
+            tags: string[];
+            title: string;
+            /** Format: int64 */
+            updatedAt: number;
+            /** Format: int64 */
+            validFrom?: number | null;
+            /** Format: int64 */
+            validUntil?: number | null;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description A state change without further input. */
+        MemoryVersion: {
+            /** Format: int64 */
+            version: number;
         };
         /** @description The merge of a worktree's branch into its target. */
         MergeJobDto: {
@@ -4898,6 +5106,22 @@ export interface components {
              */
             version: number;
         };
+        UpdateMemory: {
+            always?: boolean | null;
+            board?: string | null;
+            body?: string | null;
+            kind?: components["schemas"]["MemoryKindDto"] | null;
+            project?: string | null;
+            scope?: components["schemas"]["MemoryScopeDto"] | null;
+            tags?: string[] | null;
+            title?: string | null;
+            validity?: components["schemas"]["ValidityDto"] | null;
+            /**
+             * Format: int64
+             * @description Version the change is based on.
+             */
+            version: number;
+        };
         /** @description A change of fields; left out fields stay, `null` clears the occasion. */
         UpdateQuestion: {
             /** @description Markdown, at most 20 000 characters. */
@@ -5001,6 +5225,13 @@ export interface components {
              * @description When the window starts over, in Unix milliseconds.
              */
             resetsAt?: number | null;
+        };
+        /** @description Validity to replace; both ends are set together. */
+        ValidityDto: {
+            /** Format: int64 */
+            from?: number | null;
+            /** Format: int64 */
+            until?: number | null;
         };
         /** @description A dependency still open, with its question state or ticket status. */
         WaitingDto: {
@@ -7589,6 +7820,570 @@ export interface operations {
                 };
             };
             /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_memory: {
+        parameters: {
+            query?: {
+                /** @description Words every hit contains, at most 20. */
+                q?: string;
+                kind?: components["schemas"]["MemoryKindDto"];
+                state?: components["schemas"]["MemoryStateDto"];
+                origin?: components["schemas"]["MemoryOriginDto"];
+                tag?: string;
+                always?: boolean;
+                /** @description `global`, `project` with `project` or `board` with `board`. */
+                scope?: components["schemas"]["MemoryScopeDto"];
+                /** @description Entries of this project id or key, its boards included; not together with `board`. */
+                project?: string;
+                /** @description Entries of this board id; not together with `project`. */
+                board?: string;
+                /** @description 1 to 500, 100 when left out. */
+                limit?: number;
+                /** @description The `next` of the page before. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Best hits first for a search, else the newest change first; agents see only entries in force */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad search, filter or scope */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMemory"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    /** @description URL of the entry */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-proposer-unknown`: an agent names no run or session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-proposal-limit`: the run or session proposed too much */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad field or scope */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such entry, or one an agent may not read */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_memory: {
+        parameters: {
+            query: {
+                /** @description Version the deletion is based on. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemory"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, or `memory-state-conflict` for a rejected entry */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    archive_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryVersion"];
+            };
+        };
+        responses: {
+            /** @description The entry is archived */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, or `memory-state-conflict` when it is not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMemory"];
+            };
+        };
+        responses: {
+            /** @description The entry is active */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, or `memory-state-conflict` when it is no proposal */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reject_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMemory"];
+            };
+        };
+        responses: {
+            /** @description The entry is rejected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, or `memory-state-conflict` when it is no proposal */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restore_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryVersion"];
+            };
+        };
+        responses: {
+            /** @description The entry is active again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, or `memory-state-conflict` when it is not archived */
             409: {
                 headers: {
                     [name: string]: unknown;

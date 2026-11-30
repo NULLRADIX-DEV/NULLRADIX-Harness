@@ -1,0 +1,249 @@
+{
+  "title": "Memory entries are written, found, edited, archived, restored and deleted by the person",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "a global rule from the person is active at once",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Use WAL mode",
+          "body": "The database runs in **WAL** mode.",
+          "tags": ["Store", "sqlite"],
+          "always": true
+        }
+      },
+      "save": {
+        "rule": "json.id"
+      }
+    },
+    {
+      "name": "a project fact by project key",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "arc",
+          "kind": "knowledge",
+          "title": "Ports",
+          "body": "The daemon picks a free loopback port, go figure."
+        }
+      },
+      "save": {
+        "fact": "json.id"
+      }
+    },
+    {
+      "name": "a board decision by board id",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "board",
+          "board": "{{board}}",
+          "kind": "decision",
+          "title": "Squash merges",
+          "body": "Tickets merge as one commit.",
+          "validUntil": 4102444800000
+        }
+      },
+      "save": {
+        "decision": "json.id"
+      }
+    },
+    {
+      "name": "the list shows the newest change first",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory"
+      }
+    },
+    {
+      "name": "a search ranks title hits first and marks the match",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?q=wal"
+      }
+    },
+    {
+      "name": "short words match by containment",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?q=go%20port"
+      }
+    },
+    {
+      "name": "entries of the project include its boards",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?project=ARC"
+      }
+    },
+    {
+      "name": "entries of the board",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?board={{board}}"
+      }
+    },
+    {
+      "name": "global entries only",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?scope=global"
+      }
+    },
+    {
+      "name": "filter by kind and tag, written in any case",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?kind=rule&tag=STORE"
+      }
+    },
+    {
+      "name": "one entry",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}"
+      }
+    },
+    {
+      "name": "edit title, tags and scope",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{rule}}",
+        "body": {
+          "title": "Keep WAL mode",
+          "tags": ["store"],
+          "scope": "project",
+          "project": "ARC",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "a stale edit is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{rule}}",
+        "body": {
+          "title": "Again",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "archive",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/archive",
+        "body": {
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "an archived entry cannot be archived again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/archive",
+        "body": {
+          "version": 3
+        }
+      }
+    },
+    {
+      "name": "restore",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/restore",
+        "body": {
+          "version": 3
+        }
+      }
+    },
+    {
+      "name": "a stale delete is refused",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{fact}}?version=7"
+      }
+    },
+    {
+      "name": "delete",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{fact}}?version=1"
+      }
+    },
+    {
+      "name": "a deleted entry is gone",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{fact}}"
+      }
+    },
+    {
+      "name": "an unknown id is not found",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/not-an-id"
+      }
+    },
+    {
+      "name": "pages say whether more follow",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?limit=1",
+        "keep": ["more", "next", "items"]
+      },
+      "save": {
+        "next": "json.next"
+      }
+    },
+    {
+      "name": "the next page starts after the cursor",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?limit=1&before={{next}}",
+        "keep": ["more", "items"]
+      }
+    },
+    {
+      "name": "a made-up cursor is refused",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?before=x1-2"
+      }
+    }
+  ]
+}

@@ -16,6 +16,8 @@ strum.workspace = true
 url.workspace = true
 cssparser.workspace = true
 thiserror.workspace = true
+unicode-normalization.workspace = true
+unicode-properties.workspace = true
 uuid.workspace = true
 
 [lints]

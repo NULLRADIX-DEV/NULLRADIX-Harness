@@ -21,6 +21,7 @@ mod ids;
 pub mod inbox;
 pub mod known_values;
 pub mod login;
+pub mod memory;
 pub mod notes;
 pub mod notifier;
 pub mod projects;

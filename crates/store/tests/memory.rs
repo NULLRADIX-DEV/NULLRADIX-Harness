@@ -1,0 +1,738 @@
+#![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
+
+mod common;
+
+use std::sync::Arc;
+
+use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::memory::{
+    MemoryActor, MemoryFilter, MemoryInput, MemoryPatch, MemoryRepository, MemoryService,
+    MemoryView, ScopeFilter, ScopeInput,
+};
+use nullradix_app::projects::ProjectService;
+use nullradix_app::{ChangeFeed, ChangeOp, ChangeSignal, Entity, SystemClock, UuidV7Generator};
+use nullradix_domain::{
+    Board, Id, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope, MemoryState, Project, Timestamp,
+};
+use nullradix_store::Store;
+
+struct Fixture {
+    memory: MemoryService,
+    projects: ProjectService,
+    store: Arc<Store>,
+    project: Id<Project>,
+    board: Id<Board>,
+    raw: sqlx::SqlitePool,
+    _dir: tempfile::TempDir,
+}
+
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nullradix.db");
+    let store = Arc::new(Store::open(&path).await.unwrap());
+    let raw = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .busy_timeout(std::time::Duration::from_mins(1)),
+        )
+        .await
+        .unwrap();
+    let signal = ChangeSignal::new();
+    let projects = ProjectService::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    );
+    let boards = BoardService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        common::runners(&store, &signal).await,
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    );
+    let person = local_person(store.as_ref(), "anna", &UuidV7Generator, &SystemClock)
+        .await
+        .unwrap();
+    let project = projects.create("ARC", "Arc").await.unwrap();
+    let board = boards.create(project.id(), "Main", &person).await.unwrap();
+    Fixture {
+        memory: MemoryService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal,
+        ),
+        projects,
+        store,
+        project: project.id(),
+        board: board.board.id(),
+        raw,
+        _dir: dir,
+    }
+}
+
+fn input(scope: &str, title: &str, body: &str) -> MemoryInput {
+    MemoryInput {
+        scope: ScopeInput {
+            scope: scope.to_owned(),
+            ..ScopeInput::default()
+        },
+        kind: String::from("knowledge"),
+        title: title.to_owned(),
+        body: body.to_owned(),
+        ..MemoryInput::default()
+    }
+}
+
+fn filter(query: &str) -> MemoryFilter {
+    MemoryFilter {
+        query: MemoryQuery::parse(query).unwrap(),
+        limit: 50,
+        ..MemoryFilter::default()
+    }
+}
+
+async fn titles(fx: &Fixture, filter: &MemoryFilter) -> Vec<String> {
+    fx.memory
+        .list(&MemoryActor::Person, filter)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.title)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_entry_round_trips_with_every_field_and_feeds_changes() {
+    let fx = fixture().await;
+    let mut entry = input("project", "Use WAL", "The database runs in WAL mode.");
+    entry.scope.project = Some(String::from("ARC"));
+    entry.tags = vec![String::from("store"), String::from("sqlite")];
+    entry.always = true;
+    entry.valid_from = Some(10);
+    entry.valid_until = Some(4_000_000_000_000);
+    let created = fx
+        .memory
+        .create(
+            &MemoryActor::Agent {
+                proposer: Some(String::from("run:r1")),
+            },
+            &entry,
+        )
+        .await
+        .unwrap();
+    let id = created.entry.id().to_string();
+    let read = fx.memory.get(&MemoryActor::Person, &id).await.unwrap();
+    assert_eq!(read, created);
+    let record = read.entry.record();
+    assert_eq!(record.scope, MemoryScope::Project(fx.project));
+    assert_eq!(read.project_key.as_deref(), Some("ARC"));
+    assert_eq!(record.tags, ["sqlite", "store"]);
+    assert_eq!(record.state, MemoryState::Proposed);
+    assert_eq!(record.origin, MemoryOrigin::Agent);
+    assert_eq!(record.validity.from, Some(Timestamp::from_millis(10)));
+    let confirmed = fx
+        .memory
+        .confirm(&MemoryActor::Person, &id, Some("good"), record.version)
+        .await
+        .unwrap();
+    assert_eq!(confirmed.entry.record().state, MemoryState::Active);
+    let edited = fx
+        .memory
+        .update(
+            &MemoryActor::Person,
+            &id,
+            &MemoryPatch {
+                title: Some(String::from("Keep WAL")),
+                ..MemoryPatch::default()
+            },
+            confirmed.entry.record().version,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fx.memory.get(&MemoryActor::Person, &id).await.unwrap(),
+        edited
+    );
+    let stale = fx
+        .memory
+        .delete(&MemoryActor::Person, &id, record.version)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "version-conflict");
+    fx.memory
+        .delete(&MemoryActor::Person, &id, edited.entry.record().version)
+        .await
+        .unwrap();
+    assert_eq!(
+        fx.memory
+            .get(&MemoryActor::Person, &id)
+            .await
+            .unwrap_err()
+            .code(),
+        "memory-not-found"
+    );
+    let ops: Vec<ChangeOp> = fx
+        .store
+        .changes_since(0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|change| change.entity == Entity::Memory)
+        .map(|change| change.op)
+        .collect();
+    assert_eq!(
+        ops,
+        [
+            ChangeOp::Insert,
+            ChangeOp::Update,
+            ChangeOp::Update,
+            ChangeOp::Delete
+        ]
+    );
+}
+
+#[tokio::test]
+async fn search_finds_words_in_title_body_and_tags_and_ranks_titles_first() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    fx.memory
+        .create(
+            &person,
+            &input("global", "Logging", "Write traces with tracing."),
+        )
+        .await
+        .unwrap();
+    fx.memory
+        .create(
+            &person,
+            &input("global", "Tracing spans", "Name each span."),
+        )
+        .await
+        .unwrap();
+    let mut tagged = input("global", "Ports", "Daemon ports.");
+    tagged.tags = vec![String::from("networking")];
+    fx.memory.create(&person, &tagged).await.unwrap();
+    assert_eq!(
+        titles(&fx, &filter("TRACING")).await,
+        ["Tracing spans", "Logging"]
+    );
+    assert_eq!(titles(&fx, &filter("network")).await, ["Ports"]);
+    assert_eq!(
+        titles(&fx, &filter("tracing span")).await,
+        ["Tracing spans"]
+    );
+    assert_eq!(titles(&fx, &filter("absent")).await, Vec::<String>::new());
+    let hit = fx
+        .memory
+        .list(&MemoryActor::Person, &filter("traces"))
+        .await
+        .unwrap();
+    assert!(
+        hit.items[0]
+            .snippet
+            .as_deref()
+            .unwrap()
+            .contains("\u{2}traces\u{3}"),
+        "{:?}",
+        hit.items[0].snippet
+    );
+}
+
+#[tokio::test]
+async fn short_words_match_by_containment() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    fx.memory
+        .create(&person, &input("global", "Go modules", "Use go mod tidy."))
+        .await
+        .unwrap();
+    fx.memory
+        .create(&person, &input("global", "Rust", "Crates and workspaces."))
+        .await
+        .unwrap();
+    assert_eq!(titles(&fx, &filter("go")).await, ["Go modules"]);
+    assert_eq!(titles(&fx, &filter("go tidy")).await, ["Go modules"]);
+    assert_eq!(
+        titles(&fx, &filter("go crates")).await,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn quotes_and_operators_in_a_search_are_plain_text() {
+    let fx = fixture().await;
+    fx.memory
+        .create(
+            &MemoryActor::Person,
+            &input("global", "Quotes", "say \"NEAR\" AND OR NOT *"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(titles(&fx, &filter("\"near\"")).await, ["Quotes"]);
+    assert_eq!(titles(&fx, &filter("NOT* (or")).await, Vec::<String>::new());
+    assert_eq!(titles(&fx, &filter("and")).await, ["Quotes"]);
+}
+
+#[tokio::test]
+async fn filters_narrow_by_kind_state_tag_scope_and_force() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    let mut rule = input("global", "Global rule", "x");
+    rule.kind = String::from("rule");
+    rule.tags = vec![String::from("web")];
+    fx.memory.create(&person, &rule).await.unwrap();
+    let mut on_project = input("project", "Project fact", "x");
+    on_project.scope.project = Some(String::from("ARC"));
+    fx.memory.create(&person, &on_project).await.unwrap();
+    let mut on_board = input("board", "Board fact", "x");
+    on_board.scope.board = Some(fx.board.to_string());
+    fx.memory.create(&person, &on_board).await.unwrap();
+    let mut expired = input("global", "Expired", "x");
+    expired.valid_until = Some(5);
+    fx.memory.create(&person, &expired).await.unwrap();
+    let agent = MemoryActor::Agent {
+        proposer: Some(String::from("run:wish")),
+    };
+    let mut wish = input("global", "Wish", "x");
+    wish.kind = String::from("rule");
+    fx.memory.create(&agent, &wish).await.unwrap();
+
+    let mut by = filter("");
+    by.kind = Some(MemoryKind::Rule);
+    let mut found = titles(&fx, &by).await;
+    found.sort();
+    assert_eq!(found, ["Global rule", "Wish"]);
+    by.state = Some(MemoryState::Proposed);
+    assert_eq!(titles(&fx, &by).await, ["Wish"]);
+    let mut by = filter("");
+    by.tag = Some(String::from("web"));
+    assert_eq!(titles(&fx, &by).await, ["Global rule"]);
+    by.tag = Some(String::from("we"));
+    assert_eq!(titles(&fx, &by).await, Vec::<String>::new());
+    let mut by = filter("");
+    by.scope = ScopeFilter::Project(fx.project);
+    let mut found = titles(&fx, &by).await;
+    found.sort();
+    assert_eq!(found, ["Board fact", "Project fact"]);
+    by.scope = ScopeFilter::Board(fx.board);
+    assert_eq!(titles(&fx, &by).await, ["Board fact"]);
+    by.scope = ScopeFilter::Global;
+    assert_eq!(titles(&fx, &by).await.len(), 3);
+    let mut by = filter("");
+    by.state = Some(MemoryState::Active);
+    by.in_force_at = Some(Timestamp::from_millis(10));
+    let mut found = titles(&fx, &by).await;
+    found.sort();
+    assert_eq!(found, ["Board fact", "Global rule", "Project fact"]);
+}
+
+#[tokio::test]
+async fn pages_say_whether_more_follow() {
+    let fx = fixture().await;
+    for n in 0..3 {
+        fx.memory
+            .create(
+                &MemoryActor::Person,
+                &input("global", &format!("E{n}"), "x"),
+            )
+            .await
+            .unwrap();
+    }
+    let mut page = filter("");
+    page.limit = 2;
+    let first = fx.memory.list(&MemoryActor::Person, &page).await.unwrap();
+    assert_eq!(first.items.len(), 2);
+    page.before = Some(first.next.unwrap());
+    let second = fx.memory.list(&MemoryActor::Person, &page).await.unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.next, None);
+    // the store itself takes an empty page without failing
+    page.limit = 0;
+    page.before = None;
+    for query in ["", "x"] {
+        page.query = filter(query).query;
+        let empty = MemoryRepository::list(fx.store.as_ref(), &page)
+            .await
+            .unwrap();
+        assert!(empty.items.is_empty() && empty.next.is_none());
+    }
+}
+
+/// Entries all changed at one moment; only the seq orders them.
+async fn tied(fx: &Fixture, count: usize, body: &str) {
+    for n in 0..count {
+        fx.memory
+            .create(
+                &MemoryActor::Person,
+                &input("global", &format!("T{n:02}"), body),
+            )
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE memory_entries SET updated_at = 5")
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+}
+
+async fn all_pages(fx: &Fixture, query: &str, limit: u32) -> Vec<Vec<String>> {
+    let mut page = filter(query);
+    page.limit = limit;
+    let mut pages = Vec::new();
+    loop {
+        let found = fx.memory.list(&MemoryActor::Person, &page).await.unwrap();
+        pages.push(found.items.iter().map(|item| item.title.clone()).collect());
+        match found.next {
+            Some(next) => page.before = Some(next),
+            None => return pages,
+        }
+    }
+}
+
+#[tokio::test]
+async fn pages_of_a_list_are_disjoint_and_ties_go_by_the_newest_seq() {
+    let fx = fixture().await;
+    tied(&fx, 7, "same words here").await;
+    let pages = all_pages(&fx, "", 3).await;
+    assert_eq!(
+        pages,
+        [
+            vec!["T06", "T05", "T04"],
+            vec!["T03", "T02", "T01"],
+            vec!["T00"]
+        ]
+    );
+    let pages = all_pages(&fx, "same words", 3).await;
+    let flat: Vec<&String> = pages.iter().flatten().collect();
+    assert_eq!(flat.len(), 7, "{pages:?}");
+    let mut unique = flat.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 7, "{pages:?}");
+    assert_eq!(pages[0], ["T06", "T05", "T04"], "equal ranks go by seq");
+}
+
+#[tokio::test]
+async fn a_cursor_of_the_other_order_is_refused() {
+    let fx = fixture().await;
+    tied(&fx, 3, "words").await;
+    let mut page = filter("");
+    page.limit = 1;
+    let list = fx.memory.list(&MemoryActor::Person, &page).await.unwrap();
+    let mut search = filter("words");
+    search.before = list.next;
+    let refused = fx
+        .memory
+        .list(&MemoryActor::Person, &search)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "memory-cursor-invalid");
+}
+
+#[tokio::test]
+async fn always_entries_reach_prompts_of_their_scope_only() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    let mut global = input("global", "Everywhere", "x");
+    global.always = true;
+    fx.memory.create(&person, &global).await.unwrap();
+    let mut on_board = input("board", "Board only", "x");
+    on_board.scope.board = Some(fx.board.to_string());
+    on_board.always = true;
+    fx.memory.create(&person, &on_board).await.unwrap();
+    let mut plain = input("global", "Plain", "x");
+    plain.always = false;
+    fx.memory.create(&person, &plain).await.unwrap();
+    let names = |views: Vec<MemoryView>| -> Vec<String> {
+        views
+            .into_iter()
+            .map(|view| view.entry.record().title.clone())
+            .collect()
+    };
+    let store: &dyn MemoryRepository = fx.store.as_ref();
+    assert_eq!(
+        names(store.always_for(None, None, NOW).await.unwrap()),
+        ["Everywhere"]
+    );
+    assert_eq!(
+        names(
+            store
+                .always_for(Some(fx.project), Some(fx.board), NOW)
+                .await
+                .unwrap()
+        ),
+        ["Everywhere", "Board only"]
+    );
+    let other = fx.projects.create("OTH", "Other").await.unwrap();
+    let mut elsewhere = input("project", "Other project only", "x");
+    elsewhere.scope.project = Some(String::from("OTH"));
+    elsewhere.always = true;
+    fx.memory.create(&person, &elsewhere).await.unwrap();
+    assert_eq!(
+        names(store.always_for(Some(other.id()), None, NOW).await.unwrap()),
+        ["Everywhere", "Other project only"]
+    );
+    assert_eq!(
+        names(
+            store
+                .always_for(Some(fx.project), Some(fx.board), NOW)
+                .await
+                .unwrap()
+        ),
+        ["Everywhere", "Board only"]
+    );
+    let section = fx
+        .memory
+        .prompt_section(Some(fx.project), Some(fx.board))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(section.contains("Board only") && !section.contains("Plain"));
+    assert!(!section.contains("Other project only"), "{section}");
+    assert!(
+        section.contains(&format!("scope=\"board {} of project ARC\"", fx.board)),
+        "{section}"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_project_takes_its_entries_along() {
+    let fx = fixture().await;
+    let empty = fx.projects.create("EMP", "Empty").await.unwrap();
+    let mut on_project = input("project", "Project fact", "x");
+    on_project.scope.project = Some(String::from("EMP"));
+    fx.memory
+        .create(&MemoryActor::Person, &on_project)
+        .await
+        .unwrap();
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Stays", "x"))
+        .await
+        .unwrap();
+    fx.projects
+        .delete(empty.id(), empty.version())
+        .await
+        .unwrap();
+    assert_eq!(titles(&fx, &filter("")).await, ["Stays"]);
+    assert_eq!(titles(&fx, &filter("fact")).await, Vec::<String>::new());
+}
+
+const NOW: Timestamp = Timestamp::from_millis(10);
+
+#[tokio::test]
+async fn always_entries_outside_their_validity_stay_out_of_prompts() {
+    let fx = fixture().await;
+    let mut later = input("global", "Later", "x");
+    later.always = true;
+    later.valid_from = Some(20);
+    fx.memory
+        .create(&MemoryActor::Person, &later)
+        .await
+        .unwrap();
+    let mut over = input("global", "Over", "x");
+    over.always = true;
+    over.valid_until = Some(10);
+    fx.memory.create(&MemoryActor::Person, &over).await.unwrap();
+    let mut now = input("global", "Now", "x");
+    now.always = true;
+    now.valid_from = Some(10);
+    now.valid_until = Some(11);
+    fx.memory.create(&MemoryActor::Person, &now).await.unwrap();
+    let store: &dyn MemoryRepository = fx.store.as_ref();
+    let titles: Vec<String> = store
+        .always_for(None, None, NOW)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|view| view.entry.record().title.clone())
+        .collect();
+    assert_eq!(titles, ["Now"]);
+}
+
+#[tokio::test]
+async fn deleted_seqs_are_never_given_again() {
+    let fx = fixture().await;
+    let first = fx
+        .memory
+        .create(&MemoryActor::Person, &input("global", "First", "x"))
+        .await
+        .unwrap();
+    let seq = |raw: sqlx::SqlitePool| async move {
+        sqlx::query_scalar::<_, i64>("SELECT MAX(seq) FROM memory_entries")
+            .fetch_one(&raw)
+            .await
+            .unwrap()
+    };
+    let used = seq(fx.raw.clone()).await;
+    fx.memory
+        .delete(
+            &MemoryActor::Person,
+            &first.entry.id().to_string(),
+            first.entry.record().version,
+        )
+        .await
+        .unwrap();
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Second", "x"))
+        .await
+        .unwrap();
+    assert!(seq(fx.raw.clone()).await > used);
+}
+
+async fn integrity(fx: &Fixture) {
+    sqlx::query("INSERT INTO memory_search (memory_search, rank) VALUES ('integrity-check', 1)")
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_search_follows_edits_and_deletes() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    let created = fx
+        .memory
+        .create(
+            &person,
+            &input("global", "Logging", "Write traces with tracing."),
+        )
+        .await
+        .unwrap();
+    integrity(&fx).await;
+    let id = created.entry.id().to_string();
+    let edited = fx
+        .memory
+        .update(
+            &person,
+            &id,
+            &MemoryPatch {
+                title: Some(String::from("Metrics")),
+                body: Some(String::from("Count requests.")),
+                tags: Some(vec![String::from("prometheus")]),
+                ..MemoryPatch::default()
+            },
+            created.entry.record().version,
+        )
+        .await
+        .unwrap();
+    integrity(&fx).await;
+    assert_eq!(titles(&fx, &filter("traces")).await, Vec::<String>::new());
+    assert_eq!(titles(&fx, &filter("logging")).await, Vec::<String>::new());
+    assert_eq!(titles(&fx, &filter("count")).await, ["Metrics"]);
+    assert_eq!(titles(&fx, &filter("prometheus")).await, ["Metrics"]);
+    fx.memory
+        .delete(&person, &id, edited.entry.record().version)
+        .await
+        .unwrap();
+    integrity(&fx).await;
+    assert_eq!(titles(&fx, &filter("count")).await, Vec::<String>::new());
+
+    let empty = fx.projects.create("EMP", "Empty").await.unwrap();
+    let mut gone = input("project", "Cascade", "removed with its project");
+    gone.scope.project = Some(String::from("EMP"));
+    fx.memory.create(&person, &gone).await.unwrap();
+    fx.projects
+        .delete(empty.id(), empty.version())
+        .await
+        .unwrap();
+    integrity(&fx).await;
+    assert_eq!(titles(&fx, &filter("cascade")).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn short_words_match_in_any_case() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    fx.memory
+        .create(
+            &person,
+            &input("global", "\u{d6}l wechseln", "Alle 15000 km."),
+        )
+        .await
+        .unwrap();
+    fx.memory
+        .create(&person, &input("global", "Kein \u{f6}l", "OK so."))
+        .await
+        .unwrap();
+    let mut both = titles(&fx, &filter("\u{d6}l")).await;
+    both.sort();
+    assert_eq!(both, ["Kein \u{f6}l", "\u{d6}l wechseln"]);
+    let mut lower = titles(&fx, &filter("\u{f6}L")).await;
+    lower.sort();
+    assert_eq!(lower, ["Kein \u{f6}l", "\u{d6}l wechseln"]);
+    assert_eq!(titles(&fx, &filter("ok")).await, ["Kein \u{f6}l"]);
+    assert_eq!(titles(&fx, &filter("KM")).await, ["\u{d6}l wechseln"]);
+}
+
+#[tokio::test]
+async fn lists_carry_an_excerpt_and_not_the_whole_body() {
+    let fx = fixture().await;
+    let long = format!("{}{}", "a".repeat(300), "TAIL");
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Long", &long))
+        .await
+        .unwrap();
+    let page = fx
+        .memory
+        .list(&MemoryActor::Person, &filter(""))
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].excerpt, "a".repeat(300));
+    assert_eq!(page.items[0].snippet, None);
+    let hit = fx
+        .memory
+        .list(&MemoryActor::Person, &filter("tail"))
+        .await
+        .unwrap();
+    assert!(
+        hit.items[0]
+            .snippet
+            .as_deref()
+            .unwrap()
+            .contains("\u{2}TAIL\u{3}")
+    );
+}
+
+#[tokio::test]
+async fn parallel_proposals_of_one_run_stop_at_the_limit() {
+    let fx = Arc::new(fixture().await);
+    let agent = MemoryActor::Agent {
+        proposer: Some(String::from("run:busy")),
+    };
+    let limit = usize::try_from(nullradix_app::memory::MEMORY_PROPOSALS_MAX).unwrap();
+    // every proposal waits here: all of them reach the store together
+    let gate = Arc::new(tokio::sync::Barrier::new(limit + 10));
+    let mut tasks = Vec::new();
+    for n in 0..limit + 10 {
+        let fx = fx.clone();
+        let agent = agent.clone();
+        let gate = gate.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut entry = input("global", &format!("Proposal {n}"), "x");
+            entry.kind = String::from("rule");
+            gate.wait().await;
+            fx.memory.create(&agent, &entry).await
+        }));
+    }
+    let mut stored = 0;
+    let mut refused = 0;
+    for task in tasks {
+        match task.await.unwrap() {
+            Ok(_) => stored += 1,
+            Err(error) => {
+                assert_eq!(error.code(), "memory-proposal-limit");
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!((stored, refused), (limit, 10));
+}

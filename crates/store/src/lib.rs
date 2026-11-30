@@ -19,6 +19,7 @@ mod favorites;
 mod hooks;
 mod inbox;
 mod known_values;
+mod memory;
 mod merge_jobs;
 mod notes;
 mod projects;
