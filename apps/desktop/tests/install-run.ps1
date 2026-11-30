@@ -60,6 +60,13 @@ function Start-App {
     (Get-Daemon)[0].ProcessId
 }
 
+# the NTFS file id; a file deleted and written again gets a new one, unlike its creation time
+function Get-FileId([string]$path) {
+    $line = fsutil file queryfileid $path
+    if ($LASTEXITCODE -ne 0) { Assert-True $false "fsutil reads the file id of $path" }
+    [string]$line
+}
+
 function Get-Texts($window) {
     $all = $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
     (@($all | ForEach-Object { $_.Current.Name }) + $window.Current.Name) -join ' | '
@@ -85,26 +92,35 @@ function Update-ThroughPages {
     $deadline = (Get-Date).AddSeconds(300)
     while (-not $installer.HasExited) {
         if ((Get-Date) -gt $deadline) { Assert-True $false 'the update finishes within 300 s' }
-        foreach ($window in @($root.FindAll([Windows.Automation.TreeScope]::Children, $byProcess))) {
-            $texts = Get-Texts $window
-            if ($texts -match 'Uninstall before installing|already installed') {
+        $windows = @($root.FindAll([Windows.Automation.TreeScope]::Children, $byProcess) | ForEach-Object {
+            [pscustomobject]@{ Element = $_; Texts = Get-Texts $_ }
+        })
+        foreach ($window in $windows) {
+            if ($window.Texts -match 'Uninstall before installing|already installed') {
                 Assert-True $false 'no page offers to uninstall first'
             }
-            if ($texts -match 'closes for the update') {
-                $hint = if ($left) { 'right after the Welcome page' } else { 'before the Welcome page was left' }
-                Invoke-Button $window 'OK' | Out-Null
-            } elseif (-not $left -and $texts -match 'Welcome to') {
-                $left = Invoke-Button $window 'Next >'
-            } elseif ($left) {
-                foreach ($name in 'Install', 'Next >', 'Finish') {
-                    if (Invoke-Button $window $name) { break }
+        }
+        $box = $windows | Where-Object { $_.Texts -match 'closes for the update' } | Select-Object -First 1
+        if ($box) {
+            # the box belongs to the Welcome page while that page still shows behind it
+            $behind = $windows | Where-Object { $_ -ne $box -and $_.Texts -match 'Welcome to' }
+            $hint = if ($left -and $behind) { 'when the Welcome page was left' } else { 'elsewhere' }
+            Invoke-Button $box.Element 'OK' | Out-Null
+        } else {
+            foreach ($window in $windows) {
+                if (-not $left -and $window.Texts -match 'Welcome to') {
+                    $left = Invoke-Button $window.Element 'Next >'
+                } elseif ($left) {
+                    foreach ($name in 'Install', 'Next >', 'Finish') {
+                        if (Invoke-Button $window.Element $name) { break }
+                    }
                 }
             }
         }
         Start-Sleep -Milliseconds 700
     }
     Assert-True ($installer.ExitCode -eq 0) "the update ends with 0 (got $($installer.ExitCode))"
-    Assert-True ($hint -eq 'right after the Welcome page') "the leave hook asked to close NULLRADIX $hint"
+    Assert-True ($hint -eq 'when the Welcome page was left') "the leave hook asked to close NULLRADIX $hint"
     Write-Report '- ok: no page offered to uninstall first'
 }
 
@@ -124,11 +140,11 @@ Assert-True (Test-Path -LiteralPath $app) "nullradix-desktop.exe $((Get-Item $ap
 $daemon = Start-App
 New-Item -ItemType Directory -Force -Path $data | Out-Null
 Set-Content -LiteralPath (Join-Path $data 'install-run.txt') -Value 'kept'
-$born = (Get-Item -LiteralPath $app).CreationTimeUtc
+$born = Get-FileId $app
 
 Write-Report "2. Update to this build, $(Split-Path -Leaf $Setup), through its pages while the app runs"
 Update-ThroughPages
-Assert-True ((Get-Item -LiteralPath $app).CreationTimeUtc -eq $born) 'the app file was replaced in place, not uninstalled and installed anew'
+Assert-True ((Get-FileId $app) -eq $born) 'the app file keeps its file id: written over in place, not uninstalled and installed anew'
 Assert-True (Test-Path -LiteralPath (Join-Path $data 'install-run.txt')) 'the data folder keeps its files'
 Assert-True ((Get-ItemProperty $uninstallKey).UninstallString -and -not (Get-ItemProperty $uninstallKey).NullradixUninstallString) 'the uninstall entry is back in place'
 Assert-True (Test-PathEntry) 'the user PATH names the install folder once'

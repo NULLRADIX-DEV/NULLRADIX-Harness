@@ -317,7 +317,11 @@ fn start_first(launches: Vec<Launch>, folder: &Path) -> Result<(), OpenError> {
             },
             Kind::IsTheWindow => {
                 // reaped in the background while the window stays open
-                thread::spawn(move || child.wait());
+                thread::spawn(move || {
+                    if let Err(error) = child.wait() {
+                        crate::report_problem(&format!("cannot wait for the terminal: {error}"));
+                    }
+                });
                 Ok(())
             }
         });

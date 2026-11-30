@@ -79,7 +79,7 @@ pub(crate) fn onto_a_monitor(window: Area, monitors: &[Area]) -> Option<(i32, i3
 }
 
 pub(crate) fn state_plugin() -> TauriPlugin<Wry> {
-    // its save at exit leaves maximized to `save`, which knows whether the window was shown
+    // its save at exit leaves maximized to `save`; only `save` knows whether the window was shown
     tauri_plugin_window_state::Builder::default()
         .with_state_flags(saved(false))
         .skip_initial_state(crate::MAIN)

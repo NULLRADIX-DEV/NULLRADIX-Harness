@@ -113,10 +113,8 @@ function Set-UserPath([bool]$add) {
     } finally {
         $key.Close()
     }
-    if ($PathKey -eq 'Environment') {
-        # clearing a missing variable tells new terminals the environment changed
-        [Environment]::SetEnvironmentVariable('NULLRADIX_PATH_REFRESH', $null, 'User')
-    }
+    # clearing a missing variable tells new terminals the environment changed
+    [Environment]::SetEnvironmentVariable('NULLRADIX_PATH_REFRESH', $null, 'User')
 }
 
 try {

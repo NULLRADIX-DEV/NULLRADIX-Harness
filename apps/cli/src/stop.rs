@@ -41,6 +41,10 @@ pub(crate) fn run(
     let paths = Paths::resolve(profile.app_name(), home)?;
     let discovery = DiscoveryFile::in_dir(&paths.data);
     let Some(old) = discovery.alive()? else {
+        // the installer names a daemon it saw; one it cannot find here is not stopped
+        if let Some(pid) = args.pid {
+            bail!("no daemon of this profile and home runs as process {pid}");
+        }
         println!("daemon is not running");
         return Ok(ExitCode::SUCCESS);
     };
