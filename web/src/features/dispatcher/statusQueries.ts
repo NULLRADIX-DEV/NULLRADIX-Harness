@@ -1,4 +1,6 @@
-import { queryOptions, useMutation } from '@tanstack/react-query';
+import { queryOptions, useIsMutating, useMutation } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
+import { useLateFailure } from './lateFailure';
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
 import { useInvalidate } from '../../shared/query/useInvalidate';
@@ -31,36 +33,62 @@ export function dispatcherOverviewQuery(boardId: string | null) {
   });
 }
 
-export function useSetDispatcherEnabled() {
-  const invalidate = useInvalidate(dispatcherKeys.status());
-  return useMutation({
-    mutationFn: async (enabled: boolean) =>
-      unwrap(await api.PATCH('/api/v1/dispatcher', { body: { enabled } })),
-    onSettled: invalidate,
-  });
+export type DispatcherCommand = 'pause' | 'resume' | 'enable' | 'disable' | 'pass';
+
+// One key for the commands of every view; a command of any of them makes all busy.
+const COMMAND_KEY = [...dispatcherKeys.all, 'command'] as const;
+
+async function sendCommand(command: DispatcherCommand) {
+  switch (command) {
+    case 'enable':
+    case 'disable':
+      return unwrap(
+        await api.PATCH('/api/v1/dispatcher', { body: { enabled: command === 'enable' } }),
+      );
+    case 'pause':
+      return unwrap(
+        await api.POST('/api/v1/dispatcher/pause', { body: { minutes: PAUSE_MINUTES } }),
+      );
+    case 'resume':
+      return unwrap(await api.POST('/api/v1/dispatcher/resume'));
+    case 'pass':
+      return unwrap(await api.POST('/api/v1/dispatcher/passes'));
+  }
 }
 
-export function usePauseDispatcher() {
-  const invalidate = useInvalidate(dispatcherKeys.status());
-  return useMutation({
-    mutationFn: async () =>
-      unwrap(await api.POST('/api/v1/dispatcher/pause', { body: { minutes: PAUSE_MINUTES } })),
-    onSettled: invalidate,
-  });
+export interface CommandCallbacks {
+  onSuccess?: () => void;
+  onError?: (error: Error) => void;
 }
 
-export function useResumeDispatcher() {
+// The dispatcher buttons of the indicator, the overview and the palette.
+export function useDispatcherCommands() {
   const invalidate = useInvalidate(dispatcherKeys.status());
-  return useMutation({
-    mutationFn: async () => unwrap(await api.POST('/api/v1/dispatcher/resume')),
+  const late = useLateFailure();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const mutation = useMutation({
+    mutationKey: COMMAND_KEY,
+    mutationFn: sendCommand,
+    onError: (error) => {
+      if (!mounted.current) late.report(error);
+    },
     onSettled: invalidate,
   });
-}
-
-export function useRunDispatcherPass() {
-  const invalidate = useInvalidate(dispatcherKeys.status());
-  return useMutation({
-    mutationFn: async () => unwrap(await api.POST('/api/v1/dispatcher/passes')),
-    onSettled: invalidate,
-  });
+  const running = useIsMutating({ mutationKey: COMMAND_KEY });
+  return {
+    run: (command: DispatcherCommand, callbacks: CommandCallbacks = {}) => {
+      late.clear();
+      mutation.mutate(command, callbacks);
+    },
+    // a command of any view is still on its way
+    busy: running > 0,
+    // only the failure of a command this view sent
+    error: mutation.error,
+  };
 }

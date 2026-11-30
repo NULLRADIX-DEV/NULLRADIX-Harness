@@ -9,14 +9,14 @@ import { useHostColorScheme } from './hostScheme';
 import { useHostSettings, useHostThemeSettings } from './hostSettings';
 import { useHostUsage } from './hostUsage';
 
-const openNothing = () => undefined;
-
 // What theme code may use of the app; values read the query cache and show live changes.
 export function NullradixThemeHost({
   parts,
+  openSearch,
   children,
 }: {
   parts: ShellParts;
+  openSearch: () => void;
   children: ReactNode;
 }) {
   // nothing is fetched for the host while no theme code is shown
@@ -46,11 +46,10 @@ export function NullradixThemeHost({
       themeSettings,
       colorScheme,
       navigate,
-      // the app has no global search yet
-      openSearch: openNothing,
+      openSearch,
       parts,
     }),
-    [nav, boards, usage, settings, themeSettings, colorScheme, navigate, parts],
+    [nav, boards, usage, settings, themeSettings, colorScheme, navigate, openSearch, parts],
   );
   return <ThemeHostProvider value={host}>{children}</ThemeHostProvider>;
 }

@@ -13,10 +13,7 @@ import { nextEdgeDelay } from './statusEdge';
 import { SuggestionsSection } from './SuggestionsSection';
 import {
   dispatcherOverviewQuery,
-  usePauseDispatcher,
-  useResumeDispatcher,
-  useRunDispatcherPass,
-  useSetDispatcherEnabled,
+  useDispatcherCommands,
   type DispatcherOverview as Overview,
 } from './statusQueries';
 import './overview.css';
@@ -337,18 +334,13 @@ export function DispatcherOverview({
 }) {
   const titleId = useId();
   const status = useQuery(dispatcherOverviewQuery(boardId));
-  const setEnabled = useSetDispatcherEnabled();
-  const pause = usePauseDispatcher();
-  const resume = useResumeDispatcher();
-  const runPass = useRunDispatcherPass();
+  const commands = useDispatcherCommands();
   const [showLog, setShowLog] = useState(false);
   const [shown, setShown] = useState<{ run: RunLine; subject: string } | null>(null);
   const overview = status.data;
   const data = overview?.status;
   useRefetchWhenPausesEnd(overview, boardId);
-  const actions = [setEnabled, pause, resume, runPass];
-  const busy = actions.some((action) => action.isPending);
-  const actionError = actions.find((action) => action.isError)?.error;
+  const busy = commands.busy;
   const mergeRuns = new Set(
     data?.runs.filter((run) => run.kind === 'merge').map((run) => run.subject) ?? [],
   );
@@ -382,7 +374,7 @@ export function DispatcherOverview({
                   variant="primary"
                   disabled={busy}
                   onClick={() => {
-                    runPass.mutate();
+                    commands.run('pass');
                   }}
                 >
                   Run pass now
@@ -391,7 +383,7 @@ export function DispatcherOverview({
                   <Button
                     disabled={busy}
                     onClick={() => {
-                      resume.mutate();
+                      commands.run('resume');
                     }}
                   >
                     Resume
@@ -400,7 +392,7 @@ export function DispatcherOverview({
                   <Button
                     disabled={busy}
                     onClick={() => {
-                      pause.mutate();
+                      commands.run('pause');
                     }}
                   >
                     Pause 1 h
@@ -409,7 +401,7 @@ export function DispatcherOverview({
                 <Button
                   disabled={busy}
                   onClick={() => {
-                    setEnabled.mutate(!data.enabled);
+                    commands.run(data.enabled ? 'disable' : 'enable');
                   }}
                 >
                   {data.enabled ? 'Disable' : 'Enable'}
@@ -428,7 +420,7 @@ export function DispatcherOverview({
         <FormError
           message={problemMessage(status.error, {}, 'The dispatcher state could not be loaded.')}
         />
-        <FormError message={problemMessage(actionError, {}, 'The dispatcher request failed.')} />
+        <FormError message={problemMessage(commands.error, {}, 'The dispatcher request failed.')} />
         {overview && data && (
           <div className="overview-body">
             <div className="overview-main">

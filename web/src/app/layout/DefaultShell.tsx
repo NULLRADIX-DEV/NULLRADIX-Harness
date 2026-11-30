@@ -20,6 +20,7 @@ export function DefaultShell({ nav, content, parts }: ShellProps) {
           {nav}
         </nav>
         <div className="shell-manage">
+          {parts.search}
           <ManageBoardsButton />
         </div>
       </aside>
