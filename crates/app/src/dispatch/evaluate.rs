@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    AUTOPILOT_PREFIX, AbortCategory, Actor, DispatchOutcome, DispatcherConfig, Id, QuestionKey,
-    Run, RunKind, SystemMarker, TicketRecord, TicketStatus, is_abort_of,
+    AUTOPILOT_PREFIX, AbortCategory, Actor, CHECK_FEEDBACK_MAX, CheckResult, DispatchOutcome,
+    DispatcherConfig, Id, QuestionKey, Run, RunKind, SystemMarker, TicketRecord, TicketStatus,
+    check_abort_reason, is_abort_of, output_tail,
 };
 use parking_lot::RwLock;
 
 use super::abort::{AbortAttempts, AbortRequest, Aborted, Standing};
 use super::accounts::AccountPicker;
+use super::checks::Checked;
 use super::log::{DispatchLog, LogLevel};
 use super::merge::MergeAll;
 use super::outcome::{Decision, Ended, decide, question_comment};
@@ -284,9 +286,10 @@ impl EvaluateRuns {
         let actor = self.starter.actor().await?;
         let asked = question_posted(&detail, run);
         let counted = abort_posted(&detail, run, actor);
+        // a failed check counted on a done ticket reopens it through the checks again
         let decision = if asked {
             Decision::Question(questions)
-        } else if counted {
+        } else if counted && record.status != TicketStatus::Done {
             Decision::Abort(Ended {
                 category: None,
                 reason: String::new(),
@@ -307,9 +310,9 @@ impl EvaluateRuns {
             }
             Decision::AutoAccept { reason } => {
                 let accepted = self.auto_accept(&detail, run, reason).await?;
-                self.gate.finished(&accepted, run, config).await?
+                return self.finish(run, &accepted, config, actor).await;
             }
-            Decision::Done => self.gate.finished(record, run, config).await?,
+            Decision::Done => return self.finish(run, record, config, actor).await,
             Decision::Blocked(reason) => {
                 let reason = if reason.trim().is_empty() {
                     "Blocked"
@@ -328,6 +331,56 @@ impl EvaluateRuns {
             other => other.outcome().unwrap_or(DispatchOutcome::Other),
         };
         Ok(Settled::Yes(outcome))
+    }
+
+    /// A done ticket passes its checks, then goes on to the gate; a failed required one reopens it.
+    async fn finish(
+        &self,
+        run: &Run,
+        record: &TicketRecord,
+        config: &DispatcherConfig,
+        actor: &Actor,
+    ) -> Result<Settled, AppError> {
+        let report = match self.starter.checked(run, record, config).await? {
+            Checked::Pending => return Ok(Settled::Later),
+            Checked::Skipped => None,
+            Checked::Report(report) => Some(report),
+        };
+        if let Some(failure) = report.as_ref().and_then(|found| found.required_failure()) {
+            return self.check_failed(run, record, failure, config, actor).await;
+        }
+        Ok(Settled::Yes(self.gate.finished(record, run, config).await?))
+    }
+
+    /// Counts the attempt and sends the ticket back to the agent with the end of the output.
+    async fn check_failed(
+        &self,
+        run: &Run,
+        record: &TicketRecord,
+        failure: &CheckResult,
+        config: &DispatcherConfig,
+        actor: &Actor,
+    ) -> Result<Settled, AppError> {
+        let key = record.key.to_string();
+        let agent = agent_of(run, &key, config);
+        let reason = check_abort_reason(failure);
+        let tail = output_tail(&failure.output, CHECK_FEEDBACK_MAX);
+        let detail = (!tail.is_empty()).then(|| format!("The end of the output:\n{tail}"));
+        let request = AbortRequest {
+            key: &record.key,
+            run: Some(run),
+            agent: &agent,
+            reason: &reason,
+            detail: detail.as_deref(),
+            standing: Standing::Finished,
+            expected: None,
+            superseded: self.superseded(run, &key).await?,
+        };
+        Ok(match self.aborts.abort(&request, config, actor).await? {
+            Aborted::Counted { last: true, .. } => Settled::Yes(DispatchOutcome::AbortFinal),
+            Aborted::Counted { last: false, .. } => Settled::Yes(DispatchOutcome::Abort),
+            Aborted::Postponed => Settled::Later,
+        })
     }
 
     fn pause_hook(&self) -> Arc<dyn PauseHook> {
@@ -442,6 +495,7 @@ impl EvaluateRuns {
             run: Some(run),
             agent: &agent,
             reason: &ended.reason,
+            detail: None,
             standing: Standing::Claimed,
             expected: None,
             superseded: self.superseded(run, &key).await?,

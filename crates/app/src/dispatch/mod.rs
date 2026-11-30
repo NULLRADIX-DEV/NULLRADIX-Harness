@@ -4,6 +4,8 @@ pub mod abort;
 pub mod accounts;
 pub mod assemble;
 pub mod candidates;
+pub mod check_port;
+pub mod checks;
 pub mod control;
 pub mod detached;
 pub mod evaluate;

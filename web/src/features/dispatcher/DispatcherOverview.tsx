@@ -181,6 +181,25 @@ function MergeCard({ merge, onLeave }: { merge: QueuedMerge; onLeave: () => void
   );
 }
 
+type Checking = components['schemas']['CheckingDto'];
+
+function Checks({ checks, onLeave }: { checks: Checking[]; onLeave: () => void }) {
+  return (
+    <section className="overview-queue" aria-labelledby="overview-checks-title">
+      <h3 id="overview-checks-title">Checks before review</h3>
+      <ul>
+        {checks.map((check) => (
+          <li key={check.ticket}>
+            <SubjectLink to={ticketLink(check.ticket)} text={check.ticket} onLeave={onLeave} />
+            <span>{`${String(check.steps)} ${check.steps === 1 ? 'check' : 'checks'}`}</span>
+            <span>{`since ${clock(check.startedAt)}`}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function MergeQueue({ merges, onLeave }: { merges: QueuedMerge[]; onLeave: () => void }) {
   return (
     <section className="overview-queue" aria-labelledby="overview-queue-title">
@@ -467,6 +486,7 @@ export function DispatcherOverview({
                   ))}
                 </ul>
               )}
+              {overview.checks.length > 0 && <Checks checks={overview.checks} onLeave={onClose} />}
               {queued.length > 0 && <MergeQueue merges={queued} onLeave={onClose} />}
               {data.lastErrors.length > 0 && (
                 <section className="overview-errors" aria-labelledby="overview-errors-title">

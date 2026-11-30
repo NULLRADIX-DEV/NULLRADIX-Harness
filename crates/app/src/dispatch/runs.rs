@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    DeniedTool, DispatchRun, Id, LabelOverrides, Profile, QuestionKey, Run, RunKind, RunProfile,
-    RunTrigger, TicketKey,
+    CheckReport, DeniedTool, DispatchRun, Id, LabelOverrides, Profile, QuestionKey, Run, RunKind,
+    RunProfile, RunTrigger, TicketKey,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -53,6 +53,10 @@ pub struct StartDispatchRun {
 pub trait RunFilesPort: Send + Sync {
     /// The file of a screenshot; `None` once it is gone.
     async fn read_screenshot(&self, run: Id<Run>, file: &str) -> Result<Option<Vec<u8>>, AppError>;
+    /// The checks run after the run; `None` while none finished.
+    async fn read_checks(&self, run: Id<Run>) -> Result<Option<CheckReport>, AppError>;
+    /// Keeps the checks of the run; written whole, never half.
+    async fn write_checks(&self, run: Id<Run>, report: &CheckReport) -> Result<(), AppError>;
 }
 
 /// A run with its rows.
@@ -61,6 +65,8 @@ pub struct RunDetail {
     pub run: Run,
     pub denied: Vec<DeniedTool>,
     pub artifacts: Vec<RunArtifact>,
+    /// The project checks run after it; none for runs without them.
+    pub checks: Option<CheckReport>,
 }
 
 /// The ticket or question a run list is narrowed to, as the caller spelled its key.
@@ -272,8 +278,25 @@ impl DispatchRuns {
         Ok(RunDetail {
             denied: self.runs.denied_tools(id).await?,
             artifacts: self.runs.artifacts(id).await?,
+            checks: self.files.read_checks(id).await?,
             run,
         })
+    }
+
+    /// The files the runs left on their runner.
+    #[must_use]
+    pub fn files(&self) -> Arc<dyn RunFilesPort> {
+        self.files.clone()
+    }
+
+    /// The project checks run after a run; none while none finished.
+    pub async fn checks(&self, id: Id<Run>) -> Result<Option<CheckReport>, AppError> {
+        self.files.read_checks(id).await
+    }
+
+    /// Keeps the project checks of a run beside it.
+    pub async fn save_checks(&self, id: Id<Run>, report: &CheckReport) -> Result<(), AppError> {
+        self.files.write_checks(id, report).await
     }
 
     /// Readable log lines of the output after `after`, at most `limit` output lines.

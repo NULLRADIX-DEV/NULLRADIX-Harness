@@ -20,6 +20,8 @@ pub enum Standing {
     Claimed,
     /// A failed start already gave it back to planned.
     GivenBack,
+    /// Done by the agent, but a required check failed; the abort reopens it.
+    Finished,
 }
 
 /// One aborted attempt to count.
@@ -30,6 +32,8 @@ pub struct AbortRequest<'a> {
     pub run: Option<&'a Run>,
     pub agent: &'a str,
     pub reason: &'a str,
+    /// More lines below the comment, such as the end of a check's output.
+    pub detail: Option<&'a str>,
     pub standing: Standing,
     /// The version the ticket must still have; a changed ticket is not counted.
     pub expected: Option<Version>,
@@ -67,21 +71,36 @@ fn standing(record: &TicketRecord, agent: &str, standing: Standing) -> bool {
             record.status == TicketStatus::InProgress && record.assignee.as_deref() == Some(agent)
         }
         Standing::GivenBack => record.status == TicketStatus::Planned && record.assignee.is_none(),
+        Standing::Finished => {
+            record.status == TicketStatus::Done
+                && record.assignee.as_deref().is_none_or(|name| name == agent)
+        }
     }
 }
 
-fn body_of(attempt: i64, max: i64, reason: &str, last: bool, run: Option<&Run>) -> String {
+fn body_of(
+    attempt: i64,
+    max: i64,
+    reason: &str,
+    last: bool,
+    run: Option<&Run>,
+    detail: Option<&str>,
+) -> String {
     let closing = if last {
         "That was the last automatic attempt - the ticket goes to blocked."
     } else {
         "The ticket goes back to planned."
     };
     let reason = reason.trim().trim_end_matches('.');
-    let body = format!("{ABORT_PREFIX}: attempt {attempt}/{max}: {reason}.\n{closing}");
-    match run {
-        Some(run) => format!("{body}\nRun: {}", run.id()),
-        None => body,
+    let mut body = format!("{ABORT_PREFIX}: attempt {attempt}/{max}: {reason}.\n{closing}");
+    if let Some(run) = run {
+        body.push_str(&format!("\nRun: {}", run.id()));
     }
+    if let Some(detail) = detail.map(str::trim).filter(|detail| !detail.is_empty()) {
+        body.push_str("\n\n");
+        body.push_str(detail);
+    }
+    body
 }
 
 impl AbortAttempts {
@@ -156,7 +175,14 @@ impl AbortAttempts {
             if moved || !standing(detail.view.ticket.record(), request.agent, request.standing) {
                 return Ok(Aborted::Postponed);
             }
-            let body = body_of(attempt, max, request.reason, last, request.run);
+            let body = body_of(
+                attempt,
+                max,
+                request.reason,
+                last,
+                request.run,
+                request.detail,
+            );
             self.comments
                 .add_system(
                     request.key,
@@ -207,7 +233,7 @@ impl AbortAttempts {
                 .update(&text, &patch, actor, record.version, options)
                 .await
                 .map(|_| ())
-        } else if request.standing == Standing::Claimed {
+        } else if matches!(request.standing, Standing::Claimed | Standing::Finished) {
             self.tickets
                 .release(&text, Some("planned"), actor, Some(record.version), options)
                 .await
@@ -242,13 +268,30 @@ mod tests {
             "time limit of 90 min reached, run stopped.",
             false,
             None,
+            None,
         );
         assert_eq!(
             body,
             "[dispatch] abort: attempt 1/3: time limit of 90 min reached, run stopped.\nThe ticket goes back to planned."
         );
-        let last = body_of(2, 2, "claude exited with code 2", true, None);
+        let last = body_of(2, 2, "claude exited with code 2", true, None, Some("  "));
         assert!(last.starts_with("[dispatch] abort: attempt 2/2: claude exited with code 2.\n"));
         assert!(last.ends_with("the ticket goes to blocked."));
+    }
+
+    #[test]
+    fn the_detail_follows_the_comment_after_a_blank_line() {
+        let body = body_of(
+            1,
+            2,
+            "required check .$ cargo test failed (exit code 101)",
+            false,
+            None,
+            Some("\ntest a ... FAILED\n"),
+        );
+        assert_eq!(
+            body,
+            "[dispatch] abort: attempt 1/2: required check .$ cargo test failed (exit code 101).\nThe ticket goes back to planned.\n\ntest a ... FAILED"
+        );
     }
 }

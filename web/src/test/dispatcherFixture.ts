@@ -20,6 +20,7 @@ export function defaultConfig(): DispatcherConfig {
     joinWorktrees: 'none',
     worktreeSetup: [],
     worktreeSetupTimeoutMinutes: 15,
+    checks: [],
     claude: {
       command: 'claude',
       model: 'sonnet',
@@ -119,6 +120,7 @@ export function overviewDto(
     accountPauses: [],
     boardDispatches: null,
     research: { active: 0, wip: 1, auto: false, maxPerDay: 10, today: 0, retryUntil: null },
+    checks: [],
     ...overrides,
   };
 }

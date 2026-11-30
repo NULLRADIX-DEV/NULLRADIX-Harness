@@ -72,6 +72,21 @@
   grid-template-columns: 24px minmax(80px, 180px) minmax(160px, 1fr) auto;
 }
 
+.dispatcher-row.check {
+  grid-template-columns: 24px minmax(80px, 160px) minmax(160px, 1fr) auto 64px auto;
+}
+
+.dispatcher-row .dispatcher-required {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.dispatcher-row .dispatcher-required input {
+  width: auto;
+}
+
 .dispatcher-row.head {
   color: var(--muted);
   font-size: 12px;

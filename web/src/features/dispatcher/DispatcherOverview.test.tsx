@@ -213,6 +213,33 @@ describe('DispatcherOverview', () => {
     expect(onClose).toHaveBeenCalledTimes(4);
   });
 
+  it('lists the tickets whose checks run and leaves through their link', async () => {
+    const { onClose } = renderOverview({
+      'GET /api/v1/dispatcher/overview': () =>
+        json(
+          200,
+          overviewDto({
+            checks: [
+              { ticket: 'ARC-0005', runId: 'run-5', startedAt: AT, steps: 2 },
+              { ticket: 'ARC-0006', runId: 'run-6', startedAt: AT, steps: 1 },
+            ],
+          }),
+        ),
+    });
+    const checks = await screen.findByRole('region', { name: 'Checks before review' });
+    expect(within(checks).getByText('2 checks')).toBeInTheDocument();
+    expect(within(checks).getByText('1 check')).toBeInTheDocument();
+    expect(within(checks).getAllByText(/^since /)).toHaveLength(2);
+    await userEvent.click(within(checks).getByRole('link', { name: 'ARC-0005' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no checks while none run', async () => {
+    renderOverview({ 'GET /api/v1/dispatcher/overview': () => json(200, overviewDto()) });
+    await screen.findByText('No workers running.');
+    expect(screen.queryByRole('region', { name: 'Checks before review' })).not.toBeInTheDocument();
+  });
+
   it('asks for the readiness of the shown board and says when the dispatcher skips it', async () => {
     const { api } = renderOverview(
       {

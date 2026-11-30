@@ -52,8 +52,8 @@ use nullradix_domain::{Actor, ConfigDir, NetworkShares, Reach, Timestamp};
 use nullradix_os::Paths;
 use nullradix_runner::{
     CurlAssetFetcher, CurlCatalogFetcher, CurlTokenEndpoint, CurlUsageApi, LocalAccountFolders,
-    LocalClaudeLogins, LocalDetached, LocalLoginRenewal, LocalLoginRunner, LocalRunner, LocalSetup,
-    SupervisorCommand, TranscriptRoots,
+    LocalChecks, LocalClaudeLogins, LocalDetached, LocalLoginRenewal, LocalLoginRunner,
+    LocalRunner, LocalSetup, SupervisorCommand, TranscriptRoots,
 };
 use nullradix_store::Store;
 use tokio::net::TcpListener;
@@ -209,7 +209,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
     autostart.refresh().await;
     let (favorites, sessions) = start_sessions(&store, &runners, &signal);
     let hooks = start_hooks(config, &store, &sessions, &shutdown);
-    let dispatcher_prompts = dispatcher_prompt_service(&dispatcher_config, &board);
+    let dispatcher_prompts = dispatcher_prompt_service(&dispatcher_config, &board, &dispatch_runs);
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
         &store,
         &signal,
@@ -433,6 +433,7 @@ fn start_dispatcher(
         pauses: Arc::new(store.clone()),
         samples: Arc::new(store.clone()),
         setup: Arc::new(LocalSetup::default().with_network_shares(parts.shares.clone())),
+        checks: Arc::new(LocalChecks::default().with_network_shares(parts.shares.clone())),
         detached: Arc::new(
             LocalDetached::new(Some(parts.plugin.clone()))
                 .with_network_shares(parts.shares.clone()),
@@ -499,11 +500,13 @@ fn dispatcher_config_service(store: &Store, signal: &ChangeSignal) -> Arc<Dispat
 fn dispatcher_prompt_service(
     config: &Arc<DispatcherConfigService>,
     board: &BoardServices,
+    dispatch: &DispatchRuns,
 ) -> Arc<DispatcherPromptService> {
     Arc::new(DispatcherPromptService::new(
         config.clone(),
         board.tickets.clone(),
         board.questions.clone(),
+        dispatch.files(),
     ))
 }
 

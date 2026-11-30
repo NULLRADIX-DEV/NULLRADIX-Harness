@@ -20,6 +20,7 @@ use nullradix_app::dispatch::accounts::{
     PickMode, UsageSampleRepository,
 };
 use nullradix_app::dispatch::assemble::{Dispatcher, DispatcherDeps, assemble};
+use nullradix_app::dispatch::check_port::{CheckPort, CheckRequest};
 use nullradix_app::dispatch::detached::{
     DetachedCreate, DetachedCreated, DetachedPurpose, DetachedRemove, DetachedRemoved,
     DetachedWorktreePort, detached_path, detached_subject,
@@ -62,9 +63,9 @@ use nullradix_app::worktrees::{
 };
 use nullradix_app::{AppError, Change, ChangeSignal, Clock, UuidV7Generator};
 use nullradix_domain::{
-    Abort, AbortCategory, Account, Actor, ActorKind, Board, ConfigDir, DispatchOutcome, Id, Run,
-    RunEnd, RunKind, RunOutcome, RunResult, Runner, SetupState, SystemMarker, TicketStatus,
-    Timestamp, Version, WorktreeSetupStep,
+    Abort, AbortCategory, Account, Actor, ActorKind, Board, CheckReport, CheckResult, CheckStatus,
+    CheckStep, ConfigDir, DispatchOutcome, Id, Run, RunEnd, RunKind, RunOutcome, RunResult, Runner,
+    SetupState, SystemMarker, TicketStatus, Timestamp, Version, WorktreeSetupStep,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -128,6 +129,8 @@ struct Machine {
     files: Mutex<HashMap<String, BranchFile>>,
     /// Roots and branches the review asked about.
     asked: Mutex<Vec<ReviewRequest>>,
+    /// The checks kept beside each run.
+    checks: Mutex<HashMap<Id<Run>, CheckReport>>,
 }
 
 #[async_trait]
@@ -297,6 +300,15 @@ impl RunFilesPort for Machine {
         _file: &str,
     ) -> Result<Option<Vec<u8>>, AppError> {
         Ok(None)
+    }
+
+    async fn read_checks(&self, run: Id<Run>) -> Result<Option<CheckReport>, AppError> {
+        Ok(self.checks.lock().unwrap().get(&run).cloned())
+    }
+
+    async fn write_checks(&self, run: Id<Run>, report: &CheckReport) -> Result<(), AppError> {
+        self.checks.lock().unwrap().insert(run, report.clone());
+        Ok(())
     }
 }
 
@@ -683,10 +695,65 @@ impl WorktreeSetupPort for ScriptedSetup {
     }
 }
 
+/// Check double: each step ends as scripted, after the test lets it go when gated.
+#[derive(Default)]
+struct ScriptedChecks {
+    runs: Mutex<Vec<CheckRequest>>,
+    /// Per command: status, exit code and output; a missing command passes.
+    script: Mutex<HashMap<String, (CheckStatus, Option<i32>, String)>>,
+    entered: Notify,
+    release: Mutex<Option<Arc<Notify>>>,
+}
+
+#[async_trait]
+impl CheckPort for ScriptedChecks {
+    async fn run(
+        &self,
+        request: &CheckRequest,
+        cancel: &CancellationToken,
+    ) -> Result<Option<CheckReport>, AppError> {
+        self.runs.lock().unwrap().push(request.clone());
+        self.entered.notify_one();
+        let gate = self.release.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            tokio::select! {
+                () = gate.notified() => {}
+                () = cancel.cancelled() => return Ok(None),
+            }
+        }
+        let script = self.script.lock().unwrap().clone();
+        let mut results: Vec<CheckResult> = Vec::new();
+        for step in &request.steps {
+            let skipped = results.iter().any(|done| done.required && done.failed());
+            let (status, code, output) = if skipped {
+                (CheckStatus::Skipped, None, String::new())
+            } else {
+                script.get(&step.run).cloned().unwrap_or((
+                    CheckStatus::Passed,
+                    Some(0),
+                    String::from("ok"),
+                ))
+            };
+            results.push(CheckResult {
+                cwd: step.cwd.clone(),
+                run: step.run.clone(),
+                required: step.required,
+                status,
+                code,
+                output,
+                duration_ms: 1,
+            });
+        }
+        Ok(Some(CheckReport { results }))
+    }
+}
+
 /// Ticket reads changing one ticket right after the next list, as a person would.
 struct Hooked {
     inner: Arc<Store>,
     bump: Mutex<Option<String>>,
+    /// This run ends right after the next list, between the settling and the starts of a pass.
+    finish_on_list: Mutex<Option<Id<Run>>>,
     /// A person renames this ticket right after its nth read from now; that read stays stale.
     rename_on_get: Mutex<Option<(String, usize)>>,
     /// Reads of a ticket blocked by a failed setup, comment included, fail while set.
@@ -708,6 +775,25 @@ impl TicketRepository for Hooked {
 
     async fn list(&self, scope: TicketScope) -> Result<TicketSnapshot, AppError> {
         let snapshot = self.inner.list(scope).await?;
+        let ending = self.finish_on_list.lock().unwrap().take();
+        if let Some(id) = ending {
+            let run = nullradix_app::runs::RunRepository::get(self.inner.as_ref(), id)
+                .await?
+                .expect("the run to end exists");
+            let end = RunEnd {
+                exit_code: Some(0),
+                error: None,
+            };
+            let next = run
+                .finished(
+                    RunOutcome::Succeeded,
+                    end,
+                    Timestamp::from_millis(START + 1),
+                )
+                .expect("an active run can end");
+            nullradix_app::runs::RunRepository::update(self.inner.as_ref(), &next, run.version())
+                .await?;
+        }
         let key = self.bump.lock().unwrap().take();
         if let Some(key) = key {
             let version = self.plain.get(&key).await?.view.ticket.record().version;
@@ -778,6 +864,7 @@ struct Fixture {
     machine: Arc<Machine>,
     git: Arc<ScriptedGit>,
     setup: Arc<ScriptedSetup>,
+    checks: Arc<ScriptedChecks>,
     detached: Arc<Detached>,
     dispatcher: Dispatcher,
     accounts: Arc<AccountService>,
@@ -812,6 +899,7 @@ async fn fixture() -> Fixture {
     let ids = Arc::new(UuidV7Generator);
     let machine = Arc::new(Machine::default());
     let setup = Arc::new(ScriptedSetup::default());
+    let checks = Arc::new(ScriptedChecks::default());
     let detached = Arc::new(Detached::default());
     let git = Arc::new(ScriptedGit::default());
     let runners = Arc::new(
@@ -856,6 +944,7 @@ async fn fixture() -> Fixture {
     let hook = Arc::new(Hooked {
         inner: store.clone(),
         bump: Mutex::new(None),
+        finish_on_list: Mutex::new(None),
         rename_on_get: Mutex::new(None),
         fail_setup_block_reads: std::sync::atomic::AtomicBool::new(false),
         fail_next_begin: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -945,6 +1034,7 @@ async fn fixture() -> Fixture {
         config.clone(),
         tickets.clone(),
         questions.clone(),
+        dispatch.files(),
     ));
     let limits = Arc::new(FakeLimits::default());
     let notices = Arc::new(Notices::default());
@@ -965,6 +1055,7 @@ async fn fixture() -> Fixture {
         pauses: pauses.clone(),
         samples: store.clone(),
         setup: setup.clone(),
+        checks: checks.clone(),
         detached: detached.clone(),
         tracking: store.clone(),
         questions: questions.clone(),
@@ -996,6 +1087,7 @@ async fn fixture() -> Fixture {
         machine,
         git,
         setup,
+        checks,
         detached,
         dispatcher,
         accounts,
@@ -8808,4 +8900,404 @@ async fn log_pages_follow_their_cursor_and_filter_by_level_subject_and_run() {
     assert_eq!(f.store.prune_beyond(2).await.unwrap(), 0);
     assert_eq!(f.store.prune_beyond(5).await.unwrap(), 0);
     assert_eq!(f.store.recent(100).await.unwrap(), kept);
+}
+
+fn check_step(run: &str, required: bool) -> CheckStep {
+    CheckStep {
+        cwd: String::from("."),
+        run: run.to_owned(),
+        required,
+        timeout_minutes: 10,
+    }
+}
+
+impl Fixture {
+    async fn checks_on(&self, steps: Vec<CheckStep>) {
+        self.configure(|config| config.checks = steps).await;
+    }
+
+    fn check_ends(&self, run: &str, status: CheckStatus, code: Option<i32>, output: &str) {
+        self.checks
+            .script
+            .lock()
+            .unwrap()
+            .insert(run.to_owned(), (status, code, output.to_owned()));
+    }
+
+    /// A pass starting the checks, then the pass after they ended.
+    async fn pass_through_checks(&self) -> nullradix_app::dispatch::pass::PassReport {
+        let first = self.dispatcher.pass.run().await;
+        assert!(first.errors.is_empty(), "{first:?}");
+        self.dispatcher.starter.wait_idle().await;
+        self.dispatcher.pass.run().await
+    }
+
+    async fn abort_comments(&self, key: &str) -> Vec<String> {
+        self.comments
+            .list(key)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|line| line.comment.record().system_marker == Some(SystemMarker::Abort))
+            .map(|line| line.comment.body().to_owned())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_failed_required_check_sends_the_finished_ticket_back_with_its_output() {
+    let f = fixture().await;
+    f.review_on().await;
+    f.checks_on(vec![
+        check_step("cargo build", true),
+        check_step("cargo test", true),
+        check_step("cargo clippy", false),
+    ])
+    .await;
+    f.check_ends(
+        "cargo test",
+        CheckStatus::Failed,
+        Some(101),
+        "running 2 tests\ntest a ... FAILED",
+    );
+    let (key, run) = f.finished_with_tests().await;
+    let first = f.dispatcher.pass.run().await;
+    assert!(first.errors.is_empty(), "{first:?}");
+    // the run waits for its checks, the ticket stays done meanwhile
+    assert_eq!(f.outcome(run).await, None);
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+    f.dispatcher.starter.wait_idle().await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Abort));
+    // back to planned, then taken again by the same pass
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let requests = f.checks.runs.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    let cwd = f.run_of(run).await.dispatch().unwrap().cwd.clone();
+    assert_eq!(requests[0].root, cwd);
+    let aborts = f.abort_comments(&key).await;
+    assert_eq!(aborts.len(), 1, "{aborts:?}");
+    assert!(
+        aborts[0].starts_with(
+            "[dispatch] abort: attempt 1/2: required check .$ cargo test failed (exit code 101).\nThe ticket goes back to planned."
+        ),
+        "{}",
+        aborts[0]
+    );
+    assert!(
+        aborts[0].ends_with("The end of the output:\nrunning 2 tests\ntest a ... FAILED"),
+        "{}",
+        aborts[0]
+    );
+    // no review is held for work failing its checks
+    assert_eq!(f.markers(&key, SystemMarker::Review).await, 0);
+    let kept = f.machine.checks.lock().unwrap().get(&run).cloned().unwrap();
+    let statuses: Vec<CheckStatus> = kept.results.iter().map(|found| found.status).collect();
+    assert_eq!(
+        statuses,
+        [
+            CheckStatus::Passed,
+            CheckStatus::Failed,
+            CheckStatus::Skipped
+        ]
+    );
+    // the next run escalates like any abort and hears the end of the output
+    let next = f.run_id(&key).await;
+    assert_ne!(next, run);
+    assert_eq!(
+        f.run_of(next).await.dispatch().unwrap().profile.name,
+        "large"
+    );
+    let prompt = f
+        .machine
+        .specs
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .stdin
+        .clone()
+        .unwrap();
+    assert!(
+        prompt.contains(
+            "- The required check `.$ cargo test` failed (exit code 101). The end of its output:\n  running 2 tests\n  test a ... FAILED"
+        ),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn an_advisory_failure_is_shown_with_the_review() {
+    let f = fixture().await;
+    f.review_on().await;
+    f.checks_on(vec![
+        check_step("cargo test", true),
+        check_step("npm run lint", false),
+    ])
+    .await;
+    f.check_ends("npm run lint", CheckStatus::Failed, Some(1), "2 problems");
+    let (key, run) = f.finished_with_tests().await;
+    let report = f.pass_through_checks().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Review));
+    assert!(f.abort_comments(&key).await.is_empty());
+    let held: Vec<String> = f
+        .comments
+        .list(&key)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|line| line.comment.record().system_marker == Some(SystemMarker::Review))
+        .map(|line| line.comment.body().to_owned())
+        .collect();
+    assert_eq!(
+        held,
+        [
+            "[dispatch] review: waiting for approval - 2 files changed (+8/-1), tests: 1 green, 1 red, checks: 1/2 passed, advisory failed: .$ npm run lint (exit code 1).\nAccept it or return it to the agent in the review panel."
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_check_on_the_last_attempt_blocks_the_ticket() {
+    let f = fixture().await;
+    f.review_on().await;
+    f.configure(|config| config.max_attempts = 1).await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    f.check_ends("cargo test", CheckStatus::TimedOut, None, "");
+    let (key, run) = f.finished_with_tests().await;
+    f.pass_through_checks().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::AbortFinal));
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    assert_eq!(
+        record.blocked_reason.as_deref(),
+        Some("Automatic implementation aborted 1 times - please look at it")
+    );
+    let aborts = f.abort_comments(&key).await;
+    assert!(
+        aborts[0].starts_with(
+            "[dispatch] abort: attempt 1/1: required check .$ cargo test failed (timed out).\nThat was the last automatic attempt"
+        ),
+        "{aborts:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_ticket_under_check_holds_its_place_and_shows_in_the_overview() {
+    let f = fixture().await;
+    f.enable().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let (key, run) = f.finished_with_tests().await;
+    f.configure(|config| config.wip = 1).await;
+    let waiting = f.ready("Next", &["auto"]).await;
+    let first = f.dispatcher.pass.run().await;
+    assert!(first.started.is_empty(), "{first:?}");
+    f.checks.entered.notified().await;
+    let overview = f.dispatcher.service.overview(None).await.unwrap();
+    assert_eq!(overview.status.active, 1);
+    assert_eq!(overview.checks.len(), 1);
+    assert_eq!(overview.checks[0].key, key);
+    assert_eq!(overview.checks[0].checking.run, run);
+    assert_eq!(overview.checks[0].checking.steps, 1);
+    // a pass while the checks run neither settles the run nor starts in its place
+    let during = f.dispatcher.pass.run().await;
+    assert!(during.started.is_empty(), "{during:?}");
+    assert_eq!(f.outcome(run).await, None);
+    assert_eq!(f.checks.runs.lock().unwrap().len(), 1);
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    let after = f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Done));
+    assert_eq!(after.started, [waiting], "{after:?}");
+    assert!(
+        f.dispatcher
+            .service
+            .overview(None)
+            .await
+            .unwrap()
+            .checks
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn checks_stopped_at_shutdown_leave_the_run_to_be_checked_again() {
+    let f = fixture().await;
+    f.enable().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate);
+    let (key, run) = f.finished_with_tests().await;
+    f.dispatcher.pass.run().await;
+    f.checks.entered.notified().await;
+    f.dispatcher
+        .starter
+        .shutdown(std::time::Duration::from_secs(5))
+        .await;
+    assert!(f.dispatcher.starter.checking().is_empty());
+    assert_eq!(f.machine.checks.lock().unwrap().get(&run), None);
+    assert_eq!(f.outcome(run).await, None);
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+    // a stopping dispatcher starts no new checks
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.checks.runs.lock().unwrap().len(), 1);
+    assert_eq!(f.outcome(run).await, None);
+}
+
+#[tokio::test]
+async fn an_abort_counted_before_a_crash_still_reopens_the_done_ticket() {
+    let f = fixture().await;
+    f.enable().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    f.check_ends("cargo test", CheckStatus::Failed, Some(1), "boom");
+    let (key, run) = f.finished_with_tests().await;
+    f.dispatcher.pass.run().await;
+    f.dispatcher.starter.wait_idle().await;
+    // the comment of the attempt was written, the move to planned was lost
+    let actor = f.dispatcher.starter.actor().await.unwrap().clone();
+    let ticket = f.record(&key).await.key;
+    f.comments
+        .add_system(
+            &ticket,
+            "[dispatch] abort: attempt 1/2: required check .$ cargo test failed (exit code 1).\nThe ticket goes back to planned.",
+            Some(SystemMarker::Abort),
+            Some(run),
+            &actor,
+        )
+        .await
+        .unwrap();
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Abort));
+    // planned again and taken by the same pass, without a second comment
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    assert_eq!(f.abort_comments(&key).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_person_taking_the_ticket_during_its_checks_keeps_it() {
+    let f = fixture().await;
+    f.enable().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    f.check_ends("cargo test", CheckStatus::Failed, Some(1), "boom");
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let (key, run) = f.finished_with_tests().await;
+    f.dispatcher.pass.run().await;
+    f.checks.entered.notified().await;
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in-progress")),
+        assignee: Some(Some(String::from("anna"))),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Taken));
+    assert!(f.abort_comments(&key).await.is_empty());
+    assert_eq!(f.record(&key).await.assignee.as_deref(), Some("anna"));
+}
+
+impl Fixture {
+    /// Joins `key` to the worktree of the first ticket by hand and gives it back planned.
+    async fn joined(&self, key: &str) {
+        self.worktrees
+            .start(
+                key,
+                self.local,
+                ROOT,
+                StartMode::AutoJoin,
+                false,
+                false,
+                &self.person,
+            )
+            .await
+            .unwrap();
+        self.tickets
+            .release(
+                key,
+                Some("planned"),
+                &self.person,
+                None,
+                WriteOptions::default(),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn checks_wait_for_a_setup_that_started_in_their_folder() {
+    let f = fixture().await;
+    f.configure(|config| {
+        config.enabled = true;
+        config.wip = 2;
+        config.join_worktrees = nullradix_domain::JoinWorktrees::SameSpec;
+        config.checks = vec![check_step("cargo test", true)];
+    })
+    .await;
+    let first = f.ready("Build", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [first.clone()]);
+    let run = f.run_id(&first).await;
+    f.agent_changes(&first, "done", None).await;
+    // the second ticket joins the folder, and its setup is still to run
+    f.configure(setup_config).await;
+    let (worktree, _) = f.worktrees.setup_state(&first).await.unwrap().unwrap();
+    f.worktrees
+        .mark_setup(worktree, SetupState::Pending)
+        .await
+        .unwrap();
+    let second = f.ready("Same folder", &["auto"]).await;
+    f.joined(&second).await;
+    let gate = Arc::new(Notify::new());
+    *f.setup.release.lock().unwrap() = Some(gate.clone());
+    // the run ends between the settling and the starts of this pass: the setup goes first
+    *f.hook.finish_on_list.lock().unwrap() = Some(run);
+    assert_eq!(f.dispatcher.pass.run().await.started, [second]);
+    f.setup.entered.notified().await;
+    let during = f.dispatcher.pass.run().await;
+    assert!(during.errors.is_empty(), "{during:?}");
+    assert!(f.checks.runs.lock().unwrap().is_empty());
+    assert_eq!(f.outcome(run).await, None);
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    f.pass_through_checks().await;
+    assert_eq!(f.checks.runs.lock().unwrap().len(), 1);
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Review));
+}
+
+#[tokio::test]
+async fn a_ticket_whose_folder_is_under_check_is_not_claimed() {
+    let f = fixture().await;
+    f.configure(|config| {
+        config.enabled = true;
+        config.wip = 2;
+        config.join_worktrees = nullradix_domain::JoinWorktrees::SameSpec;
+        config.checks = vec![check_step("cargo test", true)];
+    })
+    .await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let first = f.ready("Build", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [first.clone()]);
+    let second = f.ready("Same folder", &["auto"]).await;
+    f.joined(&second).await;
+    f.agent_changes(&first, "done", None).await;
+    f.finish_run(&first).await;
+    let report = f.dispatcher.pass.run().await;
+    f.checks.entered.notified().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert_eq!(f.record(&second).await.status, TicketStatus::Planned);
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [second]);
 }

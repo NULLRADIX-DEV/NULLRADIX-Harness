@@ -35,8 +35,8 @@ use nullradix_app::worktrees::{
 };
 use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    AbortCategory, AccountSlug, ConfigDir, Id, Run, RunEnd, RunKind, RunOutcome, RunStatus,
-    Screenshot,
+    AbortCategory, AccountSlug, CheckReport, CheckResult, CheckStatus, ConfigDir, Id, Run, RunEnd,
+    RunKind, RunOutcome, RunStatus, Screenshot,
 };
 use nullradix_store::Store;
 
@@ -54,6 +54,7 @@ struct ScriptedRunner {
     scripts: Mutex<HashMap<Id<Run>, Script>>,
     specs: Mutex<Vec<RunSpec>>,
     files: Mutex<HashMap<String, Vec<u8>>>,
+    checks: Mutex<HashMap<Id<Run>, CheckReport>>,
 }
 
 impl ScriptedRunner {
@@ -178,6 +179,15 @@ impl RunFilesPort for ScriptedRunner {
         file: &str,
     ) -> Result<Option<Vec<u8>>, AppError> {
         Ok(self.files.lock().unwrap().get(file).cloned())
+    }
+
+    async fn read_checks(&self, run: Id<Run>) -> Result<Option<CheckReport>, AppError> {
+        Ok(self.checks.lock().unwrap().get(&run).cloned())
+    }
+
+    async fn write_checks(&self, run: Id<Run>, report: &CheckReport) -> Result<(), AppError> {
+        self.checks.lock().unwrap().insert(run, report.clone());
+        Ok(())
     }
 }
 
@@ -475,6 +485,7 @@ async fn usage_denials_and_screenshots_are_recorded_when_the_run_ends() {
 
     let detail = fx.dispatch.detail(run.id()).await.unwrap();
     assert_eq!(detail.run, done);
+    assert_eq!(detail.checks, None);
     assert_eq!(detail.denied.len(), 1);
     assert_eq!(detail.denied[0].tool, "Bash");
     assert_eq!(detail.denied[0].count, 2);
@@ -810,4 +821,28 @@ async fn a_dispatch_run_that_outlives_the_daemon_is_settled_by_the_next_one() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.result(), done.result());
+}
+
+#[tokio::test]
+async fn the_detail_of_a_run_carries_the_checks_kept_beside_it() {
+    let fx = fixture().await;
+    let run = fx.dispatch.start(request("ARC-0001")).await.unwrap();
+    let report = CheckReport {
+        results: vec![CheckResult {
+            cwd: String::from("."),
+            run: String::from("cargo test"),
+            required: true,
+            status: CheckStatus::Failed,
+            code: Some(101),
+            output: String::from("test a ... FAILED"),
+            duration_ms: 1200,
+        }],
+    };
+    fx.dispatch.save_checks(run.id(), &report).await.unwrap();
+    assert_eq!(
+        fx.dispatch.checks(run.id()).await.unwrap(),
+        Some(report.clone())
+    );
+    let detail = fx.dispatch.detail(run.id()).await.unwrap();
+    assert_eq!(detail.checks, Some(report));
 }

@@ -9,8 +9,11 @@ use std::time::Duration;
 
 use nullradix_app::dispatch::stream::ClaudeOutput;
 use nullradix_app::runs::{ClaudeReport, OutputLine, OutputStream, RunReport};
-use nullradix_domain::{DeniedTool, ModelUsage, RunEnd, RunOutcome, RunUsage, Screenshot};
-use nullradix_os::process_alive;
+use nullradix_domain::{
+    CheckReport, CheckResult, CheckStatus, DeniedTool, ModelUsage, RunEnd, RunOutcome, RunUsage,
+    Screenshot,
+};
+use nullradix_os::{process_alive, write_atomic};
 use serde::{Deserialize, Serialize};
 
 /// Bytes per entry of the output index: the offset of one line as little-endian u64.
@@ -59,6 +62,11 @@ impl RunFiles {
 
     pub(crate) fn cancel(&self) -> PathBuf {
         self.dir.join("cancel")
+    }
+
+    /// The project checks run after a work run; the daemon writes it.
+    pub(crate) fn checks(&self) -> PathBuf {
+        self.dir.join("checks.json")
     }
 
     pub(crate) fn supervisor(&self) -> PathBuf {
@@ -349,6 +357,82 @@ pub(crate) fn read_report(files: &RunFiles) -> io::Result<Option<RunReport>> {
         }
         Err(error) => Err(error),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CheckResultFile {
+    pub(crate) cwd: String,
+    pub(crate) run: String,
+    pub(crate) required: bool,
+    pub(crate) status: String,
+    pub(crate) code: Option<i32>,
+    pub(crate) output: String,
+    pub(crate) duration_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ChecksFile {
+    pub(crate) results: Vec<CheckResultFile>,
+}
+
+impl ChecksFile {
+    fn of(report: &CheckReport) -> Self {
+        Self {
+            results: report
+                .results
+                .iter()
+                .map(|result| CheckResultFile {
+                    cwd: result.cwd.clone(),
+                    run: result.run.clone(),
+                    required: result.required,
+                    status: result.status.as_str().to_owned(),
+                    code: result.code,
+                    output: result.output.clone(),
+                    duration_ms: result.duration_ms,
+                })
+                .collect(),
+        }
+    }
+
+    fn into_report(self) -> io::Result<CheckReport> {
+        let results = self
+            .results
+            .into_iter()
+            .map(|file| {
+                let status = file.status.parse::<CheckStatus>().map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("unknown check status {}", file.status),
+                    )
+                })?;
+                Ok(CheckResult {
+                    cwd: file.cwd,
+                    run: file.run,
+                    required: file.required,
+                    status,
+                    code: file.code,
+                    output: file.output,
+                    duration_ms: file.duration_ms,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        Ok(CheckReport { results })
+    }
+}
+
+/// The checks of a run; none while none finished.
+pub(crate) fn read_checks(files: &RunFiles) -> io::Result<Option<CheckReport>> {
+    read_json::<ChecksFile>(&files.checks())?
+        .map(ChecksFile::into_report)
+        .transpose()
+}
+
+/// Writes the checks whole; a reader sees the old file or the new one.
+pub(crate) fn write_checks(files: &RunFiles, report: &CheckReport) -> io::Result<()> {
+    let json = serde_json::to_vec(&ChecksFile::of(report)).map_err(io::Error::other)?;
+    write_atomic(&files.checks(), &json)
 }
 
 /// Reads a JSON file another process may still be renaming into place.

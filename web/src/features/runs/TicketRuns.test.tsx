@@ -214,3 +214,70 @@ describe('ticket Runs tab', () => {
     expect(afters).toEqual(['0', '1', '2']);
   });
 });
+
+describe('checks on the Runs tab', () => {
+  it('shows the checks of a work run and that a failed required one sent the ticket back', async () => {
+    const server = serve([dispatchRun()], { [WORK_ID]: pages(FINISHED_PAGE) });
+    server.api.set(`GET /api/v1/runs/${WORK_ID}`, () =>
+      json(
+        200,
+        runDetail({
+          id: WORK_ID,
+          checks: {
+            requiredFailed: true,
+            results: [
+              {
+                cwd: '.',
+                run: 'cargo build',
+                required: true,
+                status: 'passed',
+                code: 0,
+                output: '',
+                durationMs: 2_000,
+              },
+              {
+                cwd: '.',
+                run: 'cargo test',
+                required: true,
+                status: 'failed',
+                code: 101,
+                output: 'test a ... FAILED',
+                durationMs: 61_000,
+              },
+              {
+                cwd: 'web',
+                run: 'npm run lint',
+                required: false,
+                status: 'skipped',
+                code: null,
+                output: '',
+                durationMs: 0,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    renderApp('/board');
+    const runs = await openRunsTab(/^Runs/);
+    const checks = await runs.findByRole('region', { name: 'Checks' });
+    expect(
+      within(checks).getByText('A required check failed; the ticket went back to the agent.'),
+    ).toBeInTheDocument();
+    const items = within(checks).getAllByRole('listitem');
+    expect(items.map((item) => item.className)).toEqual(['', 'run-check-fail', '']);
+    expect(within(checks).getByText('required, passed, 2 s')).toBeInTheDocument();
+    expect(within(checks).getByText('required, exit code 101, 1 min')).toBeInTheDocument();
+    expect(within(checks).getByText('advisory, skipped')).toBeInTheDocument();
+    await userEvent.click(within(checks).getByText('Output'));
+    expect(within(checks).getByText('test a ... FAILED')).toBeVisible();
+  });
+
+  it('shows no checks for a run without them', async () => {
+    serve([dispatchRun()], { [WORK_ID]: pages(FINISHED_PAGE) });
+    renderApp('/board');
+    const runs = await openRunsTab(/^Runs/);
+    await runs.findByRole('region', { name: 'Usage' });
+    expect(runs.queryByRole('region', { name: 'Checks' })).not.toBeInTheDocument();
+  });
+});

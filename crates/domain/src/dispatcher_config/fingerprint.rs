@@ -31,7 +31,7 @@ fn texts(values: &[String]) -> Json {
     Json::List(values.iter().map(|value| text(value)).collect())
 }
 
-fn map<const N: usize>(entries: [(&str, Json); N]) -> Json {
+fn map<'a>(entries: impl IntoIterator<Item = (&'a str, Json)>) -> Json {
     Json::Map(
         entries
             .into_iter()
@@ -162,6 +162,23 @@ fn claude_json(config: &DispatcherConfig) -> Json {
     ])
 }
 
+fn checks_json(config: &DispatcherConfig) -> Json {
+    Json::List(
+        config
+            .checks
+            .iter()
+            .map(|step| {
+                map([
+                    ("cwd", text(&step.cwd)),
+                    ("run", text(&step.run)),
+                    ("required", Json::Bool(step.required)),
+                    ("timeoutMinutes", Json::Int(step.timeout_minutes)),
+                ])
+            })
+            .collect(),
+    )
+}
+
 impl DispatcherConfig {
     /// The values changing what a run does; window, wip and labels leave the hash alone.
     #[must_use]
@@ -178,7 +195,7 @@ impl DispatcherConfig {
             .worktree_setup
             .iter()
             .map(|step| map([("cwd", text(&step.cwd)), ("run", text(&step.run))]));
-        let whole = map([
+        let mut parts = vec![
             ("profiles", profiles_json(self)),
             ("defaultProfile", text(&self.default_profile)),
             ("rules", rules_json(self)),
@@ -205,7 +222,12 @@ impl DispatcherConfig {
                 "planning",
                 map([("profile", optional(self.planning.profile.as_deref()))]),
             ),
-        ]);
+        ];
+        // configurations without checks keep the hash they had before checks existed
+        if !self.checks.is_empty() {
+            parts.push(("checks", checks_json(self)));
+        }
+        let whole = map(parts);
         let mut content = String::new();
         whole.render(&mut content);
         let mut hash = String::with_capacity(64);
@@ -220,7 +242,7 @@ impl DispatcherConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{JoinWorktrees, MergeStrategy, WorktreeSetupStep};
+    use crate::{CheckStep, JoinWorktrees, MergeStrategy, WorktreeSetupStep};
 
     type Change = Box<dyn Fn(&mut DispatcherConfig)>;
 
@@ -274,6 +296,14 @@ mod tests {
             Box::new(|config| config.research.profile = Some(String::from("large"))),
             Box::new(|config| config.planning.profile = Some(String::from("large"))),
             Box::new(|config| {
+                config.checks = vec![CheckStep {
+                    cwd: String::from("."),
+                    run: String::from("cargo test"),
+                    required: true,
+                    timeout_minutes: 10,
+                }];
+            }),
+            Box::new(|config| {
                 config.worktree_setup = vec![WorktreeSetupStep {
                     cwd: String::from("."),
                     run: String::from("npm ci"),
@@ -303,6 +333,28 @@ mod tests {
         for (at, change) in changes.iter().enumerate() {
             assert_eq!(hash(change), base, "change {at}");
         }
+    }
+
+    #[test]
+    fn whether_a_check_is_required_and_its_limit_change_the_hash() {
+        let with = |required: bool, timeout_minutes: i64| {
+            hash(|config| {
+                config.checks = vec![CheckStep {
+                    cwd: String::from("."),
+                    run: String::from("cargo test"),
+                    required,
+                    timeout_minutes,
+                }];
+            })
+        };
+        assert_ne!(with(true, 10), with(false, 10));
+        assert_ne!(with(true, 10), with(true, 11));
+        assert!(
+            !DispatcherConfig::default()
+                .fingerprint()
+                .content
+                .contains("checks")
+        );
     }
 
     #[test]
