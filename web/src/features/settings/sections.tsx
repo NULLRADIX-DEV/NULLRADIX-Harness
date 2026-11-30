@@ -93,6 +93,7 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
       THEME_LABEL.installPackage,
       THEME_LABEL.catalog,
       THEME_LABEL.addSource,
+      THEME_LABEL.sourceAddress,
       THEME_LABEL.publicKey,
       THEME_LABEL.available,
     ],

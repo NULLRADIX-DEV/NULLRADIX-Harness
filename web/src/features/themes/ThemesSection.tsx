@@ -10,6 +10,7 @@ import {
   type Theme,
 } from '../../shared/query/themes';
 import { FormError } from '../../shared/ui/FormError';
+import { FormDialog } from '../settings/FormDialog';
 import { ThemeConfirmDialog, confirmationOf } from './ThemeConfirmDialog';
 import './themes.css';
 
@@ -63,40 +64,38 @@ function RemoveRow({ theme }: { theme: Theme }) {
         </div>
         {theme.hasCode && <CodeSwitch theme={theme} />}
       </div>
-      {asking ? (
-        <span role="group" aria-label={`Remove ${theme.name}`}>
-          <button
-            type="button"
-            className="btn danger"
-            disabled={remove.isPending}
-            onClick={() => {
-              remove.mutate({ id: theme.id, version: theme.version });
-            }}
-          >
-            Remove
-          </button>{' '}
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setAsking(false);
-            }}
-          >
-            Keep
-          </button>
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn"
-          onClick={() => {
-            setAsking(true);
+      <button
+        type="button"
+        className="btn"
+        aria-haspopup="dialog"
+        aria-label={`Remove ${theme.name}`}
+        onClick={() => {
+          setAsking(true);
+        }}
+      >
+        Remove
+      </button>
+      {asking && (
+        <FormDialog
+          title={`Remove ${theme.name}`}
+          hint="The installed package is deleted. This cannot be undone."
+          submitLabel="Remove"
+          danger
+          plain
+          ready
+          pending={remove.isPending}
+          onSubmit={() => {
+            remove.mutate({ id: theme.id, version: theme.version });
+          }}
+          onClose={() => {
+            setAsking(false);
           }}
         >
-          Remove {theme.name}
-        </button>
+          <FormError
+            message={problemMessage(remove.error, MESSAGES, 'Could not remove the theme.')}
+          />
+        </FormDialog>
       )}
-      <FormError message={problemMessage(remove.error, MESSAGES, 'Could not remove the theme.')} />
     </li>
   );
 }

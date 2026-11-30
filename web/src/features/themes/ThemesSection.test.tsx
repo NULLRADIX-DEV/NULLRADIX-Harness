@@ -176,11 +176,11 @@ describe('ThemesSection', () => {
     const api = themesServer([theme()]);
     renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: 'Remove Night Blue' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(api.requests('DELETE /api/v1/themes/night-blue')).toHaveLength(0);
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove Night Blue' }));
-    const group = screen.getByRole('group', { name: 'Remove Night Blue' });
+    const group = screen.getByRole('alertdialog', { name: 'Remove Night Blue' });
     await userEvent.click(within(group).getByRole('button', { name: 'Remove' }));
     const list = screen.getByRole('list', { name: 'Installed themes' });
     await waitFor(() => {

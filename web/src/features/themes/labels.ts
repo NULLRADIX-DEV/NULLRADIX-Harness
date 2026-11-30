@@ -5,6 +5,7 @@ export const THEME_LABEL = {
   installPackage: 'Install a theme package',
   catalog: 'Theme catalog',
   addSource: 'Add a source',
+  sourceAddress: 'Index address',
   publicKey: 'Public key (optional)',
   available: 'Available themes',
   claude: 'Claude theme',
