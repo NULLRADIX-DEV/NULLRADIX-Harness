@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '../../shared/ui/Button';
 import { Combobox } from '../../shared/ui/Combobox';
 import type { Choices } from '../knownValues/queries';
@@ -125,43 +125,85 @@ export function SelectSetting(
   );
 }
 
+function lines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+// A field adding one line to a list, picked from known values or typed and taken on Enter.
+function LineAdder({
+  label,
+  value,
+  choices,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  choices: Choices;
+  onChange: (value: string) => void;
+}) {
+  const [entry, setEntry] = useState('');
+  const present = new Set(lines(value));
+  const add = (line: string) => {
+    const added = line.trim();
+    if (added === '') return;
+    onChange([...lines(value), added].join('\n'));
+    setEntry('');
+  };
+  return (
+    <Combobox
+      aria-label={label}
+      className="mono"
+      value={entry}
+      options={choices.options?.filter((option) => !present.has(option))}
+      problem={choices.problem}
+      marksNew={false}
+      onChange={setEntry}
+      onChoose={add}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        add(entry);
+      }}
+    />
+  );
+}
+
 export function AreaSetting(
   props: Common & {
     value: string;
     onChange: (value: string) => void;
     rows?: number;
-    // Known values for a list with one entry per line.
-    choices?: Choices;
+    // Known values for a list with one entry per line, added through a field of their own.
+    adder?: { label: string; choices: Choices };
   },
 ) {
-  const { choices } = props;
-  const rows = props.rows ?? 4;
+  const { adder } = props;
   return (
     <SettingRow label={props.label} hint={props.hint} error={props.error} wide>
-      {(control) =>
-        choices === undefined ? (
+      {(control) => (
+        <>
           <textarea
             {...control}
-            rows={rows}
+            rows={props.rows ?? 4}
             value={props.value}
             spellCheck={false}
             onChange={(event) => {
               props.onChange(event.target.value);
             }}
           />
-        ) : (
-          <Combobox
-            {...control}
-            aria-labelledby={labelIdOf(control.id)}
-            rows={rows}
-            separator={'\n'}
-            value={props.value}
-            options={choices.options}
-            problem={choices.problem}
-            onChange={props.onChange}
-          />
-        )
-      }
+          {adder !== undefined && (
+            <LineAdder
+              label={adder.label}
+              value={props.value}
+              choices={adder.choices}
+              onChange={props.onChange}
+            />
+          )}
+        </>
+      )}
     </SettingRow>
   );
 }

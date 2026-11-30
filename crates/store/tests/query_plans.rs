@@ -377,6 +377,56 @@ async fn board_reads_and_writes_find_their_rows_through_indexes() {
 }
 
 #[tokio::test]
+async fn the_newest_keys_of_every_project_are_read_without_sorting_the_whole_table() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let statements = recorder();
+    statements.take();
+    KnownValueService::new(
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+    )
+    .keys()
+    .await
+    .unwrap();
+    let seen = statements.take();
+    board.store.close().await;
+
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let reads: Vec<&String> = seen.iter().filter(|sql| sql.contains("LIMIT")).collect();
+    assert_eq!(reads.len(), 2, "{seen:#?}");
+    for sql in reads {
+        let plan: Vec<String> =
+            sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+                .fetch_all(&mut connection)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get::<String, _>("detail"))
+                .collect();
+        // the row id order is the newest first; the limit stops the walk without a sort
+        assert!(
+            plan.iter().all(|line| !line.contains("TEMP B-TREE")),
+            "{sql}: {plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("SEARCH p USING INDEX")),
+            "{sql}: {plan:?}"
+        );
+    }
+    connection.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
     let _turn = TURN.lock().await;
     let dir = tempfile::tempdir().unwrap();

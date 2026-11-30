@@ -1,8 +1,7 @@
-import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
-import { projectsQuery } from '../projects/queries';
 
 export type BoardKnownValues = components['schemas']['BoardKnownValues'];
 export type ProjectKnownValues = components['schemas']['ProjectKnownValues'];
@@ -13,16 +12,20 @@ export const knownValueKeys = {
   all: ['known-values'] as const,
   everywhere: () => [...knownValueKeys.all, 'everywhere'] as const,
   board: (boardId: string) => [...knownValueKeys.all, 'board', boardId] as const,
-  branches: (boardId: string) => [...knownValueKeys.all, 'branches', boardId] as const,
   project: (projectId: string) => [...knownValueKeys.all, 'project', projectId] as const,
+  // apart from the rest: git runs for them, and only boards and checkouts change them
+  branches: ['known-branches'] as const,
+  branchesOf: (boardId: string) => [...knownValueKeys.branches, boardId] as const,
+  keys: ['known-keys'] as const,
 };
 
-// Lists follow tickets, notes, questions and boards; keywords follow the dispatcher and accounts.
+// Lists follow their holders; keywords the dispatcher and accounts; git branches the boards.
 export const knownValuesLive: ChangeRegistry = {
-  ticket: [knownValueKeys.all],
+  ticket: [knownValueKeys.all, knownValueKeys.keys],
   note: [knownValueKeys.all],
-  question: [knownValueKeys.all],
-  board: [knownValueKeys.all],
+  question: [knownValueKeys.all, knownValueKeys.keys],
+  board: [knownValueKeys.branches],
+  repository: [knownValueKeys.branches],
   'dispatcher-config': [knownValueKeys.everywhere()],
   account: [knownValueKeys.everywhere()],
 };
@@ -51,7 +54,7 @@ export function boardKnownValuesQuery(projectId: string, boardId: string) {
 
 export function branchesQuery(projectId: string, boardId: string) {
   return queryOptions({
-    queryKey: knownValueKeys.branches(boardId),
+    queryKey: knownValueKeys.branchesOf(boardId),
     queryFn: async () =>
       unwrap(
         await api.GET('/api/v1/projects/{projectId}/boards/{boardId}/branches', {
@@ -145,21 +148,20 @@ export function useKeyChoices(projectId: string, lists: readonly KeyList[]): Cho
   return titled(...lists.map((list) => picked(project, list)));
 }
 
-// Keys of every project with their titles.
-export function useEveryKeyChoices(lists: readonly KeyList[]): Choices {
-  const projects = useQuery(projectsQuery());
-  const values = useQueries({
-    queries: (projects.data ?? []).map((project) => projectKnownValuesQuery(project.id)),
+export function knownKeysQuery() {
+  return queryOptions({
+    queryKey: knownValueKeys.keys,
+    queryFn: async () => unwrap(await api.GET('/api/v1/known-keys')),
   });
-  const sources = values.flatMap((value) => lists.map((list) => picked(value, list)));
-  const listed: Source<readonly TitledKey[]> = {
-    isError: projects.isError,
-    data: projects.data === undefined ? undefined : [],
-  };
-  return titled(listed, ...sources);
 }
 
-type KnownList = 'labels' | 'models' | 'efforts' | 'permissionModes' | 'tools';
+// The newest keys of every project with their titles.
+export function useEveryKeyChoices(lists: readonly KeyList[]): Choices {
+  const keys = useQuery(knownKeysQuery());
+  return titled(...lists.map((list) => picked(keys, list)));
+}
+
+type KnownList = 'labels' | 'models' | 'permissionModes' | 'tools';
 
 export function useKnownChoices(list: KnownList): Choices {
   const everywhere = useQuery(knownValuesQuery());

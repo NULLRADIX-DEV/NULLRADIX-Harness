@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { useState, type KeyboardEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { Combobox, suggest } from './Combobox';
+import { Combobox, MAX_SHOWN, suggest } from './Combobox';
 
 const LABELS = ['ui', 'api', 'Apple', 'docs', 'rapid'];
 
@@ -212,30 +212,68 @@ describe('Combobox', () => {
     expect(shown()).toEqual(['ARC-0001 Login page']);
   });
 
-  it('keeps the arrows of a closed text area for the caret and puts a choice on its own line', async () => {
-    function Lines() {
-      const [value, setValue] = useState('Read\n');
-      return (
-        <Combobox
-          aria-label="Labels"
-          rows={4}
-          separator={'\n'}
-          value={value}
-          onChange={setValue}
-          options={['Read', 'Bash', 'Bash(git diff:*)']}
-        />
-      );
-    }
-    render(<Lines />);
-    const area = field();
-    expect(area.tagName).toBe('TEXTAREA');
-    area.focus();
+  it('offers nothing while the caret sits in an earlier entry of a list', async () => {
+    const keys = vi.fn();
+    render(
+      <Field
+        initial="ui, ra"
+        separator=","
+        onKeyDown={(event) => {
+          keys(event.key);
+        }}
+      />,
+    );
+    const input = field();
+    await userEvent.click(input);
     await userEvent.keyboard('{ArrowDown}');
-    expect(area).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.type(area, 'ba');
-    expect(shown()).toEqual(['Bash', 'Bash(git diff:*)']);
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
-    expect(area).toHaveValue('Read\nBash(git diff:*)\n');
+    expect(shown()).toEqual(['rapid']);
+    await userEvent.keyboard('{Escape}');
+    // the caret moves into the first entry, where a pick would replace the wrong entry
+    await userEvent.keyboard('{Home}{ArrowRight}');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(keys).toHaveBeenCalledWith('ArrowDown');
+    await userEvent.keyboard('{End}{ArrowDown}');
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps what comes before the completed entry as it was typed', async () => {
+    render(<Field initial="a,  b ,ra" separator="," />);
+    await userEvent.click(field());
+    await userEvent.keyboard('{End}{ArrowDown}{Enter}');
+    expect(field()).toHaveValue('a,  b , rapid, ');
+  });
+
+  it('marks an entry as new only once no known value starts with it', async () => {
+    render(<Field />);
+    await userEvent.type(field(), 'rap');
+    expect(field()).not.toHaveAccessibleDescription();
+    await userEvent.type(field(), 'z');
+    expect(field()).toHaveAccessibleDescription('New: rapz');
+  });
+
+  it('shows at most a capped number of matches', async () => {
+    const many = Array.from({ length: MAX_SHOWN + 20 }, (_, at) => `label-${String(at)}`);
+    render(<Field options={many} />);
+    await userEvent.type(field(), 'label');
+    expect(shown()).toHaveLength(MAX_SHOWN);
+  });
+
+  it('hands a pick to its taker and keeps the typed text', async () => {
+    const taken = vi.fn();
+    render(
+      <Combobox
+        aria-label="Labels"
+        value="do"
+        onChange={vi.fn()}
+        onChoose={taken}
+        options={LABELS}
+      />,
+    );
+    await userEvent.click(field());
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(taken).toHaveBeenCalledWith('docs');
+    expect(field()).toHaveValue('do');
   });
 
   it('keeps the length limit it is given', () => {
@@ -315,7 +353,8 @@ describe('Combobox', () => {
 describe('suggest', () => {
   it('drops repeated options and marks every unknown entry as new', () => {
     expect(suggest(['ui', 'ui', 'api'], '')).toEqual({ matches: ['ui', 'api'], fresh: [] });
-    expect(suggest(['ui'], ' UI ')).toEqual({ matches: ['ui'], fresh: ['UI'] });
+    expect(suggest(['ui'], ' UI ')).toEqual({ matches: ['ui'], fresh: [] });
+    expect(suggest(['ui'], 'ux')).toEqual({ matches: [], fresh: ['ux'] });
     expect(suggest(['ui', 'api'], 'ui,api', ',')).toEqual({ matches: ['api'], fresh: [] });
     expect(suggest(['ui'], 'ui, ui', ',')).toEqual({ matches: [], fresh: [] });
     expect(suggest(['ui'], 'x, ui, y', ',')).toEqual({ matches: [], fresh: ['x', 'y'] });

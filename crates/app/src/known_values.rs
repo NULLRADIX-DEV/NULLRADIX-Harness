@@ -20,6 +20,9 @@ pub struct BoardValues {
     pub note_labels: Vec<String>,
 }
 
+/// Ticket and question keys a list holds at most each, the newest ones.
+pub const MAX_KNOWN_KEYS: u32 = 1000;
+
 /// A ticket or question by its key, with the title it is known by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Titled {
@@ -27,11 +30,18 @@ pub struct Titled {
     pub title: String,
 }
 
-/// What the tickets and questions of one project hold, in key order.
+/// What the tickets and questions of one project hold; keys newest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectValues {
     /// Sorted and without repeats.
     pub question_tags: Vec<String>,
+    pub tickets: Vec<Titled>,
+    pub questions: Vec<Titled>,
+}
+
+/// Keys of the tickets and questions of every project, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyValues {
     pub tickets: Vec<Titled>,
     pub questions: Vec<Titled>,
 }
@@ -53,9 +63,14 @@ pub trait KnownValueRepository: Send + Sync {
         project: Id<Project>,
         board: Id<Board>,
     ) -> Result<Option<BoardValues>, AppError>;
-    /// `None` when there is no such project.
-    async fn project_values(&self, project: Id<Project>)
-    -> Result<Option<ProjectValues>, AppError>;
+    /// At most `limit` keys of each kind; `None` when there is no such project.
+    async fn project_values(
+        &self,
+        project: Id<Project>,
+        limit: u32,
+    ) -> Result<Option<ProjectValues>, AppError>;
+    /// At most `limit` keys of each kind.
+    async fn every_key(&self, limit: u32) -> Result<KeyValues, AppError>;
     /// Labels of the tickets of every board, sorted.
     async fn ticket_labels(&self) -> Result<Vec<String>, AppError>;
 }
@@ -102,9 +117,13 @@ impl KnownValueService {
 
     pub async fn project(&self, project: Id<Project>) -> Result<ProjectValues, AppError> {
         self.values
-            .project_values(project)
+            .project_values(project, MAX_KNOWN_KEYS)
             .await?
             .ok_or_else(|| projects::not_found(project))
+    }
+
+    pub async fn keys(&self) -> Result<KeyValues, AppError> {
+        self.values.every_key(MAX_KNOWN_KEYS).await
     }
 
     pub async fn ticket_labels(&self) -> Result<Vec<String>, AppError> {

@@ -504,7 +504,7 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
         label={LABEL.claude.allowedToolsOnePerLine}
         hint="What the agent may do without asking (--allowedTools)."
         rows={6}
-        choices={tools}
+        adder={{ label: 'Add a tool', choices: tools }}
         value={form.allowedTools}
         error={errors['claude.allowedTools'] ?? errors['claude.extraArgs']}
         onChange={(value) => {

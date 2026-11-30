@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::State;
-use nullradix_app::known_values::{BoardValues, ProjectValues, Titled};
-use nullradix_domain::{EFFORT_LEVELS, Id, PERMISSION_MODES};
+use nullradix_app::known_values::{BoardValues, KeyValues, ProjectValues, Titled};
+use nullradix_domain::{Id, PERMISSION_MODES};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -48,7 +48,7 @@ impl From<Titled> for TitledKeyDto {
     }
 }
 
-/// Values the tickets and questions of a project hold; keys in number order.
+/// Values the tickets and questions of a project hold; keys newest first, 1000 each at most.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectKnownValues {
@@ -81,10 +81,30 @@ pub struct KnownValues {
     pub label_keywords: Vec<String>,
     /// Aliases the stored settings take, Fable only once it is allowed; full names work as well.
     pub models: Vec<String>,
-    pub efforts: Vec<String>,
     pub permission_modes: Vec<String>,
     /// Tool names for the allowed tools, such as `Read` or `Bash(git diff:*)`.
     pub tools: Vec<String>,
+}
+
+/// Ticket and question keys of every project, newest first, 1000 each at most.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownKeys {
+    pub tickets: Vec<TitledKeyDto>,
+    pub questions: Vec<TitledKeyDto>,
+}
+
+impl From<KeyValues> for KnownKeys {
+    fn from(values: KeyValues) -> Self {
+        Self {
+            tickets: values.tickets.into_iter().map(TitledKeyDto::from).collect(),
+            questions: values
+                .questions
+                .into_iter()
+                .map(TitledKeyDto::from)
+                .collect(),
+        }
+    }
 }
 
 /// Branch names of the board's repository on the local runner, sorted.
@@ -187,6 +207,16 @@ pub(crate) async fn project_known_values(
 
 #[utoipa::path(
     get,
+    path = "/known-keys",
+    tag = "known-values",
+    responses((status = 200, body = KnownKeys), (status = 401, body = Problem))
+)]
+pub(crate) async fn known_keys(State(state): State<ApiState>) -> Result<Json<KnownKeys>, ApiError> {
+    Ok(Json(state.known_values.keys().await?.into()))
+}
+
+#[utoipa::path(
+    get,
     path = "/known-values",
     tag = "known-values",
     responses((status = 200, body = KnownValues), (status = 401, body = Problem))
@@ -199,7 +229,6 @@ pub(crate) async fn known_values(
         labels: state.known_values.ticket_labels().await?,
         label_keywords: dispatcher.label_keywords,
         models: dispatcher.models,
-        efforts: owned(&EFFORT_LEVELS),
         permission_modes: owned(&PERMISSION_MODES),
         tools: dispatcher.tools,
     }))

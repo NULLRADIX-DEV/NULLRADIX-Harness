@@ -3,12 +3,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ChangeEvent,
   type KeyboardEvent,
+  type SyntheticEvent,
 } from 'react';
 import './combobox.css';
 
-type FieldElement = HTMLInputElement | HTMLTextAreaElement;
+// Options the list shows at most; typing narrows the rest down.
+export const MAX_SHOWN = 100;
 
 export interface ComboboxProps {
   value: string;
@@ -17,13 +18,13 @@ export interface ComboboxProps {
   options: readonly string[] | undefined;
   // Shown after an option and searched as well, such as the title of a ticket key.
   hints?: ReadonlyMap<string, string> | undefined;
-  // Set for a field holding a list; a suggestion then completes its last entry.
+  // Set for a field holding a list; suggestions complete its last entry while the caret is in it.
   separator?: string;
-  // A text area with this many rows, one entry per line; arrow keys move the caret while closed.
-  rows?: number;
+  // Takes a picked option instead of the field; the field keeps what was typed.
+  onChoose?: (option: string) => void;
   // Shown while the list is open, such as when the known values could not be loaded.
   problem?: string | undefined;
-  // Off for keys of tickets and questions, where an unknown entry names nothing new.
+  // Off for keys and model names, where an unknown entry names nothing new.
   marksNew?: boolean;
   id?: string;
   className?: string;
@@ -37,7 +38,7 @@ export interface ComboboxProps {
   'aria-invalid'?: true | undefined;
   onBlur?: () => void;
   // Gets every key the open list does not use.
-  onKeyDown?: (event: KeyboardEvent<FieldElement>) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
 }
 
 interface Parts {
@@ -54,7 +55,7 @@ function parts(value: string, separator: string | undefined): Parts {
 
 export interface Suggestions {
   matches: string[];
-  // Entries of the field no known value is exactly, each once, in the order typed.
+  // Entries no known value is, each once in the order typed; a term some value starts with is not.
   fresh: string[];
 }
 
@@ -67,22 +68,32 @@ export function suggest(
 ): Suggestions {
   const { done, term } = parts(value, separator);
   const needle = term.toLowerCase();
-  const known = [...new Set(options)];
-  const open = known.filter((option) => !done.includes(option));
-  const found = (text: string) => text.toLowerCase().includes(needle);
-  const holding = open.filter((option) => found(option) || found(hints?.get(option) ?? ''));
-  const starting = holding.filter((option) => option.toLowerCase().startsWith(needle));
-  const matches = [...starting, ...holding.filter((option) => !starting.includes(option))];
-  const entries = [...done, term].filter((entry) => entry !== '');
-  const fresh = [...new Set(entries)].filter((entry) => !known.includes(entry));
-  return { matches, fresh };
+  const known = new Set(options);
+  const taken = new Set(done);
+  const starting: string[] = [];
+  const holding: string[] = [];
+  for (const option of known) {
+    if (taken.has(option)) continue;
+    const lower = option.toLowerCase();
+    if (lower.startsWith(needle)) starting.push(option);
+    else if (lower.includes(needle) || (hints?.get(option) ?? '').toLowerCase().includes(needle))
+      holding.push(option);
+  }
+  const begun = [...known].some((option) => option.toLowerCase().startsWith(needle));
+  const typed = term === '' || begun ? done : [...done, term];
+  const fresh = [...new Set(typed)].filter((entry) => !known.has(entry));
+  return { matches: [...starting, ...holding], fresh };
 }
 
+// The field with `option` as its last entry; what comes before it stays as typed.
 function chosen(value: string, option: string, separator: string | undefined): string {
   if (separator === undefined) return option;
-  const { done } = parts(value, separator);
-  const joint = separator.trim() === '' ? separator : `${separator} `;
-  return [...done, option].map((entry) => `${entry}${joint}`).join('');
+  const spaced = separator.trim() !== '';
+  const joint = spaced ? `${separator} ` : separator;
+  const cut = value.lastIndexOf(separator);
+  const kept = cut < 0 ? '' : value.slice(0, cut + separator.length);
+  const before = spaced && kept !== '' ? `${kept.trimEnd()} ` : kept;
+  return `${before}${option}${joint}`;
 }
 
 // Text field with a list of known values to pick from, after the ARIA combobox pattern.
@@ -92,7 +103,7 @@ export function Combobox({
   options,
   hints,
   separator,
-  rows,
+  onChoose,
   problem,
   marksNew = true,
   id,
@@ -113,11 +124,14 @@ export function Combobox({
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
-  const { matches: items, fresh } = suggest(options ?? [], value, separator, hints);
+  const [caret, setCaret] = useState<number | null>(null);
+  const { matches, fresh } = suggest(options ?? [], value, separator, hints);
+  const items = matches.slice(0, MAX_SHOWN);
+  const inLast = separator === undefined || caret === null || caret > value.lastIndexOf(separator);
   const marked =
     marksNew && fresh.length > 0 && options !== undefined && problem === undefined && !readOnly;
   const described = [aria['aria-describedby'], marked ? newId : undefined].filter(Boolean);
-  const showing = open && !readOnly;
+  const showing = open && !readOnly && inLast;
   const expanded = showing && items.length > 0;
   const noticed = showing && problem !== undefined;
   const current = expanded && active >= 0 && active < items.length ? active : -1;
@@ -138,8 +152,13 @@ export function Combobox({
   }
 
   function choose(option: string) {
-    onChange(chosen(value, option, separator));
+    if (onChoose === undefined) onChange(chosen(value, option, separator));
+    else onChoose(option);
     close();
+  }
+
+  function track(event: SyntheticEvent<HTMLInputElement>) {
+    setCaret(event.currentTarget.selectionStart);
   }
 
   function step(key: string, altKey: boolean) {
@@ -157,11 +176,9 @@ export function Combobox({
     else setActive(current <= 0 ? last : current - 1);
   }
 
-  function keyDown(event: KeyboardEvent<FieldElement>) {
-    if (!readOnly) {
-      const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp';
-      // a closed text area keeps its arrows for the caret; Alt+Down still opens it
-      if (arrow && (rows === undefined || expanded || event.altKey)) {
+  function keyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!readOnly && inLast) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         step(event.key, event.altKey);
         return;
@@ -183,46 +200,46 @@ export function Combobox({
     onKeyDown?.(event);
   }
 
-  const field = {
-    ...aria,
-    'aria-describedby': described.length === 0 ? undefined : described.join(' '),
-    id: inputId,
-    role: 'combobox',
-    'aria-autocomplete': 'list' as const,
-    'aria-expanded': expanded,
-    'aria-controls': listId,
-    'aria-activedescendant': current >= 0 ? optionId(current) : undefined,
-    className,
-    value,
-    placeholder,
-    maxLength,
-    readOnly,
-    title,
-    autoComplete: 'off',
-    spellCheck: false,
-    onChange: (event: ChangeEvent<FieldElement>) => {
-      onChange(event.target.value);
-      setOpen(true);
-      setActive(-1);
-    },
-    onClick: () => {
-      setOpen(true);
-    },
-    onFocus: () => {
-      setFocused(true);
-    },
-    onBlur: () => {
-      close();
-      setFocused(false);
-      onBlur?.();
-    },
-    onKeyDown: keyDown,
-  };
-
   return (
     <div className={readOnly ? 'combobox read-only' : 'combobox'}>
       <div className="combobox-field">
-        {rows === undefined ? <input {...field} /> : <textarea {...field} rows={rows} />}
+        <input
+          {...aria}
+          aria-describedby={described.length === 0 ? undefined : described.join(' ')}
+          id={inputId}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          aria-activedescendant={current >= 0 ? optionId(current) : undefined}
+          className={className}
+          value={value}
+          placeholder={placeholder}
+          maxLength={maxLength}
+          readOnly={readOnly}
+          title={title}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => {
+            onChange(event.target.value);
+            track(event);
+            setOpen(true);
+            setActive(-1);
+          }}
+          onSelect={track}
+          onClick={() => {
+            setOpen(true);
+          }}
+          onFocus={() => {
+            setFocused(true);
+          }}
+          onBlur={() => {
+            close();
+            setFocused(false);
+            onBlur?.();
+          }}
+          onKeyDown={keyDown}
+        />
         <ul
           ref={listRef}
           id={listId}

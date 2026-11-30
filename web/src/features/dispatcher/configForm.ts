@@ -1,5 +1,7 @@
 import type { DispatcherConfig, ProfileDto, RuleDto } from './queries';
 
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
 // Numbers and lists stay text while typing; half-typed input never breaks the form.
 export interface ProfileRow {
   key: number;

@@ -3182,6 +3182,34 @@
         }
       }
     },
+    "/api/v1/known-keys": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "known_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnownKeys"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/known-values": {
       "get": {
         "tags": [
@@ -16206,6 +16234,28 @@
           "same-spec"
         ]
       },
+      "KnownKeys": {
+        "type": "object",
+        "description": "Ticket and question keys of every project, newest first, 1000 each at most.",
+        "required": [
+          "tickets",
+          "questions"
+        ],
+        "properties": {
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
+            }
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
+            }
+          }
+        }
+      },
       "KnownValues": {
         "type": "object",
         "description": "Labels of every board and the values the dispatcher settings take.",
@@ -16213,17 +16263,10 @@
           "labels",
           "labelKeywords",
           "models",
-          "efforts",
           "permissionModes",
           "tools"
         ],
         "properties": {
-          "efforts": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "labelKeywords": {
             "type": "array",
             "items": {
@@ -17790,7 +17833,7 @@
       },
       "ProjectKnownValues": {
         "type": "object",
-        "description": "Values the tickets and questions of a project hold; keys in number order.",
+        "description": "Values the tickets and questions of a project hold; keys newest first, 1000 each at most.",
         "required": [
           "questionTags",
           "tickets",

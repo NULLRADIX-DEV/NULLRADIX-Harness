@@ -20,7 +20,6 @@ export const EVERYWHERE: KnownValues = {
   labels: ['api', 'docs', 'manual', 'web'],
   labelKeywords: ['auto', 'profile:large', 'model:opus', 'effort:high', 'account:max'],
   models: ['sonnet', 'opus', 'haiku'],
-  efforts: ['low', 'high'],
   permissionModes: ['default', 'acceptEdits', 'plan'],
   tools: ['Bash', 'Read', 'Bash(git diff:*)'],
 };
@@ -47,12 +46,8 @@ export function knownValueRoutes(): Record<string, Handler> {
     [`GET ${board}/known-values`]: () => json(200, BOARD_VALUES),
     [`GET ${board}/branches`]: () => json(200, { items: BRANCHES }),
     [`GET /api/v1/projects/${PROJECT_ID}/known-values`]: () => json(200, PROJECT_VALUES),
-    'GET /api/v1/projects': () =>
-      json(200, {
-        items: [
-          { id: PROJECT_ID, key: 'ARC', name: 'Arches', createdAt: 1, updatedAt: 1, version: 1 },
-        ],
-      }),
+    'GET /api/v1/known-keys': () =>
+      json(200, { tickets: PROJECT_VALUES.tickets, questions: PROJECT_VALUES.questions }),
   };
 }
 

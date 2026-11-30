@@ -59,6 +59,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lists_at_most_the_cap_of_branches() {
+        use std::fmt::Write as _;
+        use tokio::io::AsyncWriteExt;
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), &["init", "-q", "-b", "main"]).await;
+        run(dir.path(), &["commit", "-q", "--allow-empty", "-m", "base"]).await;
+        let head = git(dir.path(), &["rev-parse", "HEAD"]).await.unwrap();
+        let refs = (0..MAX_BRANCHES).fold(String::new(), |mut refs, at| {
+            writeln!(refs, "create refs/heads/b{at:04} {head}").unwrap();
+            refs
+        });
+        let mut update = tokio::process::Command::new("git")
+            .args(["update-ref", "--stdin"])
+            .current_dir(dir.path())
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = update.stdin.take().unwrap();
+        input.write_all(refs.as_bytes()).await.unwrap();
+        drop(input);
+        assert!(update.wait().await.unwrap().success());
+        let listed = branches(&dir.path().to_string_lossy()).await.unwrap();
+        // main and the created ones are one more than the cap
+        assert_eq!(listed.len(), MAX_BRANCHES);
+    }
+
+    #[tokio::test]
     async fn lists_local_and_remote_branches_once_without_the_remote_head() {
         let dir = tempfile::tempdir().unwrap();
         let origin = dir.path().join("origin");

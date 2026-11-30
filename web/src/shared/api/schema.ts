@@ -678,6 +678,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/known-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["known_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/known-values": {
         parameters: {
             query?: never;
@@ -3381,9 +3397,13 @@ export interface components {
         };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
+        /** @description Ticket and question keys of every project, newest first, 1000 each at most. */
+        KnownKeys: {
+            questions: components["schemas"]["TitledKeyDto"][];
+            tickets: components["schemas"]["TitledKeyDto"][];
+        };
         /** @description Labels of every board and the values the dispatcher settings take. */
         KnownValues: {
-            efforts: string[];
             /** @description Labels the dispatcher reads, such as `profile:large` or `model:opus`. */
             labelKeywords: string[];
             labels: string[];
@@ -3881,7 +3901,7 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
-        /** @description Values the tickets and questions of a project hold; keys in number order. */
+        /** @description Values the tickets and questions of a project hold; keys newest first, 1000 each at most. */
         ProjectKnownValues: {
             /** @description Sorted and without repeats. */
             questionTags: string[];
@@ -7864,6 +7884,33 @@ export interface operations {
             };
             /** @description `image-name-invalid` */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    known_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnownKeys"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

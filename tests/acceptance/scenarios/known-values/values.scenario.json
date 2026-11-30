@@ -283,6 +283,13 @@
       }
     },
     {
+      "name": "keys of every project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/known-keys"
+      }
+    },
+    {
       "name": "other project",
       "http": {
         "method": "POST",

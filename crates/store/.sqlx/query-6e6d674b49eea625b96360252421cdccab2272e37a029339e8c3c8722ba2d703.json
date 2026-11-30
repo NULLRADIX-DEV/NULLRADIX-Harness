@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT number, title FROM questions WHERE project_id = ? ORDER BY number",
+  "query": "SELECT number, title FROM questions WHERE project_id = ? ORDER BY number DESC LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "01e7cd57a632c35a5ad71bf51262cd8a67c64f6cb0bcabea949f428935543e54"
+  "hash": "6e6d674b49eea625b96360252421cdccab2272e37a029339e8c3c8722ba2d703"
 }

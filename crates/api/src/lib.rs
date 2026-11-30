@@ -156,7 +156,7 @@ pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
 };
 pub use known_values::{
-    BoardKnownValues, BranchList, KnownValues, ProjectKnownValues, TitledKeyDto,
+    BoardKnownValues, BranchList, KnownKeys, KnownValues, ProjectKnownValues, TitledKeyDto,
 };
 pub use limits::Limits;
 pub use login::{
@@ -541,6 +541,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(notes::promote_note))
         .routes(routes!(notes::drop_note))
         .routes(routes!(known_values::known_values))
+        .routes(routes!(known_values::known_keys))
         .routes(routes!(known_values::project_known_values))
         .routes(routes!(known_values::board_known_values))
         .routes(routes!(known_values::board_branches))

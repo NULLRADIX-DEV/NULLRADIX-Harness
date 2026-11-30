@@ -807,20 +807,20 @@
         ],
         "tickets": [
           {
-            "key": "ARC-0001",
-            "title": "Login page"
-          },
-          {
-            "key": "ARC-0002",
-            "title": "Login api"
+            "key": "ARC-0004",
+            "title": "Log out"
           },
           {
             "key": "ARC-0003",
             "title": "Side work"
           },
           {
-            "key": "ARC-0004",
-            "title": "Log out"
+            "key": "ARC-0002",
+            "title": "Login api"
+          },
+          {
+            "key": "ARC-0001",
+            "title": "Login page"
           }
         ]
       },
@@ -835,13 +835,6 @@
     },
     "response": {
       "json": {
-        "efforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
         "labelKeywords": [
           "auto",
           "manual",
@@ -927,6 +920,42 @@
           "Bash(git branch:*)",
           "Bash(git add:*)",
           "Bash(git commit:*)"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "keys of every project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/known-keys"
+    },
+    "response": {
+      "json": {
+        "questions": [
+          {
+            "key": "ARC-Q0001",
+            "title": "Which cache?"
+          }
+        ],
+        "tickets": [
+          {
+            "key": "ARC-0004",
+            "title": "Log out"
+          },
+          {
+            "key": "ARC-0003",
+            "title": "Side work"
+          },
+          {
+            "key": "ARC-0002",
+            "title": "Login api"
+          },
+          {
+            "key": "ARC-0001",
+            "title": "Login page"
+          }
         ]
       },
       "status": 200

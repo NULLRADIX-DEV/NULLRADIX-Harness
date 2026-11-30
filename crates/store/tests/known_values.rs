@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::Author;
-use nullradix_app::known_values::{BoardValues, KnownValueService, ProjectValues, Titled};
+use nullradix_app::known_values::{
+    BoardValues, KeyValues, KnownValueRepository, KnownValueService, ProjectValues, Titled,
+};
 use nullradix_app::notes::{NewNote, NoteService};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{NewQuestion, QuestionService};
@@ -38,6 +40,7 @@ struct Fixture {
     runners: Arc<RunnerService>,
     projects: ProjectService,
     person: Actor,
+    store: Arc<Store>,
 }
 
 async fn fixture() -> Fixture {
@@ -89,6 +92,7 @@ async fn fixture() -> Fixture {
         projects: ProjectService::new(store.clone(), clock, ids, signal),
         runners,
         person,
+        store,
     }
 }
 
@@ -266,8 +270,8 @@ async fn a_project_offers_its_question_tags_and_the_keys_of_its_tickets_and_ques
             question_tags: strings(&["arch", "storage"]),
             tickets: vec![titled("ARC-0001", "Log in")],
             questions: vec![
-                titled("ARC-Q0001", "Which database?"),
                 titled("ARC-Q0002", "Which cache?"),
+                titled("ARC-Q0001", "Which database?"),
             ],
         }
     );
@@ -275,6 +279,49 @@ async fn a_project_offers_its_question_tags_and_the_keys_of_its_tickets_and_ques
         code(fx.values.project(Id::from_uuid(uuid::Uuid::nil())).await),
         "project-not-found"
     );
+    let capped = fx
+        .store
+        .project_values(arc.project(), 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(capped.questions, vec![titled("ARC-Q0002", "Which cache?")]);
+    assert_eq!(capped.tickets, vec![titled("ARC-0001", "Log in")]);
+}
+
+#[tokio::test]
+async fn every_key_lists_the_newest_tickets_and_questions_of_all_projects() {
+    let fx = fixture().await;
+    let arc = fx.board(fx.project("ARC").await, "Main").await;
+    let web = fx.board(fx.project("WEB").await, "Main").await;
+    fx.specced(&arc, "Log in", "001-login").await;
+    fx.specced(&web, "Pick a font", "003-type").await;
+    fx.specced(&arc, "Log out", "001-login").await;
+    fx.question(&web, "Which font?", &[]).await;
+    fx.question(&arc, "Which cache?", &[]).await;
+    assert_eq!(
+        fx.values.keys().await.unwrap(),
+        KeyValues {
+            tickets: vec![
+                titled("ARC-0002", "Log out"),
+                titled("WEB-0001", "Pick a font"),
+                titled("ARC-0001", "Log in"),
+            ],
+            questions: vec![
+                titled("ARC-Q0001", "Which cache?"),
+                titled("WEB-Q0001", "Which font?"),
+            ],
+        }
+    );
+    let capped = fx.store.every_key(2).await.unwrap();
+    assert_eq!(
+        capped.tickets,
+        vec![
+            titled("ARC-0002", "Log out"),
+            titled("WEB-0001", "Pick a font")
+        ]
+    );
+    assert_eq!(capped.questions.len(), 2);
 }
 
 #[tokio::test]

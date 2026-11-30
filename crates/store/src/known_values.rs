@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use nullradix_app::AppError;
-use nullradix_app::known_values::{BoardValues, KnownValueRepository, ProjectValues, Titled};
+use nullradix_app::known_values::{
+    BoardValues, KeyValues, KnownValueRepository, ProjectValues, Titled,
+};
 use nullradix_domain::{Board, Id, Project, ProjectKey, QuestionKey, TicketKey};
 
 use crate::error::database;
@@ -8,6 +10,20 @@ use crate::{Store, StoreError};
 
 fn number(value: i64, what: &str) -> Result<u32, StoreError> {
     u32::try_from(value).map_err(|_| StoreError::Corrupt(format!("invalid {what} number {value}")))
+}
+
+fn project_key(key: &str) -> Result<ProjectKey, StoreError> {
+    ProjectKey::parse(key).map_err(|_| StoreError::Corrupt(format!("invalid project key {key}")))
+}
+
+fn ticket(key: &ProjectKey, number_of: i64, title: String) -> Result<Titled, StoreError> {
+    let key = TicketKey::new(key.clone(), number(number_of, "ticket")?).to_string();
+    Ok(Titled { key, title })
+}
+
+fn question(key: &ProjectKey, number_of: i64, title: String) -> Result<Titled, StoreError> {
+    let key = QuestionKey::new(key.clone(), number(number_of, "question")?).to_string();
+    Ok(Titled { key, title })
 }
 
 #[async_trait]
@@ -95,6 +111,7 @@ impl KnownValueRepository for Store {
     async fn project_values(
         &self,
         project: Id<Project>,
+        limit: u32,
     ) -> Result<Option<ProjectValues>, AppError> {
         let project = project.as_uuid();
         let mut read = self.reader.begin().await.map_err(database)?;
@@ -105,8 +122,7 @@ impl KnownValueRepository for Store {
         else {
             return Ok(None);
         };
-        let key = ProjectKey::parse(&key)
-            .map_err(|_| StoreError::Corrupt(format!("invalid project key {key}")))?;
+        let key = project_key(&key)?;
         let question_tags = sqlx::query_scalar!(
             "SELECT DISTINCT t.tag
              FROM questions q JOIN question_tags t ON t.question_id = q.id
@@ -118,15 +134,17 @@ impl KnownValueRepository for Store {
         .await
         .map_err(database)?;
         let tickets = sqlx::query!(
-            "SELECT number, title FROM tickets WHERE project_id = ? ORDER BY number",
+            "SELECT number, title FROM tickets WHERE project_id = ? ORDER BY number DESC LIMIT ?",
             project,
+            limit,
         )
         .fetch_all(&mut *read)
         .await
         .map_err(database)?;
         let questions = sqlx::query!(
-            "SELECT number, title FROM questions WHERE project_id = ? ORDER BY number",
+            "SELECT number, title FROM questions WHERE project_id = ? ORDER BY number DESC LIMIT ?",
             project,
+            limit,
         )
         .fetch_all(&mut *read)
         .await
@@ -134,27 +152,49 @@ impl KnownValueRepository for Store {
         read.commit().await.map_err(database)?;
         let tickets = tickets
             .into_iter()
-            .map(|row| {
-                Ok(Titled {
-                    key: TicketKey::new(key.clone(), number(row.number, "ticket")?).to_string(),
-                    title: row.title,
-                })
-            })
+            .map(|row| ticket(&key, row.number, row.title))
             .collect::<Result<_, StoreError>>()?;
         let questions = questions
             .into_iter()
-            .map(|row| {
-                Ok(Titled {
-                    key: QuestionKey::new(key.clone(), number(row.number, "question")?).to_string(),
-                    title: row.title,
-                })
-            })
+            .map(|row| question(&key, row.number, row.title))
             .collect::<Result<_, StoreError>>()?;
         Ok(Some(ProjectValues {
             question_tags,
             tickets,
             questions,
         }))
+    }
+
+    async fn every_key(&self, limit: u32) -> Result<KeyValues, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let tickets = sqlx::query!(
+            "SELECT p.key AS project_key, t.number, t.title
+             FROM tickets t JOIN projects p ON p.id = t.project_id
+             ORDER BY t.rid DESC LIMIT ?",
+            limit,
+        )
+        .fetch_all(&mut *read)
+        .await
+        .map_err(database)?;
+        let questions = sqlx::query!(
+            "SELECT p.key AS project_key, q.number, q.title
+             FROM questions q JOIN projects p ON p.id = q.project_id
+             ORDER BY q.rid DESC LIMIT ?",
+            limit,
+        )
+        .fetch_all(&mut *read)
+        .await
+        .map_err(database)?;
+        read.commit().await.map_err(database)?;
+        let tickets = tickets
+            .into_iter()
+            .map(|row| ticket(&project_key(&row.project_key)?, row.number, row.title))
+            .collect::<Result<_, StoreError>>()?;
+        let questions = questions
+            .into_iter()
+            .map(|row| question(&project_key(&row.project_key)?, row.number, row.title))
+            .collect::<Result<_, StoreError>>()?;
+        Ok(KeyValues { tickets, questions })
     }
 
     async fn ticket_labels(&self) -> Result<Vec<String>, AppError> {
