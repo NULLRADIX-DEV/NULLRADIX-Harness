@@ -54,7 +54,7 @@ export interface SidebarState {
   toggle: () => void;
 }
 
-// Collapsed by hand or by the window width; a choice equal to what the width gives is dropped again.
+// Collapsed by hand or by the window width; a choice equal to the width default is dropped.
 export function useSidebarCollapse(): SidebarState {
   const laptop = useMedia(LAPTOP_QUERY);
   const narrow = useMedia(NARROW_QUERY);
