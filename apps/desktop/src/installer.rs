@@ -82,6 +82,30 @@ fn every_step_that_changes_something_reports_its_result() {
     assert!(HOOKS.contains("StrCmp $0 0 +2"));
 }
 
+/// Width and height of a bitmap from its header.
+fn bitmap_size(bytes: &[u8]) -> (u32, u32) {
+    assert_eq!(&bytes[..2], b"BM");
+    let number = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    (number(18), number(22))
+}
+
+#[test]
+fn the_installer_carries_the_images_and_icon_of_legacy() {
+    let nsis = &release()["bundle"]["windows"]["nsis"];
+    assert_eq!(nsis["installerIcon"], "icons/icon.ico");
+    assert_eq!(nsis["headerImage"], "windows/installer-header.bmp");
+    assert_eq!(nsis["sidebarImage"], "windows/installer-sidebar.bmp");
+    // the sizes the NSIS pages draw without scaling
+    assert_eq!(
+        bitmap_size(include_bytes!("../windows/installer-header.bmp")),
+        (150, 57)
+    );
+    assert_eq!(
+        bitmap_size(include_bytes!("../windows/installer-sidebar.bmp")),
+        (164, 314)
+    );
+}
+
 #[test]
 fn the_installer_files_are_ascii() {
     // NSIS and Windows PowerShell 5 read files without a BOM in the ANSI code page

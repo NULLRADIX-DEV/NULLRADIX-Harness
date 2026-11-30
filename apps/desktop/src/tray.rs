@@ -264,7 +264,7 @@ pub(crate) trait Daemon {
     fn resume(&self) -> Result<(), String>;
 }
 
-/// Both parts of the tray; a part that failed stays unknown and its reason is returned.
+/// Both parts of the tray; a failed part stays unknown and its reason is returned.
 fn look(daemon: &impl Daemon) -> (Snapshot, Option<String>) {
     let dispatcher = daemon.dispatcher();
     let inbox = daemon.inbox();

@@ -12,7 +12,7 @@
   Pop $0
 !macroend
 
-; a step that must work: its failure is shown, the installer goes on and the log keeps the reason
+; a required step: its failure is shown, the installer goes on and the log keeps the reason
 !macro NULLRADIX_STEP MODE WHAT
   Push $0
   !insertmacro NULLRADIX_RUN_SCRIPT ${MODE}

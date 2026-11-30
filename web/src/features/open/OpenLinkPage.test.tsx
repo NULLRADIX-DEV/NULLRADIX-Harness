@@ -44,7 +44,7 @@ describe('OpenLinkPage', () => {
     await waitFor(() => {
       expect(picker).toHaveValue(OTHER_BOARD);
     });
-    // the board chosen is the one already saved, so the choice itself does not change
+    // the board chosen is the one already saved; the choice itself stays
     await userEvent.selectOptions(picker, board().id);
     expect(picker).toHaveValue(board().id);
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(board().id);

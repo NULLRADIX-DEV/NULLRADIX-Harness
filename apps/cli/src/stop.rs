@@ -72,7 +72,7 @@ pub(crate) fn run(
     // the updater replaces the program; a daemon started now would hold it
     if let Some(holder) = hold.holder()? {
         bail!(
-            "the daemon stopped, but an update began installing (pid {holder});              it starts again with the desktop app"
+            "the daemon stopped; an update began installing (pid {holder}) and the desktop app starts it again"
         );
     }
     let program = env::current_exe().context("cannot find this program")?;

@@ -293,7 +293,6 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo deny --manifest-path apps/desktop/Cargo.toml --config .config/deny.toml check
 
-  # the release bundles as release.yml builds them, without signing keys and updater files
   desktop-bundle:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'

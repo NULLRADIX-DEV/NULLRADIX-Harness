@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The holder's pid, in the data folder; a hold of a process that is gone counts as none.
+/// The holder's pid, in the data folder; a hold of a gone process counts as none.
 #[derive(Debug, Clone)]
 pub struct StartHold {
     path: PathBuf,

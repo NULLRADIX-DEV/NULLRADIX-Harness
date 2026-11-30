@@ -86,7 +86,7 @@ pub(crate) fn state_plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
-/// Puts the window where it was before it is first shown, on a monitor that is still there.
+/// Puts the window where it was before it is first shown, on a monitor still there.
 pub(crate) fn restore(window: &WebviewWindow, hidden: bool) {
     let placed = window
         .restore_state(restored(hidden))

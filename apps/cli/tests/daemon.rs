@@ -248,7 +248,7 @@ fn stop_restart_starts_a_new_daemon_on_the_same_port() {
 fn no_restart_while_the_desktop_app_installs_an_update() {
     let home = tempfile::tempdir().unwrap();
     let _daemon = Daemon::start(home.path());
-    // the updater's hold, with a process that lives: this test
+    // the updater's hold, held by a living process: this test
     let hold = nullradix_client::StartHold::in_dir(&home.path().join("data"));
     hold.hold().unwrap();
     let refused = run(home.path(), &["stop", "--restart"]);

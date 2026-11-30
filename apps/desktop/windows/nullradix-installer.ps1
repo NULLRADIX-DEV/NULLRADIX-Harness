@@ -1,7 +1,7 @@
 # The installer's work on NULLRADIX_BIN_DIR: its own programs, their processes and the user PATH.
-# The hooks pass only the mode; tests point PathKey at a registry key of their own.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('install', 'update', 'runs', 'servers', 'uninstall', 'path-add', 'path-remove')][string]$Mode,
+    # the hooks never pass it; tests point it at a registry key of their own
     [string]$PathKey = 'Environment'
 )
 

@@ -143,7 +143,7 @@ fn local_links(path: &Path, hops: u32) -> Result<(), OpenError> {
         if !matches!(part, Component::Normal(_)) {
             continue;
         }
-        // a part that does not exist leaves the rest to the check for a folder
+        // a missing part leaves the rest to the check for a folder
         let Ok(meta) = fs::symlink_metadata(&walked) else {
             return Ok(());
         };
@@ -162,7 +162,7 @@ fn local_links(path: &Path, hops: u32) -> Result<(), OpenError> {
     Ok(())
 }
 
-/// Where a link points if that is local; else the target as it reads.
+/// Where a link points when local; else the target as it reads.
 fn local_target(link: &Path, target: &Path) -> Result<PathBuf, String> {
     // as written first: joined to the folder of the link, a share would read as a name
     let written = target.to_string_lossy();
@@ -230,10 +230,10 @@ struct Launch {
     kind: Kind,
 }
 
-/// What tells that a terminal opened.
+/// The sign of an opened terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// It hands the window to another process and ends; its exit status says whether that worked.
+    /// It hands the window to another process and ends; its exit status tells the outcome.
     HandsOver,
     /// It is the window; its start is the only sign, see decisions.md.
     #[cfg_attr(
@@ -300,7 +300,7 @@ fn open_terminal(folder: &Path) -> Result<(), OpenError> {
     start_first(terminals(folder), folder)
 }
 
-/// The first terminal that opens wins; each starts in the worktree.
+/// The first terminal to open wins; each starts in the worktree.
 fn start_first(launches: Vec<Launch>, folder: &Path) -> Result<(), OpenError> {
     let mut last = io::Error::from(io::ErrorKind::NotFound);
     for launch in launches {
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn a_terminal_that_is_the_window_counts_once_it_starts() {
         let dir = tempfile::tempdir().unwrap();
-        // its later end belongs to the window; only a start that fails counts against it
+        // its later end belongs to the window; only a failed start counts against it
         let window = vec![shell("exit 3", Kind::IsTheWindow)];
         assert_eq!(start_first(window, dir.path()).ok(), Some(()));
         let missing = Launch::new("nullradix-no-such-terminal", &[], Kind::IsTheWindow);

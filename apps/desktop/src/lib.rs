@@ -510,21 +510,46 @@ pub(crate) fn report_problem(text: &str) {
     let logs = Setup::from_env()
         .and_then(|setup| setup.paths().map_err(LaunchError::from))
         .map(|paths| paths.logs);
-    if let Ok(logs) = logs
-        && fs::create_dir_all(&logs).is_ok()
-        && let Ok(mut log) = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(logs.join("desktop.log"))
-    {
-        // stderr above already has it; a log that cannot be written has no one to tell
-        let _ = writeln!(log, "{text}");
+    if let Ok(logs) = logs {
+        // stderr above already has it; an unwritable log has no one to tell
+        let _ = append_log(&logs, text, LOG_MAX);
     }
+}
+
+/// Bytes `desktop.log` grows to before it moves to `desktop.old.log` and starts again.
+const LOG_MAX: u64 = 1 << 20;
+
+/// Adds a line to `desktop.log`; at most one full log and the one before it are kept.
+fn append_log(logs: &std::path::Path, text: &str, max: u64) -> std::io::Result<()> {
+    fs::create_dir_all(logs)?;
+    let log = logs.join("desktop.log");
+    if fs::metadata(&log).is_ok_and(|meta| meta.len() >= max) {
+        fs::rename(&log, logs.join("desktop.old.log"))?;
+    }
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(log)?;
+    writeln!(file, "{text}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_keeps_one_full_file_and_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+        append_log(dir.path(), "first", 12).unwrap();
+        append_log(dir.path(), "second", 12).unwrap();
+        assert_eq!(read("desktop.log"), "first\nsecond\n");
+        // full: it moves aside and the next line starts a new log
+        append_log(dir.path(), "third", 12).unwrap();
+        assert_eq!(read("desktop.old.log"), "first\nsecond\n");
+        assert_eq!(read("desktop.log"), "third\n");
+        append_log(dir.path(), "fourth", 12).unwrap();
+        append_log(dir.path(), "fifth", 12).unwrap();
+        assert_eq!(read("desktop.old.log"), "third\nfourth\n");
+        assert_eq!(read("desktop.log"), "fifth\n");
+    }
 
     #[test]
     fn only_the_local_page_and_the_signed_in_daemon_stay_in_the_window() {
