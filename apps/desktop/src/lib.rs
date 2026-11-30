@@ -141,13 +141,13 @@ pub fn run() -> Result<(), tauri::Error> {
                     }
                 })
                 .build()?;
-            // forwarded links can arrive as soon as the window exists
-            if INSTALLED {
-                links::listen(app.handle());
-            }
             window::restore(&window, hidden);
             if !hidden {
-                window.show()?;
+                window::reveal(&window)?;
+            }
+            // links can open the window from here on; it already sits where it was left
+            if INSTALLED {
+                links::listen(app.handle());
             }
             match tray(app) {
                 Ok((rows, update_item)) => {
@@ -310,9 +310,13 @@ pub(crate) const NOT_SIGNED_IN: &str =
 
 /// Brings the window to the front, also from the tray or when it is minimized.
 fn raise(window: &tauri::WebviewWindow) {
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    let raised = window
+        .unminimize()
+        .and_then(|()| window::reveal(window))
+        .and_then(|()| window.set_focus());
+    if let Err(error) = raised {
+        report_failure(&error);
+    }
 }
 
 /// Says on the local page what is wrong: the window is not signed in.

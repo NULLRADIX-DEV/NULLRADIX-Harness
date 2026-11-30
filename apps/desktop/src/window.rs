@@ -1,5 +1,7 @@
 //! Size and place of the window across starts, and the app menu of macOS.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, PhysicalPosition, PhysicalSize, RunEvent, WebviewWindow, Wry};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
@@ -12,13 +14,27 @@ pub(crate) fn kept() -> StateFlags {
     StateFlags::all() - StateFlags::VISIBLE
 }
 
+/// Maximized and full screen; setting either shows the window.
+fn showing() -> StateFlags {
+    StateFlags::MAXIMIZED | StateFlags::FULLSCREEN
+}
+
 /// A hidden start must not maximize or go full screen: either would show the window at login.
 pub(crate) fn restored(hidden: bool) -> StateFlags {
-    if hidden {
-        kept() - StateFlags::MAXIMIZED - StateFlags::FULLSCREEN
-    } else {
-        kept()
-    }
+    if hidden { kept() - showing() } else { kept() }
+}
+
+/// Whether the window was shown since this start; until then it keeps the saved maximized state.
+static SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// What a save may write: a window never shown is not maximized and must not say so.
+fn saved(shown: bool) -> StateFlags {
+    restored(!shown)
+}
+
+/// Whether the first show still owes the maximized state of the last session; true once.
+fn owed_at_show(shown: &AtomicBool) -> bool {
+    !shown.swap(true, Ordering::SeqCst)
 }
 
 /// A rectangle of the screen in physical pixels.
@@ -63,8 +79,9 @@ pub(crate) fn onto_a_monitor(window: Area, monitors: &[Area]) -> Option<(i32, i3
 }
 
 pub(crate) fn state_plugin() -> TauriPlugin<Wry> {
+    // its save at exit leaves maximized to `save`, which knows whether the window was shown
     tauri_plugin_window_state::Builder::default()
-        .with_state_flags(kept())
+        .with_state_flags(saved(false))
         .skip_initial_state(crate::MAIN)
         .build()
 }
@@ -77,6 +94,17 @@ pub(crate) fn restore(window: &WebviewWindow, hidden: bool) {
     if let Err(error) = placed {
         crate::report_failure(&error);
     }
+    if !hidden {
+        SHOWN.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Shows the window; the first time after a hidden start, maximized as it was left.
+pub(crate) fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
+    if owed_at_show(&SHOWN) {
+        window.restore_state(showing())?;
+    }
+    window.show()
 }
 
 fn keep_on_screen(window: &WebviewWindow) -> tauri::Result<()> {
@@ -94,13 +122,16 @@ fn keep_on_screen(window: &WebviewWindow) -> tauri::Result<()> {
 
 /// Writes size and place now: a hidden window may never see a clean exit.
 pub(crate) fn save(app: &AppHandle) {
-    if let Err(error) = app.save_window_state(kept()) {
+    if let Err(error) = app.save_window_state(saved(SHOWN.load(Ordering::SeqCst))) {
         crate::report_failure(&error);
     }
 }
 
-/// The dock icon brings a hidden window back.
+/// The dock icon brings a hidden window back; an exit saves the window as it is.
 pub(crate) fn run_event(app: &AppHandle, event: &RunEvent) {
+    if let RunEvent::Exit = event {
+        save(app);
+    }
     #[cfg(target_os = "macos")]
     if let RunEvent::Reopen {
         has_visible_windows: false,
@@ -109,8 +140,6 @@ pub(crate) fn run_event(app: &AppHandle, event: &RunEvent) {
     {
         crate::show(app);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, event);
 }
 
 /// Id of Quit in the app menu; tray clicks reach the app handler too and use `quit`.
@@ -207,6 +236,21 @@ mod tests {
         ] {
             assert!(kept().contains(flag), "{flag:?}");
         }
+    }
+
+    #[test]
+    fn a_window_never_shown_keeps_the_maximized_state_it_was_left_in() {
+        // the plugin saves at exit with these; maximized stays where `save` put it
+        assert!(!saved(false).intersects(showing()));
+        assert!(saved(false).contains(StateFlags::SIZE | StateFlags::POSITION));
+        assert_eq!(saved(true).bits(), kept().bits());
+        let shown = AtomicBool::new(false);
+        assert!(owed_at_show(&shown), "the first show maximizes as before");
+        assert!(
+            !owed_at_show(&shown),
+            "later shows keep what the person did"
+        );
+        assert!(!owed_at_show(&AtomicBool::new(true)));
     }
 
     #[test]
