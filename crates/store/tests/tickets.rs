@@ -2326,6 +2326,7 @@ async fn question_dependencies_load_the_graph_only_for_question_targets() {
         Arc::new(Reading {
             store: fx.store.clone(),
             reads: reads.clone(),
+            gate: None,
         }),
         fx.store.clone(),
         fx.store.clone(),
