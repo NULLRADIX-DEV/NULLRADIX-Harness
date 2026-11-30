@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use strum::{EnumString, IntoStaticStr};
+use strum::{EnumString, IntoStaticStr, VariantArray};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
@@ -25,7 +25,19 @@ const MEMORY_SECTION_MAX: usize = 32 * 1024;
 /// Titles named at most when entries do not fit into the prompt section.
 const MEMORY_SECTION_OMITTED_MAX: usize = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, IntoStaticStr, EnumString)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    IntoStaticStr,
+    EnumString,
+    VariantArray,
+)]
 #[strum(serialize_all = "kebab-case")]
 pub enum MemoryKind {
     Rule,
@@ -37,15 +49,6 @@ pub enum MemoryKind {
 }
 
 impl MemoryKind {
-    pub const ALL: [Self; 6] = [
-        Self::Rule,
-        Self::Constraint,
-        Self::Decision,
-        Self::Knowledge,
-        Self::Doc,
-        Self::Experience,
-    ];
-
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()

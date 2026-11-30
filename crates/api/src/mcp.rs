@@ -11,17 +11,18 @@ use nullradix_app::AppError;
 use nullradix_app::auth::Principal;
 use nullradix_app::memory::{
     MATCH_END, MATCH_START, MemoryActor, MemoryFilter, MemoryInput, MemorySummary, MemoryView,
-    ScopeFilter, ScopeInput, memory_invalid, scope_label,
+    ScopeFilter, ScopeInput, memory_invalid, scope_label, scope_refused,
 };
-use nullradix_domain::{MemoryError, MemoryKind, MemoryQuery, MemoryState, memory_tags};
+use nullradix_domain::{MemoryKind, MemoryQuery, MemoryState, memory_tags};
 use serde_json::{Map, Value, json};
+use strum::VariantArray as _;
 
 use crate::auth::require_token;
 use crate::memory::agent;
 use crate::{ApiError, ApiState, Problem};
 
-/// Versions answered as asked; any other gets the first.
-const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/// Versions answered as asked; any other gets the first. 2025-03-26 asks for batches.
+const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2024-11-05"];
 /// Largest message in bytes.
 pub const MCP_MESSAGE_MAX: usize = 1024 * 1024;
 /// Hits one search returns at most.
@@ -35,7 +36,8 @@ const INVALID_PARAMS: i64 = -32602;
 
 const INSTRUCTIONS: &str = "Memory of NULLRADIX: rules, constraints, decisions, knowledge, docs \
     and experiences the person keeps. Search before you decide something the person may have \
-    settled, read hits with memory_get and propose what you learn with memory_propose. Rules, \
+    settled and read hits with memory_get.";
+const PROPOSE_INSTRUCTIONS: &str = " Propose what you learn with memory_propose. Rules, \
     constraints, decisions, knowledge and docs wait for the person; a plain experience counts \
     at once.";
 
@@ -56,13 +58,16 @@ fn string_schema(description: &str) -> Value {
 }
 
 fn kind_schema(description: &str) -> Value {
-    let kinds: Vec<&str> = MemoryKind::ALL.iter().map(|kind| kind.as_str()).collect();
+    let kinds: Vec<&str> = MemoryKind::VARIANTS
+        .iter()
+        .map(|kind| kind.as_str())
+        .collect();
     json!({ "type": "string", "enum": kinds, "description": description })
 }
 
-/// The tools with their input schemas.
-fn tools() -> Value {
-    json!([
+/// The tools with their input schemas; proposing needs a run or session to name.
+fn tools(actor: &MemoryActor) -> Value {
+    let mut tools = json!([
         {
             "name": "memory_search",
             "title": "Search memory",
@@ -124,7 +129,17 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false,
                 "idempotentHint": false, "openWorldHint": false }
         }
-    ])
+    ]);
+    if !can_propose(actor)
+        && let Some(list) = tools.as_array_mut()
+    {
+        list.retain(|tool| tool["name"] != "memory_propose");
+    }
+    tools
+}
+
+fn can_propose(actor: &MemoryActor) -> bool {
+    matches!(actor, MemoryActor::Agent { proposer: Some(_) })
 }
 
 /// What a tool call ends in: its text, the data behind it and whether it failed.
@@ -158,10 +173,6 @@ impl Outcome {
 
 fn arguments_problem(message: &str) -> AppError {
     AppError::invalid("mcp-arguments-invalid", message.to_owned())
-}
-
-fn invalid(error: &MemoryError) -> AppError {
-    memory_invalid(error)
 }
 
 fn text_argument(arguments: &Map<String, Value>, name: &str) -> Result<Option<String>, AppError> {
@@ -214,7 +225,6 @@ fn entry_data(view: &MemoryView) -> Result<Value, AppError> {
         "scope": scope_label(record.id, record.scope, view.project_key.as_deref())?,
         "tags": record.tags,
         "always": record.always,
-        "body": record.body,
     }))
 }
 
@@ -225,7 +235,7 @@ async fn search(
 ) -> Result<Outcome, AppError> {
     let query = text_argument(arguments, "query")?.unwrap_or_default();
     let kind = text_argument(arguments, "kind")?
-        .map(|kind| MemoryKind::parse(&kind).map_err(|error| invalid(&error)))
+        .map(|kind| MemoryKind::parse(&kind).map_err(|error| memory_invalid(&error)))
         .transpose()?;
     let project = match text_argument(arguments, "project")? {
         Some(text) => Some(state.memory.project(&text).await?),
@@ -239,22 +249,30 @@ async fn search(
         limit.clamp(1, SEARCH_LIMIT_MAX)
     });
     let tag = match text_argument(arguments, "tag")? {
-        Some(tag) => memory_tags(&[tag]).map_err(|error| invalid(&error))?.pop(),
+        Some(tag) => memory_tags(&[tag])
+            .map_err(|error| memory_invalid(&error))?
+            .pop(),
         None => None,
     };
     let scope = match (project, board) {
         (None, None) => ScopeFilter::Any,
+        (Some(project), Some((owner, _))) if project != owner => {
+            return Err(scope_refused(
+                "board",
+                "the board belongs to another project",
+            ));
+        }
         (project, board) => ScopeFilter::AppliesTo {
             project: board.map(|(owner, _)| owner).or(project),
             board: board.map(|(_, board)| board),
         },
     };
     let filter = MemoryFilter {
-        query: MemoryQuery::parse(&query).map_err(|error| invalid(&error))?,
+        query: MemoryQuery::parse(&query).map_err(|error| memory_invalid(&error))?,
         kind,
         tag,
         scope,
-        limit: u32::try_from(limit).unwrap_or(10),
+        limit: u32::try_from(limit).map_err(|_| arguments_problem("limit is out of range"))?,
         ..MemoryFilter::default()
     };
     let page = state.memory.list(actor, &filter).await?;
@@ -404,7 +422,7 @@ async fn call(state: &ApiState, actor: &MemoryActor, id: &Value, params: &Value)
     result(id, outcome.into_result())
 }
 
-fn initialize(id: &Value, params: &Value) -> Value {
+fn initialize(actor: &MemoryActor, id: &Value, params: &Value) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
     let version = PROTOCOL_VERSIONS
         .iter()
@@ -416,7 +434,11 @@ fn initialize(id: &Value, params: &Value) -> Value {
             "protocolVersion": version,
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "nullradix-memory", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": INSTRUCTIONS,
+            "instructions": if can_propose(actor) {
+                format!("{INSTRUCTIONS}{PROPOSE_INSTRUCTIONS}")
+            } else {
+                INSTRUCTIONS.to_owned()
+            },
         }),
     )
 }
@@ -430,17 +452,29 @@ async fn answer(state: &ApiState, actor: &MemoryActor, message: &Value) -> Optio
             "a message is one JSON object; batches are not taken",
         ));
     };
-    // answers to requests the server never sends need no reply
-    let method = object.get("method").and_then(Value::as_str)?;
-    let id = object.get("id")?;
+    let method = object.get("method");
+    let Some(id) = object.get("id") else {
+        // notifications and answers to requests the server never sends need no reply
+        return None;
+    };
+    let Some(method) = method.and_then(Value::as_str) else {
+        if method.is_none() && (object.contains_key("result") || object.contains_key("error")) {
+            return None;
+        }
+        return Some(error(
+            id,
+            INVALID_REQUEST,
+            "a request names its method as a string",
+        ));
+    };
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Some(error(id, INVALID_REQUEST, "only JSON-RPC 2.0 is spoken"));
     }
     let params = object.get("params").unwrap_or(&Value::Null);
     Some(match method {
-        "initialize" => initialize(id, params),
+        "initialize" => initialize(actor, id, params),
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, json!({ "tools": tools() })),
+        "tools/list" => result(id, json!({ "tools": tools(actor) })),
         "tools/call" => call(state, actor, id, params).await,
         other => error(id, METHOD_NOT_FOUND, &format!("there is no method {other}")),
     })
@@ -542,7 +576,8 @@ mod tests {
         let api = test_api().await;
         for (asked, answered) in [
             ("2025-06-18", "2025-06-18"),
-            ("2025-03-26", "2025-03-26"),
+            // 2025-03-26 asks for batches, which are not taken
+            ("2025-03-26", "2025-06-18"),
             ("2024-11-05", "2024-11-05"),
             ("1999-01-01", "2025-06-18"),
         ] {
@@ -574,6 +609,35 @@ mod tests {
         }
         let refused = rpc(&api, "tools/call", json!({ "name": "memory_confirm" })).await;
         assert_eq!(refused["error"]["code"], -32602);
+        let start = json!({ "protocolVersion": "2025-06-18", "capabilities": {} });
+        let instructions = rpc(&api, "initialize", start).await["result"]["instructions"].clone();
+        assert!(instructions.as_str().unwrap().contains("memory_propose"));
+    }
+
+    #[tokio::test]
+    async fn a_caller_without_a_run_or_session_is_not_offered_to_propose() {
+        let api = test_api().await;
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let (_, answer) = post(&api, list.to_string(), false).await;
+        let names: Vec<&str> = answer["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["memory_search", "memory_get"]);
+        let start = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {} } });
+        let (_, answer) = post(&api, start.to_string(), false).await;
+        let instructions = answer["result"]["instructions"].as_str().unwrap();
+        assert!(!instructions.contains("memory_propose"), "{instructions}");
+    }
+
+    #[tokio::test]
+    async fn a_get_is_not_allowed() {
+        let api = test_api().await;
+        let (status, _) = http(&api, "GET", "/api/v1/memory/rpc", Value::Null).await;
+        assert_eq!(status, 405);
     }
 
     #[tokio::test]
@@ -605,6 +669,14 @@ mod tests {
             (status, answer["error"]["code"].as_i64()),
             (200, Some(-32600))
         );
+        for nameless in [
+            json!({ "jsonrpc": "2.0", "id": 3 }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": 5 }),
+        ] {
+            let (_, answer) = post(&api, nameless.to_string(), false).await;
+            assert_eq!(answer["error"]["code"], -32600, "{nameless}");
+            assert_eq!(answer["id"], 3);
+        }
         let old = json!({ "jsonrpc": "1.0", "id": 1, "method": "ping" });
         let (_, answer) = post(&api, old.to_string(), false).await;
         assert_eq!(answer["error"]["code"], -32600);
@@ -709,7 +781,8 @@ mod tests {
         let read = tool(&api, "memory_get", json!({ "id": id })).await;
         assert_eq!(read["isError"], false);
         assert!(text(&read).starts_with("# Squash merges"), "{read}");
-        assert_eq!(read["structuredContent"]["body"], "One commit.");
+        assert!(text(&read).ends_with("One commit."), "{read}");
+        assert_eq!(read["structuredContent"]["body"], Value::Null);
 
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "memory_get", "arguments": { "id": id }
@@ -849,5 +922,46 @@ mod tests {
         )
         .await;
         assert!(text(&scoped).contains("- project:"), "{scoped}");
+    }
+
+    #[tokio::test]
+    async fn search_refuses_a_board_of_another_project() {
+        let api = test_api().await;
+        let mut projects = Vec::new();
+        for key in ["ARC", "BOX"] {
+            let (status, project) = http(
+                &api,
+                "POST",
+                "/api/v1/projects",
+                json!({ "key": key, "name": key }),
+            )
+            .await;
+            assert_eq!(status, 201, "{project}");
+            projects.push(project["id"].as_str().unwrap().to_owned());
+        }
+        let (status, board) = http(
+            &api,
+            "POST",
+            &format!("/api/v1/projects/{}/boards", projects[1]),
+            json!({ "name": "Main" }),
+        )
+        .await;
+        assert_eq!(status, 201, "{board}");
+        let board = board["id"].as_str().unwrap();
+        let mixed = tool(
+            &api,
+            "memory_search",
+            json!({ "project": "ARC", "board": board }),
+        )
+        .await;
+        assert_eq!(mixed["isError"], true, "{mixed}");
+        assert_eq!(mixed["structuredContent"]["code"], "memory-scope-invalid");
+        let same = tool(
+            &api,
+            "memory_search",
+            json!({ "project": "BOX", "board": board }),
+        )
+        .await;
+        assert_eq!(same["isError"], false, "{same}");
     }
 }

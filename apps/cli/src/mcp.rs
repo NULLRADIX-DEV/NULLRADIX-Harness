@@ -4,16 +4,20 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use nullradix_client::Client;
+use nullradix_client::{Client, ClientError};
 use serde_json::{Value, json};
 
 use crate::config::Profile;
-use crate::connect;
+use crate::{connect, logging};
 
 /// Largest message in bytes, as the daemon takes it.
 const MESSAGE_MAX: usize = nullradix_api::MCP_MESSAGE_MAX;
-/// JSON-RPC code for an unreachable daemon.
+/// JSON-RPC server error codes of the bridge.
 const UNREACHABLE: i64 = -32000;
+const UNAUTHORIZED: i64 = -32001;
+const VERSION_MISMATCH: i64 = -32002;
+const INVALID_REQUEST: i64 = -32600;
+const INTERNAL_ERROR: i64 = -32603;
 
 /// One line of stdin, at most [`MESSAGE_MAX`] bytes; longer lines are skipped whole.
 enum Line {
@@ -73,16 +77,27 @@ impl Daemon<'_> {
             .ok_or_else(|| anyhow::anyhow!("no daemon"))
     }
 
-    /// The daemon's answer; after an unreachable daemon the next message connects anew.
+    /// The daemon's answer; after a lost daemon or a refused token the next message connects anew.
     fn forward(&mut self, message: &Value) -> anyhow::Result<Option<Value>> {
         let answer = self.client()?.post_mcp(message);
         if matches!(
             answer,
-            Err(nullradix_client::ClientError::Unreachable { .. })
+            Err(ClientError::Unreachable { .. } | ClientError::Refused { status: 401, .. })
         ) {
             self.client = None;
         }
         Ok(answer?)
+    }
+}
+
+/// The JSON-RPC error code for a message the daemon did not answer.
+fn code_of(error: &anyhow::Error) -> i64 {
+    match error.downcast_ref::<ClientError>() {
+        None | Some(ClientError::Unreachable { .. }) => UNREACHABLE,
+        Some(ClientError::MissingToken | ClientError::Refused { status: 401, .. }) => UNAUTHORIZED,
+        Some(ClientError::VersionMismatch { .. }) => VERSION_MISMATCH,
+        Some(ClientError::Refused { status, .. }) if *status < 500 => INVALID_REQUEST,
+        Some(_) => INTERNAL_ERROR,
     }
 }
 
@@ -96,10 +111,10 @@ fn reply(daemon: &mut Daemon<'_>, line: &[u8]) -> Option<Value> {
         Ok(answer) => answer,
         Err(error) if request => {
             let id = message.get("id").cloned().unwrap_or(Value::Null);
-            Some(failure(&id, UNREACHABLE, &format!("{error:#}")))
+            Some(failure(&id, code_of(&error), &format!("{error:#}")))
         }
         Err(error) => {
-            tracing::debug!(error = %format!("{error:#}"), "cannot pass on a notification");
+            tracing::warn!(error = %format!("{error:#}"), "cannot pass on a notification");
             None
         }
     }
@@ -107,6 +122,8 @@ fn reply(daemon: &mut Daemon<'_>, line: &[u8]) -> Option<Value> {
 
 /// Serves stdin until it closes.
 pub(crate) fn run(profile: Profile, home: Option<&Path>) -> anyhow::Result<ExitCode> {
+    // Claude Code keeps the stderr of its MCP servers in its own logs
+    logging::init_stderr("warn")?;
     let mut daemon = Daemon {
         profile,
         home,
@@ -119,7 +136,7 @@ pub(crate) fn run(profile: Profile, home: Option<&Path>) -> anyhow::Result<ExitC
             Line::End => return Ok(ExitCode::SUCCESS),
             Line::TooLong => Some(failure(
                 &Value::Null,
-                -32600,
+                INVALID_REQUEST,
                 &format!("a message has at most {MESSAGE_MAX} bytes"),
             )),
             Line::Message(line) if line.iter().all(u8::is_ascii_whitespace) => None,
@@ -136,6 +153,36 @@ pub(crate) fn run(profile: Profile, home: Option<&Path>) -> anyhow::Result<ExitC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daemon_failures_get_fitting_codes() {
+        let refused = |status: u16| {
+            anyhow::Error::new(ClientError::Refused {
+                status,
+                code: String::from("x"),
+                detail: String::from("y"),
+            })
+        };
+        assert_eq!(
+            code_of(&anyhow::anyhow!("the daemon is not running")),
+            UNREACHABLE
+        );
+        assert_eq!(
+            code_of(&anyhow::Error::new(ClientError::MissingToken)),
+            UNAUTHORIZED
+        );
+        assert_eq!(code_of(&refused(401)), UNAUTHORIZED);
+        assert_eq!(code_of(&refused(403)), INVALID_REQUEST);
+        assert_eq!(code_of(&refused(422)), INVALID_REQUEST);
+        assert_eq!(code_of(&refused(500)), INTERNAL_ERROR);
+        let version = ClientError::VersionMismatch {
+            found: 1,
+            expected: 2,
+        };
+        assert_eq!(code_of(&anyhow::Error::new(version)), VERSION_MISMATCH);
+        let protocol = ClientError::Protocol(String::from("odd"));
+        assert_eq!(code_of(&anyhow::Error::new(protocol)), INTERNAL_ERROR);
+    }
 
     #[test]
     fn lines_are_split_and_long_ones_skipped_whole() {
