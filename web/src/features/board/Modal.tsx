@@ -25,6 +25,11 @@ function focusables(node: HTMLElement): HTMLElement[] {
 // Every form of this component carries the attribute, so a closing one finds the dialog below it.
 const MODALS = '[data-modal]';
 
+// Whether a dialog of this component holds the page right now.
+export function isModalOpen(): boolean {
+  return document.querySelector(MODALS) !== null;
+}
+
 export interface ModalProps {
   labelledBy: string;
   describedBy?: string;
@@ -34,6 +39,8 @@ export interface ModalProps {
   className?: string;
   // The inside never goes through the slot Dialog of a theme.
   plain?: boolean;
+  // A press and release both on the backdrop; a drag out of the dialog keeps it open.
+  onBackdrop?: () => void;
   children: ReactNode;
 }
 
@@ -46,11 +53,13 @@ export function Modal({
   onSubmit,
   className = 'panel db-modal',
   plain = false,
+  onBackdrop,
   children,
 }: ModalProps) {
   const ref = useRef<HTMLFormElement>(null);
   // read while rendering: a field with autofocus inside takes the focus before any effect runs
   const [opener] = useState(() => document.activeElement);
+  const pressedOnBackdrop = useRef(false);
   // the theme styles only the visible shell; role, focus and Escape stay here
   const slotted = useSlotted('Dialog', { labelledBy, role, className, children }, children);
   const content = plain ? children : slotted.node;
@@ -61,7 +70,8 @@ export function Modal({
     // a field with autofocus took the focus while mounting
     if (node && !node.contains(document.activeElement)) (focusables(node)[0] ?? node).focus();
     return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) {
+      // the body is what a disabled or removed button leaves focused: no opener to go back to
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
         opener.focus();
         return;
       }
@@ -97,7 +107,17 @@ export function Modal({
   }
 
   return createPortal(
-    <div className="db-modal-backdrop">
+    <div
+      className="db-modal-backdrop"
+      onPointerDown={(event) => {
+        pressedOnBackdrop.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const pressed = pressedOnBackdrop.current;
+        pressedOnBackdrop.current = false;
+        if (onBackdrop && pressed && event.target === event.currentTarget) onBackdrop();
+      }}
+    >
       <form
         ref={ref}
         role={role}

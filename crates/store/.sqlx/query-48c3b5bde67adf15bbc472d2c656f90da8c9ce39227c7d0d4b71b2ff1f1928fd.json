@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH texts (text) AS (\n                SELECT description FROM tickets\n                UNION ALL SELECT acceptance FROM tickets\n                UNION ALL SELECT plan FROM tickets\n                UNION ALL SELECT handbook FROM tickets\n                UNION ALL SELECT diagram FROM tickets\n                UNION ALL SELECT detail FROM ticket_steps WHERE detail IS NOT NULL\n                UNION ALL SELECT body FROM comments\n                UNION ALL SELECT body FROM notes\n                UNION ALL SELECT description FROM questions\n                UNION ALL SELECT decision_text FROM questions WHERE decision_text IS NOT NULL\n                UNION ALL SELECT decision_reason FROM questions WHERE decision_reason IS NOT NULL\n                UNION ALL SELECT context FROM question_research\n                UNION ALL SELECT text FROM question_options\n            )\n            SELECT text AS \"text!: String\" FROM texts\n            WHERE text LIKE '%.png%' OR text LIKE '%.jpg%' OR text LIKE '%.webp%'",
+  "describe": {
+    "columns": [
+      {
+        "name": "text!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "question_options",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "48c3b5bde67adf15bbc472d2c656f90da8c9ce39227c7d0d4b71b2ff1f1928fd"
+}
