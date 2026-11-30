@@ -229,9 +229,7 @@ describe('BoardPage', () => {
     await userEvent.click(within(created).getByRole('button', { name: 'Cancel' }));
 
     await act(() => router.navigate('/board?overview=1'));
-    expect(
-      await screen.findByRole('dialog', { name: 'Dispatcher', exact: true }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: /^Dispatcher$/ })).toBeInTheDocument();
     await waitFor(() => {
       expect(window.location.search).toBe('');
     });
