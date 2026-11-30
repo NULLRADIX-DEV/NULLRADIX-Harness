@@ -235,9 +235,11 @@ pub enum Interrupted {
     Nothing,
     /// An old file of a finished swap was left aside and is removed now.
     Leftover,
-    /// The swap stopped before the new file arrived; the old database is back.
+    /// The swap stopped before the new file arrived; the old database, or none, is back.
     PutBack {
         note: String,
+        /// No database was there before the swap.
+        fresh: bool,
     },
     /// The new database is in place; opening it decides, then [`finish_swap`] or [`swap_back`].
     Swapped {
@@ -278,7 +280,7 @@ pub fn settle_interrupted_swap(database: &Path) -> io::Result<Interrupted> {
         return Ok(Interrupted::Swapped { note });
     }
     swap_back(database)?;
-    Ok(Interrupted::PutBack { note })
+    Ok(Interrupted::PutBack { note, fresh })
 }
 
 /// Whether a swap is under way or was cut short; no new database may be created then.
@@ -301,7 +303,7 @@ mod tests {
         assert_eq!(
             settle_interrupted_swap(&database).unwrap(),
             Interrupted::Swapped {
-                note: String::from("note")
+                note: String::from("note"),
             }
         );
         assert_eq!(read(&database), "new");
@@ -458,7 +460,8 @@ mod tests {
         assert_eq!(
             settle_interrupted_swap(&database).unwrap(),
             Interrupted::PutBack {
-                note: String::from("from a crash")
+                note: String::from("from a crash"),
+                fresh: false,
             }
         );
         assert_eq!(read(&database), "old");
@@ -568,7 +571,8 @@ mod tests {
         assert_eq!(
             settle_interrupted_swap(&database).unwrap(),
             Interrupted::PutBack {
-                note: String::from("note")
+                note: String::from("note"),
+                fresh: false,
             }
         );
         assert_eq!(read(&database), "old");

@@ -158,15 +158,15 @@ async fn settle(database: &Path) -> anyhow::Result<Option<Report>> {
             tracing::warn!(kept = %kept.display(), "kept the database a finished restore had replaced");
             None
         }
-        Interrupted::PutBack { note } => {
-            tracing::warn!("a restore was cut short, the previous database is back");
+        Interrupted::PutBack { note, fresh } => {
+            tracing::warn!("a restore was cut short, the data folder is as it was");
+            let detail = if fresh {
+                "the daemon stopped during the swap; the data folder holds no database again"
+            } else {
+                "the daemon stopped during the swap; the previous database is back"
+            };
             Some(Report {
-                outcome: failed_from(
-                    &note,
-                    String::from(
-                        "the daemon stopped during the swap; the previous database is back",
-                    ),
-                ),
+                outcome: failed_from(&note, String::from(detail)),
                 recorded: false,
             })
         }
@@ -338,9 +338,34 @@ pub(crate) async fn refuse_stopped(config: &Config, request: RestoreRequest) -> 
     record(config, &stopped_refusal(request.source, SystemClock.now())).await
 }
 
-/// Records `outcome` in the database while no round serves it.
+/// What the daemon does after a swap: serve again, or stop when a stop came during it.
+pub(crate) enum AfterSwap {
+    Serve(Option<Report>),
+    Stop,
+}
+
+/// Ends the daemon after a swap a stop followed; its outcome is recorded like the next start would.
+pub(crate) async fn after_swap(
+    config: &Config,
+    stop_asked: bool,
+    restored: Option<Report>,
+) -> anyhow::Result<AfterSwap> {
+    if !stop_asked {
+        return Ok(AfterSwap::Serve(restored));
+    }
+    let settled = settle(&database_path(config)).await?;
+    if let Some(outcome) = to_record(settled, restored) {
+        record(config, &outcome).await?;
+    }
+    Ok(AfterSwap::Stop)
+}
+
+/// Records `outcome` in the database while no round serves it; never while a swap stays marked.
 pub(crate) async fn record(config: &Config, outcome: &LastRestore) -> anyhow::Result<()> {
-    let store = Store::open(&database_path(config))
+    let database = database_path(config);
+    // opening creates a missing file, which would pass for the restored database
+    refuse_while_marked(&database).await?;
+    let store = Store::open(&database)
         .await
         .context("cannot open the database to record the restore")?;
     let recorded = store.put_last_restore(outcome, outcome.at).await;
@@ -831,11 +856,87 @@ mod tests {
         crate::stop_signal::stop_round(stop, &backups, &shutdown).await;
         assert!(shutdown.is_cancelled());
         assert_eq!(backups.take_restore(), None);
+        // the end of the round records what the stop dropped
+        backups.record_dropped().await.unwrap();
         // dropped like a restore a stop meets later: recorded, its copy gone
         assert!(!request.staged.exists());
         let last = store.last_restore().await.unwrap().unwrap();
         assert_eq!(last.detail, RESTORE_STOPPED);
         store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_after_a_failed_swap_records_it_and_ends_the_daemon() {
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "KEEP").await;
+        let request = RestoreRequest {
+            staged: home.config.paths.data.join(RESTORE_DIR).join("gone.db"),
+            source: String::from("gone.db"),
+            schema: 1,
+        };
+        let report = swap(&home.config, request, String::from("safety.db")).await;
+        let served = after_swap(&home.config, false, Some(report.clone()))
+            .await
+            .unwrap();
+        assert!(matches!(served, AfterSwap::Serve(Some(_))));
+        let stopped = after_swap(&home.config, true, Some(report)).await.unwrap();
+        assert!(matches!(stopped, AfterSwap::Stop));
+        let store = Store::open(&database).await.unwrap();
+        let last = store.last_restore().await.unwrap().unwrap();
+        store.close().await;
+        assert_eq!(last.outcome, RestoreOutcome::Failed);
+        assert_eq!(project_keys(&database).await, ["KEEP"]);
+    }
+
+    #[tokio::test]
+    async fn a_stop_never_creates_a_database_while_the_old_one_lies_aside() {
+        let home = home();
+        let data = &home.config.paths.data;
+        let database = database_path(&home.config);
+        let aside = data.join("nullradix.db.before-restore");
+        with_project(&aside, "KEEP").await;
+        // a swap whose end cannot be settled: its kept place lies below a file
+        let blocker = data.join("a-file");
+        std::fs::write(&blocker, b"x").unwrap();
+        let marker = data.join("nullradix.db.restoring");
+        let kept = blocker.join("nullradix.db.replaced");
+        std::fs::write(
+            &marker,
+            format!("kept {}\n{}", kept.display(), note("a.db", None)),
+        )
+        .unwrap();
+        let failed = Report {
+            outcome: LastRestore {
+                at: Timestamp::from_millis(1),
+                source: String::from("a.db"),
+                outcome: RestoreOutcome::Failed,
+                detail: String::from("the restored database did not open"),
+                safety: None,
+            },
+            recorded: false,
+        };
+        assert!(after_swap(&home.config, true, Some(failed)).await.is_err());
+        assert!(!database.exists());
+        assert_eq!(project_keys(&aside).await, ["KEEP"]);
+    }
+
+    #[tokio::test]
+    async fn a_crash_during_a_swap_into_an_empty_folder_says_no_database_is_back() {
+        let home = home();
+        let database = database_path(&home.config);
+        let staged = home.config.paths.data.join("good.db");
+        with_project(&staged, "OLD").await;
+        swap_in(&database, &staged, &note("good.db", None), false).unwrap();
+        // the crash came before the rename: the restored file never arrived
+        std::fs::rename(&database, &staged).unwrap();
+        let report = before_open(&home.config).await.unwrap().unwrap();
+        assert_eq!(report.outcome.outcome, RestoreOutcome::Failed);
+        assert!(
+            report.outcome.detail.contains("holds no database again"),
+            "{}",
+            report.outcome.detail
+        );
     }
 
     #[tokio::test]

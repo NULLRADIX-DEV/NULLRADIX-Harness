@@ -64,7 +64,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::claude_slots::{FolderSlots, default_claude_dir};
 use crate::config::{Config, Profile};
-use crate::database_backups::{self, Prepared, Report};
+use crate::database_backups::{self, AfterSwap, Prepared, Report};
 use crate::desktop::{LoginEntry, ToastNotifier};
 use crate::intake;
 use crate::logging;
@@ -145,13 +145,12 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
                 None => None,
             };
             // a stop during the swap ends the daemon before it serves again
-            if stop.asked() {
-                if let Some(outcome) = database_backups::to_record(None, restored) {
-                    database_backups::record(config, &outcome).await?;
+            match database_backups::after_swap(config, stop.asked(), restored).await? {
+                AfterSwap::Serve(restored) => {
+                    serve(config, &discovery, &mut held, restored, &stop).await
                 }
-                return Ok(Served::Stopped);
+                AfterSwap::Stop => Ok(Served::Stopped),
             }
-            serve(config, &discovery, &mut held, restored, &stop).await
         });
         // ends every task of this round: the next one starts on a clean slate
         runtime.shutdown_timeout(SHUTDOWN_GRACE);
@@ -432,6 +431,10 @@ async fn serve(
     dispatching.stop().await;
     if schedule.await.is_err() {
         tracing::warn!("the backup schedule ended badly");
+    }
+    // the store is still open: a restore a stop dropped is recorded before the round ends
+    if let Err(error) = backups.record_dropped().await {
+        tracing::warn!(%error, "cannot record the restore the stop dropped");
     }
     let next = match backups.take_restore() {
         None => Served::Stopped,
