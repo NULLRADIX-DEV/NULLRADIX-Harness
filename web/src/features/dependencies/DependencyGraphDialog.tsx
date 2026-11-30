@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Modal } from '../board/Modal';
 import { COLUMN_LABELS } from '../tickets/labels';
 import type { Column } from '../tickets/queries';
 import { GraphCanvas } from './GraphCanvas';
 import { NODE_HEIGHT, NODE_WIDTH, layoutGraph } from './graphLayout';
-import { ZOOM_STEP, findNode } from './graphView';
+import { ZOOM_STEP, type ScaleLimits } from '../markdown/diagramView';
+import { usePanZoom } from '../markdown/usePanZoom';
+import { findNode } from './graphView';
 import { SEARCH_MAX } from './picker';
 import {
   dependencyGraphQuery,
@@ -14,7 +16,6 @@ import {
   type DependencyGraph,
   type GraphScopeOption,
 } from './queries';
-import { usePanZoom } from './usePanZoom';
 import './dependencies.css';
 
 const LEGEND: readonly Column[] = [
@@ -29,6 +30,8 @@ const LEGEND: readonly Column[] = [
 ];
 
 export const EMPTY_GRAPH = 'No tickets with dependencies.';
+// 2000 tickets in one chain fit at about 0.2 %; past 200 % a node only grows.
+const GRAPH_LIMITS: ScaleLimits = { min: 0.001, max: 2 };
 export const NOT_FOUND = 'No ticket in the graph matches.';
 
 function Icon({ size = 16, children }: { size?: number; children: ReactNode }) {
@@ -132,7 +135,8 @@ export function DependencyGraphDialog({
   const [showLegend, setShowLegend] = useState(true);
   const [search, setSearch] = useState('');
   const [missed, setMissed] = useState(false);
-  const [focusKey, setFocusKey] = useState<string | null>(null);
+  // a found node waits here until it is drawn at full size
+  const pendingFocus = useRef<string | null>(null);
   const query = useQuery(dependencyGraphQuery(projectId, scope, showDone));
   const graph = query.data;
   const layout = useMemo(
@@ -148,24 +152,25 @@ export function DependencyGraphDialog({
     [layout.width, layout.height],
   );
   const {
-    stage,
     size: stageSize,
     view,
     fit,
-    zoomBy,
+    zoomCentered,
     actualSize,
     focusPoint,
+    onKeyDown,
     stageProps,
-  } = usePanZoom(size);
+  } = usePanZoom(size, { limits: GRAPH_LIMITS, keepPress: '[data-key]' });
+  const stage = stageProps.ref;
 
-  // a found node gets the focus once it is drawn at full size
   useEffect(() => {
-    if (focusKey === null) return;
-    const node = stage.current?.querySelector<SVGGElement>(`g[data-key="${CSS.escape(focusKey)}"]`);
+    const key = pendingFocus.current;
+    if (key === null) return;
+    const node = stage.current?.querySelector<SVGGElement>(`g[data-key="${CSS.escape(key)}"]`);
     if (!node) return;
     node.focus();
-    setFocusKey(null);
-  }, [focusKey, view, stage]);
+    pendingFocus.current = null;
+  });
 
   function choose(index: number) {
     setChosen(index);
@@ -178,7 +183,7 @@ export function DependencyGraphDialog({
     setMissed(box === undefined);
     if (key === null || !box) return;
     focusPoint({ x: box.x + NODE_WIDTH / 2, y: box.y + NODE_HEIGHT / 2 });
-    setFocusKey(key);
+    pendingFocus.current = key;
   }
 
   const current = scope.kind === 'ticket' ? scope.key : undefined;
@@ -260,7 +265,7 @@ export function DependencyGraphDialog({
               aria-label="Zoom out"
               title="Zoom out"
               onClick={() => {
-                zoomBy(1 / ZOOM_STEP);
+                zoomCentered(1 / ZOOM_STEP);
               }}
             >
               <Icon>
@@ -282,7 +287,7 @@ export function DependencyGraphDialog({
               aria-label="Zoom in"
               title="Zoom in"
               onClick={() => {
-                zoomBy(ZOOM_STEP);
+                zoomCentered(ZOOM_STEP);
               }}
             >
               <Icon>
@@ -367,10 +372,10 @@ export function DependencyGraphDialog({
         <p className="muted dep-graph-state">{EMPTY_GRAPH}</p>
       )}
       <div
-        ref={stage}
         tabIndex={0}
         className="diagram-viewer-stage dep-graph-stage"
         aria-label="Move and zoom the graph"
+        onKeyDown={onKeyDown}
         {...stageProps}
       >
         {graph && graph.nodes.length > 0 && (

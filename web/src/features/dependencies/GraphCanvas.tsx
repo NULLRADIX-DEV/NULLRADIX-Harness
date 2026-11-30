@@ -19,9 +19,8 @@ import {
   nodesIn,
   type DrawnEdge,
   type Rect,
-  type Size,
-  type View,
 } from './graphView';
+import type { Size, View } from '../markdown/diagramView';
 import type { DependencyGraph, GraphNode } from './queries';
 
 const TITLE_CHARS = 26;
@@ -90,7 +89,7 @@ function nodeClass(node: GraphNode, marks: Marks, base: string): string {
   if (node.key === marks.current) names.push('is-current');
   if (marks.hovered === node.key) names.push('is-hovered');
   else if (marks.hovered !== null) {
-    names.push(marks.neighbours.has(node.key) ? 'is-neighbour' : 'is-dimmed');
+    names.push(marks.neighbours.has(node.key) ? 'is-neighbor' : 'is-dimmed');
   }
   return names.join(' ');
 }

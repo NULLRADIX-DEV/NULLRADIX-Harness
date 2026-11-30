@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOARD_ID, PROJECT_ID, boardServer } from '../../test/boardServer';
 import { json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { FakeResizeObserver } from '../../test/resizeObserver';
 import { EMPTY_GRAPH, NOT_FOUND } from './DependencyGraphDialog';
 import type { DependencyGraph, GraphNode } from './queries';
 
@@ -75,15 +76,11 @@ let stageSize = { w: 1200, h: 700 };
 
 beforeEach(() => {
   stageSize = { w: 1200, h: 700 };
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.classList.contains('dep-graph-stage') ? stageSize.w : 0;
-  });
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.classList.contains('dep-graph-stage') ? stageSize.h : 0;
+    const stage = this.classList.contains('dep-graph-stage');
+    return stage ? new DOMRect(0, 0, stageSize.w, stageSize.h) : new DOMRect();
   });
 });
 
@@ -115,6 +112,22 @@ describe('DependencyGraphDialog', () => {
       const last = api.requests(`GET ${GRAPH}`).at(-1);
       expect(new URL(last?.url ?? '').searchParams.get('includeDone')).toBe('true');
     });
+  });
+
+  it('follows the stage when lines above it come and go', async () => {
+    serve(graph());
+    const dialog = await openGraph();
+    await within(dialog).findByText('3 tickets');
+    const svg = within(dialog).getByRole('group', { name: 'Dependency graph' });
+    expect(svg).toHaveAttribute('height', '700');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Legend' }));
+    stageSize = { w: 1200, h: 760 };
+    const stage = dialog.querySelector('.dep-graph-stage');
+    if (!stage) throw new Error('no stage');
+    act(() => {
+      FakeResizeObserver.resize(stage);
+    });
+    expect(svg).toHaveAttribute('height', '760');
   });
 
   it('opens the ticket of a clicked node and closes', async () => {
@@ -152,7 +165,7 @@ describe('DependencyGraphDialog', () => {
     }
     expect(within(dialog).getByRole('button', { name: 'Zoom to 100 %' })).toHaveTextContent('50 %');
     const svg = within(dialog).getByRole('group', { name: 'Dependency graph' });
-    // more than DETAIL_NODES are near the screen, so all of them are plain boxes
+    // more nodes than DETAIL_NODES near the screen: all of them are plain boxes
     expect(svg.querySelectorAll('.dep-graph-dot').length).toBeGreaterThan(0);
     expect(within(svg).queryAllByRole('button')).toHaveLength(0);
     expect(document.querySelectorAll('*').length).toBeLessThan(DOM_LIMIT);
@@ -175,6 +188,7 @@ describe('DependencyGraphDialog', () => {
       await userEvent.click(within(dialog).getByRole('button', { name: 'Zoom in' }));
     }
     expect(within(dialog).getByRole('button', { name: 'Zoom to 100 %' })).toHaveTextContent('48 %');
+    expect(within(svg).getAllByRole('button').length).toBeGreaterThan(0);
     expect(document.querySelectorAll('*').length).toBeLessThan(DOM_LIMIT);
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Zoom to 100 %' }));

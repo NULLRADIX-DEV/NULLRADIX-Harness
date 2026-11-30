@@ -126,7 +126,7 @@ export function pickerGroups(
   })).filter((group) => group.entries.length > 0);
   return {
     groups,
-    typed: typedEntry(ticket, listed, offered, dependents, asked),
+    typed: typedEntry(ticket, listed, shown, dependents, asked),
     more: offered.length - shown.size,
   };
 }
@@ -134,13 +134,13 @@ export function pickerGroups(
 function typedEntry(
   ticket: { key: string | null },
   listed: ReadonlySet<string>,
-  offered: readonly PickerTicket[],
+  shown: ReadonlySet<string>,
   dependents: ReadonlySet<string>,
   asked: TicketQuery,
 ): PickerEntry | null {
   if (asked.project === null || asked.number === null) return null;
   const key = `${asked.project.toUpperCase()}-${String(asked.number).padStart(4, '0')}`;
   const taken = key === ticket.key || listed.has(key) || dependents.has(key);
-  if (taken || offered.some((candidate) => candidate.key === key)) return null;
+  if (taken || shown.has(key)) return null;
   return { key, title: TYPED_REASON, disabled: false, reason: null };
 }

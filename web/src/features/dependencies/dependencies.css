@@ -162,7 +162,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--node);
+  background: var(--node-status);
 }
 
 .dep-graph-legend [class^='legend-']::before {
@@ -224,42 +224,42 @@
 /* Status colors as on the board columns */
 .dep-graph [data-status],
 .dep-graph-legend [data-status] {
-  --node: var(--status-backlog);
+  --node-status: var(--status-backlog);
 }
 
 .dep-graph [data-status='waiting'],
 .dep-graph-legend [data-status='waiting'] {
-  --node: var(--status-waiting);
+  --node-status: var(--status-waiting);
 }
 
 .dep-graph [data-status='in-planning'],
 .dep-graph-legend [data-status='in-planning'] {
-  --node: var(--status-in-planning);
+  --node-status: var(--status-in-planning);
 }
 
 .dep-graph [data-status='planned'],
 .dep-graph-legend [data-status='planned'] {
-  --node: var(--status-planned);
+  --node-status: var(--status-planned);
 }
 
 .dep-graph [data-status='in-progress'],
 .dep-graph-legend [data-status='in-progress'] {
-  --node: var(--status-in-progress);
+  --node-status: var(--status-in-progress);
 }
 
 .dep-graph [data-status='blocked'],
 .dep-graph-legend [data-status='blocked'] {
-  --node: var(--status-blocked);
+  --node-status: var(--status-blocked);
 }
 
 .dep-graph [data-status='done'],
 .dep-graph-legend [data-status='done'] {
-  --node: var(--status-done);
+  --node-status: var(--status-done);
 }
 
 .dep-graph [data-status='not-needed'],
 .dep-graph-legend [data-status='not-needed'] {
-  --node: var(--status-not-needed);
+  --node-status: var(--status-not-needed);
 }
 
 .dep-graph-node {
@@ -274,13 +274,12 @@
 }
 
 .dep-graph-stripe {
-  fill: var(--node);
+  fill: var(--node-status);
 }
 
 .dep-graph-dot {
-  fill: var(--node);
+  fill: var(--node-status);
   stroke: var(--line-strong);
-  cursor: pointer;
 }
 
 .dep-graph-id {

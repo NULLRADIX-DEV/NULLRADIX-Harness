@@ -6,19 +6,8 @@ import {
   type GraphLayout,
   type LayoutEdge,
 } from './graphLayout';
+import type { Size, View } from '../markdown/diagramView';
 import { keyMatches, matchesTicket, parseQuery } from './picker';
-
-// Screen point = graph point * scale + (x, y).
-export interface View {
-  x: number;
-  y: number;
-  scale: number;
-}
-
-export interface Size {
-  w: number;
-  h: number;
-}
 
 export interface Rect {
   left: number;
@@ -31,54 +20,12 @@ export interface Rect {
 export const DETAIL_SCALE = 0.45;
 // More drawn nodes than this draw as plain boxes too; a full node is up to ten elements.
 export const DETAIL_NODES = 350;
-export const MAX_SCALE = 2;
-// Even a stage of a few pixels keeps a scale a later fit can work from.
-const MIN_SCALE = 0.001;
-export const ZOOM_STEP = 1.25;
-const FIT_MARGIN = 24;
 
 export type EdgeKind = 'normal' | 'cycle';
 export type EdgeRole = 'upstream' | 'downstream' | 'dimmed';
 
 export interface DrawnEdge extends LayoutEdge {
   kind: EdgeKind;
-}
-
-// The smallest scale: the whole graph fits, but never above 100 %.
-export function fitView(graph: Size, stage: Size): View {
-  if (graph.w <= 0 || graph.h <= 0 || stage.w <= 0 || stage.h <= 0) return { x: 0, y: 0, scale: 1 };
-  const scale = Math.min(
-    1,
-    (stage.w - 2 * FIT_MARGIN) / graph.w,
-    (stage.h - 2 * FIT_MARGIN) / graph.h,
-  );
-  const fitted = Math.max(scale, MIN_SCALE);
-  return {
-    x: (stage.w - graph.w * fitted) / 2,
-    y: (stage.h - graph.h * fitted) / 2,
-    scale: fitted,
-  };
-}
-
-// Zooms by `factor` around a point of the stage, kept between the fit scale and MAX_SCALE.
-export function zoomAt(
-  view: View,
-  factor: number,
-  point: { x: number; y: number },
-  min: number,
-): View {
-  const scale = Math.min(MAX_SCALE, Math.max(Math.min(min, 1), view.scale * factor));
-  const ratio = scale / view.scale;
-  return {
-    x: point.x - (point.x - view.x) * ratio,
-    y: point.y - (point.y - view.y) * ratio,
-    scale,
-  };
-}
-
-// Centres a graph point at `scale`.
-export function centerOn(point: { x: number; y: number }, stage: Size, scale: number): View {
-  return { x: stage.w / 2 - point.x * scale, y: stage.h / 2 - point.y * scale, scale };
 }
 
 // The visible part of the graph, grown by a quarter screen on each side.

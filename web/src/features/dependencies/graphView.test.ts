@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { layoutGraph } from './graphLayout';
 import {
-  MAX_SCALE,
   covers,
   criticalPairs,
   cullRect,
@@ -9,32 +8,14 @@ import {
   edgeGroups,
   edgeRole,
   findNode,
-  fitView,
   neighboursOf,
   nodesIn,
-  zoomAt,
   type DrawnEdge,
 } from './graphView';
 
 const STAGE = { w: 1000, h: 600 };
 
 describe('the view', () => {
-  it('fits a large graph and never zooms a small one past 100 %', () => {
-    const large = fitView({ w: 4000, h: 1000 }, STAGE);
-    expect(large.scale).toBeCloseTo((1000 - 48) / 4000);
-    expect(large.x).toBeCloseTo((1000 - 4000 * large.scale) / 2);
-    expect(fitView({ w: 100, h: 100 }, STAGE)).toEqual({ x: 450, y: 250, scale: 1 });
-    expect(fitView({ w: 100, h: 100 }, { w: 0, h: 0 })).toEqual({ x: 0, y: 0, scale: 1 });
-  });
-
-  it('zooms around a point between the fit scale and the maximum', () => {
-    const view = { x: 0, y: 0, scale: 1 };
-    const zoomed = zoomAt(view, 2, { x: 100, y: 50 }, 0.2);
-    expect(zoomed).toEqual({ x: -100, y: -50, scale: 2 });
-    expect(zoomAt(zoomed, 10, { x: 0, y: 0 }, 0.2).scale).toBe(MAX_SCALE);
-    expect(zoomAt(view, 0.01, { x: 0, y: 0 }, 0.2).scale).toBe(0.2);
-  });
-
   it('draws a quarter screen around the visible part and redraws once the screen leaves it', () => {
     const view = { x: -500, y: 0, scale: 1 };
     const rect = cullRect(view, STAGE);

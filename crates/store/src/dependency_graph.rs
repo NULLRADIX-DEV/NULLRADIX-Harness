@@ -190,7 +190,12 @@ impl DependencyGraphRepository for Store {
         let Some(seed) = seed(&mut read, project, scope).await? else {
             return Ok(GraphSource::NoScope);
         };
-        let rids = near(&mut read, &id_list(&seed)).await?;
+        // the reach of a ticket is closed; only boards and specs show neighbours outside
+        let rids = if matches!(scope, GraphScope::Ticket(_)) {
+            id_list(&seed)
+        } else {
+            near(&mut read, &id_list(&seed)).await?
+        };
         let tickets = tickets(&mut read, &rids).await?;
         read.commit().await.map_err(database)?;
         Ok(GraphSource::Tickets(tickets))

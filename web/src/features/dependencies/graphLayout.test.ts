@@ -5,11 +5,28 @@ import {
   NODE_WIDTH,
   PADDING,
   arrowPath,
-  crossings,
   edgePath,
   layoutGraph,
   type GraphLayout,
+  type LayoutEdge,
 } from './graphLayout';
+
+// Crossings between edges of neighbouring layers, to check the order.
+function crossings(layout: GraphLayout, edges: readonly LayoutEdge[]): number {
+  const adjacent = edges.flatMap((edge) => {
+    const a = layout.nodes.get(edge.from);
+    const b = layout.nodes.get(edge.to);
+    return a && b?.layer === a.layer + 1 ? [{ a, b }] : [];
+  });
+  let total = 0;
+  adjacent.forEach((p, at) => {
+    for (const q of adjacent.slice(at + 1)) {
+      if (p.a.layer !== q.a.layer) continue;
+      if ((p.a.order - q.a.order) * (p.b.order - q.b.order) < 0) total++;
+    }
+  });
+  return total;
+}
 
 function box(layout: GraphLayout, id: string) {
   const found = layout.nodes.get(id);
