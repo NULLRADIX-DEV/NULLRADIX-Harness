@@ -359,6 +359,14 @@ jobs:
             codesign --verify --deep --strict macos/NULLRADIX.app
             ls dmg/NULLRADIX_*_aarch64.dmg
           fi
+      - name: Install the release, update to this build and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          ./apps/desktop/tests/install-run.ps1
+          -Setup (Resolve-Path apps/desktop/target/release/bundle/nsis/NULLRADIX_*_x64-setup.exe).Path
 
   ci-ok:
     if: always()
