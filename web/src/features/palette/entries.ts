@@ -12,7 +12,7 @@ import type { Board } from '../boards/queries';
 import type { DispatcherCommand, DispatcherStatus } from '../dispatcher/statusQueries';
 import { SECTIONS, sectionText, subPageText } from '../settings/sections';
 import { COLUMN_LABELS } from '../tickets/labels';
-import type { Ticket } from '../tickets/queries';
+import type { TicketCard } from '../tickets/queries';
 
 export type PaletteGroup = 'actions' | 'pages' | 'boards' | 'tickets' | 'settings';
 
@@ -132,13 +132,13 @@ export function boardEntries(boards: readonly Board[]): PaletteEntry[] {
 }
 
 // `ARC-0007` is also found as `ARC-7`, the way the CLI accepts it.
-function shortKey(ticket: Ticket): string {
+function shortKey(ticket: TicketCard): string {
   return `${ticket.key.slice(0, ticket.key.lastIndexOf('-'))}-${String(ticket.number)}`;
 }
 
 export interface BoardTickets {
   board: Board;
-  tickets: readonly Ticket[];
+  tickets: readonly TicketCard[];
 }
 
 export function ticketEntries(lists: readonly BoardTickets[]): PaletteEntry[] {

@@ -263,6 +263,8 @@ pub enum CardTextDto {
 pub struct CardDto {
     /// Human key such as `ARC-0007`.
     pub key: String,
+    /// The number in the key, which the search also accepts as `ARC-7`.
+    pub number: u32,
     pub title: String,
     pub status: TicketStatusDto,
     pub priority: PriorityDto,
@@ -291,6 +293,7 @@ impl From<CardView> for CardDto {
         let card = view.card;
         Self {
             key: card.key.to_string(),
+            number: card.key.number(),
             title: card.title.as_str().to_owned(),
             status: card.status.into(),
             priority: card.priority.into(),

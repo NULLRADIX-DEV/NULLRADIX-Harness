@@ -16,7 +16,7 @@ import { SearchIcon } from '../../shared/ui/icons';
 import { Modal } from '../board/Modal';
 import { boardsQuery, type Board } from '../boards/queries';
 import { dispatcherStatusQuery, useDispatcherCommands } from '../dispatcher/statusQueries';
-import { ticketsQuery, type Ticket } from '../tickets/queries';
+import { cardsQuery, type TicketCard } from '../tickets/queries';
 import {
   GROUP_TITLES,
   actionEntries,
@@ -40,10 +40,10 @@ interface TicketSearch {
   failed: boolean;
 }
 
-// Tickets come from the list of each board; they load only once the query has a word.
+// Tickets come from the cards of each board; they load only once the query has a word.
 function useTicketSearch(boards: readonly Board[], enabled: boolean): TicketSearch {
   const combine = useCallback(
-    (results: UseQueryResult<Ticket[]>[]): TicketSearch => ({
+    (results: UseQueryResult<TicketCard[]>[]): TicketSearch => ({
       entries: ticketEntries(
         boards.flatMap((board, at) => {
           const tickets = results[at]?.data;
@@ -56,7 +56,7 @@ function useTicketSearch(boards: readonly Board[], enabled: boolean): TicketSear
     [boards],
   );
   return useQueries({
-    queries: boards.map((board) => ({ ...ticketsQuery(board.id), enabled })),
+    queries: boards.map((board) => ({ ...cardsQuery(board.id), enabled })),
     combine,
   });
 }

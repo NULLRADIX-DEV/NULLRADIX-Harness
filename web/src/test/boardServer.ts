@@ -87,6 +87,7 @@ export function cardOf(item: Ticket): TicketCard {
   );
   return {
     key: item.key,
+    number: item.number,
     title: item.title,
     status: item.status,
     priority: item.priority,

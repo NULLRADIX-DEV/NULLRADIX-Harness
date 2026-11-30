@@ -2432,6 +2432,11 @@ export interface components {
             key: string;
             labels: string[];
             needsPlanning: boolean;
+            /**
+             * Format: int32
+             * @description The number in the key, which the search also accepts as `ARC-7`.
+             */
+            number: number;
             /** @description Keys of the open questions about the ticket. */
             openQuestions: string[];
             priority: components["schemas"]["PriorityDto"];

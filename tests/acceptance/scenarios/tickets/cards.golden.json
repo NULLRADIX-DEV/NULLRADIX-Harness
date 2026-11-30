@@ -376,6 +376,7 @@
             "key": "ARC-0002",
             "labels": [],
             "needsPlanning": true,
+            "number": 2,
             "openQuestions": [],
             "priority": "normal",
             "status": "planned",
@@ -394,6 +395,7 @@
               "ui"
             ],
             "needsPlanning": true,
+            "number": 1,
             "openQuestions": [],
             "priority": "high",
             "status": "planned",
@@ -412,6 +414,7 @@
             "key": "ARC-0003",
             "labels": [],
             "needsPlanning": true,
+            "number": 3,
             "openQuestions": [],
             "priority": "normal",
             "status": "done",

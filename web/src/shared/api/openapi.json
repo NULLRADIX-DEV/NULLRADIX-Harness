@@ -13077,6 +13077,7 @@
         "description": "What a board card shows of a ticket; the ticket itself loads when it opens.",
         "required": [
           "key",
+          "number",
           "title",
           "status",
           "priority",
@@ -13125,6 +13126,12 @@
           },
           "needsPlanning": {
             "type": "boolean"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number in the key, which the search also accepts as `ARC-7`.",
+            "minimum": 0
           },
           "openQuestions": {
             "type": "array",
