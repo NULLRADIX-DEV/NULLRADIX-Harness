@@ -37,6 +37,7 @@ mod selection;
 mod session;
 mod status;
 mod step;
+mod stop;
 mod stop_signal;
 mod theme;
 mod theme_assets;
@@ -80,6 +81,9 @@ enum Command {
     Serve(ServeArgs),
     /// Show whether the daemon is running
     Status,
+    /// Stop the daemon, for example after an update
+    #[command(after_help = stop::STOP_AFTER)]
+    Stop(stop::StopArgs),
     /// Set up the project of the current folder: rules, plugin and board
     Init(init::InitArgs),
     /// Install the plugin into the Claude folder of every account
@@ -212,6 +216,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Status => status::run(profile, cli.home.as_deref()),
         Command::Mcp => mcp::run(profile, cli.home.as_deref()),
+        Command::Stop(args) => stop::run(&args, profile, cli.home.as_deref()),
         Command::Init(args) => init::run(&args, profile, cli.home.as_deref()),
         Command::Install(args) => install::run(&args, profile, cli.home.as_deref()),
         Command::Open => open::run(profile, cli.home.as_deref()),

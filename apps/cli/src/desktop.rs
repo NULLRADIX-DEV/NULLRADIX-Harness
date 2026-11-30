@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::autostart::Autostart;
 use nullradix_app::notifier::{Notice, NoticeKind, Notifier, toast_failed};
+use nullradix_domain::TicketKey;
 use nullradix_os::{
     AutostartEntry, autostart_disable, autostart_enable, autostart_retarget, autostart_state,
     show_toast,
@@ -28,7 +29,7 @@ const HIDDEN: &str = "--hidden";
 /// Toasts running or waiting at once; a notice beyond the limit is dropped.
 const IN_FLIGHT: usize = 4;
 
-type Show = dyn Fn(&str, &str) -> io::Result<()> + Send + Sync;
+type Show = dyn Fn(&str, &str, Option<&str>) -> io::Result<()> + Send + Sync;
 
 /// Shows each notice as a desktop toast in the background; the shell shows none.
 pub(crate) struct ToastNotifier {
@@ -36,20 +37,40 @@ pub(crate) struct ToastNotifier {
     slots: Arc<Semaphore>,
     missing_logged: Arc<AtomicBool>,
     dropped: AtomicUsize,
+    /// Clicks open the desktop app; its installer registers the links.
+    links: bool,
 }
 
 impl ToastNotifier {
     pub(crate) fn new() -> Self {
-        Self::with(Arc::new(show_toast))
+        let links = env::current_exe().is_ok_and(|daemon| shell_beside(&daemon).is_file());
+        Self::with(Arc::new(show_toast), links)
     }
 
-    fn with(show: Arc<Show>) -> Self {
+    fn with(show: Arc<Show>, links: bool) -> Self {
         Self {
             show,
             slots: Arc::new(Semaphore::new(IN_FLIGHT)),
             missing_logged: Arc::new(AtomicBool::new(false)),
             dropped: AtomicUsize::new(0),
+            links,
         }
+    }
+}
+
+fn shell_beside(daemon: &Path) -> PathBuf {
+    daemon.with_file_name(format!("{SHELL}{}", env::consts::EXE_SUFFIX))
+}
+
+/// A ticket's notice opens the ticket, any other notice the board.
+fn toast_link(notice: &Notice) -> String {
+    let key = notice
+        .ticket
+        .as_deref()
+        .and_then(|key| TicketKey::parse(key).ok());
+    match key {
+        Some(key) => format!("nullradix://ticket/{key}"),
+        None => String::from("nullradix://open/board"),
     }
 }
 
@@ -71,12 +92,13 @@ impl Notifier for ToastNotifier {
             return Ok(());
         };
         let (title, body) = toast_text(notice);
+        let link = self.links.then(|| toast_link(notice));
         let show = Arc::clone(&self.show);
         let missing_logged = Arc::clone(&self.missing_logged);
         // a cold helper takes seconds and the dispatcher must not wait for it
         task::spawn_blocking(move || {
             let _permit = permit;
-            if let Err(error) = show(&title, &body) {
+            if let Err(error) = show(&title, &body, link.as_deref()) {
                 let failure = toast_failed(&error.to_string());
                 if loud(&error, &missing_logged) {
                     tracing::warn!(error = %failure, "toast not shown");
@@ -153,7 +175,7 @@ fn entry_for(
     appimage: Option<&Path>,
     exists: impl Fn(&Path) -> bool,
 ) -> AutostartEntry {
-    let shell = daemon.with_file_name(format!("{SHELL}{}", env::consts::EXE_SUFFIX));
+    let shell = shell_beside(daemon);
     let profile_args = ["--profile", profile.flag()].map(OsString::from);
     let hidden = |program: PathBuf| {
         let mut args = vec![OsString::from(HIDDEN)];
@@ -328,7 +350,7 @@ mod tests {
         let finished = Arc::new(AtomicUsize::new(0));
         let show: Arc<Show> = {
             let (gate, started, finished) = (gate.clone(), started.clone(), finished.clone());
-            Arc::new(move |_, _| {
+            Arc::new(move |_, _, _| {
                 started.fetch_add(1, Ordering::SeqCst);
                 // blocks until the test lets go; waiting on it would hang the caller
                 let _ = gate.lock().unwrap().recv();
@@ -336,7 +358,7 @@ mod tests {
                 Ok(())
             })
         };
-        let notifier = ToastNotifier::with(show);
+        let notifier = ToastNotifier::with(show, false);
         let one = notice(NoticeKind::Merged, Some("A-1"), "t", "x");
         for _ in 0..IN_FLIGHT + 3 {
             notifier.notify(&one).await.unwrap();
@@ -351,6 +373,37 @@ mod tests {
         // the slots are free again afterwards
         notifier.notify(&one).await.unwrap();
         until(|| started.load(Ordering::SeqCst) == IN_FLIGHT + 1).await;
+    }
+
+    #[test]
+    fn a_click_opens_the_ticket_or_else_the_board() {
+        let ticket = notice(NoticeKind::Blocked, Some("ARC-0042"), "t", "x");
+        assert_eq!(toast_link(&ticket), "nullradix://ticket/ARC-0042");
+        let paused = notice(NoticeKind::Paused, None, "", "limit");
+        assert_eq!(toast_link(&paused), "nullradix://open/board");
+        let odd = notice(NoticeKind::Merged, Some("ARC 1&x"), "t", "x");
+        assert_eq!(toast_link(&odd), "nullradix://open/board");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_goes_along_only_with_the_desktop_app_installed() {
+        for links in [true, false] {
+            let (sent, received) = mpsc::channel::<Option<String>>();
+            let sent = Mutex::new(sent);
+            let show: Arc<Show> = Arc::new(move |_, _, link| {
+                let _ = sent.lock().unwrap().send(link.map(str::to_owned));
+                Ok(())
+            });
+            let notifier = ToastNotifier::with(show, links);
+            let one = notice(NoticeKind::Review, Some("ARC-0007"), "t", "x");
+            notifier.notify(&one).await.unwrap();
+            let link = received.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(
+                link.as_deref(),
+                links.then_some("nullradix://ticket/ARC-0007"),
+                "{links}"
+            );
+        }
     }
 
     #[test]

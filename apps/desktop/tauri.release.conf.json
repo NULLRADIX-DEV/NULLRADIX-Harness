@@ -3,6 +3,19 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "externalBin": ["binaries/nullradix"],
-    "resources": ["web/**/*"]
+    "resources": ["web/**/*"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "windows/installer-header.bmp",
+        "sidebarImage": "windows/installer-sidebar.bmp"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    }
   }
 }

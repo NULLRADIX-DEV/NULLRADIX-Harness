@@ -1,7 +1,11 @@
 #![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::Output;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 mod common;
@@ -192,8 +196,210 @@ fn a_run_outlives_a_daemon_restart() {
     assert_eq!(stdout(&followed).trim(), "done");
 }
 
-/// Shutdown waits up to 10 s each for requests, the scheduler, a pass and setups.
-const STOP_GRACE: Duration = Duration::from_secs(60);
+use nullradix_client::STOP_GRACE;
+
+fn discovered(home: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(home.join("data").join("daemon.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn stop_ends_the_daemon_and_says_so_when_none_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let idle = run(home.path(), &["stop"]);
+    assert!(idle.status.success());
+    assert_eq!(stdout(&idle).trim(), "daemon is not running");
+
+    let ended = Daemon::start(home.path()).reaped();
+    let stopped = run(home.path(), &["stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert_eq!(stdout(&stopped).trim(), "daemon stopped");
+    // the command returns only after the daemon is gone, its discovery file with it
+    assert!(!home.path().join("data").join("daemon.json").exists());
+    assert!(ended.recv().unwrap().unwrap().success());
+    assert!(stdout(&status(home.path())).contains("not running"));
+}
+
+#[test]
+fn stop_restart_starts_a_new_daemon_on_the_same_port() {
+    let home = tempfile::tempdir().unwrap();
+    let ended = Daemon::start_with(home.path(), &["--theme-catalog-local"]).reaped();
+    let before = discovered(home.path());
+    let restarted = run(home.path(), &["stop", "--restart"]);
+    assert!(restarted.status.success(), "{}", stderr(&restarted));
+    assert!(ended.recv().unwrap().unwrap().success());
+    let after = discovered(home.path());
+    assert_ne!(after["pid"], before["pid"]);
+    assert_eq!(after["address"], before["address"]);
+    assert_eq!(
+        after["serveArgs"],
+        serde_json::json!(["--theme-catalog-local"])
+    );
+    assert_eq!(after["serveArgs"], before["serveArgs"]);
+    assert!(stdout(&restarted).starts_with("daemon restarted at "));
+    assert!(status(home.path()).status.success());
+
+    let stopped = run(home.path(), &["stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert!(stdout(&status(home.path())).contains("not running"));
+}
+
+#[test]
+fn no_restart_while_the_desktop_app_installs_an_update() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = Daemon::start(home.path());
+    // the updater's hold, held by a living process: this test
+    let hold = nullradix_client::StartHold::in_dir(&home.path().join("data"));
+    hold.hold().unwrap();
+    let refused = run(home.path(), &["stop", "--restart"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("an update is installing"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        status(home.path()).status.success(),
+        "the daemon must keep running"
+    );
+    hold.release().unwrap();
+}
+
+const ACCEPTED: &[u8] = b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const REFUSED: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+/// A daemon an update left behind: it speaks another API version and answers only the stop.
+struct OldDaemon {
+    requests: mpsc::Receiver<String>,
+}
+
+impl OldDaemon {
+    /// Takes over the discovery of `home`; on the stop it runs `on_stop`, then its process ends.
+    fn start(home: &Path, on_stop: impl FnOnce() + Send + 'static) -> Self {
+        let other = tempfile::tempdir().unwrap();
+        // a process living until the stop: a real daemon of another home
+        let process = Daemon::start(other.path());
+        let pid = discovered(other.path())["pid"].as_u64().unwrap();
+        let token = std::fs::read_to_string(other.path().join("config").join("cli-token")).unwrap();
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        std::fs::write(home.join("config").join("cli-token"), &token).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let record = serde_json::json!({
+            "pid": pid,
+            "address": listener.local_addr().unwrap().to_string(),
+            "version": "0.1.0",
+            "apiVersion": 999,
+            "startedAt": 0,
+        });
+        std::fs::create_dir_all(home.join("data")).unwrap();
+        std::fs::write(home.join("data").join("daemon.json"), record.to_string()).unwrap();
+        let (sent, requests) = mpsc::channel();
+        let bearer = format!("authorization: bearer {}", token.trim());
+        thread::spawn(move || {
+            let _other = other;
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let line = head.lines().next().unwrap_or("").to_owned();
+                let stop = line.starts_with("post /api/v1/daemon/stop") && head.contains(&bearer);
+                sent.send(line).unwrap();
+                if stop {
+                    stream.write_all(ACCEPTED).unwrap();
+                    drop(stream);
+                    on_stop();
+                    drop(process);
+                    return;
+                }
+                stream.write_all(REFUSED).unwrap();
+            }
+        });
+        Self { requests }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.try_iter().collect()
+    }
+}
+
+#[test]
+fn stop_ends_a_daemon_of_another_api_version() {
+    let home = tempfile::tempdir().unwrap();
+    let old = OldDaemon::start(home.path(), || {});
+    let stopped = run(home.path(), &["stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert_eq!(stdout(&stopped).trim(), "daemon stopped");
+    // the stop alone, with the token; a handshake would refuse the old version
+    assert_eq!(old.requests(), ["post /api/v1/daemon/stop http/1.1"]);
+}
+
+#[test]
+fn no_restart_when_an_update_begins_while_the_daemon_stops() {
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join("data");
+    let hold = nullradix_client::StartHold::in_dir(&data);
+    let updater = nullradix_client::StartHold::in_dir(&data);
+    let _old = OldDaemon::start(home.path(), move || updater.hold().unwrap());
+    let refused = run(home.path(), &["stop", "--restart"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("an update began installing"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        stdout(&status(home.path())).contains("not running"),
+        "no daemon may hold the program the update replaces"
+    );
+    hold.release().unwrap();
+}
+
+#[test]
+fn stop_with_a_pid_ends_only_that_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let ended = Daemon::start(home.path()).reaped();
+    let pid = discovered(home.path())["pid"].as_u64().unwrap();
+    let other = run(home.path(), &["stop", "--pid", &(pid + 1).to_string()]);
+    assert!(!other.status.success());
+    assert!(
+        stderr(&other).contains(&format!("is process {pid}")),
+        "{}",
+        stderr(&other)
+    );
+    assert!(
+        status(home.path()).status.success(),
+        "another daemon must keep running"
+    );
+    let stopped = run(home.path(), &["stop", "--pid", &pid.to_string()]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert!(ended.recv().unwrap().unwrap().success());
+    // the named daemon is gone: the installer hears of the failed stop
+    let gone = run(home.path(), &["stop", "--pid", &pid.to_string()]);
+    assert!(!gone.status.success());
+    assert!(
+        stderr(&gone).contains(&format!("runs as process {pid}")),
+        "{}",
+        stderr(&gone)
+    );
+}
+
+#[test]
+fn an_agent_cannot_stop_the_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = Daemon::start(home.path());
+    let refused = nullradix(home.path())
+        .args(["stop"])
+        .env("NULLRADIX_RUN", "0190a0b0-0000-7000-8000-000000000001")
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("only the person can stop the daemon"));
+    assert!(status(home.path()).status.success());
+}
 
 #[test]
 fn the_stop_route_ends_the_daemon_and_removes_its_discovery_file() {

@@ -1,15 +1,20 @@
 //! The desktop shell: starts or finds the daemon, signs its window in and stays in the tray.
 
 mod bridge;
+#[cfg(test)]
+mod installer;
 mod launch;
+mod links;
 mod nav;
 mod pages;
 mod picker;
 mod tray;
 mod update;
+mod window;
 mod worktree;
 
 use std::collections::HashSet;
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -25,7 +30,7 @@ use crate::launch::{LaunchError, Setup};
 
 pub(crate) const MAIN: &str = "main";
 /// Passed by the login entry the daemon writes; a login does not open the window.
-const HIDDEN: &str = "--hidden";
+pub(crate) const HIDDEN: &str = "--hidden";
 /// Release builds only; a development shell never takes over the installed one.
 const INSTALLED: bool = !cfg!(debug_assertions);
 
@@ -80,10 +85,21 @@ pub fn run() -> Result<(), tauri::Error> {
     // a second start hands over and ends in the single instance plugin, before any other plugin
     if INSTALLED {
         builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+            .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+                links::second_start(app, &args);
+            }))
+            .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_updater::Builder::new().build());
     }
-    builder = builder.plugin(tauri_plugin_dialog::init());
+    builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(window::state_plugin());
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .menu(window::app_menu)
+            .on_menu_event(|app, event| window::menu_clicked(app, event.id()));
+    }
     let window_shell = Arc::clone(&shell);
     let (live, woken) = tray::Live::new();
     builder
@@ -95,14 +111,14 @@ pub fn run() -> Result<(), tauri::Error> {
         .manage(Arc::new(update::Updates::new(INSTALLED)))
         .manage(live)
         .setup(move |app| {
-            let hidden = env::args_os().any(|arg| arg == HIDDEN);
+            let hidden = launch::start_args().iter().any(|arg| arg == HIDDEN);
             let guard = Arc::clone(&window_shell);
             let loaded = Arc::clone(&window_shell);
-            WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+            let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
                 .title("NULLRADIX")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(720.0, 480.0)
-                .visible(!hidden)
+                .visible(false)
                 .on_navigation(move |url| allow(&guard, url))
                 .on_page_load(move |window, payload| {
                     let signed_in = loaded.signed_in(Some(payload.url()));
@@ -125,6 +141,14 @@ pub fn run() -> Result<(), tauri::Error> {
                     }
                 })
                 .build()?;
+            window::restore(&window, hidden);
+            if !hidden {
+                window::reveal(&window)?;
+            }
+            // links can open the window from here on; it already sits where it was left
+            if INSTALLED {
+                links::listen(app.handle());
+            }
             match tray(app) {
                 Ok((rows, update_item)) => {
                     window_shell.has_tray.store(true, Ordering::SeqCst);
@@ -136,16 +160,26 @@ pub fn run() -> Result<(), tauri::Error> {
             reconnect(app.handle());
             Ok(())
         })
-        .on_window_event(move |window, event| {
+        .on_window_event(move |shown, event| {
             // with a tray, closing hides; the daemon and its runs go on either way
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && shell.has_tray.load(Ordering::SeqCst)
-            {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. }
+                    if shell.has_tray.load(Ordering::SeqCst) =>
+                {
+                    api.prevent_close();
+                    window::save(shown.app_handle());
+                    if let Err(error) = shown.hide() {
+                        report_failure(&error);
+                    }
+                }
+                // a move or resize ends with the window losing the focus or being hidden
+                WindowEvent::Focused(false) => window::save(shown.app_handle()),
+                _ => {}
             }
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|app, event| window::run_event(app, &event));
+    Ok(())
 }
 
 fn is_local(url: &Url) -> bool {
@@ -215,8 +249,8 @@ pub(crate) fn tell(text: &str) {
     eprintln!("{text}");
     let text = text.to_owned();
     thread::spawn(move || {
-        if let Err(error) = nullradix_os::show_toast("NULLRADIX", &text) {
-            eprintln!("cannot show the notice: {error}");
+        if let Err(error) = nullradix_os::show_toast("NULLRADIX", &text, None) {
+            report_problem(&format!("cannot show the notice: {error}"));
         }
     });
 }
@@ -276,9 +310,13 @@ pub(crate) const NOT_SIGNED_IN: &str =
 
 /// Brings the window to the front, also from the tray or when it is minimized.
 fn raise(window: &tauri::WebviewWindow) {
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    let raised = window
+        .unminimize()
+        .and_then(|()| window::reveal(window))
+        .and_then(|()| window.set_focus());
+    if let Err(error) = raised {
+        report_failure(&error);
+    }
 }
 
 /// Says on the local page what is wrong: the window is not signed in.
@@ -463,20 +501,55 @@ fn menu_clicked(app: &AppHandle, id: &str, update_item: &MenuItem<tauri::Wry>) {
 
 /// Leaves a failure where a windowed build without a console can show it later.
 pub fn report_failure(error: &dyn std::error::Error) {
-    eprintln!("error: {error}");
+    report_problem(&error.to_string());
+}
+
+/// The same for a problem told in words.
+pub(crate) fn report_problem(text: &str) {
+    eprintln!("error: {text}");
     let logs = Setup::from_env()
         .and_then(|setup| setup.paths().map_err(LaunchError::from))
         .map(|paths| paths.logs);
-    if let Ok(logs) = logs
-        && fs::create_dir_all(&logs).is_ok()
-    {
-        let _ = fs::write(logs.join("desktop.log"), format!("{error}\n"));
+    if let Ok(logs) = logs {
+        // stderr above already has it; an unwritable log has no one to tell
+        let _ = append_log(&logs, text, LOG_MAX);
     }
+}
+
+/// Bytes `desktop.log` grows to before it moves to `desktop.old.log` and starts again.
+const LOG_MAX: u64 = 1 << 20;
+
+/// Adds a line to `desktop.log`; at most one full log and the one before it are kept.
+fn append_log(logs: &std::path::Path, text: &str, max: u64) -> std::io::Result<()> {
+    fs::create_dir_all(logs)?;
+    let log = logs.join("desktop.log");
+    if fs::metadata(&log).is_ok_and(|meta| meta.len() >= max) {
+        fs::rename(&log, logs.join("desktop.old.log"))?;
+    }
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(log)?;
+    writeln!(file, "{text}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_keeps_one_full_file_and_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+        append_log(dir.path(), "first", 12).unwrap();
+        append_log(dir.path(), "second", 12).unwrap();
+        assert_eq!(read("desktop.log"), "first\nsecond\n");
+        // full: it moves aside and the next line starts a new log
+        append_log(dir.path(), "third", 12).unwrap();
+        assert_eq!(read("desktop.old.log"), "first\nsecond\n");
+        assert_eq!(read("desktop.log"), "third\n");
+        append_log(dir.path(), "fourth", 12).unwrap();
+        append_log(dir.path(), "fifth", 12).unwrap();
+        assert_eq!(read("desktop.old.log"), "third\nfourth\n");
+        assert_eq!(read("desktop.log"), "fifth\n");
+    }
 
     #[test]
     fn only_the_local_page_and_the_signed_in_daemon_stay_in_the_window() {

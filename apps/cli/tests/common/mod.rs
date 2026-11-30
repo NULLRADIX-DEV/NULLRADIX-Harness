@@ -4,8 +4,10 @@
     reason = "shared by test files that each use a part; tests fail loudly"
 )]
 
+use std::io;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,11 +29,19 @@ pub(crate) fn nullradix(home: &Path) -> Command {
     command
 }
 
-pub(crate) struct Daemon(Child);
+/// A daemon this test started; it is killed when dropped unless it was handed to a reaper.
+pub(crate) struct Daemon(Option<Child>);
 
 impl Daemon {
     pub(crate) fn start(home: &Path) -> Self {
         Self::launch(home, nullradix(home))
+    }
+
+    /// Starts the daemon with these flags after `serve`.
+    pub(crate) fn start_with(home: &Path, flags: &[&str]) -> Self {
+        let mut command = nullradix(home);
+        command.args(["serve"]).args(flags).arg("--port").arg("0");
+        Self::spawned(home, command)
     }
 
     /// Starts the daemon with `first` ahead of the real path, as a fake `claude` needs.
@@ -46,14 +56,18 @@ impl Daemon {
     }
 
     fn launch(home: &Path, mut command: Command) -> Self {
+        command.args(["serve", "--port", "0"]);
+        Self::spawned(home, command)
+    }
+
+    fn spawned(home: &Path, mut command: Command) -> Self {
         let child = command
-            .args(["serve", "--port", "0"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let pid = child.id();
-        let daemon = Self(child);
+        let daemon = Self(Some(child));
         let discovery = home.join("data").join("daemon.json");
         let deadline = Instant::now() + STARTUP;
         // a killed daemon leaves its file behind; wait for ours
@@ -75,8 +89,10 @@ fn discovered_pid(path: &Path) -> Option<u32> {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -84,8 +100,9 @@ impl Daemon {
     /// The exit status once the daemon has ended, or none when it still runs after `within`.
     pub(crate) fn wait_for_exit(&mut self, within: Duration) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + within;
+        let child = self.0.as_mut().unwrap();
         loop {
-            if let Some(status) = self.0.try_wait().unwrap() {
+            if let Some(status) = child.try_wait().unwrap() {
                 return Some(status);
             }
             if Instant::now() > deadline {
@@ -93,6 +110,19 @@ impl Daemon {
             }
             thread::sleep(Duration::from_millis(50));
         }
+    }
+}
+
+impl Daemon {
+    /// Waits for the daemon in the background; an unreaped child is a zombie, alive to `kill -0`.
+    pub(crate) fn reaped(mut self) -> mpsc::Receiver<io::Result<ExitStatus>> {
+        let mut child = self.0.take().unwrap();
+        let (ended, end) = mpsc::channel();
+        thread::spawn(move || {
+            // nobody listens once the test is over
+            let _ = ended.send(child.wait());
+        });
+        end
     }
 }
 

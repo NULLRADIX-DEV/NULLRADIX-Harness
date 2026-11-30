@@ -1,20 +1,23 @@
 //! Opens the worktree of a ticket in VS Code, a terminal or the file manager.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::thread;
-
 use std::sync::Arc;
+use std::thread;
 
 use nullradix_domain::{PathTarget, classify_path};
 use serde::Serialize;
 use url::Url;
 
 use crate::bridge::Refusal;
-use crate::launch::Setup;
-use crate::{ConfirmTarget, Shell, confirm_target, nav, tray};
+use crate::launch::{self, Setup};
+use crate::{ConfirmTarget, Shell, confirm_target, nav};
+
+/// Links followed at most on the way to the worktree; more is a loop.
+const LINK_HOPS: u32 = 40;
 
 /// Where the worktree opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +58,8 @@ pub(crate) enum OpenError {
     Relative(String),
     #[error("The worktree folder is gone: {0}")]
     Gone(String),
+    #[error("The worktree path has more than {LINK_HOPS} links: {0}")]
+    Links(String),
     #[error("Cannot open the worktree: {0}")]
     Open(String),
     #[error("No terminal could be started: {0}")]
@@ -103,7 +108,7 @@ fn worktree_of(key: &str) -> Result<String, OpenError> {
         return Err(OpenError::Key(key.to_owned()));
     }
     let client = Setup::from_env()
-        .and_then(|setup| tray::daemon(&setup))
+        .and_then(|setup| launch::running_client(&setup))
         .map_err(|error| OpenError::Daemon(error.to_string()))?
         .ok_or(OpenError::NoDaemon)?;
     let detail = client
@@ -121,10 +126,72 @@ fn local_folder(folder: String) -> Result<String, OpenError> {
     if !path.is_absolute() {
         return Err(OpenError::Relative(folder));
     }
+    // a link or junction on the way may point at a share; it is read, never followed
+    local_links(path, 0)?;
     if !path.is_dir() {
         return Err(OpenError::Gone(folder));
     }
     Ok(folder)
+}
+
+/// Checks every link on the way to `path` and the links its targets pass through.
+fn local_links(path: &Path, hops: u32) -> Result<(), OpenError> {
+    let mut walked = PathBuf::new();
+    let mut parts = path.components();
+    while let Some(part) = parts.next() {
+        walked.push(part);
+        if !matches!(part, Component::Normal(_)) {
+            continue;
+        }
+        // a missing part leaves the rest to the check for a folder
+        let Ok(meta) = fs::symlink_metadata(&walked) else {
+            return Ok(());
+        };
+        if !meta.file_type().is_symlink() {
+            continue;
+        }
+        let shown = walked.display().to_string();
+        let target = fs::read_link(&walked).map_err(|error| OpenError::Open(error.to_string()))?;
+        let target = local_target(&walked, &target)
+            .map_err(|text| OpenError::Remote(format!("{shown} -> {text}")))?;
+        if hops >= LINK_HOPS {
+            return Err(OpenError::Links(path.display().to_string()));
+        }
+        return local_links(&target.join(parts.as_path()), hops + 1);
+    }
+    Ok(())
+}
+
+/// Where a link points when local; else the target as it reads.
+fn local_target(link: &Path, target: &Path) -> Result<PathBuf, String> {
+    // as written first: joined to the folder of the link, a share would read as a name
+    let written = target.to_string_lossy();
+    if classify_path(&written) != PathTarget::Local {
+        return Err(written.into_owned());
+    }
+    let resolved = link_target(link, target);
+    let text = resolved.to_string_lossy();
+    if classify_path(&text) != PathTarget::Local {
+        return Err(text.into_owned());
+    }
+    Ok(resolved)
+}
+
+/// Where a link points, as a plain path: relative to its folder, a local disk without `\\?\`.
+fn link_target(link: &Path, target: &Path) -> PathBuf {
+    let text = target.to_string_lossy();
+    for prefix in [r"\\?\", r"\??\"] {
+        if let Some(rest) = text.strip_prefix(prefix)
+            && let [drive, b':', ..] = rest.as_bytes()
+            && drive.is_ascii_alphabetic()
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    match link.parent() {
+        Some(folder) if target.is_relative() => folder.join(target),
+        _ => target.to_path_buf(),
+    }
 }
 
 /// The address VS Code opens a folder by; forward slashes on every platform.
@@ -160,13 +227,28 @@ fn open(key: &str, target: &str) -> Result<(), OpenError> {
 struct Launch {
     program: &'static str,
     args: Vec<OsString>,
+    kind: Kind,
+}
+
+/// The sign of an opened terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// It hands the window to another process and ends; its exit status tells the outcome.
+    HandsOver,
+    /// It is the window; its start is the only sign, see decisions.md.
+    #[cfg_attr(
+        all(target_os = "macos", not(test)),
+        expect(dead_code, reason = "macOS opens Terminal through `open`, a launcher")
+    )]
+    IsTheWindow,
 }
 
 impl Launch {
-    fn new(program: &'static str, args: &[&str]) -> Self {
+    fn new(program: &'static str, args: &[&str], kind: Kind) -> Self {
         Self {
             program,
             args: args.iter().map(OsString::from).collect(),
+            kind,
         }
     }
 }
@@ -174,16 +256,18 @@ impl Launch {
 /// Windows Terminal splits its arguments at `;`; the folder is never one of them.
 #[cfg(windows)]
 fn terminals(_folder: &Path) -> Vec<Launch> {
+    // a new console exists once CreateProcess returns; the start of a shell is its window
     vec![
-        Launch::new("wt.exe", &["-d", "."]),
-        Launch::new("powershell.exe", &["-NoExit"]),
-        Launch::new("cmd.exe", &[]),
+        Launch::new("wt.exe", &["-d", "."], Kind::HandsOver),
+        Launch::new("powershell.exe", &["-NoExit"], Kind::IsTheWindow),
+        Launch::new("cmd.exe", &[], Kind::IsTheWindow),
     ]
 }
 
 #[cfg(target_os = "macos")]
 fn terminals(folder: &Path) -> Vec<Launch> {
-    let mut open = Launch::new("/usr/bin/open", &["-a", "Terminal"]);
+    // `open` ends once Terminal has the folder, and fails when it cannot
+    let mut open = Launch::new("/usr/bin/open", &["-a", "Terminal"], Kind::HandsOver);
     open.args.push(folder.as_os_str().to_owned());
     vec![open]
 }
@@ -191,38 +275,58 @@ fn terminals(folder: &Path) -> Vec<Launch> {
 /// Terminals sharing one process ignore the folder they start in and take a flag.
 #[cfg(not(any(windows, target_os = "macos")))]
 fn terminals(folder: &Path) -> Vec<Launch> {
-    let flagged = |program: &'static str, flag: &str| {
+    let flagged = |program: &'static str, flag: &str, kind: Kind| {
         let mut option = OsString::from(flag);
         option.push(folder.as_os_str());
         Launch {
             program,
             args: vec![option],
+            kind,
         }
     };
+    // only gnome-terminal is always a client of its server; the others may be the window
     vec![
-        Launch::new("x-terminal-emulator", &[]),
-        flagged("gnome-terminal", "--working-directory="),
-        flagged("ptyxis", "--working-directory="),
-        flagged("kgx", "--working-directory="),
-        flagged("konsole", "--workdir="),
-        flagged("xfce4-terminal", "--working-directory="),
-        Launch::new("xterm", &[]),
+        Launch::new("x-terminal-emulator", &[], Kind::IsTheWindow),
+        flagged("gnome-terminal", "--working-directory=", Kind::HandsOver),
+        flagged("ptyxis", "--working-directory=", Kind::IsTheWindow),
+        flagged("kgx", "--working-directory=", Kind::IsTheWindow),
+        flagged("konsole", "--workdir=", Kind::IsTheWindow),
+        flagged("xfce4-terminal", "--working-directory=", Kind::IsTheWindow),
+        Launch::new("xterm", &[], Kind::IsTheWindow),
     ]
 }
 
-/// The first terminal to start wins; each starts in the worktree.
 fn open_terminal(folder: &Path) -> Result<(), OpenError> {
+    start_first(terminals(folder), folder)
+}
+
+/// The first terminal to open wins; each starts in the worktree.
+fn start_first(launches: Vec<Launch>, folder: &Path) -> Result<(), OpenError> {
     let mut last = io::Error::from(io::ErrorKind::NotFound);
-    for launch in terminals(folder) {
+    for launch in launches {
         let mut command = Command::new(launch.program);
         command.args(&launch.args).current_dir(folder);
         own_window(&mut command);
-        match command.spawn() {
-            Ok(mut child) => {
-                // reaped in the background; it never lingers as a zombie
-                thread::spawn(move || child.wait());
-                return Ok(());
+        let opened = command.spawn().and_then(|mut child| match launch.kind {
+            Kind::HandsOver => match child.wait()? {
+                status if status.success() => Ok(()),
+                status => Err(io::Error::other(format!(
+                    "{} ended with {status}",
+                    launch.program
+                ))),
+            },
+            Kind::IsTheWindow => {
+                // reaped in the background while the window stays open
+                thread::spawn(move || {
+                    if let Err(error) = child.wait() {
+                        crate::report_problem(&format!("cannot wait for the terminal: {error}"));
+                    }
+                });
+                Ok(())
             }
+        });
+        match opened {
+            Ok(()) => return Ok(()),
             Err(error) => last = error,
         }
     }
@@ -330,12 +434,147 @@ mod tests {
         assert!(matches!(local_folder(gone), Err(OpenError::Gone(_))));
     }
 
+    #[test]
+    fn a_link_on_the_way_to_a_share_is_refused() {
+        let link = Path::new("/wt/link");
+        for target in ["//host/share/x", r"\\host\share\x", r"\\?\UNC\host\share\x"] {
+            assert_eq!(
+                local_target(link, Path::new(target)),
+                Err(target.to_owned()),
+                "{target}"
+            );
+        }
+        assert_eq!(
+            local_target(link, Path::new("other")),
+            Ok(PathBuf::from("/wt/other"))
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_local_folder_reads_as_a_plain_path() {
+        let link = Path::new("/wt/link");
+        assert_eq!(
+            link_target(link, Path::new("other")),
+            Path::new("/wt/other")
+        );
+        for target in [r"\\?\C:\work\x", r"\??\C:\work\x"] {
+            assert_eq!(
+                link_target(link, Path::new(target)),
+                Path::new(r"C:\work\x")
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_share_is_never_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("wt");
+        std::os::unix::fs::symlink("//host/share/x", &link).unwrap();
+        let folder = link.join("ARC-1").to_string_lossy().into_owned();
+        assert!(matches!(local_folder(folder), Err(OpenError::Remote(_))));
+        let local = dir.path().join("local");
+        fs::create_dir(&local).unwrap();
+        let chain = dir.path().join("chain");
+        std::os::unix::fs::symlink(&local, &chain).unwrap();
+        let ok = chain.to_string_lossy().into_owned();
+        assert_eq!(local_folder(ok.clone()).unwrap(), ok);
+        let around = dir.path().join("around");
+        std::os::unix::fs::symlink(&around, &around).unwrap();
+        let looped = around.to_string_lossy().into_owned();
+        assert!(matches!(local_folder(looped), Err(OpenError::Links(_))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_to_a_local_folder_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local");
+        fs::create_dir(&local).unwrap();
+        let junction = dir.path().join("junction");
+        let made = Command::new("cmd.exe")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&junction)
+            .arg(&local)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(
+            fs::symlink_metadata(&junction)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let folder = junction.to_string_lossy().into_owned();
+        assert_eq!(local_folder(folder.clone()).unwrap(), folder);
+    }
+
+    /// A shell running `code` and ending with its status.
+    fn shell(code: &'static str, kind: Kind) -> Launch {
+        #[cfg(windows)]
+        return Launch::new("cmd.exe", &["/c", code], kind);
+        #[cfg(not(windows))]
+        return Launch::new("sh", &["-c", code], kind);
+    }
+
+    #[test]
+    fn a_launcher_that_fails_gives_way_to_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            start_first(vec![shell("exit 3", Kind::HandsOver)], dir.path()),
+            Err(OpenError::Terminal(error)) if error.to_string().contains("ended with")
+        ));
+        let pair = vec![
+            shell("exit 3", Kind::HandsOver),
+            shell("exit 0", Kind::HandsOver),
+        ];
+        assert_eq!(start_first(pair, dir.path()).ok(), Some(()));
+    }
+
+    #[test]
+    fn a_terminal_that_is_the_window_counts_once_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        // its later end belongs to the window; only a failed start counts against it
+        let window = vec![shell("exit 3", Kind::IsTheWindow)];
+        assert_eq!(start_first(window, dir.path()).ok(), Some(()));
+        let missing = Launch::new("nullradix-no-such-terminal", &[], Kind::IsTheWindow);
+        assert!(matches!(
+            start_first(vec![missing], dir.path()),
+            Err(OpenError::Terminal(error)) if error.kind() == io::ErrorKind::NotFound
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_fallback_shell_gets_a_console_of_its_own() {
+        // regression: a shell sharing no console of its own ended at once from the app
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let script = format!(
+            "Add-Type -Name C -Namespace W -MemberDefinition '[DllImport(\"kernel32.dll\")] \
+             public static extern uint GetConsoleProcessList(uint[] l, uint n);'; \
+             [W.C]::GetConsoleProcessList((New-Object UInt32[] 16), 16) | Out-File -Encoding ascii '{}'",
+            count.display()
+        );
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        own_window(&mut command);
+        assert!(command.status().unwrap().success());
+        // only the shell itself is on its console, not this test
+        assert_eq!(fs::read_to_string(&count).unwrap().trim(), "1");
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_folder_name_never_reaches_the_arguments_of_a_windows_terminal() {
         let hostile = Path::new(r"C:\wt\x;powershell -c calc #");
         let launches = terminals(hostile);
-        assert_eq!(launches[0], Launch::new("wt.exe", &["-d", "."]));
+        assert_eq!(
+            launches[0],
+            Launch::new("wt.exe", &["-d", "."], Kind::HandsOver)
+        );
         for launch in &launches {
             for arg in &launch.args {
                 assert!(!arg.to_string_lossy().contains("calc"), "{launch:?}");

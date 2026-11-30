@@ -31,6 +31,18 @@ export const NEW_BOARD_PARAM = 'newBoard';
 export const OVERVIEW_PARAM = 'overview';
 const DIALOG_PARAMS = [NEW_PARAM, NOTES_PARAM, NEW_BOARD_PARAM, OVERVIEW_PARAM] as const;
 export const NO_BOARD_NOTICE = 'A ticket needs a board; create a board first.';
+export const NEW_WITHOUT_BOARDS_NOTICE =
+  'The boards could not be loaded, so no new ticket was started. Try again.';
+
+// A link from outside shows its board without changing the board chosen here.
+export interface BoardVisit {
+  visitBoard: string;
+}
+
+function visitedBoard(state: unknown): string | null {
+  if (typeof state !== 'object' || state === null || !('visitBoard' in state)) return null;
+  return typeof state.visitBoard === 'string' ? state.visitBoard : null;
+}
 
 function NoBoard({ onCreate }: { onCreate: () => void }) {
   return (
@@ -48,9 +60,17 @@ export function BoardPage() {
   const boards = useQuery(boardsQuery());
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedBoard = searchParams.get(BOARD_PARAM);
+  const location = useLocation();
   // the choice is shared with the board switcher of a theme shell
   const stored = useBoardChoice();
-  const choice = linkedBoard ?? stored;
+  const [visiting, setVisiting] = useState(() => visitedBoard(location.state));
+  // a board chosen anywhere ends the visit
+  const [seenStored, setSeenStored] = useState(stored);
+  if (stored !== seenStored) {
+    setSeenStored(stored);
+    setVisiting(null);
+  }
+  const choice = linkedBoard ?? visiting ?? stored;
   const [creating, setCreating] = useState(false);
   const [dialog, setDialog] = useState<BoardDialogState | null>(null);
   const [managing, setManaging] = useState(false);
@@ -64,7 +84,6 @@ export function BoardPage() {
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
   // a dialog asked for by link waits until the boards are known, then opens once per visit
-  const location = useLocation();
   const [opened, setOpened] = useState<string | null>(null);
   const asked = (param: string) => searchParams.get(param) === '1' && boards.data !== undefined;
   const linked = DIALOG_PARAMS.filter(
@@ -78,6 +97,8 @@ export function BoardPage() {
     if (asked(NEW_BOARD_PARAM)) setDialog({ kind: 'new', projectId: board?.projectId ?? null });
     if (asked(OVERVIEW_PARAM)) setOverview(true);
   }
+  const newFailed = searchParams.get(NEW_PARAM) === '1' && boards.status === 'error';
+  if (newFailed && notice !== NEW_WITHOUT_BOARDS_NOTICE) setNotice(NEW_WITHOUT_BOARDS_NOTICE);
   const linkedKey = linked.join(',');
 
   // A link chose the board or a dialog; keep the choice and clear the address.
@@ -130,6 +151,11 @@ export function BoardPage() {
     setSearchParams({});
   }
 
+  function choose(id: string) {
+    setVisiting(null);
+    chooseBoardId(id);
+  }
+
   return (
     <div className="page db-board">
       <div className="db-board-head">
@@ -137,7 +163,7 @@ export function BoardPage() {
           Board
         </h1>
         {board && boards.data && (
-          <BoardPicker boards={boards.data} value={board.id} onChange={chooseBoardId} />
+          <BoardPicker boards={boards.data} value={board.id} onChange={choose} />
         )}
         <BoardMenu
           hasBoard={board !== undefined}

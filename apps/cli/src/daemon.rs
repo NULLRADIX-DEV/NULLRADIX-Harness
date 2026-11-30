@@ -239,6 +239,7 @@ async fn listen(
         version: String::from(env!("CARGO_PKG_VERSION")),
         api_version: API_VERSION,
         started_at: SystemClock.now().as_millis(),
+        serve_args: config.serve_args.clone(),
     };
     let writer = discovery.clone();
     task::spawn_blocking(move || writer.write(&record)).await??;
