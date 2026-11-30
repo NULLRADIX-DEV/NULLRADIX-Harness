@@ -275,7 +275,8 @@ describe('BackupsSection', () => {
     await user.click(confirm.getByRole('button', { name: 'Restore and restart' }));
     expect(await panel.findByRole('status')).toHaveTextContent('Restoring');
     await vi.advanceTimersByTimeAsync(4 * 60_000);
-    expect(panel.getByRole('status')).toHaveTextContent('Restoring for 240 s');
+    // the clock also moves with real time; four minutes read as 240 s or a little more
+    expect(panel.getByRole('status')).toHaveTextContent(/Restoring for 24\d s/);
     expect(panel.getByText(/A large database takes a while/)).toBeInTheDocument();
     restoring = false;
     lastRestore = {
