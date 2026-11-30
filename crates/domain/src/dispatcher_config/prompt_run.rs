@@ -23,6 +23,8 @@ pub struct WorkRun {
     pub answers: Vec<AnsweredQuestion>,
     /// Review feedback since the last start.
     pub feedback: Vec<String>,
+    /// Failed required checks since the last start, with the end of their output.
+    pub check_failures: Vec<String>,
     /// No person accepts the result; the run has no Human Interaction outcome.
     pub autopilot: bool,
 }
@@ -120,6 +122,24 @@ fn feedback_block(feedback: &[String]) -> String {
     lines.join("\n")
 }
 
+/// The failed required checks as a block; later lines of one entry are indented.
+fn checks_block(failures: &[String]) -> String {
+    if failures.is_empty() {
+        return String::new();
+    }
+    let mut lines = vec![
+        String::new(),
+        String::from("The project checks failed after your last run (work instruction):"),
+    ];
+    for item in failures {
+        lines.push(format!("- {}", item.replace('\n', "\n  ")));
+    }
+    lines.push(String::from(
+        "Fix the cause on the same branch and run the check yourself, then finish with \"done\" again.",
+    ));
+    lines.join("\n")
+}
+
 fn previous_attempts_block(previous: Option<&str>) -> String {
     match previous.map(str::trim) {
         Some(text) if !text.is_empty() => format!("\n{text}"),
@@ -166,7 +186,8 @@ fn work_values(
     ]);
     all.insert("worktreeSetup".to_owned(), worktree_setup_note(config));
     all.insert("answers".to_owned(), answers_block(&run.answers));
-    all.insert("feedback".to_owned(), feedback_block(&run.feedback));
+    let feedback = feedback_block(&run.feedback) + &checks_block(&run.check_failures);
+    all.insert("feedback".to_owned(), feedback);
     all.insert("promptExtra".to_owned(), prompt_extra(config));
     let outcomes = if run.autopilot {
         OUTCOMES_AUTOPILOT
@@ -255,6 +276,7 @@ mod tests {
             branch: String::from("ticket/ARC-0009-discounts"),
             answers,
             feedback,
+            check_failures: Vec::new(),
             autopilot,
         })
     }
@@ -300,6 +322,28 @@ mod tests {
         assert!(text.contains("- Add a test\n  for the error case"));
         assert!(text.contains("(web$ npm ci)"));
         assert!(text.ends_with("\n\nHouse rule: no any."));
+    }
+
+    #[test]
+    fn a_work_prompt_shows_failed_checks_after_the_review_feedback() {
+        let PromptRun::Work(mut run) = work(Vec::new(), vec![String::from("rename it")], false)
+        else {
+            unreachable!("work builds a work run")
+        };
+        run.check_failures = vec![String::from(
+            "The required check `.$ cargo test` failed (exit code 101). The end of its output:\ntest a ... FAILED",
+        )];
+        let text = render(&PromptRun::Work(run), &DispatcherConfig::default());
+        let review = text.find("- rename it").unwrap();
+        let checks = text.find("The project checks failed").unwrap();
+        assert!(review < checks);
+        assert!(text.contains("(exit code 101). The end of its output:\n  test a ... FAILED"));
+        assert!(text.contains("run the check yourself"));
+        let clean = render(
+            &work(Vec::new(), Vec::new(), false),
+            &DispatcherConfig::default(),
+        );
+        assert!(!clean.contains("project checks"));
     }
 
     #[test]

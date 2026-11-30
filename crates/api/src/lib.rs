@@ -131,7 +131,7 @@ pub use dispatch_stats::{
     SeriesUnitDto, StatsFilterDto, StatsKpisDto, StatsLadderDto, StatsSeriesDto, StatsUsageDto,
 };
 pub use dispatcher_config::{
-    AccountStrategyDto, AutopilotSettingsDto, ClaudeSettingsDto, DispatcherConfigDto,
+    AccountStrategyDto, AutopilotSettingsDto, CheckStepDto, ClaudeSettingsDto, DispatcherConfigDto,
     DispatcherConfigView, JoinWorktreesDto, MergeStrategyDto, PlanningSettingsDto, ProfileDto,
     PromptTemplatesDto, ResearchSettingsDto, RuleConditionDto, RuleDto, TimeWindowDto,
     UpdateDispatcherConfig, WorktreeSetupStepDto,
@@ -1158,6 +1158,7 @@ pub(crate) mod tests {
             tickets.clone(),
             questions.clone(),
             memory.clone(),
+            dispatch_runs.files(),
         ));
         let usage = test_usage();
         let assembled = nullradix_app::dispatch::assemble::assemble(
@@ -1170,6 +1171,7 @@ pub(crate) mod tests {
                 pauses: store.clone(),
                 samples: store.clone(),
                 setup: Arc::new(nullradix_runner::LocalSetup::default()),
+                checks: Arc::new(nullradix_runner::LocalChecks::default()),
                 detached: Arc::new(nullradix_runner::LocalDetached::new(None)),
                 tracking: store.clone(),
                 questions: questions.clone(),

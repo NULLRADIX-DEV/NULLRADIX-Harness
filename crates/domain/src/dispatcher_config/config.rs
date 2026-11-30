@@ -1,10 +1,18 @@
 use crate::ActorKind;
 
 use super::values::{
-    AccountStrategy, AutopilotSettings, ClaudeSettings, DEFAULT_ALLOWED_TOOLS, JoinWorktrees,
-    MergeStrategy, PlanningSettings, Profile, PromptTemplates, ResearchSettings, Rule,
-    RuleCondition, TimeWindow, WorktreeSetupStep,
+    AccountStrategy, AutopilotSettings, CheckStep, ClaudeSettings, DEFAULT_ALLOWED_TOOLS,
+    JoinWorktrees, MergeStrategy, PlanningSettings, Profile, PromptTemplates, ResearchSettings,
+    Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
 };
+
+/// What a check runs and whether it gates the ticket; an agent must not relax its own gate.
+fn commands(checks: &[CheckStep]) -> Vec<(&str, &str, bool)> {
+    checks
+        .iter()
+        .map(|step| (step.cwd.as_str(), step.run.as_str(), step.required))
+        .collect()
+}
 
 /// Name of the profile used when a configuration lists none.
 pub const FALLBACK_PROFILE: &str = "medium";
@@ -33,6 +41,8 @@ pub struct DispatcherConfig {
     pub join_worktrees: JoinWorktrees,
     pub worktree_setup: Vec<WorktreeSetupStep>,
     pub worktree_setup_timeout_minutes: i64,
+    /// Run in order after a work run finished its ticket, before the review or the merge.
+    pub checks: Vec<CheckStep>,
     pub claude: ClaudeSettings,
     /// In escalation order, cheapest first.
     pub profiles: Vec<Profile>,
@@ -131,6 +141,7 @@ impl Default for DispatcherConfig {
             join_worktrees: JoinWorktrees::None,
             worktree_setup: Vec::new(),
             worktree_setup_timeout_minutes: 15,
+            checks: Vec::new(),
             claude: ClaudeSettings::default(),
             profiles,
             default_profile: String::from(FALLBACK_PROFILE),
@@ -207,6 +218,7 @@ impl DispatcherConfig {
                 own.git_bash_path != theirs.git_bash_path,
             ),
             ("worktreeSetup", self.worktree_setup != other.worktree_setup),
+            ("checks", commands(&self.checks) != commands(&other.checks)),
         ]
         .into_iter()
         .filter_map(|(field, changed)| changed.then_some(field))
@@ -304,6 +316,40 @@ mod tests {
         config.agent_prefix = String::new();
         assert!(!config.asked_by_dispatch_agent(ActorKind::Session, "claude"));
         assert!(config.asked_by_dispatch_agent(ActorKind::Session, "planner-ARC-1"));
+    }
+
+    fn check(cwd: &str, run: &str, required: bool) -> CheckStep {
+        CheckStep {
+            cwd: cwd.to_owned(),
+            run: run.to_owned(),
+            required,
+            timeout_minutes: 10,
+        }
+    }
+
+    #[test]
+    fn only_the_time_limit_of_a_check_goes_without_the_step_up() {
+        let base = DispatcherConfig {
+            checks: vec![check(".", "cargo test", true)],
+            ..DispatcherConfig::default()
+        };
+        let mut longer = base.clone();
+        longer.checks[0].timeout_minutes = 30;
+        assert_eq!(base.command_fields_changed(&longer), Vec::<&str>::new());
+        for changed in [
+            vec![check("web", "cargo test", true)],
+            vec![check(".", "cargo build", true)],
+            vec![check(".", "cargo test", false)],
+            vec![
+                check(".", "cargo test", true),
+                check(".", "npm test", false),
+            ],
+            Vec::new(),
+        ] {
+            let mut other = base.clone();
+            other.checks = changed;
+            assert_eq!(base.command_fields_changed(&other), ["checks"]);
+        }
     }
 
     #[test]

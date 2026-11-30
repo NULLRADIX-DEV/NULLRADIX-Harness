@@ -4,7 +4,7 @@ use nullradix_app::AppError;
 use nullradix_app::auth::Principal;
 use nullradix_app::dispatcher_config::ConfigView;
 use nullradix_domain::{
-    AccountStrategy, AutopilotSettings, ClaudeSettings, DispatcherConfig, JoinWorktrees,
+    AccountStrategy, AutopilotSettings, CheckStep, ClaudeSettings, DispatcherConfig, JoinWorktrees,
     MergeStrategy, PlanningSettings, Profile, PromptTemplates, ResearchSettings, Rule,
     RuleCondition, TimeWindow, WorktreeSetupStep,
 };
@@ -117,6 +117,41 @@ pub struct WorktreeSetupStepDto {
     /// Folder relative to the worktree root; `.` is the root itself.
     pub cwd: String,
     pub run: String,
+}
+
+/// Build, test or lint command run in the worktree after a work run, before the review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckStepDto {
+    /// Folder relative to the worktree root; `.` is the root itself.
+    pub cwd: String,
+    pub run: String,
+    /// A failed required check sends the ticket back to the agent; an advisory one is shown.
+    pub required: bool,
+    /// From 1 to 240.
+    pub timeout_minutes: i64,
+}
+
+impl From<CheckStep> for CheckStepDto {
+    fn from(step: CheckStep) -> Self {
+        Self {
+            cwd: step.cwd,
+            run: step.run,
+            required: step.required,
+            timeout_minutes: step.timeout_minutes,
+        }
+    }
+}
+
+impl From<CheckStepDto> for CheckStep {
+    fn from(step: CheckStepDto) -> Self {
+        Self {
+            cwd: step.cwd,
+            run: step.run,
+            required: step.required,
+            timeout_minutes: step.timeout_minutes,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -247,6 +282,8 @@ pub struct DispatcherConfigDto {
     pub join_worktrees: JoinWorktreesDto,
     pub worktree_setup: Vec<WorktreeSetupStepDto>,
     pub worktree_setup_timeout_minutes: i64,
+    /// Run in order after a work run finished its ticket, before the review or the merge.
+    pub checks: Vec<CheckStepDto>,
     pub claude: ClaudeSettingsDto,
     /// In escalation order, cheapest first.
     pub profiles: Vec<ProfileDto>,
@@ -428,6 +465,7 @@ impl From<DispatcherConfig> for DispatcherConfigDto {
                 })
                 .collect(),
             worktree_setup_timeout_minutes: config.worktree_setup_timeout_minutes,
+            checks: config.checks.into_iter().map(Into::into).collect(),
             claude: config.claude.into(),
             profiles: config.profiles.into_iter().map(Into::into).collect(),
             default_profile: config.default_profile,
@@ -492,6 +530,7 @@ impl From<DispatcherConfigDto> for DispatcherConfig {
                 })
                 .collect(),
             worktree_setup_timeout_minutes: config.worktree_setup_timeout_minutes,
+            checks: config.checks.into_iter().map(Into::into).collect(),
             claude: config.claude.into(),
             profiles: config.profiles.into_iter().map(Into::into).collect(),
             default_profile: config.default_profile,

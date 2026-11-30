@@ -13,6 +13,7 @@ mod dispatch_accounts;
 mod dispatch_stats;
 mod dispatch_suggestions;
 mod dispatch_titles;
+mod dispatcher_checks;
 mod dispatcher_config;
 mod dispatcher_state;
 mod error;

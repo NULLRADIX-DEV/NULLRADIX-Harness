@@ -4,6 +4,7 @@ mod account;
 pub mod backup;
 mod board;
 mod board_rules;
+mod check;
 mod comment;
 mod css_check;
 mod customization;
@@ -56,6 +57,10 @@ pub use board_rules::{
     changed_dependencies, display_order, normalize_areas, normalize_dependencies, normalize_labels,
     validate_dependencies,
 };
+pub use check::{
+    CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,
+    check_abort_reason, check_feedback, output_tail, runs_aborted_since_start,
+};
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
 pub use customization::{
     Base, BaseState, ExtensionPoint, Finding, FrontMatter, OVERLAY_CONTENT_MAX, OVERLAY_NAME_MAX,
@@ -90,7 +95,8 @@ pub use dispatch_stats::{
     local_day_of, parse_stats_kind, wants_config,
 };
 pub use dispatcher_config::{
-    AccountStrategy, AnsweredQuestion, AutopilotSettings, ClaudeSettings, ConfigError,
+    AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX,
+    CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep, ClaudeSettings, ConfigError,
     ConfigFieldError, DEFAULT_ALLOWED_TOOLS, DispatcherConfig, EFFORT_LEVELS, FALLBACK_PROFILE,
     FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES,
     MergeRun, MergeStrategy, PLAN_AGENT_PREFIX, PROFILE_NAME_MAX, PlaceholderInfo, PlanRun,

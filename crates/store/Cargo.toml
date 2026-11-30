@@ -12,6 +12,7 @@ async-trait.workspace = true
 nullradix-app.workspace = true
 nullradix-domain.workspace = true
 nullradix-os.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true

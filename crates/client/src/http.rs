@@ -2032,6 +2032,7 @@ mod tests {
                 tickets.clone(),
                 questions.clone(),
                 memory.clone(),
+                dispatch_runs.files(),
             ),
         );
         let usage = usage_service();
@@ -2045,6 +2046,7 @@ mod tests {
                 pauses: store.clone(),
                 samples: store.clone(),
                 setup: Arc::new(nullradix_runner::LocalSetup::default()),
+                checks: Arc::new(nullradix_runner::LocalChecks::default()),
                 detached: Arc::new(nullradix_runner::LocalDetached::new(None)),
                 tracking: store.clone(),
                 questions: questions.clone(),

@@ -17,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 use super::abort::{AbortAttempts, AbortRequest, Standing};
 use super::accounts::{AccountPick, AccountPicker, AccountRequest, Chosen, PickMode};
 use super::candidates::{Candidate, Candidates};
+use super::check_port::CheckPort;
+use super::checks::Launching;
 use super::log::DispatchLog;
 use super::runs::{DispatchRuns, StartDispatchRun};
 use super::setup::{SetupOutcome, SetupRequest, WorktreeSetupPort};
@@ -89,23 +91,24 @@ pub struct TicketStarter {
     worktrees: Arc<WorktreeService>,
     runners: Arc<RunnerService>,
     runs: Arc<RunService>,
-    dispatch: Arc<DispatchRuns>,
+    pub(super) dispatch: Arc<DispatchRuns>,
     accounts: Arc<AccountPicker>,
     prompts: Arc<DispatcherPromptService>,
     setup: Arc<dyn WorktreeSetupPort>,
+    pub(super) checks: Arc<dyn CheckPort>,
     actors: Arc<dyn ActorRepository>,
-    log: Arc<DispatchLog>,
+    pub(super) log: Arc<DispatchLog>,
     aborts: Arc<AbortAttempts>,
     notifier: Arc<dyn Notifier>,
-    clock: Arc<dyn Clock>,
+    pub(super) clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     actor: OnceCell<Actor>,
-    /// Tickets whose setup runs in the background, with its folder; they count for the limit.
-    launching: Mutex<HashMap<String, String>>,
+    /// Tickets whose setup or checks run in the background; they count for the limit.
+    pub(super) launching: Mutex<HashMap<String, Launching>>,
     /// Tickets whose run could not be started: the version they were given back at and until when.
     held: Mutex<HashMap<String, (Version, Timestamp)>>,
-    /// Stops the setups running in the background.
-    cancel: CancellationToken,
+    /// Stops the setups and checks running in the background.
+    pub(super) cancel: CancellationToken,
 }
 
 impl std::fmt::Debug for TicketStarter {
@@ -126,6 +129,7 @@ pub struct StarterParts {
     pub accounts: Arc<AccountPicker>,
     pub prompts: Arc<DispatcherPromptService>,
     pub setup: Arc<dyn WorktreeSetupPort>,
+    pub checks: Arc<dyn CheckPort>,
     pub actors: Arc<dyn ActorRepository>,
     pub log: Arc<DispatchLog>,
     pub aborts: Arc<AbortAttempts>,
@@ -134,7 +138,7 @@ pub struct StarterParts {
     pub ids: Arc<dyn IdGenerator>,
 }
 
-fn same_folder(left: &str, right: &str) -> bool {
+pub(super) fn same_folder(left: &str, right: &str) -> bool {
     let plain = |text: &str| text.replace('\\', "/").trim_end_matches('/').to_owned();
     plain(left) == plain(right)
 }
@@ -165,6 +169,7 @@ impl TicketStarter {
             accounts: parts.accounts,
             prompts: parts.prompts,
             setup: parts.setup,
+            checks: parts.checks,
             actors: parts.actors,
             log: parts.log,
             aborts: parts.aborts,
@@ -178,13 +183,13 @@ impl TicketStarter {
         })
     }
 
-    /// Tickets being set up right now.
+    /// Tickets being set up or checked right now.
     #[must_use]
     pub fn launching(&self) -> usize {
         self.launching.lock().len()
     }
 
-    /// The tickets being set up right now.
+    /// The tickets being set up or checked right now.
     #[must_use]
     pub fn launching_keys(&self) -> HashSet<String> {
         self.launching.lock().keys().cloned().collect()
@@ -230,18 +235,20 @@ impl TicketStarter {
         self.launching
             .lock()
             .values()
-            .any(|running| same_folder(running, folder))
+            .any(|running| same_folder(&running.cwd, folder))
     }
 
-    /// Stops the running setups, kills their processes and waits for them up to `limit`.
+    /// Stops the running setups and checks, kills their processes and waits up to `limit`.
     pub async fn shutdown(&self, limit: Duration) {
         self.cancel.cancel();
         if tokio::time::timeout(limit, self.wait_idle()).await.is_err() {
-            self.log.error("setups did not stop in time", None).await;
+            self.log
+                .error("setups and checks did not stop in time", None)
+                .await;
         }
     }
 
-    /// Waits until no setup runs in the background any more.
+    /// Waits until no setup or check runs in the background any more.
     pub async fn wait_idle(&self) {
         while self.launching() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -420,6 +427,7 @@ impl TicketStarter {
             run: None,
             agent,
             reason: &reason,
+            detail: None,
             standing: Standing::GivenBack,
             expected: None,
             superseded: false,
@@ -437,7 +445,8 @@ impl TicketStarter {
         }
     }
 
-    async fn busy(&self, path: &str) -> Result<bool, AppError> {
+    /// Whether a run of the dispatcher works in that folder now.
+    pub(super) async fn busy(&self, path: &str) -> Result<bool, AppError> {
         Ok(self
             .runs
             .active()
@@ -600,7 +609,7 @@ impl TicketStarter {
             if self.cancel.is_cancelled() {
                 return false;
             }
-            launching.insert(text.clone(), launch.cwd.clone());
+            launching.insert(text.clone(), Launching::setup(&launch.cwd));
             // the run does not exist yet; the pick must count as work under way meanwhile
             self.accounts
                 .hold(&text, &launch.picked.account, &launch.picked.request);
