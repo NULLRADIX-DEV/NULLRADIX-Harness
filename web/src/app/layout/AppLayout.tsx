@@ -1,9 +1,12 @@
 import { useBoards, type ShellParts, type ShellProps } from '@nullradix/theme-sdk';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { UsageMeter } from '../../features/accounts/UsageMeter';
 import { BoardSwitcher } from '../../features/board/BoardSwitcher';
 import { DaemonStatus } from '../../features/daemon/DaemonStatus';
+import { CommandPalette } from '../../features/palette/CommandPalette';
+import { PaletteButton } from '../../features/palette/PaletteButton';
+import { OpenPaletteContext, usePaletteShortcut } from '../../features/palette/shortcut';
 import { NavIcon } from '../../shared/ui/ThemeIcon';
 import { SlotThemeContext } from '../../shared/ui/useSlot';
 import { useSlotted } from '../../shared/ui/useSlotted';
@@ -26,8 +29,8 @@ function buildParts(): ShellParts {
   }
   // one object serves the theme and the built-in shell; neither can change it for the other
   return Object.freeze({
-    // the app has no global search or connection banner yet
-    search: null,
+    search: <PaletteButton />,
+    // the app has no connection banner yet
     boardSwitcher: <BoardSwitcher />,
     usage: <UsageMeter />,
     navItems: Object.freeze(navItems),
@@ -74,9 +77,23 @@ function Shell({ parts }: { parts: ShellParts }) {
 
 export function AppLayout() {
   const [parts] = useState(buildParts);
+  const [searching, setSearching] = useState(false);
+  const openSearch = useCallback(() => {
+    setSearching(true);
+  }, []);
+  usePaletteShortcut(openSearch);
   return (
-    <NullradixThemeHost parts={parts}>
-      <Shell parts={parts} />
-    </NullradixThemeHost>
+    <OpenPaletteContext value={openSearch}>
+      <NullradixThemeHost parts={parts} openSearch={openSearch}>
+        <Shell parts={parts} />
+        {searching && (
+          <CommandPalette
+            onClose={() => {
+              setSearching(false);
+            }}
+          />
+        )}
+      </NullradixThemeHost>
+    </OpenPaletteContext>
   );
 }

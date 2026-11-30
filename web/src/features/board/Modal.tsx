@@ -27,6 +27,8 @@ export interface ModalProps {
   className?: string;
   // The inside never goes through the slot Dialog of a theme.
   plain?: boolean;
+  // A press and release both on the backdrop; a drag out of the dialog keeps it open.
+  onBackdrop?: () => void;
   children: ReactNode;
 }
 
@@ -39,9 +41,11 @@ export function Modal({
   onSubmit,
   className = 'panel db-modal',
   plain = false,
+  onBackdrop,
   children,
 }: ModalProps) {
   const ref = useRef<HTMLFormElement>(null);
+  const pressedOnBackdrop = useRef(false);
   // the theme styles only the visible shell; role, focus and Escape stay here
   const slotted = useSlotted('Dialog', { labelledBy, role, className, children }, children);
   const content = plain ? children : slotted.node;
@@ -89,7 +93,17 @@ export function Modal({
   }
 
   return createPortal(
-    <div className="db-modal-backdrop">
+    <div
+      className="db-modal-backdrop"
+      onPointerDown={(event) => {
+        pressedOnBackdrop.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const pressed = pressedOnBackdrop.current;
+        pressedOnBackdrop.current = false;
+        if (onBackdrop && pressed && event.target === event.currentTarget) onBackdrop();
+      }}
+    >
       <form
         ref={ref}
         role={role}

@@ -213,6 +213,30 @@ describe('BoardPage', () => {
     expect(window.location.pathname).toBe('/board');
   });
 
+  it('opens the notes, the new board dialog and the dispatcher overview by link on a shown board', async () => {
+    const { api } = boardServer({ entries: [entry(ticket())] });
+    api.set('GET /api/v1/dispatcher', () => json(200, statusDto()));
+    api.set('GET /api/v1/projects', () => json(200, { items: [] }));
+    const { router } = renderApp('/board', { history: 'browser' });
+    expect(await screen.findByText('Show the board')).toBeInTheDocument();
+
+    await act(() => router.navigate('/board?notes=1'));
+    expect(await screen.findByRole('dialog', { name: 'Notes on Main' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close notes' }));
+
+    await act(() => router.navigate('/board?newBoard=1'));
+    const created = await screen.findByRole('dialog', { name: 'New board' });
+    await userEvent.click(within(created).getByRole('button', { name: 'Cancel' }));
+
+    await act(() => router.navigate('/board?overview=1'));
+    expect(
+      await screen.findByRole('dialog', { name: 'Dispatcher', exact: true }),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+  });
+
   it('opens the new ticket dialog from the address of a fresh page', async () => {
     boardServer({ entries: [entry(ticket())] });
     renderApp('/board?new=1');

@@ -86,3 +86,11 @@ export function SettingsIcon() {
     </LineIcon>
   );
 }
+
+export function SearchIcon() {
+  return (
+    <LineIcon>
+      <path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3" />
+    </LineIcon>
+  );
+}
