@@ -1,16 +1,16 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.number, t.status\n           FROM tickets t JOIN projects p ON p.id = t.project_id",
+  "query": "SELECT l.ticket_id AS \"ticket_id: Uuid\", p.key AS project_key, q.number, q.title\n           FROM tickets t\n           JOIN question_tickets l ON l.ticket_id = t.id\n           JOIN questions q ON q.id = l.question_id\n           JOIN projects p ON p.id = q.project_id\n           WHERE q.state = 'open' AND t.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY l.ticket_id, p.key, q.number",
   "describe": {
     "columns": [
       {
-        "name": "id: Uuid",
+        "name": "ticket_id: Uuid",
         "ordinal": 0,
         "type_info": "Blob",
         "origin": {
           "Table": {
-            "table": "tickets",
-            "name": "id"
+            "table": "question_tickets",
+            "name": "ticket_id"
           }
         }
       },
@@ -31,25 +31,25 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "tickets",
+            "table": "questions",
             "name": "number"
           }
         }
       },
       {
-        "name": "status",
+        "name": "title",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tickets",
-            "name": "status"
+            "table": "questions",
+            "name": "title"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
@@ -58,5 +58,5 @@
       false
     ]
   },
-  "hash": "235351622d2a119055429770522bada34736f0cdc6165aa5c52f34133c6996d4"
+  "hash": "51f7292d65fd4b4b8d10bc7be623a7b85db4b8379cf07ede6747ecc4f86330b8"
 }

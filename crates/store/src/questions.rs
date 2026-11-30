@@ -15,7 +15,7 @@ use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
-use crate::tickets::{Write, insert_history};
+use crate::tickets::{self, Write, insert_history};
 use crate::{Store, StoreError, change_feed, comments};
 
 fn corrupt(what: &str) -> StoreError {
@@ -376,23 +376,17 @@ async fn question_id(
 /// Open questions about the read tickets, by ticket id and then key.
 pub(crate) async fn open_by_ticket(
     connection: &mut SqliteConnection,
-    project: Option<Uuid>,
-    board: Option<Uuid>,
-    ticket: Option<Uuid>,
+    rids: &str,
 ) -> Result<HashMap<Uuid, Vec<OpenQuestion>>, StoreError> {
     let rows = sqlx::query!(
         r#"SELECT l.ticket_id AS "ticket_id: Uuid", p.key AS project_key, q.number, q.title
-           FROM question_tickets l
+           FROM tickets t
+           JOIN question_tickets l ON l.ticket_id = t.id
            JOIN questions q ON q.id = l.question_id
            JOIN projects p ON p.id = q.project_id
-           JOIN tickets t ON t.id = l.ticket_id
-           WHERE q.state = 'open'
-             AND (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)
-             AND (?3 IS NULL OR t.id = ?3)
+           WHERE q.state = 'open' AND t.rid IN (SELECT value FROM json_each(?1))
            ORDER BY l.ticket_id, p.key, q.number"#,
-        project,
-        board,
-        ticket,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -724,7 +718,8 @@ impl QuestionWrite for Write {
 
     async fn open_questions(&mut self, ticket: Id<Ticket>) -> Result<Vec<OpenQuestion>, AppError> {
         let uuid = ticket.as_uuid();
-        Ok(open_by_ticket(&mut self.0, None, None, Some(uuid))
+        let rids = tickets::selected(&mut self.0, tickets::Selection::Ticket(uuid)).await?;
+        Ok(open_by_ticket(&mut self.0, &rids)
             .await?
             .remove(&uuid)
             .unwrap_or_default())

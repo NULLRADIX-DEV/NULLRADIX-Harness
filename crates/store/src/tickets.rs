@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use nullradix_app::questions::OpenQuestion;
 use nullradix_app::tickets::{
-    HistoryLine, StepProgress, TicketRead, TicketRepository, TicketRow, TicketScope,
+    HistoryLine, Reach, StepProgress, TicketRead, TicketRepository, TicketRow, TicketScope,
     TicketSnapshot, TicketWrite,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity, boards, projects, tickets};
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::boards::missed;
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed, comments, questions};
+use crate::{Store, StoreError, change_feed, comments, id_list, questions};
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid {what}"))
@@ -157,15 +157,76 @@ fn split(stamp: Option<&(String, Timestamp)>) -> (Option<&str>, Option<i64>) {
     })
 }
 
-/// Which tickets a read covers; `None` does not narrow.
-#[derive(Clone, Copy, Default)]
-struct Selection {
-    project: Option<Uuid>,
-    board: Option<Uuid>,
-    ticket: Option<Uuid>,
+/// Which tickets a read covers.
+#[derive(Clone, Copy)]
+pub(crate) enum Selection {
+    All,
+    Project(Uuid),
+    Board(Uuid),
+    ProjectBoard { project: Uuid, board: Uuid },
+    Ticket(Uuid),
 }
 
-async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Row>, StoreError> {
+impl From<TicketScope> for Selection {
+    fn from(scope: TicketScope) -> Self {
+        match (scope.project, scope.board) {
+            (None, None) => Self::All,
+            (Some(project), None) => Self::Project(project.as_uuid()),
+            (None, Some(board)) => Self::Board(board.as_uuid()),
+            (Some(project), Some(board)) => Self::ProjectBoard {
+                project: project.as_uuid(),
+                board: board.as_uuid(),
+            },
+        }
+    }
+}
+
+/// Row ids of the selected tickets as a JSON list, so the reads below go by primary key.
+pub(crate) async fn selected(
+    connection: &mut SqliteConnection,
+    at: Selection,
+) -> Result<String, StoreError> {
+    let rids = match at {
+        Selection::All => {
+            sqlx::query_scalar!(r#"SELECT rid AS "rid!" FROM tickets"#)
+                .fetch_all(connection)
+                .await?
+        }
+        Selection::Project(project) => {
+            sqlx::query_scalar!(
+                r#"SELECT rid AS "rid!" FROM tickets WHERE project_id = ?"#,
+                project,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Board(board) => {
+            sqlx::query_scalar!(
+                r#"SELECT rid AS "rid!" FROM tickets WHERE board_id = ?"#,
+                board,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::ProjectBoard { project, board } => {
+            sqlx::query_scalar!(
+                r#"SELECT rid AS "rid!" FROM tickets WHERE board_id = ? AND project_id = ?"#,
+                board,
+                project,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Ticket(ticket) => {
+            sqlx::query_scalar!(r#"SELECT rid AS "rid!" FROM tickets WHERE id = ?"#, ticket)
+                .fetch_all(connection)
+                .await?
+        }
+    };
+    Ok(id_list(&rids))
+}
+
+async fn rows(connection: &mut SqliteConnection, rids: &str) -> Result<Vec<Row>, StoreError> {
     Ok(sqlx::query_as!(
         Row,
         r#"SELECT t.id AS "id: Uuid", p.key AS project_key, t.project_id AS "project_id: Uuid",
@@ -182,11 +243,8 @@ async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Ro
            JOIN actors a ON a.id = t.created_by
            LEFT JOIN worktree_tickets l ON l.ticket_id = t.id AND l.released_at IS NULL
            LEFT JOIN worktrees w ON w.id = l.worktree_id
-           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)
-             AND (?3 IS NULL OR t.id = ?3)"#,
-        at.project,
-        at.board,
-        at.ticket,
+           WHERE t.rid IN (SELECT value FROM json_each(?1))"#,
+        rids,
     )
     .fetch_all(connection)
     .await?)
@@ -194,18 +252,15 @@ async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Ro
 
 async fn labels(
     connection: &mut SqliteConnection,
-    at: Selection,
+    rids: &str,
 ) -> Result<HashMap<Uuid, Vec<String>>, StoreError> {
     let rows = sqlx::query!(
         r#"SELECT l.ticket_id AS "ticket_id: Uuid", l.label
-           FROM ticket_labels l
-           JOIN tickets t ON t.id = l.ticket_id
-           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)
-             AND (?3 IS NULL OR t.id = ?3)
+           FROM tickets t
+           JOIN ticket_labels l ON l.ticket_id = t.id
+           WHERE t.rid IN (SELECT value FROM json_each(?1))
            ORDER BY l.ticket_id, l.position"#,
-        at.project,
-        at.board,
-        at.ticket,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -218,20 +273,17 @@ async fn labels(
 
 async fn dependencies(
     connection: &mut SqliteConnection,
-    at: Selection,
+    rids: &str,
 ) -> Result<HashMap<Uuid, Vec<TicketKey>>, StoreError> {
     let rows = sqlx::query!(
         r#"SELECT e.ticket_id AS "ticket_id: Uuid", dp.key AS project_key, d.number
-           FROM ticket_dependencies e
-           JOIN tickets t ON t.id = e.ticket_id
+           FROM tickets t
+           JOIN ticket_dependencies e ON e.ticket_id = t.id
            JOIN tickets d ON d.id = e.depends_on_id
            JOIN projects dp ON dp.id = d.project_id
-           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)
-             AND (?3 IS NULL OR t.id = ?3)
+           WHERE t.rid IN (SELECT value FROM json_each(?1))
            ORDER BY e.ticket_id, e.position"#,
-        at.project,
-        at.board,
-        at.ticket,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -247,19 +299,16 @@ async fn dependencies(
 
 async fn progress(
     connection: &mut SqliteConnection,
-    at: Selection,
+    rids: &str,
 ) -> Result<HashMap<Uuid, StepProgress>, StoreError> {
     let rows = sqlx::query!(
         r#"SELECT s.ticket_id AS "ticket_id: Uuid", count(*) AS "total!: i64",
                   sum(s.done) AS "done!: i64"
-           FROM ticket_steps s
-           JOIN tickets t ON t.id = s.ticket_id
-           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)
-             AND (?3 IS NULL OR t.id = ?3)
+           FROM tickets t
+           JOIN ticket_steps s ON s.ticket_id = t.id
+           WHERE t.rid IN (SELECT value FROM json_each(?1))
            GROUP BY s.ticket_id"#,
-        at.project,
-        at.board,
-        at.ticket,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -298,38 +347,88 @@ async fn ticket_rows(
     connection: &mut SqliteConnection,
     at: Selection,
 ) -> Result<Vec<TicketRow>, StoreError> {
-    let rows = rows(&mut *connection, at).await?;
+    let rids = selected(&mut *connection, at).await?;
+    let rows = rows(&mut *connection, &rids).await?;
     let mut lists = Lists {
-        labels: labels(&mut *connection, at).await?,
-        depends_on: dependencies(&mut *connection, at).await?,
-        progress: progress(&mut *connection, at).await?,
-        open_questions: questions::open_by_ticket(connection, at.project, at.board, at.ticket)
-            .await?,
+        labels: labels(&mut *connection, &rids).await?,
+        depends_on: dependencies(&mut *connection, &rids).await?,
+        progress: progress(&mut *connection, &rids).await?,
+        open_questions: questions::open_by_ticket(connection, &rids).await?,
     };
     rows.into_iter()
         .map(|row| row.into_ticket_row(&mut lists))
         .collect()
 }
 
+/// Keys as a JSON list of `[project, number]` pairs.
+fn key_list<'a>(keys: impl IntoIterator<Item = &'a TicketKey>) -> String {
+    let pairs: Vec<serde_json::Value> = keys
+        .into_iter()
+        .map(|key| serde_json::json!([key.project().as_str(), key.number()]))
+        .collect();
+    serde_json::Value::from(pairs).to_string()
+}
+
+/// The index around `keys`: their dependencies, their dependents and what those depend on.
 async fn dependency_index(
     connection: &mut SqliteConnection,
+    keys: &str,
+    reach: Reach,
 ) -> Result<DependencyIndex, StoreError> {
-    let tickets = sqlx::query!(
-        r#"SELECT t.id AS "id: Uuid", p.key AS project_key, t.number, t.status
-           FROM tickets t JOIN projects p ON p.id = t.project_id"#
+    // the chain behind the dependencies matters only to cycle checks
+    let chains = matches!(reach, Reach::Chains);
+    let rows = sqlx::query!(
+        r#"WITH RECURSIVE
+             seed(id) AS (
+               SELECT t.id FROM json_each(?1) k
+               JOIN projects p ON p.key = k.value ->> 0
+               JOIN tickets t ON t.project_id = p.id AND t.number = k.value ->> 1),
+             reach(id) AS (
+               SELECT id FROM seed
+               UNION SELECT e.depends_on_id FROM seed s
+                     JOIN ticket_dependencies e ON e.ticket_id = s.id
+               UNION SELECT e.depends_on_id FROM reach r
+                     JOIN ticket_dependencies e ON e.ticket_id = r.id
+                     WHERE ?2),
+             dependent(id) AS (
+               SELECT e.ticket_id FROM seed s
+               JOIN ticket_dependencies e ON e.depends_on_id = s.id),
+             near(id) AS (
+               SELECT id FROM reach
+               UNION SELECT id FROM dependent
+               UNION SELECT e.depends_on_id FROM dependent d
+                     JOIN ticket_dependencies e ON e.ticket_id = d.id)
+           SELECT t.id AS "id: Uuid", p.key AS project_key, t.number, t.status,
+                  dp.key AS "dependency_project?", d.number AS "dependency_number?"
+           FROM near n
+           JOIN tickets t ON t.id = n.id
+           JOIN projects p ON p.id = t.project_id
+           LEFT JOIN ticket_dependencies e ON e.ticket_id = t.id
+           LEFT JOIN tickets d ON d.id = e.depends_on_id
+           LEFT JOIN projects dp ON dp.id = d.project_id
+           ORDER BY t.id, e.position"#,
+        keys,
+        chains,
     )
-    .fetch_all(&mut *connection)
+    .fetch_all(connection)
     .await?;
-    let mut depends_on = dependencies(connection, Selection::default()).await?;
-    let mut nodes = Vec::with_capacity(tickets.len());
-    for ticket in tickets {
-        nodes.push((
-            ticket_key(&ticket.project_key, ticket.number)?,
-            status(&ticket.status)?,
-            depends_on.remove(&ticket.id).unwrap_or_default(),
-        ));
+    let mut nodes: Vec<(Uuid, TicketKey, TicketStatus, Vec<TicketKey>)> = Vec::new();
+    for row in rows {
+        if nodes.last().is_none_or(|(id, ..)| *id != row.id) {
+            let key = ticket_key(&row.project_key, row.number)?;
+            nodes.push((row.id, key, status(&row.status)?, Vec::new()));
+        }
+        if let (Some(project), Some(number), Some((.., depends_on))) = (
+            row.dependency_project,
+            row.dependency_number,
+            nodes.last_mut(),
+        ) {
+            depends_on.push(ticket_key(&project, number)?);
+        }
     }
-    Ok(DependencyIndex::new(nodes))
+    Ok(DependencyIndex::new(nodes.into_iter().map(
+        |(_, key, status, depends_on)| (key, status, depends_on),
+    )))
 }
 
 /// The id of the ticket with this key.
@@ -384,18 +483,14 @@ impl TicketRepository for Store {
     }
 
     async fn list(&self, scope: TicketScope) -> Result<TicketSnapshot, AppError> {
-        let at = Selection {
-            project: scope.project.map(|id| id.as_uuid()),
-            board: scope.board.map(|id| id.as_uuid()),
-            ticket: None,
-        };
         // one read transaction keeps rows, lists and the index on the same snapshot
         let mut read = self.reader.begin().await.map_err(database)?;
-        let rows = ticket_rows(&mut read, at).await?;
+        let rows = ticket_rows(&mut read, Selection::from(scope)).await?;
         if rows.is_empty() {
             missing_scope(&mut read, scope).await?;
         }
-        let index = dependency_index(&mut read).await?;
+        let keys = key_list(rows.iter().map(|row| row.ticket.key()));
+        let index = dependency_index(&mut read, &keys, Reach::Direct).await?;
         read.commit().await.map_err(database)?;
         Ok(TicketSnapshot { rows, index })
     }
@@ -405,14 +500,10 @@ impl TicketRepository for Store {
         let Some(id) = ticket_id(&mut read, key).await? else {
             return Ok(None);
         };
-        let at = Selection {
-            ticket: Some(id),
-            ..Selection::default()
-        };
-        let Some(row) = ticket_rows(&mut read, at).await?.pop() else {
+        let Some(row) = ticket_rows(&mut read, Selection::Ticket(id)).await?.pop() else {
             return Ok(None);
         };
-        let index = dependency_index(&mut read).await?;
+        let index = dependency_index(&mut read, &key_list([key]), Reach::Direct).await?;
         let history = history(&mut read, id).await?;
         let steps = steps(&mut read, id).await?;
         let comments = comments::ticket_comments(&mut read, id, false).await?;
@@ -491,33 +582,51 @@ impl TicketWrite for Write {
         Ok(Some((board, key)))
     }
 
-    async fn open_titles(
+    async fn open_title(
         &mut self,
         board: Id<Board>,
-    ) -> Result<Vec<(TicketKey, TicketTitle)>, AppError> {
+        folded: &str,
+    ) -> Result<Option<TicketKey>, AppError> {
         let uuid = board.as_uuid();
+        // only titles leave the database; the key is read for a match alone
         let rows = sqlx::query!(
-            r#"SELECT p.key AS project_key, t.number, t.title
-               FROM tickets t JOIN projects p ON p.id = t.project_id
-               WHERE t.board_id = ? AND t.status NOT IN ('done', 'not-needed')
-               ORDER BY t.number"#,
+            r#"SELECT rid AS "rid!", title FROM tickets
+               WHERE board_id = ? AND status NOT IN ('done', 'not-needed')"#,
             uuid,
         )
         .fetch_all(&mut *self.0)
         .await
         .map_err(database)?;
-        rows.into_iter()
-            .map(|row| {
-                let key = ticket_key(&row.project_key, row.number)?;
-                let title = TicketTitle::parse(&row.title).map_err(|_| corrupt("ticket title"))?;
-                Ok((key, title))
-            })
-            .collect::<Result<_, StoreError>>()
-            .map_err(AppError::from)
+        let mut matches = Vec::new();
+        for row in rows {
+            let title = TicketTitle::parse(&row.title).map_err(|_| corrupt("ticket title"))?;
+            if title.folded() == folded {
+                matches.push(row.rid);
+            }
+        }
+        if matches.is_empty() {
+            return Ok(None);
+        }
+        let rids = id_list(&matches);
+        let first = sqlx::query!(
+            r#"SELECT p.key AS project_key, t.number
+               FROM tickets t JOIN projects p ON p.id = t.project_id
+               WHERE t.rid IN (SELECT value FROM json_each(?1))
+               ORDER BY t.number LIMIT 1"#,
+            rids,
+        )
+        .fetch_one(&mut *self.0)
+        .await
+        .map_err(database)?;
+        Ok(Some(ticket_key(&first.project_key, first.number)?))
     }
 
-    async fn dependency_index(&mut self) -> Result<DependencyIndex, AppError> {
-        Ok(dependency_index(&mut self.0).await?)
+    async fn dependency_index(
+        &mut self,
+        around: &[TicketKey],
+        reach: Reach,
+    ) -> Result<DependencyIndex, AppError> {
+        Ok(dependency_index(&mut self.0, &key_list(around), reach).await?)
     }
 
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError> {
@@ -579,11 +688,7 @@ impl TicketWrite for Write {
     }
 
     async fn board_tickets(&mut self, board: Id<Board>) -> Result<Vec<Ticket>, AppError> {
-        let at = Selection {
-            board: Some(board.as_uuid()),
-            ..Selection::default()
-        };
-        let mut tickets: Vec<Ticket> = ticket_rows(&mut self.0, at)
+        let mut tickets: Vec<Ticket> = ticket_rows(&mut self.0, Selection::Board(board.as_uuid()))
             .await?
             .into_iter()
             .map(|row| row.ticket)
@@ -742,11 +847,7 @@ impl TicketWrite for Write {
 }
 
 async fn one(connection: &mut SqliteConnection, id: Uuid) -> Result<Option<Ticket>, StoreError> {
-    let at = Selection {
-        ticket: Some(id),
-        ..Selection::default()
-    };
-    Ok(ticket_rows(connection, at)
+    Ok(ticket_rows(connection, Selection::Ticket(id))
         .await?
         .pop()
         .map(|row| row.ticket))

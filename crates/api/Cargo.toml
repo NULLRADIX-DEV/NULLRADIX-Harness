@@ -31,6 +31,7 @@ utoipa-axum.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+flate2.workspace = true
 parking_lot.workspace = true
 nullradix-runner.workspace = true
 nullradix-store.workspace = true

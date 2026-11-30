@@ -43,6 +43,11 @@ use sqlx::{Sqlite, Transaction};
 
 pub use error::StoreError;
 
+/// Row ids as a JSON list for `json_each`; printing a JSON value cannot fail.
+pub(crate) fn id_list(ids: &[i64]) -> String {
+    serde_json::Value::from(ids.to_vec()).to_string()
+}
+
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

@@ -421,8 +421,10 @@ pub struct TranscriptLineDto {
     pub kind: LineKindDto,
     pub text: String,
     /// Id of the tool call, on a call and on its result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
     /// The exact call or the whole message when the text is cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
 

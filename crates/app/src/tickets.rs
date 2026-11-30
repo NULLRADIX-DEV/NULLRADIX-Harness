@@ -72,7 +72,53 @@ pub trait TicketRepository: Send + Sync {
     async fn get(&self, key: &TicketKey) -> Result<Option<TicketRead>, AppError>;
 }
 
-/// Tickets with the dependencies of every ticket, read at the same moment.
+/// How far a dependency index reads along the dependencies of the tickets it is read around.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Their own dependencies: enough for columns, locks and what unlocks.
+    Direct,
+    /// Every ticket their dependencies lead to, as a cycle check needs.
+    Chains,
+}
+
+/// The dependency index of one write, read at most once around the dependencies before and after.
+pub(crate) struct WriteIndex {
+    around: Vec<TicketKey>,
+    read: Option<DependencyIndex>,
+}
+
+impl WriteIndex {
+    pub(crate) fn around(before: &TicketRecord, after: &TicketRecord) -> Self {
+        let mut around = before.depends_on.clone();
+        for key in &after.depends_on {
+            if !around.contains(key) {
+                around.push(key.clone());
+            }
+        }
+        Self { around, read: None }
+    }
+
+    /// One read already, such as the one the cycle check took.
+    const fn known(index: DependencyIndex) -> Self {
+        Self {
+            around: Vec::new(),
+            read: Some(index),
+        }
+    }
+
+    pub(crate) async fn get(
+        &mut self,
+        write: &mut dyn TicketWrite,
+    ) -> Result<&DependencyIndex, AppError> {
+        let index = match self.read.take() {
+            Some(index) => index,
+            None => write.dependency_index(&self.around, Reach::Direct).await?,
+        };
+        Ok(self.read.insert(index))
+    }
+}
+
+/// Tickets with the dependency index around them, read at the same moment.
 #[derive(Debug, Clone, Default)]
 pub struct TicketSnapshot {
     pub rows: Vec<TicketRow>,
@@ -94,12 +140,18 @@ pub struct TicketRead {
 pub trait TicketWrite: WorktreeWrite + CommentWrite + QuestionWrite + Send {
     /// The board with the key of its project.
     async fn board(&mut self, id: Id<Board>) -> Result<Option<(Board, ProjectKey)>, AppError>;
-    /// Tickets on the board neither done nor not needed.
-    async fn open_titles(
+    /// The open ticket of the board with the lowest number whose folded title is `folded`.
+    async fn open_title(
         &mut self,
         board: Id<Board>,
-    ) -> Result<Vec<(TicketKey, TicketTitle)>, AppError>;
-    async fn dependency_index(&mut self) -> Result<DependencyIndex, AppError>;
+        folded: &str,
+    ) -> Result<Option<TicketKey>, AppError>;
+    /// The index around `tickets`: their dependencies, their dependents and what those depend on.
+    async fn dependency_index(
+        &mut self,
+        tickets: &[TicketKey],
+        reach: Reach,
+    ) -> Result<DependencyIndex, AppError>;
     /// The label keeping a person in the loop of autopilot, if one is configured.
     async fn autopilot_keep_label(&mut self) -> Result<Option<String>, AppError>;
     /// Whether the dispatcher bundles the tickets of one spec in a worktree.
@@ -582,11 +634,7 @@ impl TicketService {
             // legacy compared the raw title; a blank one never counts as a duplicate
             let wanted = input.title.trim().to_lowercase();
             if !wanted.is_empty()
-                && let Some((existing, _)) = write
-                    .open_titles(board)
-                    .await?
-                    .into_iter()
-                    .find(|(_, title)| title.folded() == wanted)
+                && let Some(existing) = write.open_title(board, &wanted).await?
             {
                 return Err(duplicate(&existing));
             }
@@ -627,7 +675,7 @@ impl TicketService {
         let steps = step::new_steps(&input.steps, || self.ids.next())
             .map_err(|error| step_error(&error))?;
         let key = TicketKey::new(project_key, write.take_number(board.project()).await?);
-        let index = write.dependency_index().await?;
+        let index = write.dependency_index(&depends_on, Reach::Chains).await?;
         if !depends_on.is_empty() {
             validate_dependencies(&key, &depends_on, index.edges())
                 .map_err(|error| broken_rule(&error))?;
@@ -743,14 +791,24 @@ impl TicketService {
         let key = TicketKey::parse(key).map_err(|error| invalid(&error))?;
         let mut write = self.repository.begin().await?;
         let before = load(write.as_mut(), &key, Some(expected)).await?;
-        let index = write.dependency_index().await?;
-        let after = apply(write.as_mut(), &before, patch, status, priority, &index).await?;
+        let (after, checked) = apply(write.as_mut(), &before, patch, status, priority).await?;
         if changes(before.record(), &after).is_empty() {
             drop(write);
             return self.get(&key.to_string()).await;
         }
-        guard_agent_write(write.as_mut(), options.from_agent, &before, &after).await?;
-        check_change(write.as_mut(), &before, &after, &index, options).await?;
+        let mut index = checked.map_or_else(
+            || WriteIndex::around(before.record(), &after),
+            WriteIndex::known,
+        );
+        guard_agent_write(
+            write.as_mut(),
+            options.from_agent,
+            &before,
+            &after,
+            &mut index,
+        )
+        .await?;
+        check_change(write.as_mut(), &before, &after, &mut index, options).await?;
         let now = self.clock.now();
         if patch.clear_link {
             write.release_link(before.id(), now).await?;
@@ -782,9 +840,16 @@ impl TicketService {
             drop(write);
             return Ok(self.get(&key.to_string()).await?.view);
         }
-        let index = write.dependency_index().await?;
-        guard_agent_write(write.as_mut(), options.from_agent, &before, &after).await?;
-        check_change(write.as_mut(), &before, &after, &index, options).await?;
+        let mut index = WriteIndex::around(before.record(), &after);
+        guard_agent_write(
+            write.as_mut(),
+            options.from_agent,
+            &before,
+            &after,
+            &mut index,
+        )
+        .await?;
+        check_change(write.as_mut(), &before, &after, &mut index, options).await?;
         let now = self.clock.now();
         let revised = before.revised(after, now);
         let history = self.history(&before, &revised, actor, now, Some("moved"));
@@ -1144,10 +1209,17 @@ impl TicketService {
         note: Option<&str>,
         options: WriteOptions,
     ) -> Result<TicketView, AppError> {
-        guard_agent_write(write.as_mut(), options.from_agent, before, &after).await?;
+        let mut index = WriteIndex::around(before.record(), &after);
+        guard_agent_write(
+            write.as_mut(),
+            options.from_agent,
+            before,
+            &after,
+            &mut index,
+        )
+        .await?;
         if before.status() != after.status {
-            let index = write.dependency_index().await?;
-            check_change(write.as_mut(), before, &after, &index, options).await?;
+            check_change(write.as_mut(), before, &after, &mut index, options).await?;
         }
         let now = self.clock.now();
         let revised = before.revised(after, now);
@@ -1339,10 +1411,10 @@ async fn apply(
     patch: &TicketPatch,
     status: Option<TicketStatus>,
     priority: Option<Priority>,
-    index: &DependencyIndex,
-) -> Result<TicketRecord, AppError> {
+) -> Result<(TicketRecord, Option<DependencyIndex>), AppError> {
     let old = before.record();
     let mut after = old.clone();
+    let mut checked = None;
     if let Some(title) = &patch.title {
         after.title = TicketTitle::parse(title).map_err(|error| invalid(&error))?;
     }
@@ -1406,8 +1478,12 @@ async fn apply(
         };
         after.depends_on = changed_dependencies(&old.depends_on, list, added, &removed);
         if after.depends_on != old.depends_on {
+            // the old list joins in, so the rest of the write needs no second read
+            let around = WriteIndex::around(old, &after).around;
+            let index = write.dependency_index(&around, Reach::Chains).await?;
             validate_dependencies(&old.key, &after.depends_on, index.edges())
                 .map_err(|error| broken_rule(&error))?;
+            checked = Some(index);
         }
     }
     if let Some(board) = patch.board
@@ -1422,7 +1498,7 @@ async fn apply(
             .map_err(|error| board_move_error(&error))?
             .board;
     }
-    Ok(after)
+    Ok((after, checked))
 }
 
 /// The spec and the lists of areas, each checked when the patch names it.
@@ -1480,7 +1556,7 @@ async fn check_change(
     write: &mut dyn TicketWrite,
     before: &Ticket,
     after: &TicketRecord,
-    index: &DependencyIndex,
+    index: &mut WriteIndex,
     options: WriteOptions,
 ) -> Result<(), AppError> {
     let request = StatusRequest {
@@ -1492,7 +1568,7 @@ async fn check_change(
         ..StatusFacts::default()
     };
     if !request.force {
-        facts.open_dependencies = index.open_dependencies(&after.depends_on);
+        facts.open_dependencies = index.get(write).await?.open_dependencies(&after.depends_on);
         // a dependency refuses before the questions are asked
         if facts.open_dependencies.is_empty() {
             facts.open_questions = open_question_keys(write, before.id()).await?;
@@ -1508,6 +1584,7 @@ pub(crate) async fn guard_agent_write(
     from_agent: bool,
     before: &Ticket,
     after: &TicketRecord,
+    index: &mut WriteIndex,
 ) -> Result<(), AppError> {
     if !from_agent {
         return Ok(());
@@ -1527,7 +1604,7 @@ pub(crate) async fn guard_agent_write(
     if removed.is_empty() {
         return Ok(());
     }
-    let open = write.dependency_index().await?.open_dependencies(&removed);
+    let open = index.get(write).await?.open_dependencies(&removed);
     if open.is_empty() {
         return Ok(());
     }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.ticket_id AS \"ticket_id: Uuid\", count(*) AS \"total!: i64\",\n                  sum(s.done) AS \"done!: i64\"\n           FROM ticket_steps s\n           JOIN tickets t ON t.id = s.ticket_id\n           WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.board_id = ?2)\n             AND (?3 IS NULL OR t.id = ?3)\n           GROUP BY s.ticket_id",
+  "query": "SELECT s.ticket_id AS \"ticket_id: Uuid\", count(*) AS \"total!: i64\",\n                  sum(s.done) AS \"done!: i64\"\n           FROM tickets t\n           JOIN ticket_steps s ON s.ticket_id = t.id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))\n           GROUP BY s.ticket_id",
   "describe": {
     "columns": [
       {
@@ -28,7 +28,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       false,
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "57b2482ca693deec7a4f87bfd70c94f92e6f57d2af41fb6a35034d0a59d44fd9"
+  "hash": "396ffece2a3ec8d7287b5bd155bf7b8409d8515bfa467740e0452922f136678f"
 }
