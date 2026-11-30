@@ -227,7 +227,7 @@ async fn a_restore_from_the_browser_needs_a_confirmed_session_and_the_typed_name
     assert_eq!(listed["restoring"], true);
     let (status, json) = call(&api, restore(), Some(body)).await;
     assert_eq!(problem(status, &json), (409, "backup-restore-pending"));
-    let request = api.backups.take_restore().unwrap();
+    let request = api.backups.take_restore().await.unwrap().unwrap();
     assert!(request.staged.is_file());
 }
 
@@ -332,5 +332,5 @@ async fn stopping_the_daemon_drops_a_waiting_restore() {
             .0,
         202
     );
-    assert_eq!(api.backups.take_restore(), None);
+    assert_eq!(api.backups.take_restore().await.unwrap(), None);
 }

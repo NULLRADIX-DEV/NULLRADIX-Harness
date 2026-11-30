@@ -363,7 +363,7 @@ pub(crate) async fn after_swap(
 /// Records `outcome` in the database while no round serves it; never while a swap stays marked.
 pub(crate) async fn record(config: &Config, outcome: &LastRestore) -> anyhow::Result<()> {
     let database = database_path(config);
-    // opening creates a missing file, which would pass for the restored database
+    // opening creates a missing file that would pass for the restored database
     refuse_while_marked(&database).await?;
     let store = Store::open(&database)
         .await
@@ -855,9 +855,8 @@ mod tests {
         asked.send_replace(true);
         crate::stop_signal::stop_round(stop, &backups, &shutdown).await;
         assert!(shutdown.is_cancelled());
-        assert_eq!(backups.take_restore(), None);
         // the end of the round records what the stop dropped
-        backups.record_dropped().await.unwrap();
+        assert_eq!(backups.take_restore().await.unwrap(), None);
         // dropped like a restore a stop meets later: recorded, its copy gone
         assert!(!request.staged.exists());
         let last = store.last_restore().await.unwrap().unwrap();
@@ -917,6 +916,31 @@ mod tests {
             recorded: false,
         };
         assert!(after_swap(&home.config, true, Some(failed)).await.is_err());
+        assert!(!database.exists());
+        assert_eq!(project_keys(&aside).await, ["KEEP"]);
+    }
+
+    #[tokio::test]
+    async fn an_outcome_is_not_recorded_while_a_swap_stays_marked() {
+        let home = home();
+        let data = &home.config.paths.data;
+        let database = database_path(&home.config);
+        let aside = data.join("nullradix.db.before-restore");
+        with_project(&aside, "KEEP").await;
+        std::fs::write(
+            data.join("nullradix.db.restoring"),
+            format!("drop\n{}", note("a.db", Some("safety.db"))),
+        )
+        .unwrap();
+        let failed = LastRestore {
+            at: Timestamp::from_millis(1),
+            source: String::from("a.db"),
+            outcome: RestoreOutcome::Failed,
+            detail: String::from("the restored database did not open"),
+            safety: Some(String::from("safety.db")),
+        };
+        assert!(record(&home.config, &failed).await.is_err());
+        // no empty database took the place of the one aside
         assert!(!database.exists());
         assert_eq!(project_keys(&aside).await, ["KEEP"]);
     }

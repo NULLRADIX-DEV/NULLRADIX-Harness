@@ -785,19 +785,31 @@ impl BackupService {
         })
     }
 
-    /// The restore the daemon swaps in once it stopped, if one waits.
-    pub fn take_restore(&self) -> Option<RestoreRequest> {
-        let mut restore = self.restore.lock();
-        match std::mem::replace(&mut *restore, Restore::Idle) {
-            Restore::Ready(request) => Some(request),
-            other => {
-                *restore = other;
-                None
+    /// The restore the daemon swaps in once it stopped; one a stop dropped is recorded instead.
+    pub async fn take_restore(&self) -> Result<Option<RestoreRequest>, AppError> {
+        // one lock for both: a stop in between cannot leave a dropped restore unrecorded
+        let dropped = {
+            let mut restore = self.restore.lock();
+            match std::mem::replace(&mut *restore, Restore::Idle) {
+                Restore::Ready(request) => return Ok(Some(request)),
+                Restore::Dropped(request) => {
+                    *restore = Restore::Stopping;
+                    request
+                }
+                other => {
+                    *restore = other;
+                    return Ok(None);
+                }
             }
-        }
+        };
+        // the record comes first: a copy that stays must not cost it
+        self.record_restore(&stopped_refusal(dropped.source, self.parts.clock.now()))
+            .await?;
+        self.parts.files.remove(&dropped.staged).await?;
+        Ok(None)
     }
 
-    /// The daemon stops for good: a waiting restore is dropped for [`Self::record_dropped`].
+    /// The daemon stops for good: a waiting restore is dropped for [`Self::take_restore`].
     pub fn stop_restores(&self) {
         let mut restore = self.restore.lock();
         *restore = match std::mem::replace(&mut *restore, Restore::Stopping) {
@@ -808,23 +820,6 @@ impl BackupService {
             // a request still staging ends with `daemon-stopping` for its caller
             Restore::Idle | Restore::Staging | Restore::Stopping => Restore::Stopping,
         };
-    }
-
-    /// Records the restore a stop dropped, then removes its copy; the record comes first.
-    pub async fn record_dropped(&self) -> Result<(), AppError> {
-        let dropped = {
-            let mut restore = self.restore.lock();
-            match std::mem::replace(&mut *restore, Restore::Stopping) {
-                Restore::Dropped(request) => request,
-                other => {
-                    *restore = other;
-                    return Ok(());
-                }
-            }
-        };
-        self.record_restore(&stopped_refusal(dropped.source, self.parts.clock.now()))
-            .await?;
-        self.parts.files.remove(&dropped.staged).await
     }
 
     pub async fn record_restore(&self, restore: &LastRestore) -> Result<(), AppError> {
@@ -1331,7 +1326,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code(), "backup-confirm-mismatch");
         assert_eq!(error.fields()[0].field, "confirm");
-        assert!(fixture.service.take_restore().is_none());
+        assert!(fixture.service.take_restore().await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -1369,8 +1364,8 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(again.code(), "backup-restore-pending");
-        assert_eq!(fixture.service.take_restore(), Some(request));
-        assert_eq!(fixture.service.take_restore(), None);
+        assert_eq!(fixture.service.take_restore().await.unwrap(), Some(request));
+        assert_eq!(fixture.service.take_restore().await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -1390,13 +1385,16 @@ mod tests {
                 .request_restore(RestoreSource::Name(name.clone()), &text)
                 .await
                 .unwrap_err();
-            assert!(fixture.service.take_restore().is_none());
+            assert!(fixture.service.take_restore().await.unwrap().is_none());
             fixture.files.release.notify_one();
             refused
         };
         let (first, refused) = tokio::join!(first, second);
         assert_eq!(refused.code(), "backup-restore-pending");
-        assert_eq!(fixture.service.take_restore(), Some(first.unwrap()));
+        assert_eq!(
+            fixture.service.take_restore().await.unwrap(),
+            Some(first.unwrap())
+        );
     }
 
     #[tokio::test]
@@ -1426,14 +1424,14 @@ mod tests {
             assert_eq!(error.code(), code);
             assert_eq!(error.fields()[0].field, "file");
         }
-        assert!(fixture.service.take_restore().is_none());
+        assert!(fixture.service.take_restore().await.unwrap().is_none());
         // a refused copy frees the staging for the next request
         let request = fixture
             .service
             .request_restore(RestoreSource::Name(name), &text)
             .await
             .unwrap();
-        assert_eq!(fixture.service.take_restore(), Some(request));
+        assert_eq!(fixture.service.take_restore().await.unwrap(), Some(request));
     }
 
     #[tokio::test]
@@ -1627,9 +1625,8 @@ mod tests {
             .await
             .unwrap();
         fixture.service.stop_restores();
-        assert_eq!(fixture.service.take_restore(), None);
-        fixture.service.record_dropped().await.unwrap();
-        // the dropped restore is recorded and its copy is gone
+        // the round ends: nothing to swap, and the dropped restore is recorded with its copy gone
+        assert_eq!(fixture.service.take_restore().await.unwrap(), None);
         let last = fixture
             .service
             .overview()
@@ -1664,7 +1661,7 @@ mod tests {
         };
         let (staged, ()) = tokio::join!(request, stop);
         assert_eq!(staged.unwrap_err().code(), "daemon-stopping");
-        assert_eq!(fixture.service.take_restore(), None);
+        assert_eq!(fixture.service.take_restore().await.unwrap(), None);
         // the copy made while the stop came is gone
         let staging = fixture.folder.with_file_name("restore");
         assert_eq!(fixture.files.names(&staging), Vec::<String>::new());
@@ -1682,7 +1679,7 @@ mod tests {
             .unwrap();
         fixture.service.stop_restores();
         fixture.files.refuse_removal.store(true, Ordering::SeqCst);
-        assert!(fixture.service.record_dropped().await.is_err());
+        assert!(fixture.service.take_restore().await.is_err());
         let last = fixture
             .service
             .overview()

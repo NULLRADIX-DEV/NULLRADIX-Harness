@@ -436,10 +436,14 @@ async fn serve(
         tracing::warn!("the backup schedule ended badly");
     }
     // the store is still open: a restore a stop dropped is recorded before the round ends
-    if let Err(error) = backups.record_dropped().await {
-        tracing::warn!(%error, "cannot record the restore the stop dropped");
-    }
-    let next = match backups.take_restore() {
+    let waiting = match backups.take_restore().await {
+        Ok(waiting) => waiting,
+        Err(error) => {
+            tracing::warn!(%error, "cannot record the restore the stop dropped");
+            None
+        }
+    };
+    let next = match waiting {
         None => Served::Stopped,
         Some(request) => {
             let stopping = || stop.asked();
