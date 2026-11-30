@@ -940,6 +940,7 @@ async fn fixture() -> Fixture {
         store.clone(),
         store.clone(),
         machine.clone(),
+        "nullradix",
     ));
     let memory = Arc::new(nullradix_app::memory::MemoryService::new(
         store.clone(),

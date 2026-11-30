@@ -21,6 +21,7 @@ mod init;
 mod install;
 mod intake;
 mod logging;
+mod mcp;
 mod note;
 mod open;
 mod plan;
@@ -134,6 +135,8 @@ enum Command {
     /// Back up the database, list the backups or restore one
     #[command(subcommand)]
     Backup(backup::BackupCommand),
+    /// Serve the memory tools to Claude Code over stdio; the plugin starts this
+    Mcp,
     /// Supervise one run; the daemon starts this, not people
     #[command(hide = true)]
     RunSupervisor { dir: PathBuf },
@@ -207,6 +210,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Status => status::run(profile, cli.home.as_deref()),
+        Command::Mcp => mcp::run(profile, cli.home.as_deref()),
         Command::Init(args) => init::run(&args, profile, cli.home.as_deref()),
         Command::Install(args) => install::run(&args, profile, cli.home.as_deref()),
         Command::Open => open::run(profile, cli.home.as_deref()),

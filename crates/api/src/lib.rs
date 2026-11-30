@@ -25,6 +25,7 @@ mod host;
 mod inbox;
 mod limits;
 mod login;
+mod mcp;
 mod memory;
 mod merge;
 mod notes;
@@ -161,6 +162,7 @@ pub use limits::Limits;
 pub use login::{
     AccountLoginDto, CreateAccountLogin, LoginCode, LoginDto, LoginStateDto, StartLogin,
 };
+pub use mcp::MCP_MESSAGE_MAX;
 pub use memory::{
     CreateMemory, DecideMemory, MemoryDto, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
@@ -398,6 +400,7 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory::reject_memory))
         .routes(routes!(memory::archive_memory))
         .routes(routes!(memory::restore_memory))
+        .routes(routes!(mcp::mcp))
 }
 
 fn run_routes() -> OpenApiRouter<ApiState> {
@@ -1084,6 +1087,7 @@ pub(crate) mod tests {
             store.clone(),
             store.clone(),
             runner,
+            "nullradix",
         ));
         let (sessions, favorites, hooks) = session_services(&store, &runners, &signal);
         let logins = test_logins(&accounts);
