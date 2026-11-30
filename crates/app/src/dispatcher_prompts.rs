@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use nullradix_domain::{
-    AnsweredQuestion, DispatcherConfig, MergeRun, PlaceholderInfo, PlanRun, PromptKind, PromptRun,
-    QuestionState, ResearchRun, TicketKey, Version, WorkRun, default_template, describe,
-    missing_parts, pending_feedback, placeholders, render_prompt, required_parts, size_problem,
-    ticket_branch, unknown_placeholders,
+    AnsweredQuestion, Board, DispatcherConfig, Id, MergeRun, PlaceholderInfo, PlanRun, Project,
+    PromptKind, PromptRun, QuestionState, ResearchRun, TicketKey, Version, WorkRun,
+    default_template, describe, missing_parts, pending_feedback, placeholders, render_prompt,
+    required_parts, size_problem, ticket_branch, unknown_placeholders,
 };
 
 use crate::dispatcher_config::{ConfigView, DispatcherConfigService};
+use crate::memory::MemoryService;
 use crate::questions::{QuestionFilter, QuestionService};
 use crate::tickets::{TicketDetail, TicketService};
 use crate::{AppError, FieldProblem};
@@ -30,6 +31,9 @@ fn feedback_of(detail: &TicketDetail) -> Vec<String> {
         (record.system_marker, record.body.as_str())
     }))
 }
+
+/// The project and board a prompt is for, as far as known.
+type Place = (Option<Id<Project>>, Option<Id<Board>>);
 
 /// A prompt kind with its default, its own template and what an editor needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +148,7 @@ pub struct DispatcherPromptService {
     config: Arc<DispatcherConfigService>,
     tickets: Arc<TicketService>,
     questions: Arc<QuestionService>,
+    memory: Arc<MemoryService>,
 }
 
 impl std::fmt::Debug for DispatcherPromptService {
@@ -159,12 +164,27 @@ impl DispatcherPromptService {
         config: Arc<DispatcherConfigService>,
         tickets: Arc<TicketService>,
         questions: Arc<QuestionService>,
+        memory: Arc<MemoryService>,
     ) -> Self {
         Self {
             config,
             tickets,
             questions,
+            memory,
         }
+    }
+
+    /// `prompt` followed by the memory section for work in the project, on the board if known.
+    async fn with_section(
+        &self,
+        prompt: String,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+    ) -> Result<String, AppError> {
+        Ok(match self.memory.prompt_section(project, board).await? {
+            Some(section) => format!("{}\n\n{section}", prompt.trim_end()),
+            None => prompt,
+        })
     }
 
     /// Every kind with its default and own template.
@@ -241,11 +261,12 @@ impl DispatcherPromptService {
             .map(str::trim)
             .filter(|key| !key.is_empty());
         let sample = key.is_none();
-        let (run, key, stand_ins) = match key {
-            None => (sample_run(kind, &config), None, Vec::new()),
+        let (run, key, stand_ins, place) = match key {
+            None => (sample_run(kind, &config), None, Vec::new(), (None, None)),
             Some(key) => self.run_for(kind, key, &config).await?,
         };
         let prompt = render_prompt(&run, &config, own).map_err(AppError::internal)?;
+        let prompt = self.with_section(prompt, place.0, place.1).await?;
         Ok(PromptPreview {
             kind,
             key,
@@ -271,8 +292,10 @@ impl DispatcherPromptService {
             feedback,
             ticket,
         });
-        render_prompt(&run, &config, config.prompts.get(PromptKind::Work))
-            .map_err(AppError::internal)
+        let prompt = render_prompt(&run, &config, config.prompts.get(PromptKind::Work))
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
     }
 
     /// The instruction of a merge session; `previous` reports the failed earlier ones.
@@ -295,8 +318,10 @@ impl DispatcherPromptService {
             previous_attempts: previous,
             ticket,
         });
-        render_prompt(&run, &config, config.prompts.get(PromptKind::Merge))
-            .map_err(AppError::internal)
+        let prompt = render_prompt(&run, &config, config.prompts.get(PromptKind::Merge))
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
     }
 
     /// The instruction of a plan run on a ticket.
@@ -310,8 +335,10 @@ impl DispatcherPromptService {
             title: record.title.as_str().to_owned(),
             ticket,
         });
-        render_prompt(&run, &config, config.prompts.get(PromptKind::Plan))
-            .map_err(AppError::internal)
+        let prompt = render_prompt(&run, &config, config.prompts.get(PromptKind::Plan))
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
     }
 
     /// The instruction of a research run on a question.
@@ -325,8 +352,9 @@ impl DispatcherPromptService {
             title: record.title.as_str().to_owned(),
             question: key,
         });
-        render_prompt(&run, &config, config.prompts.get(PromptKind::Research))
-            .map_err(AppError::internal)
+        let prompt = render_prompt(&run, &config, config.prompts.get(PromptKind::Research))
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), None).await
     }
 
     async fn run_for(
@@ -334,7 +362,7 @@ impl DispatcherPromptService {
         kind: PromptKind,
         key: &str,
         config: &DispatcherConfig,
-    ) -> Result<(PromptRun, Option<String>, Vec<&'static str>), AppError> {
+    ) -> Result<(PromptRun, Option<String>, Vec<&'static str>, Place), AppError> {
         if kind == PromptKind::Research {
             let detail = self.questions.get(key).await?;
             let record = detail.view.row.question.record();
@@ -344,7 +372,7 @@ impl DispatcherPromptService {
                 title: record.title.as_str().to_owned(),
                 question: key.clone(),
             });
-            return Ok((run, Some(key), Vec::new()));
+            return Ok((run, Some(key), Vec::new(), (Some(record.project), None)));
         }
         let detail = self.tickets.get(key).await?;
         let record = detail.view.ticket.record();
@@ -392,7 +420,12 @@ impl DispatcherPromptService {
                 vec!["previousAttempts"],
             ),
         };
-        Ok((run, Some(ticket), stand_ins))
+        Ok((
+            run,
+            Some(ticket),
+            stand_ins,
+            (Some(record.project), Some(record.board)),
+        ))
     }
 
     /// The decided questions of a ticket, as the next run should hear them.

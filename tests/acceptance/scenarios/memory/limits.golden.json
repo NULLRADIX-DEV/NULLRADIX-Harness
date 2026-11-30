@@ -1,0 +1,795 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a blank title",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "title": " "
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-title-invalid",
+        "detail": "the entry needs a title",
+        "errors": [
+          {
+            "field": "title",
+            "message": "the entry needs a title"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-title-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a title of two lines",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "title": "a\nb"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-title-invalid",
+        "detail": "the title is one line; details go into the body",
+        "errors": [
+          {
+            "field": "title",
+            "message": "the title is one line; details go into the body"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-title-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a title of 200 characters is fine",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "state": "active",
+        "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+      },
+      "location": "/api/v1/memory/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a title of 201 characters",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-title-invalid",
+        "detail": "the title is too long (201 characters, at most 200)",
+        "errors": [
+          {
+            "field": "title",
+            "message": "the title is too long (201 characters, at most 200)"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-title-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a blank body",
+    "request": {
+      "body": {
+        "body": "\n ",
+        "kind": "rule",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-body-invalid",
+        "detail": "the entry needs a body",
+        "errors": [
+          {
+            "field": "body",
+            "message": "the entry needs a body"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-body-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown kind",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "idea",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-kind-invalid",
+        "detail": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience",
+        "errors": [
+          {
+            "field": "kind",
+            "message": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-kind-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a tag with a space",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "tags": [
+          "two words"
+        ],
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-tags-invalid",
+        "detail": "the tag \"two words\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /",
+        "errors": [
+          {
+            "field": "tags",
+            "message": "the tag \"two words\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-tags-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a tag of 41 characters",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "tags": [
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ],
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-tags-invalid",
+        "detail": "the tag \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /",
+        "errors": [
+          {
+            "field": "tags",
+            "message": "the tag \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-tags-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "21 tags",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "tags": [
+          "t0",
+          "t1",
+          "t2",
+          "t3",
+          "t4",
+          "t5",
+          "t6",
+          "t7",
+          "t8",
+          "t9",
+          "t10",
+          "t11",
+          "t12",
+          "t13",
+          "t14",
+          "t15",
+          "t16",
+          "t17",
+          "t18",
+          "t19",
+          "t20"
+        ],
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-tags-invalid",
+        "detail": "an entry has at most 20 tags",
+        "errors": [
+          {
+            "field": "tags",
+            "message": "an entry has at most 20 tags"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-tags-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "validity ending before it starts",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "title": "T",
+        "validFrom": 10,
+        "validUntil": "<TIME>"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-validity-invalid",
+        "detail": "the entry must become valid before it ends",
+        "errors": [
+          {
+            "field": "validUntil",
+            "message": "the entry must become valid before it ends"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-validity-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a project scope without project",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "scope": "project",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "a project scope needs a project",
+        "errors": [
+          {
+            "field": "project",
+            "message": "a project scope needs a project"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown project",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "project": "NOPE",
+        "scope": "project",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "there is no project NOPE",
+        "errors": [
+          {
+            "field": "project",
+            "message": "there is no project NOPE"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown board",
+    "request": {
+      "body": {
+        "board": "<ID-5>",
+        "body": "x",
+        "kind": "rule",
+        "scope": "board",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "there is no board <ID-5>",
+        "errors": [
+          {
+            "field": "board",
+            "message": "there is no board <ID-5>"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a global scope naming a project",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "project": "ARC",
+        "scope": "global",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "a global scope names no project or board",
+        "errors": [
+          {
+            "field": "scope",
+            "message": "a global scope names no project or board"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown scope",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "scope": "team",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "scope team is invalid; allowed: global, project, board",
+        "errors": [
+          {
+            "field": "scope",
+            "message": "scope team is invalid; allowed: global, project, board"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a search of 21 words",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?q=w0%20w1%20w2%20w3%20w4%20w5%20w6%20w7%20w8%20w9%20w10%20w11%20w12%20w13%20w14%20w15%20w16%20w17%20w18%20w19%20w20"
+    },
+    "response": {
+      "json": {
+        "code": "memory-query-invalid",
+        "detail": "the search has more than 20 words",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search has more than 20 words"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a search of 501 characters",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?q=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "response": {
+      "json": {
+        "code": "memory-query-invalid",
+        "detail": "the search has more than 500 characters",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search has more than 500 characters"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown state filter",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?state=open"
+    },
+    "response": {
+      "json": {
+        "code": "memory-state-invalid",
+        "detail": "state open is invalid; allowed: proposed, active, rejected, archived",
+        "errors": [
+          {
+            "field": "state",
+            "message": "state open is invalid; allowed: proposed, active, rejected, archived"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-state-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a project filter without the project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?scope=project"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "a project filter needs the project",
+        "errors": [
+          {
+            "field": "project",
+            "message": "a project filter needs the project"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a board filter without the board",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?scope=board"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "a board filter needs the board",
+        "errors": [
+          {
+            "field": "board",
+            "message": "a board filter needs the board"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a project and a board together",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?project=ARC&board=<ID-2>"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "filter by a project or by a board, not both",
+        "errors": [
+          {
+            "field": "board",
+            "message": "filter by a project or by a board, not both"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a global filter naming a project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?scope=global&project=ARC"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "the global scope names no project or board",
+        "errors": [
+          {
+            "field": "scope",
+            "message": "the global scope names no project or board"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a title with a text direction mark",
+    "request": {
+      "body": {
+        "body": "x",
+        "kind": "rule",
+        "title": "safe‮txt"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-title-invalid",
+        "detail": "the title holds control, invisible or text direction characters",
+        "errors": [
+          {
+            "field": "title",
+            "message": "the title holds control, invisible or text direction characters"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-title-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a body with a control character",
+    "request": {
+      "body": {
+        "body": "a\u0007b",
+        "kind": "rule",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "memory-body-invalid",
+        "detail": "the body holds control, invisible or text direction characters besides tabs and line ends",
+        "errors": [
+          {
+            "field": "body",
+            "message": "the body holds control, invisible or text direction characters besides tabs and line ends"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-body-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a tag filter of 41 characters",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?tag=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "response": {
+      "json": {
+        "code": "memory-tags-invalid",
+        "detail": "the tag \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /",
+        "errors": [
+          {
+            "field": "tag",
+            "message": "the tag \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-tags-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a note of 1001 characters",
+    "request": {
+      "body": {
+        "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-5>/confirm"
+    },
+    "response": {
+      "json": {
+        "code": "memory-note-invalid",
+        "detail": "the note has more than 1000 characters",
+        "errors": [
+          {
+            "field": "note",
+            "message": "the note has more than 1000 characters"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-note-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown field",
+    "request": {
+      "body": {
+        "body": "x",
+        "colour": "red",
+        "kind": "rule",
+        "title": "T"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: colour: unknown field `colour`, expected one of `scope`, `project`, `board`, `kind`, `title`, `body`, `tags`, `always`, `validFrom`, `validUntil` at line 3 column 10",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  }
+]

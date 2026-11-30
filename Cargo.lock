@@ -1632,6 +1632,8 @@ dependencies = [
  "sha2",
  "strum",
  "thiserror",
+ "unicode-normalization",
+ "unicode-properties",
  "url",
  "uuid",
 ]
