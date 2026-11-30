@@ -144,6 +144,46 @@
   font-weight: 500;
 }
 
+.db-column-fold {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.db-column-fold:hover {
+  color: var(--text);
+}
+
+.db-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* a long column: the slots sit at their measured place and the list keeps the full height */
+.db-cards.is-windowed {
+  display: block;
+  position: relative;
+}
+
+.db-card-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.db-card-item {
+  display: flex;
+  flex-direction: column;
+}
+
 .column-empty {
   padding: 28px 8px;
   border: 1.5px dashed var(--line-dashed);

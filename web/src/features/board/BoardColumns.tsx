@@ -1,45 +1,229 @@
 import { useQuery } from '@tanstack/react-query';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+} from 'react';
 import type { Board } from '../boards/queries';
 import { COLUMNS, COLUMN_LABELS, byColumn } from '../tickets/labels';
-import { ticketsQuery, type Column, type Ticket } from '../tickets/queries';
+import { cardsQuery, type Column, type TicketCard as Card } from '../tickets/queries';
 import { TicketCard } from './TicketCard';
 
 export const WAITING_HINT =
   'Waiting follows from open dependencies; it changes when they are done.';
 
+/** Columns with more cards than this render only the cards in view. */
+export const WINDOWED_FROM = 40;
+/** Columns that start folded away; their count stays in the head. */
+const FOLDED: ReadonlySet<Column> = new Set(['done']);
+/** A first guess of a card's height before it is measured. */
+const CARD_ESTIMATE = 112;
+const CARD_GAP = 8;
+
+interface CardsProps {
+  cards: readonly Card[];
+  label: string;
+  openKey: string | null;
+  onOpen: (key: string) => void;
+}
+
+function CardItem({
+  card,
+  index,
+  total,
+  onOpen,
+}: {
+  card: Card;
+  index: number;
+  total: number;
+  onOpen: (key: string) => void;
+}) {
+  return (
+    <div
+      className="db-card-item"
+      role="listitem"
+      aria-posinset={index + 1}
+      aria-setsize={total}
+      data-key={card.key}
+    >
+      <TicketCard ticket={card} onOpen={onOpen} />
+    </div>
+  );
+}
+
+// A short column: every card is in the page.
+function AllCards({ cards, label, onOpen }: CardsProps) {
+  return (
+    <div className="db-cards" role="list" aria-label={label}>
+      {cards.map((card, index) => (
+        <CardItem key={card.key} card={card} index={index} total={cards.length} onOpen={onOpen} />
+      ))}
+    </div>
+  );
+}
+
+// A long column: the cards in view, plus the focused and the open one so neither is lost.
+function WindowedCards({
+  cards,
+  label,
+  openKey,
+  onOpen,
+  scroller,
+}: CardsProps & { scroller: HTMLElement }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  // the head above the list scrolls with the column, so the list starts below it
+  useLayoutEffect(() => {
+    const top = list.current?.getBoundingClientRect().top;
+    if (top !== undefined) {
+      setOffset(top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    }
+  }, [scroller]);
+  const kept = useMemo(
+    () =>
+      [focusKey, openKey]
+        .map((key) => cards.findIndex((card) => card.key === key))
+        .filter((index) => index >= 0),
+    [cards, focusKey, openKey],
+  );
+  const extract = useCallback(
+    (range: Range) =>
+      [...new Set([...defaultRangeExtractor(range), ...kept])].sort((a, b) => a - b),
+    [kept],
+  );
+  // eslint-disable-next-line react-hooks/incompatible-library -- no React Compiler in this build
+  const virtualizer = useVirtualizer({
+    count: cards.length,
+    getScrollElement: () => scroller,
+    estimateSize: () => CARD_ESTIMATE,
+    gap: CARD_GAP,
+    overscan: 6,
+    scrollMargin: offset,
+    getItemKey: (index) => cards[index]?.key ?? index,
+    rangeExtractor: extract,
+  });
+  function onFocus(event: FocusEvent<HTMLDivElement>) {
+    const item = (event.target as HTMLElement).closest<HTMLElement>('[data-key]');
+    setFocusKey(item?.dataset['key'] ?? null);
+  }
+  function onBlur(event: FocusEvent<HTMLDivElement>) {
+    if (!list.current?.contains(event.relatedTarget)) setFocusKey(null);
+  }
+  return (
+    <div
+      ref={list}
+      className="db-cards is-windowed"
+      role="list"
+      aria-label={label}
+      style={{ height: virtualizer.getTotalSize() }}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    >
+      {virtualizer.getVirtualItems().map((item) => {
+        const card = cards[item.index];
+        if (card === undefined) return null;
+        return (
+          <div
+            key={item.key}
+            ref={virtualizer.measureElement}
+            data-index={item.index}
+            className="db-card-slot"
+            style={{ transform: `translateY(${String(item.start - offset)}px)` }}
+          >
+            <CardItem card={card} index={item.index} total={cards.length} onOpen={onOpen} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function BoardColumn({
   column,
-  tickets,
+  cards,
+  openKey,
   onOpen,
 }: {
   column: Column;
-  tickets: readonly Ticket[];
+  cards: readonly Card[];
+  openKey: string | null;
   onOpen: (key: string) => void;
 }) {
+  // state, not a ref: the list below mounts once the column is in the page
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const foldable = FOLDED.has(column);
+  const [folded, setFolded] = useState(foldable);
+  const listId = useId();
   const locked = column === 'waiting';
+  const name = COLUMN_LABELS[column];
+  const label = `${name}, ${String(cards.length)} ${cards.length === 1 ? 'ticket' : 'tickets'}`;
+  const shown = !folded || cards.length === 0;
   return (
     <section
+      ref={setScroller}
       className={locked ? 'column db-column locked' : 'column db-column'}
-      aria-label={COLUMN_LABELS[column]}
+      aria-label={name}
       data-status={column}
+      data-folded={shown ? undefined : 'true'}
       title={locked ? WAITING_HINT : undefined}
     >
       <div className="column-head">
         <span className="column-dot" aria-hidden="true" />
-        <h2>{COLUMN_LABELS[column]}</h2>
-        <span className="count">{tickets.length}</span>
+        <h2>{name}</h2>
+        <span className="count">{cards.length}</span>
+        {foldable && cards.length > 0 && (
+          <button
+            type="button"
+            className="db-column-fold"
+            aria-expanded={!folded}
+            aria-controls={listId}
+            onClick={() => {
+              setFolded(!folded);
+            }}
+          >
+            {folded ? `Show ${String(cards.length)}` : 'Hide'}
+          </button>
+        )}
       </div>
-      {tickets.length === 0 && <div className="column-empty">No tickets</div>}
-      {tickets.map((ticket) => (
-        <TicketCard key={ticket.key} ticket={ticket} onOpen={onOpen} />
-      ))}
+      <div id={listId} hidden={!shown}>
+        {cards.length === 0 && <div className="column-empty">No tickets</div>}
+        {shown &&
+          cards.length > 0 &&
+          (cards.length > WINDOWED_FROM ? (
+            scroller && (
+              <WindowedCards
+                cards={cards}
+                label={label}
+                openKey={openKey}
+                onOpen={onOpen}
+                scroller={scroller}
+              />
+            )
+          ) : (
+            <AllCards cards={cards} label={label} openKey={openKey} onOpen={onOpen} />
+          ))}
+      </div>
     </section>
   );
 }
 
 // The eight columns of a board with the cards in the order the daemon returns them.
-export function BoardColumns({ board, onOpen }: { board: Board; onOpen: (key: string) => void }) {
-  const { status, data } = useQuery(ticketsQuery(board.id));
+export function BoardColumns({
+  board,
+  openKey,
+  onOpen,
+}: {
+  board: Board;
+  openKey: string | null;
+  onOpen: (key: string) => void;
+}) {
+  const { status, data } = useQuery(cardsQuery(board.id));
   if (status === 'pending') return <p className="muted">Loading tickets...</p>;
   if (status === 'error') return <p className="form-error">Could not load the tickets.</p>;
   const columns = byColumn(data);
@@ -49,7 +233,8 @@ export function BoardColumns({ board, onOpen }: { board: Board; onOpen: (key: st
         <BoardColumn
           key={column}
           column={column}
-          tickets={columns.get(column) ?? []}
+          cards={columns.get(column) ?? []}
+          openKey={openKey}
           onOpen={onOpen}
         />
       ))}

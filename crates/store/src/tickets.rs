@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use async_trait::async_trait;
 use nullradix_app::questions::OpenQuestion;
 use nullradix_app::tickets::{
-    HistoryLine, Reach, StepProgress, TicketRead, TicketRepository, TicketRow, TicketScope,
-    TicketSnapshot, TicketWrite,
+    CardRow, CardSnapshot, CardTexts, HistoryLine, Reach, StepProgress, TicketRead,
+    TicketRepository, TicketRow, TicketScope, TicketSnapshot, TicketWrite,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity, boards, projects, tickets};
 use nullradix_domain::{
@@ -343,21 +344,99 @@ async fn steps(connection: &mut SqliteConnection, ticket: Uuid) -> Result<Vec<St
         .collect())
 }
 
+impl Lists {
+    async fn read(connection: &mut SqliteConnection, rids: &str) -> Result<Self, StoreError> {
+        Ok(Self {
+            labels: labels(&mut *connection, rids).await?,
+            depends_on: dependencies(&mut *connection, rids).await?,
+            progress: progress(&mut *connection, rids).await?,
+            open_questions: questions::open_by_ticket(connection, rids).await?,
+        })
+    }
+}
+
 async fn ticket_rows(
     connection: &mut SqliteConnection,
     at: Selection,
 ) -> Result<Vec<TicketRow>, StoreError> {
     let rids = selected(&mut *connection, at).await?;
     let rows = rows(&mut *connection, &rids).await?;
-    let mut lists = Lists {
-        labels: labels(&mut *connection, &rids).await?,
-        depends_on: dependencies(&mut *connection, &rids).await?,
-        progress: progress(&mut *connection, &rids).await?,
-        open_questions: questions::open_by_ticket(connection, &rids).await?,
-    };
+    let mut lists = Lists::read(connection, &rids).await?;
     rows.into_iter()
         .map(|row| row.into_ticket_row(&mut lists))
         .collect()
+}
+
+/// The characters `str::trim` drops, so a card calls a text blank exactly where Rust does.
+static WHITESPACE: LazyLock<String> = LazyLock::new(|| {
+    (0..=u32::from(char::MAX))
+        .filter_map(char::from_u32)
+        .filter(|c| c.is_whitespace())
+        .collect()
+});
+
+struct CardColumns {
+    id: Uuid,
+    project_key: String,
+    number: i64,
+    title: String,
+    status: String,
+    priority: String,
+    assignee: Option<String>,
+    needs_planning: i64,
+    blocked_reason: Option<String>,
+    has_plan: bool,
+    has_handbook: bool,
+    has_diagram: bool,
+    version: i64,
+}
+
+impl CardColumns {
+    fn into_card(self, lists: &mut Lists) -> Result<CardRow, StoreError> {
+        Ok(CardRow {
+            key: ticket_key(&self.project_key, self.number)?,
+            title: TicketTitle::parse(&self.title).map_err(|_| corrupt("ticket title"))?,
+            status: status(&self.status)?,
+            priority: Priority::parse(&self.priority).map_err(|_| corrupt("priority"))?,
+            labels: lists.labels.remove(&self.id).unwrap_or_default(),
+            assignee: self.assignee,
+            needs_planning: self.needs_planning != 0,
+            blocked_reason: self.blocked_reason,
+            texts: CardTexts {
+                plan: self.has_plan,
+                handbook: self.has_handbook,
+                diagram: self.has_diagram,
+            },
+            depends_on: lists.depends_on.remove(&self.id).unwrap_or_default(),
+            steps: lists.progress.remove(&self.id).unwrap_or_default(),
+            open_questions: lists.open_questions.remove(&self.id).unwrap_or_default(),
+            version: Version::from_stored(self.version),
+        })
+    }
+}
+
+/// The card fields of these tickets; the long texts stay in the database as flags.
+async fn card_columns(
+    connection: &mut SqliteConnection,
+    rids: &str,
+) -> Result<Vec<CardColumns>, StoreError> {
+    let whitespace = WHITESPACE.as_str();
+    Ok(sqlx::query_as!(
+        CardColumns,
+        r#"SELECT t.id AS "id: Uuid", p.key AS project_key, t.number, t.title, t.status,
+                  t.priority, t.assignee, t.needs_planning, t.blocked_reason,
+                  trim(t.plan, ?2) <> '' AS "has_plan!: bool",
+                  trim(t.handbook, ?2) <> '' AS "has_handbook!: bool",
+                  trim(t.diagram, ?2) <> '' AS "has_diagram!: bool",
+                  t.version
+           FROM tickets t
+           JOIN projects p ON p.id = t.project_id
+           WHERE t.rid IN (SELECT value FROM json_each(?1))"#,
+        rids,
+        whitespace,
+    )
+    .fetch_all(connection)
+    .await?)
 }
 
 /// Keys as a JSON list of `[project, number]` pairs.
@@ -515,6 +594,24 @@ impl TicketRepository for Store {
             steps,
             comments,
         }))
+    }
+
+    async fn cards(&self, scope: TicketScope) -> Result<CardSnapshot, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let rids = selected(&mut read, Selection::from(scope)).await?;
+        let columns = card_columns(&mut read, &rids).await?;
+        if columns.is_empty() {
+            missing_scope(&mut read, scope).await?;
+        }
+        let mut lists = Lists::read(&mut read, &rids).await?;
+        let cards = columns
+            .into_iter()
+            .map(|card| card.into_card(&mut lists))
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        let keys = key_list(cards.iter().map(|card| &card.key));
+        let index = dependency_index(&mut read, &keys, Reach::Direct).await?;
+        read.commit().await.map_err(database)?;
+        Ok(CardSnapshot { cards, index })
     }
 }
 

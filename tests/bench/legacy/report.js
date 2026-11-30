@@ -75,6 +75,12 @@ for (const size of Object.keys(legacy).filter((key) => /^\d+$/.test(key))) {
         b.ticketList,
         ' ms',
       ],
+      [
+        `card list of the board (${String(b.cardList?.kb ?? '-')} KB)`,
+        undefined,
+        b.cardList,
+        ' ms',
+      ],
       ['board switch (small board)', a.boardSwitch, b.boardSwitch, ' ms'],
       ['ticket detail', a.ticketDetail, b.ticketDetail, ' ms'],
       ['runs of a ticket', a.ticketRuns, b.ticketRuns, ' ms'],

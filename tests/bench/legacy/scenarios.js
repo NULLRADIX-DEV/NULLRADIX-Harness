@@ -46,6 +46,8 @@ export async function httpScenarios(app, seed, runs, log) {
 
   out.boards = await sized(runs, () => app.listBoards());
   out.ticketList = await sized(runs, () => app.ticketList(board));
+  const cards = app.cardList && (await app.cardList(board).catch(() => undefined));
+  if (cards) out.cardList = await sized(runs, () => app.cardList(board));
   out.boardSwitch = await sized(runs, () => app.ticketList(seed.side));
   let at = 0;
   out.ticketDetail = await sized(runs, () =>

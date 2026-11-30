@@ -14,9 +14,9 @@ use nullradix_app::comments::CommentWrite;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{NewQuestion, OpenQuestion, QuestionService, QuestionWrite};
 use nullradix_app::tickets::{
-    NewTicket, PlanInput, Reach, StepGuard, StepPatch, TicketDetail, TicketFilter, TicketPatch,
-    TicketRead, TicketRepository, TicketScope, TicketService, TicketSnapshot, TicketWrite,
-    WriteOptions,
+    CardSnapshot, NewTicket, PlanInput, Reach, StepGuard, StepPatch, TicketDetail, TicketFilter,
+    TicketPatch, TicketRead, TicketRepository, TicketScope, TicketService, TicketSnapshot,
+    TicketWrite, WriteOptions,
 };
 use nullradix_app::worktrees::{WorktreeEntry, WorktreeWrite};
 use nullradix_app::{
@@ -1856,6 +1856,10 @@ impl TicketRepository for Rival {
     async fn get(&self, key: &TicketKey) -> Result<Option<TicketRead>, AppError> {
         self.store.get(key).await
     }
+
+    async fn cards(&self, scope: TicketScope) -> Result<CardSnapshot, AppError> {
+        self.store.cards(scope).await
+    }
 }
 
 #[tokio::test]
@@ -2094,6 +2098,10 @@ impl TicketRepository for Reading {
 
     async fn get(&self, key: &TicketKey) -> Result<Option<TicketRead>, AppError> {
         self.store.get(key).await
+    }
+
+    async fn cards(&self, scope: TicketScope) -> Result<CardSnapshot, AppError> {
+        self.store.cards(scope).await
     }
 }
 
@@ -3041,4 +3049,133 @@ async fn a_write_closing_a_cycle_waits_for_the_one_in_flight_and_is_refused() {
     let (first, second) = tokio::join!(first, second);
     assert!(first.is_ok(), "{first:?}");
     assert_eq!(second.unwrap_err().code(), "dependency-cycle");
+}
+
+#[tokio::test]
+async fn cards_show_what_the_list_shows_and_flag_texts_blank_as_rust_trims() {
+    let fx = fixture().await;
+    let (arc, _) = crossing_boards(&fx).await;
+    let blank: String = (0..=u32::from(char::MAX))
+        .filter_map(char::from_u32)
+        .filter(|c| c.is_whitespace())
+        .collect();
+    let texts = [("ARC-2", blank.clone()), ("ARC-3", format!("{blank}x"))];
+    for (key, text) in texts {
+        let version = fx
+            .tickets
+            .get(key)
+            .await
+            .unwrap()
+            .view
+            .ticket
+            .record()
+            .version;
+        let patch = TicketPatch {
+            plan: Some(text.clone()),
+            handbook: Some(text.clone()),
+            diagram: Some(text),
+            ..TicketPatch::default()
+        };
+        fx.update(key, patch, version.value(), PERSON)
+            .await
+            .unwrap();
+    }
+    let scope = TicketScope {
+        project: None,
+        board: Some(arc.id()),
+    };
+    let cards = fx.tickets.cards(scope).await.unwrap();
+    let views = fx
+        .tickets
+        .list(&TicketFilter {
+            scope,
+            ..TicketFilter::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(cards.len(), views.len());
+    for (card, view) in cards.iter().zip(&views) {
+        let record = view.ticket.record();
+        let question_keys: Vec<_> = view.open_questions.iter().map(|q| &q.key).collect();
+        let card_questions: Vec<_> = card.card.open_questions.iter().map(|q| &q.key).collect();
+        assert_eq!(
+            (
+                &card.card.key,
+                card.card.title.as_str(),
+                card.card.status,
+                card.card.priority,
+                &card.card.labels,
+                &card.card.assignee,
+                card.card.needs_planning,
+            ),
+            (
+                &record.key,
+                record.title.as_str(),
+                record.status,
+                record.priority,
+                &record.labels,
+                &record.assignee,
+                record.needs_planning,
+            ),
+        );
+        assert_eq!(
+            (
+                &card.card.blocked_reason,
+                card.card.version,
+                card.card.steps,
+                card_questions,
+                card.column,
+                &card.depends_open,
+            ),
+            (
+                &record.blocked_reason,
+                record.version,
+                view.steps,
+                question_keys,
+                view.column,
+                &view.depends_open,
+            ),
+            "{}",
+            record.key
+        );
+        let shown = |text: &str| !text.trim().is_empty();
+        assert_eq!(
+            (
+                card.card.texts.plan,
+                card.card.texts.handbook,
+                card.card.texts.diagram
+            ),
+            (
+                shown(&record.plan),
+                shown(&record.handbook),
+                shown(&record.diagram)
+            ),
+            "{}",
+            record.key
+        );
+    }
+    let flags = |key: &str| {
+        let found = cards
+            .iter()
+            .find(|card| card.card.key.to_string() == key)
+            .unwrap();
+        found.card.texts
+    };
+    assert!(!flags("ARC-0002").plan && !flags("ARC-0002").diagram);
+    assert!(flags("ARC-0003").plan && flags("ARC-0003").handbook);
+
+    let elsewhere = TicketScope {
+        project: None,
+        board: Some(Id::from_uuid(uuid::Uuid::now_v7())),
+    };
+    let listed = fx
+        .tickets
+        .list(&TicketFilter {
+            scope: elsewhere,
+            ..TicketFilter::default()
+        })
+        .await
+        .unwrap_err();
+    let carded = fx.tickets.cards(elsewhere).await.unwrap_err();
+    assert_eq!(carded.code(), listed.code());
 }

@@ -404,6 +404,30 @@ describe('TicketPanel', () => {
     expect(panel.getByRole('combobox', { name: 'Status' })).toHaveValue('in-progress');
   });
 
+  it('moves the card on the answer to the move, before the cards come again', async () => {
+    const { api } = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let refetches = 0;
+    api.set('GET /api/v1/cards', async () => {
+      refetches += 1;
+      await held;
+      return json(200, { items: [] });
+    });
+    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
+
+    const progress = screen.getByRole('region', { name: 'In progress' });
+    expect(await within(progress).findByText('Show the board')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(refetches).toBeGreaterThan(0);
+    });
+    release();
+  });
+
   it('checks a step and adds one', async () => {
     const { api } = server();
     renderApp('/board');

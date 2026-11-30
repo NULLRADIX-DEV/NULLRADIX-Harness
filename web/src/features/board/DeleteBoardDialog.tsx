@@ -5,7 +5,7 @@ import { settled } from '../../shared/query/settled';
 import { FormError } from '../../shared/ui/FormError';
 import { useDeleteBoard } from '../boards/manage';
 import type { Board } from '../boards/queries';
-import { ticketsQuery } from '../tickets/queries';
+import { cardsQuery } from '../tickets/queries';
 import { deleteBoardProblem, ticketCount } from './boardMessages';
 import { Modal } from './Modal';
 
@@ -19,7 +19,7 @@ export function DeleteBoardDialog({
   onClose: () => void;
   onDeleted: (board: Board, deletedTickets: number) => void;
 }) {
-  const tickets = useQuery(ticketsQuery(board.id));
+  const tickets = useQuery(cardsQuery(board.id));
   const remove = useDeleteBoard();
   // the tick counts for the number of open tickets it was given for
   const [tickedFor, setTickedFor] = useState<number | null>(null);

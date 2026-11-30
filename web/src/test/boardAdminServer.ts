@@ -2,7 +2,7 @@ import type { Repository, Runner } from '../features/boards/manage';
 import type { Board } from '../features/boards/queries';
 import type { Project } from '../features/projects/queries';
 import type { Ticket } from '../features/tickets/queries';
-import { BOARD_ID, PROJECT_ID, board, ticket } from './boardServer';
+import { BOARD_ID, PROJECT_ID, board, cardOf, ticket } from './boardServer';
 import { fakeApi, json, problem } from './fakeApi';
 
 export const RUNNER_ID = '0190a0b0-0000-7000-8000-0000000000d1';
@@ -47,9 +47,10 @@ export function boardAdminServer(options: Options = {}) {
   const api = fakeApi({
     'GET /api/v1/projects': () => json(200, { items: projects }),
     'GET /api/v1/boards': () => json(200, { items: boards.map(counted) }),
-    'GET /api/v1/tickets': (request) => {
+    'GET /api/v1/cards': (request) => {
       const boardId = new URL(request.url).searchParams.get('boardId');
-      return json(200, { items: tickets.filter((item) => item.boardId === boardId) });
+      const items = tickets.filter((item) => item.boardId === boardId).map(cardOf);
+      return json(200, { items });
     },
     'GET /api/v1/runners': () => json(200, { items: [runner] }),
     'GET /api/v1/repositories': () => json(200, { items: checkout ? [checkout] : [] }),
