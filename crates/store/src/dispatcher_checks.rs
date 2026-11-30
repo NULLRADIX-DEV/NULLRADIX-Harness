@@ -23,7 +23,7 @@ fn corrupt() -> StoreError {
     StoreError::Corrupt(String::from("invalid dispatcher checks"))
 }
 
-/// The rows as steps; a step the domain would refuse means corruption.
+/// The rows as steps; a blank field or a limit below one minute means corruption.
 fn steps_of(json: &str) -> Result<Vec<CheckStep>, StoreError> {
     let rows: Vec<StepRow> = serde_json::from_str(json).map_err(|_| corrupt())?;
     rows.into_iter()

@@ -1,6 +1,6 @@
 //! One shell command of a worktree setup or check, run in its folder inside the worktree.
 
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -153,17 +153,28 @@ pub(crate) fn run_step(
         Ok(command) => command,
         Err(message) => return not_run(message),
     };
+    // one pipe for both streams keeps the lines in the order the command printed them
+    let (reader, writer) = match io::pipe() {
+        Ok(pipe) => pipe,
+        Err(error) => return not_run(error.to_string()),
+    };
+    let errors = match writer.try_clone() {
+        Ok(errors) => errors,
+        Err(error) => return not_run(error.to_string()),
+    };
     command
         .current_dir(&folder)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut tree = match ProcessTree::spawn(&mut command) {
+        .stdout(writer)
+        .stderr(errors);
+    let spawned = ProcessTree::spawn(&mut command);
+    // the command holds the writing ends; the reader ends only once they are closed
+    drop(command);
+    let mut tree = match spawned {
         Ok(tree) => tree,
         Err(error) => return not_run(error.to_string()),
     };
-    let stdout = drain(tree.take_stdout());
-    let stderr = drain(tree.take_stderr());
+    let printed = drain(Some(reader));
     let started = Instant::now();
     let (code, timed_out) = loop {
         match tree.try_wait() {
@@ -182,14 +193,7 @@ pub(crate) fn run_step(
             Err(error) => return not_run(error.to_string()),
         }
     };
-    let mut output = tail(&stdout.join().unwrap_or_default());
-    let errors = tail(&stderr.join().unwrap_or_default());
-    if !errors.is_empty() {
-        if !output.is_empty() && !output.ends_with('\n') {
-            output.push('\n');
-        }
-        output.push_str(&errors);
-    }
+    let output = tail(&printed.join().unwrap_or_default());
     if code != Some(0) || timed_out {
         return StepEnd::Failed {
             code,
@@ -227,6 +231,30 @@ mod tests {
     fn a_missing_git_bash_error_names_the_path() {
         let error = configured_bash(Some("/no/such/bash")).unwrap_err();
         assert!(error.contains("/no/such/bash"), "{error}");
+    }
+
+    #[test]
+    fn errors_and_output_stay_in_the_order_they_were_printed() {
+        let temp = tempfile::tempdir().unwrap();
+        let step = StepCommand {
+            root: temp.path(),
+            cwd: ".",
+            run: "echo first 1>&2 && echo second && echo third 1>&2 && exit 1",
+            timeout: Duration::from_secs(30),
+            git_bash: None,
+        };
+        let StepEnd::Failed { output, .. } =
+            run_step(step, &CancellationToken::new(), &NetworkShares::default())
+        else {
+            panic!("the step must fail");
+        };
+        let at = |word: &str| {
+            output
+                .find(word)
+                .unwrap_or_else(|| panic!("{word}: {output}"))
+        };
+        assert!(at("first") < at("second"), "{output}");
+        assert!(at("second") < at("third"), "{output}");
     }
 
     #[test]

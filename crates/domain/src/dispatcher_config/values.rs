@@ -281,6 +281,8 @@ pub struct WorktreeSetupStep {
 
 /// Longest command of a check step, in characters.
 pub const CHECK_COMMAND_MAX: usize = 2000;
+/// Longest folder of a check step, in characters.
+pub const CHECK_FOLDER_MAX: usize = 400;
 /// Most check steps a configuration holds.
 pub const CHECK_STEPS_MAX: usize = 20;
 /// Longest time limit of a check step, in minutes.

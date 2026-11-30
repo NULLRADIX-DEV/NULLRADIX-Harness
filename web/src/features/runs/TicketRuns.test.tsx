@@ -261,9 +261,7 @@ describe('checks on the Runs tab', () => {
     renderApp('/board');
     const runs = await openRunsTab(/^Runs/);
     const checks = await runs.findByRole('region', { name: 'Checks' });
-    expect(
-      within(checks).getByText('A required check failed; the ticket went back to the agent.'),
-    ).toBeInTheDocument();
+    expect(within(checks).getByText('A required check failed.')).toBeInTheDocument();
     const items = within(checks).getAllByRole('listitem');
     expect(items.map((item) => item.className)).toEqual(['', 'run-check-fail', '']);
     expect(within(checks).getByText('required, passed, 2 s')).toBeInTheDocument();

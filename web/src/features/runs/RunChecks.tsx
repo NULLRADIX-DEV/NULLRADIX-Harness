@@ -19,16 +19,12 @@ export function checkCause(result: CheckResult): string {
   return STATUS_TEXT[result.status];
 }
 
-// The project checks after a work run; a failed required one sent the ticket back.
+// The project checks after a work run; a failed required one counts against the work.
 export function RunChecks({ report }: { report: CheckReport }) {
   return (
     <section className="run-checks" aria-label="Checks">
       <h4>Checks</h4>
-      {report.requiredFailed && (
-        <p className="run-abort-reason">
-          A required check failed; the ticket went back to the agent.
-        </p>
-      )}
+      {report.requiredFailed && <p className="run-abort-reason">A required check failed.</p>}
       <ul>
         {report.results.map((result, at) => {
           const failed = result.status === 'failed' || result.status === 'timed-out';

@@ -6,11 +6,11 @@ use super::values::{
     Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
 };
 
-/// Folder and command of each check; whether it is required and its limit run nothing new.
-fn commands(checks: &[CheckStep]) -> Vec<(&str, &str)> {
+/// What a check runs and whether it gates the ticket; an agent must not relax its own gate.
+fn commands(checks: &[CheckStep]) -> Vec<(&str, &str, bool)> {
     checks
         .iter()
-        .map(|step| (step.cwd.as_str(), step.run.as_str()))
+        .map(|step| (step.cwd.as_str(), step.run.as_str(), step.required))
         .collect()
 }
 
@@ -328,18 +328,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_folder_and_command_of_a_check_need_the_step_up() {
+    fn only_the_time_limit_of_a_check_goes_without_the_step_up() {
         let base = DispatcherConfig {
             checks: vec![check(".", "cargo test", true)],
             ..DispatcherConfig::default()
         };
-        let mut relaxed = base.clone();
-        relaxed.checks[0].required = false;
-        relaxed.checks[0].timeout_minutes = 30;
-        assert_eq!(base.command_fields_changed(&relaxed), Vec::<&str>::new());
+        let mut longer = base.clone();
+        longer.checks[0].timeout_minutes = 30;
+        assert_eq!(base.command_fields_changed(&longer), Vec::<&str>::new());
         for changed in [
             vec![check("web", "cargo test", true)],
             vec![check(".", "cargo build", true)],
+            vec![check(".", "cargo test", false)],
             vec![
                 check(".", "cargo test", true),
                 check(".", "npm test", false),

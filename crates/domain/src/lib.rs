@@ -93,16 +93,16 @@ pub use dispatch_stats::{
     local_day_of, parse_stats_kind, wants_config,
 };
 pub use dispatcher_config::{
-    AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_STEPS_MAX,
-    CHECK_TIMEOUT_MAX_MINUTES, CheckStep, ClaudeSettings, ConfigError, ConfigFieldError,
-    DEFAULT_ALLOWED_TOOLS, DispatcherConfig, EFFORT_LEVELS, FALLBACK_PROFILE, FINGERPRINT_HASH_LEN,
-    Fingerprint, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeRun, MergeStrategy,
-    PLAN_AGENT_PREFIX, PROFILE_NAME_MAX, PlaceholderInfo, PlanRun, PlanningSettings, Profile,
-    PromptKind, PromptRun, PromptTemplates, PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart,
-    ResearchRun, ResearchSettings, Rule, RuleCondition, TimeWindow, UnknownPlaceholders, WorkRun,
-    WorktreeSetupStep, default_template, effort_problem, missing_parts, model_problem,
-    placeholder_names, placeholders, render_prompt, render_template, required_parts, size_problem,
-    unknown_placeholders,
+    AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX,
+    CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep, ClaudeSettings, ConfigError,
+    ConfigFieldError, DEFAULT_ALLOWED_TOOLS, DispatcherConfig, EFFORT_LEVELS, FALLBACK_PROFILE,
+    FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES,
+    MergeRun, MergeStrategy, PLAN_AGENT_PREFIX, PROFILE_NAME_MAX, PlaceholderInfo, PlanRun,
+    PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates, PromptValues,
+    RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule, RuleCondition,
+    TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep, default_template, effort_problem,
+    missing_parts, model_problem, placeholder_names, placeholders, render_prompt, render_template,
+    required_parts, size_problem, unknown_placeholders,
 };
 pub use favorite::{
     FAVORITE_NOTE_MAX, Favorite, FavoriteRecord, Resumption, favorite_note, resume_command,

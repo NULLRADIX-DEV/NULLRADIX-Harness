@@ -108,7 +108,7 @@ impl TicketStarter {
         };
         {
             let mut launching = self.launching.lock();
-            // a setup or checks in the same folder go first; shutting down starts nothing
+            // a setup or checks in the same folder go first, a shutdown starts nothing
             let busy = launching
                 .iter()
                 .any(|(other, entry)| *other == key || same_folder(&entry.cwd, &request.root));
@@ -128,13 +128,18 @@ impl TicketStarter {
                 },
             );
         }
+        // the folder is reserved first: a setup ending now starts its run before giving it back
+        let guard = CheckGuard {
+            starter: Arc::clone(self),
+            key: key.clone(),
+        };
+        if self.busy(&request.root).await? {
+            return Ok(Checked::Pending);
+        }
         let this = Arc::clone(self);
         let run = run.id();
         tokio::spawn(async move {
-            let _guard = CheckGuard {
-                starter: Arc::clone(&this),
-                key: key.clone(),
-            };
+            let _guard = guard;
             this.check_now(&key, run, &request).await;
         });
         Ok(Checked::Pending)

@@ -923,7 +923,203 @@
       }
     },
     {
-      "name": "the person makes that check advisory, no command changes",
+      "name": "a token cannot make a required check advisory",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/dispatcher/config",
+        "body": {
+          "version": 2,
+          "config": {
+            "accountLimitPercent": 90,
+            "accountReserveFiveHour": 10,
+            "accountReserveWeek": 2,
+            "accountResetGraceMinutes": 30,
+            "accountStrategy": "most-free",
+            "agentPrefix": "worker-",
+            "allowFable": false,
+            "autopilot": {
+              "enabled": false,
+              "exceptLabel": "interactive",
+              "maxMergeSessions": 3
+            },
+            "claude": {
+              "allowedTools": [
+                "Read",
+                "Edit",
+                "Write",
+                "Glob",
+                "Grep",
+                "Bash(nullradix ticket show:*)",
+                "Bash(nullradix ticket list:*)",
+                "Bash(nullradix ticket comment:*)",
+                "Bash(nullradix ticket set:*)",
+                "Bash(nullradix ticket done:*)",
+                "Bash(nullradix step check:*)",
+                "Bash(nullradix step add:*)",
+                "Bash(nullradix step edit:*)",
+                "Bash(nullradix note add:*)",
+                "Bash(nullradix note list:*)",
+                "Bash(nullradix note seen:*)",
+                "Bash(nullradix note show:*)",
+                "Bash(nullradix question add:*)",
+                "Bash(nullradix question show:*)",
+                "Bash(nullradix question list:*)",
+                "Bash(nullradix question comment:*)",
+                "Bash(npm test:*)",
+                "Bash(npm run:*)",
+                "Bash(git status:*)",
+                "Bash(git diff:*)",
+                "Bash(git log:*)",
+                "Bash(git branch:*)",
+                "Bash(git add:*)",
+                "Bash(git commit:*)"
+              ],
+              "command": "claude",
+              "effort": null,
+              "extraArgs": [],
+              "gitBashPath": null,
+              "maxTurns": 80,
+              "model": "sonnet",
+              "permissionMode": "acceptEdits",
+              "timeoutMinutes": 60,
+              "useSubscription": true
+            },
+            "defaultProfile": "medium",
+            "enabled": false,
+            "escalate": true,
+            "joinWorktrees": "none",
+            "ladder": ["small", "medium", "large"],
+            "maxAttempts": 2,
+            "mergeStrategy": "merge",
+            "optInLabel": "auto",
+            "optOutLabel": "manual",
+            "pauseMinutesOnLimit": 60,
+            "planning": {
+              "acceptance": true,
+              "auto": false,
+              "profile": null,
+              "wip": 1
+            },
+            "profiles": [
+              {
+                "accounts": [],
+                "effort": "high",
+                "id": "{{profile0}}",
+                "maxTurns": 40,
+                "model": "sonnet",
+                "name": "small",
+                "timeoutMinutes": 45
+              },
+              {
+                "accounts": [],
+                "effort": "high",
+                "id": "{{profile1}}",
+                "maxTurns": 80,
+                "model": "opus",
+                "name": "medium",
+                "timeoutMinutes": 90
+              },
+              {
+                "accounts": [],
+                "effort": "max",
+                "id": "{{profile2}}",
+                "maxTurns": 150,
+                "model": "opus",
+                "name": "large",
+                "timeoutMinutes": 120
+              }
+            ],
+            "promptExtra": "",
+            "prompts": {
+              "merge": null,
+              "plan": null,
+              "research": null,
+              "work": null
+            },
+            "research": {
+              "auto": false,
+              "maxPerDay": 10,
+              "profile": null,
+              "wip": 1
+            },
+            "reviewBeforeMerge": true,
+            "rules": [
+              {
+                "accounts": [],
+                "id": "{{rule0}}",
+                "profile": "small",
+                "when": {
+                  "filesMin": null,
+                  "labels": ["docs", "typo", "small"],
+                  "planMinChars": null,
+                  "priorities": null
+                }
+              },
+              {
+                "accounts": [],
+                "id": "{{rule1}}",
+                "profile": "large",
+                "when": {
+                  "filesMin": null,
+                  "labels": ["architecture", "refactoring"],
+                  "planMinChars": null,
+                  "priorities": null
+                }
+              },
+              {
+                "accounts": [],
+                "id": "{{rule2}}",
+                "profile": "large",
+                "when": {
+                  "filesMin": null,
+                  "labels": null,
+                  "planMinChars": null,
+                  "priorities": ["urgent"]
+                }
+              },
+              {
+                "accounts": [],
+                "id": "{{rule3}}",
+                "profile": "large",
+                "when": {
+                  "filesMin": 6,
+                  "labels": null,
+                  "planMinChars": null,
+                  "priorities": null
+                }
+              }
+            ],
+            "staleMinutes": 150,
+            "window": null,
+            "wip": 1,
+            "worktreeSetup": [],
+            "worktreeSetupTimeoutMinutes": 15,
+            "checks": [
+              {
+                "cwd": ".",
+                "run": "echo build ok",
+                "required": true,
+                "timeoutMinutes": 5
+              },
+              {
+                "cwd": ".",
+                "run": "echo two warnings && exit 2",
+                "required": false,
+                "timeoutMinutes": 5
+              },
+              {
+                "cwd": ".",
+                "run": "echo tests failed && exit 3",
+                "required": false,
+                "timeoutMinutes": 5
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "the person makes that check advisory",
       "http": {
         "method": "PUT",
         "path": "/api/v1/dispatcher/config",
@@ -1116,7 +1312,8 @@
             ]
           }
         },
-        "keep": ["version", "config.checks"]
+        "keep": ["version", "config.checks"],
+        "auth": "session"
       }
     },
     {

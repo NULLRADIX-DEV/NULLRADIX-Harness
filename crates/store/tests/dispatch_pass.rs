@@ -9250,7 +9250,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn checks_wait_for_a_setup_that_started_in_their_folder() {
+async fn checks_wait_for_the_setup_and_the_run_of_another_ticket_in_their_folder() {
     let f = fixture().await;
     f.configure(|config| {
         config.enabled = true;
@@ -9276,7 +9276,7 @@ async fn checks_wait_for_a_setup_that_started_in_their_folder() {
     *f.setup.release.lock().unwrap() = Some(gate.clone());
     // the run ends between the settling and the starts of this pass: the setup goes first
     *f.hook.finish_on_list.lock().unwrap() = Some(run);
-    assert_eq!(f.dispatcher.pass.run().await.started, [second]);
+    assert_eq!(f.dispatcher.pass.run().await.started, [second.clone()]);
     f.setup.entered.notified().await;
     let during = f.dispatcher.pass.run().await;
     assert!(during.errors.is_empty(), "{during:?}");
@@ -9284,9 +9284,50 @@ async fn checks_wait_for_a_setup_that_started_in_their_folder() {
     assert_eq!(f.outcome(run).await, None);
     gate.notify_one();
     f.dispatcher.starter.wait_idle().await;
+    // the run of the second ticket works in the folder now
+    let busy = f.dispatcher.pass.run().await;
+    assert!(busy.errors.is_empty(), "{busy:?}");
+    assert!(f.checks.runs.lock().unwrap().is_empty());
+    assert!(f.dispatcher.starter.checking().is_empty());
+    assert_eq!(f.outcome(run).await, None);
+    f.agent_changes(&second, "done", None).await;
+    f.finish_run(&second).await;
     f.pass_through_checks().await;
-    assert_eq!(f.checks.runs.lock().unwrap().len(), 1);
+    let first_checks = f.checks.runs.lock().unwrap().first().cloned().unwrap();
+    assert_eq!(
+        first_checks.root,
+        f.run_of(run).await.dispatch().unwrap().cwd
+    );
     assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Review));
+}
+
+#[tokio::test]
+async fn autopilot_merges_a_finished_ticket_only_after_its_checks() {
+    let f = fixture().await;
+    f.configure(|config| {
+        config.autopilot.enabled = true;
+        config.checks = vec![check_step("cargo test", true)];
+    })
+    .await;
+    f.enable().await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let key = f.start_tickets(1).await.remove(0);
+    f.agent_changes(&key, "done", None).await;
+    let run = f.finish_run(&key).await;
+    let first = f.dispatcher.pass.run().await;
+    f.checks.entered.notified().await;
+    // the catch-up of the same pass leaves a ticket alone while its run waits for checks
+    assert!(first.merged.is_empty(), "{first:?}");
+    assert!(f.jobs_of(&key).await.is_empty());
+    let during = f.dispatcher.pass.run().await;
+    assert!(during.merged.is_empty(), "{during:?}");
+    assert!(f.jobs_of(&key).await.is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Done));
+    assert_eq!(f.jobs_of(&key).await.len(), 1);
 }
 
 #[tokio::test]

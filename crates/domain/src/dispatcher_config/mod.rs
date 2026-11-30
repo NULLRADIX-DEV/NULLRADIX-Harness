@@ -19,7 +19,7 @@ pub use prompt_run::{
 };
 pub use prompt_template::{PromptValues, UnknownPlaceholders, placeholder_names, render_template};
 pub use values::{
-    AccountStrategy, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_STEPS_MAX,
+    AccountStrategy, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX,
     CHECK_TIMEOUT_MAX_MINUTES, CheckStep, ClaudeSettings, DEFAULT_ALLOWED_TOOLS, EFFORT_LEVELS,
     JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy, PROFILE_NAME_MAX,
     PlanningSettings, Profile, PromptKind, PromptTemplates, ResearchSettings, Rule, RuleCondition,

@@ -6,9 +6,9 @@ use crate::{AccountSlug, TextError, required_text};
 use super::config::{DispatcherConfig, FALLBACK_PROFILE};
 use super::prompt_check::{missing_parts, size_problem, unknown_placeholders};
 use super::values::{
-    CHECK_COMMAND_MAX, CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep, ClaudeSettings,
-    EFFORT_LEVELS, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, PROFILE_NAME_MAX, Profile, PromptKind,
-    Rule, TimeWindow, WorktreeSetupStep,
+    CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep,
+    ClaudeSettings, EFFORT_LEVELS, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, PROFILE_NAME_MAX,
+    Profile, PromptKind, Rule, TimeWindow, WorktreeSetupStep,
 };
 
 /// A refused value and the field it was sent in, such as `profiles[1].maxTurns`.
@@ -346,9 +346,16 @@ fn check_steps(steps: &mut [CheckStep], check: &mut Checker) {
                 format!("is longer than {CHECK_COMMAND_MAX} characters"),
             );
         }
-        match relative_dir(&step.cwd) {
-            Ok(cwd) => step.cwd = cwd,
-            Err(problem) => check.add(&format!("checks[{at}].cwd"), problem),
+        if step.cwd.chars().count() > CHECK_FOLDER_MAX {
+            check.add(
+                &format!("checks[{at}].cwd"),
+                format!("is longer than {CHECK_FOLDER_MAX} characters"),
+            );
+        } else {
+            match relative_dir(&step.cwd) {
+                Ok(cwd) => step.cwd = cwd,
+                Err(problem) => check.add(&format!("checks[{at}].cwd"), problem),
+            }
         }
         check.int(
             &format!("checks[{at}].timeoutMinutes"),
@@ -927,6 +934,7 @@ mod tests {
                 check_step("web", &"x".repeat(CHECK_COMMAND_MAX + 1), 10),
                 check_step(".", "npm test", 0),
                 check_step(".", "npm test", CHECK_TIMEOUT_MAX_MINUTES + 1),
+                check_step(&"w".repeat(CHECK_FOLDER_MAX + 1), "npm test", 5),
             ];
         });
         assert_eq!(
@@ -937,12 +945,14 @@ mod tests {
                 "checks[2].run",
                 "checks[3].timeoutMinutes",
                 "checks[4].timeoutMinutes",
+                "checks[5].cwd",
             ]
         );
         let tidied = DispatcherConfig {
             checks: vec![
                 check_step(" ./web/ ", "  npm test  ", CHECK_TIMEOUT_MAX_MINUTES),
                 check_step("", &"x".repeat(CHECK_COMMAND_MAX), 1),
+                check_step(&"w".repeat(CHECK_FOLDER_MAX), "x", 1),
             ],
             ..DispatcherConfig::default()
         }

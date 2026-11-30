@@ -445,7 +445,8 @@ impl TicketStarter {
         }
     }
 
-    async fn busy(&self, path: &str) -> Result<bool, AppError> {
+    /// Whether a run of the dispatcher works in that folder now.
+    pub(super) async fn busy(&self, path: &str) -> Result<bool, AppError> {
         Ok(self
             .runs
             .active()

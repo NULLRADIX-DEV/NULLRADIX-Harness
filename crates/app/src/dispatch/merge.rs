@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     Actor, HOLD_NOTICE_MINUTES, HoldKind, MERGE_REASON, MergeJob, MergePhase, MergeStrategy,
-    SystemMarker, Ticket, TicketRecord, TicketStatus, Timestamp, WorktreePurpose,
+    RunKind, SystemMarker, Ticket, TicketRecord, TicketStatus, Timestamp, WorktreePurpose,
     finished_for_merge, merge_block_reason, merge_message, ready_to_merge,
 };
 
@@ -21,7 +21,7 @@ use crate::comments::CommentService;
 use crate::dispatcher_prompts::DispatcherPromptService;
 use crate::notifier::{NoNotifier, Notice, NoticeKind, Notifier};
 use crate::repositories::{RunnerService, runner_unreachable};
-use crate::runs::RunService;
+use crate::runs::{RunFilter, RunService};
 use crate::tickets::{TicketDetail, TicketFilter, TicketPatch, TicketService, WriteOptions};
 use crate::worktrees::{WorktreeEntry, WorktreeRepository, WorktreeService};
 use crate::{AppError, ChangeSignal, Clock, ErrorKind};
@@ -682,6 +682,17 @@ impl MergeCatchUp {
             git,
         }
     }
+
+    /// Whether the newest work run of the ticket ended without its outcome.
+    async fn unsettled(&self, key: &str) -> Result<bool, AppError> {
+        let filter = RunFilter {
+            subject_key: Some(key.to_owned()),
+            kind: Some(RunKind::Work),
+            ..RunFilter::default()
+        };
+        let newest = self.runs.find(&filter, 1).await?;
+        Ok(newest.first().is_some_and(|run| run.outcome().is_none()))
+    }
 }
 
 #[async_trait]
@@ -715,6 +726,10 @@ impl PassStep for MergeCatchUp {
                 || !context.config.autopilot_applies(&record.labels)
                 || working.contains(&key)
             {
+                continue;
+            }
+            // an ended run not settled yet still has its checks and its gate ahead
+            if self.unsettled(&key).await? {
                 continue;
             }
             let Some(entry) = self.worktrees.of_ticket(record.id).await? else {
