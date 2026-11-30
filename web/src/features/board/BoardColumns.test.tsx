@@ -35,7 +35,7 @@ function layOut() {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.classList.contains('db-card-slot') ? CARD_HEIGHT : 0;
+    return this.classList.contains('db-card') ? CARD_HEIGHT : 0;
   });
 }
 
@@ -140,6 +140,48 @@ describe('BoardColumns', () => {
     });
     expect(first).toBeInTheDocument();
     expect(first).toHaveFocus();
+  });
+
+  // themes count cards with nth-child as they did when the cards sat in the column after its head
+  it('keeps each card at the child position themes count, short or windowed', async () => {
+    const total = WINDOWED_FROM * 5;
+    boardServer({
+      entries: [
+        ...many(total, { status: 'planned', column: 'planned' }),
+        ...many(3, { status: 'backlog', column: 'backlog' }).map((item, at) =>
+          entry({ ...item.ticket, number: total + at + 1, key: key(total + at + 1) }),
+        ),
+      ],
+    });
+    renderApp('/board');
+    const positions = (region: HTMLElement) =>
+      within(region)
+        .getAllByRole('listitem')
+        .map((item) => {
+          const index = Number(item.getAttribute('aria-posinset')) - 1;
+          const position = [...(item.parentElement?.children ?? [])].indexOf(item) + 1;
+          return (position - index - 2) % 6;
+        });
+    const backlog = await column('Backlog');
+    await within(backlog).findAllByRole('listitem');
+    expect(positions(backlog)).toEqual([0, 0, 0]);
+
+    const planned = await column('Planned');
+    await within(planned).findAllByRole('listitem');
+    const first = await within(planned).findByRole('button', { name: /Ticket 1$/ });
+    act(() => {
+      first.focus();
+    });
+    act(() => {
+      planned.scrollTop = CARD_HEIGHT * (total / 2) + CARD_HEIGHT / 3;
+      fireEvent.scroll(planned);
+    });
+    await waitFor(() => {
+      expect(within(planned).queryByText('Ticket 2')).not.toBeInTheDocument();
+    });
+    const shown = positions(planned);
+    expect(shown.length).toBeGreaterThan(1);
+    expect(new Set(shown)).toEqual(new Set([0]));
   });
 
   it('folds the not-needed column away too', async () => {

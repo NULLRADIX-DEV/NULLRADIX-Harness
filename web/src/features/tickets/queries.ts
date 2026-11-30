@@ -139,8 +139,7 @@ function movedCard(card: TicketCard, ticket: Ticket): TicketCard {
   };
 }
 
-// The card moves as soon as the daemon answers, unless a newer card came in first; the
-// refetch after it settles the others.
+// The card moves on the answer unless a newer card came first; the refetch settles the rest.
 export function useMoveTicket() {
   const queryClient = useQueryClient();
   const changed = useTicketsChanged();

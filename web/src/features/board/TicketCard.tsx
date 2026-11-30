@@ -1,5 +1,6 @@
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
+import type { HostAttributes } from '../../shared/ui/SlotHost';
 import { PRIORITY_LABELS } from '../tickets/labels';
 import type { TicketCard as Card } from '../tickets/queries';
 
@@ -29,10 +30,19 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
   );
 }
 
-export function TicketCard({ ticket, onOpen }: { ticket: Card; onOpen: (key: string) => void }) {
+// The card element takes the list item role, position and ref of the column it sits in.
+export function TicketCard({
+  ticket,
+  onOpen,
+  ...host
+}: { ticket: Card; onOpen: (key: string) => void } & Omit<HostAttributes, 'as'>) {
   const blocked = ticket.status === 'blocked';
   return (
-    <CardFrame as="article" className={ticket.waiting ? 'card db-card is-waiting' : 'card db-card'}>
+    <CardFrame
+      {...host}
+      as="article"
+      className={ticket.waiting ? 'card db-card is-waiting' : 'card db-card'}
+    >
       <button
         type="button"
         className="db-card-open"

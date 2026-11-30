@@ -1,12 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
-import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
+  defaultRangeExtractor,
+  useVirtualizer,
+  type Range,
+  type VirtualItem,
+} from '@tanstack/react-virtual';
+import {
+  Fragment,
   useCallback,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FocusEvent,
 } from 'react';
 import type { Board } from '../boards/queries';
@@ -17,16 +24,14 @@ import { TicketCard } from './TicketCard';
 export const WAITING_HINT =
   'Waiting follows from open dependencies; it changes when they are done.';
 
-/**
- * Columns with more cards than this render only the cards in view. A column that crosses it
- * swaps its list, so a card focused in it at that moment loses focus.
- */
+/** Columns with more cards than this render only the cards in view; crossing it swaps the list. */
 export const WINDOWED_FROM = 40;
 /** Columns that start folded away; their count stays in the head. */
 const FOLDED: ReadonlySet<Column> = new Set(['done', 'not-needed']);
 /** A first guess of a card's height before it is measured. */
 const CARD_ESTIMATE = 112;
-const CARD_GAP = 8;
+/** Themes alternate cards with nth-child by 2 and by 3; positions repeat after 6. */
+const PARITY = 6;
 
 interface CardsProps {
   cards: readonly Card[];
@@ -35,44 +40,55 @@ interface CardsProps {
   onOpen: (key: string) => void;
 }
 
-function CardItem({
-  card,
-  index,
-  total,
-  onOpen,
-}: {
-  card: Card;
-  index: number;
-  total: number;
-  onOpen: (key: string) => void;
-}) {
-  return (
-    <div
-      className="db-card-item"
-      role="listitem"
-      aria-posinset={index + 1}
-      aria-setsize={total}
-      data-key={card.key}
-    >
-      <TicketCard ticket={card} onOpen={onOpen} />
-    </div>
-  );
+function itemOf(card: Card, index: number, total: number) {
+  return {
+    role: 'listitem',
+    'aria-posinset': index + 1,
+    'aria-setsize': total,
+    'data-key': card.key,
+  };
+}
+
+// Hidden fillers that put card `index` at the child position it had in the column, index + 2.
+function fillers(position: number, index: number): number {
+  return (((index + 2 - position) % PARITY) + PARITY) % PARITY;
+}
+
+function Filler() {
+  return <span className="db-card-filler" hidden />;
+}
+
+// Inline, so a theme's own position or transform on cards cannot move them out of their slot.
+const SLOT: CSSProperties = { position: 'absolute', left: 0, width: '100%' };
+
+// The cards in view with the fillers each needs before it, counted from the list's first child.
+function placed(items: readonly VirtualItem[]) {
+  let position = 1;
+  return items.map((item) => {
+    const before = fillers(position, item.index);
+    position += before + 1;
+    return { item, before };
+  });
 }
 
 // A short column: every card is in the page.
 function AllCards({ cards, label, onOpen }: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
+      <Filler />
       {cards.map((card, index) => (
-        <CardItem key={card.key} card={card} index={index} total={cards.length} onOpen={onOpen} />
+        <TicketCard
+          key={card.key}
+          ticket={card}
+          onOpen={onOpen}
+          {...itemOf(card, index, cards.length)}
+        />
       ))}
     </div>
   );
 }
 
-// A long column: the cards in view, plus the focused and the open one so neither is lost.
-// The list's top within the column is measured once; a head that changes its height later
-// shifts which cards count as in view by that much, which the overscan covers.
+// A long column: the cards in view and the kept ones; top and gap are measured once.
 function WindowedCards({
   cards,
   label,
@@ -86,12 +102,15 @@ function WindowedCards({
   const [lastOpen, setLastOpen] = useState(openKey);
   if (openKey !== null && openKey !== lastOpen) setLastOpen(openKey);
   const [offset, setOffset] = useState(0);
-  // the head above the list scrolls with the column, so the list starts below it
+  const [gap, setGap] = useState(0);
+  // the head scrolls with the column, so the list starts below it; the gap is the column's
   useLayoutEffect(() => {
-    const top = list.current?.getBoundingClientRect().top;
-    if (top !== undefined) {
-      setOffset(top - scroller.getBoundingClientRect().top + scroller.scrollTop);
-    }
+    const node = list.current;
+    if (node === null) return;
+    setOffset(
+      node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop,
+    );
+    setGap(Number.parseFloat(getComputedStyle(node).rowGap) || 0);
   }, [scroller]);
   const kept = useMemo(
     () =>
@@ -110,7 +129,7 @@ function WindowedCards({
     count: cards.length,
     getScrollElement: () => scroller,
     estimateSize: () => CARD_ESTIMATE,
-    gap: CARD_GAP,
+    gap,
     overscan: 6,
     scrollMargin: offset,
     getItemKey: (index) => cards[index]?.key ?? index,
@@ -133,19 +152,23 @@ function WindowedCards({
       onFocus={onFocus}
       onBlur={onBlur}
     >
-      {virtualizer.getVirtualItems().map((item) => {
+      {placed(virtualizer.getVirtualItems()).map(({ item, before }) => {
         const card = cards[item.index];
         if (card === undefined) return null;
         return (
-          <div
-            key={item.key}
-            ref={virtualizer.measureElement}
-            data-index={item.index}
-            className="db-card-slot"
-            style={{ transform: `translateY(${String(item.start - offset)}px)` }}
-          >
-            <CardItem card={card} index={item.index} total={cards.length} onOpen={onOpen} />
-          </div>
+          <Fragment key={item.key}>
+            {Array.from({ length: before }, (_, at) => (
+              <Filler key={at} />
+            ))}
+            <TicketCard
+              ticket={card}
+              onOpen={onOpen}
+              {...itemOf(card, item.index, cards.length)}
+              ref={virtualizer.measureElement}
+              data-index={item.index}
+              style={{ ...SLOT, top: item.start - offset }}
+            />
+          </Fragment>
         );
       })}
     </div>
@@ -199,7 +222,7 @@ function BoardColumn({
           </button>
         )}
       </div>
-      <div id={listId} hidden={!shown}>
+      <div id={listId} className="db-column-body" hidden={!shown}>
         {cards.length === 0 && <div className="column-empty">No tickets</div>}
         {shown &&
           cards.length > 0 &&

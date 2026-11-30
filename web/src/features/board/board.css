@@ -160,28 +160,22 @@
   color: var(--text);
 }
 
+/* the cards keep the column's own gap, which a theme may set */
+.db-column-body,
 .db-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: inherit;
 }
 
-/* a long column: the slots sit at their measured place and the list keeps the full height */
+.db-column-body[hidden] {
+  display: none;
+}
+
+/* a long column: the cards sit at their measured place and the list keeps the full height */
 .db-cards.is-windowed {
   display: block;
   position: relative;
-}
-
-.db-card-slot {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-}
-
-.db-card-item {
-  display: flex;
-  flex-direction: column;
 }
 
 .column-empty {
