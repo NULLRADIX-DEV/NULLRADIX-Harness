@@ -37,6 +37,7 @@ impl StartHold {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
+        // a hold file without a pid holds nothing: the updater writes the pid in one go
         Ok(text
             .trim()
             .parse::<u32>()

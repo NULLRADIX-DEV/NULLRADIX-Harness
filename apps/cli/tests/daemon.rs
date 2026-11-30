@@ -377,7 +377,7 @@ fn stop_with_a_pid_ends_only_that_daemon() {
     let stopped = run(home.path(), &["stop", "--pid", &pid.to_string()]);
     assert!(stopped.status.success(), "{}", stderr(&stopped));
     assert!(ended.recv().unwrap().unwrap().success());
-    // the named daemon is gone: the installer hears that it was not stopped here
+    // the named daemon is gone: the installer hears of the failed stop
     let gone = run(home.path(), &["stop", "--pid", &pid.to_string()]);
     assert!(!gone.status.success());
     assert!(

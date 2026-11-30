@@ -102,9 +102,8 @@ function Update-ThroughPages {
         }
         $box = $windows | Where-Object { $_.Texts -match 'closes for the update' } | Select-Object -First 1
         if ($box) {
-            # the box belongs to the Welcome page while that page still shows behind it
-            $behind = $windows | Where-Object { $_ -ne $box -and $_.Texts -match 'Welcome to' }
-            $hint = if ($left -and $behind) { 'when the Welcome page was left' } else { 'elsewhere' }
+            # the box is owned by the installer window; its Welcome page still shows beside it
+            $hint = if ($left -and $box.Texts -match 'Welcome to') { 'when the Welcome page was left' } else { 'elsewhere' }
             Invoke-Button $box.Element 'OK' | Out-Null
         } else {
             foreach ($window in $windows) {
