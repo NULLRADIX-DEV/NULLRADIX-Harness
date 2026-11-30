@@ -28,6 +28,10 @@ const TEXTS: Readonly<Record<TextField, { label: string; empty: string }>> = {
   acceptance: { label: 'Acceptance', empty: 'No acceptance criteria yet.' },
   plan: { label: 'Plan', empty: 'No plan yet.' },
   handbook: { label: 'Handbook', empty: 'No handbook yet.' },
+  diagram: {
+    label: 'Diagram',
+    empty: 'No diagram yet. Edit it as Mermaid source without a code fence.',
+  },
 };
 
 // Content of a ticket in tabs; every panel stays mounted so open drafts survive a switch.
@@ -72,11 +76,12 @@ export function TicketTabs({
     textTab('acceptance'),
     textTab('plan'),
     textTab('handbook'),
+    textTab('diagram'),
     {
       key: 'comments',
       label: `Comments (${String(comments.length)})`,
       filled: false,
-      content: <TicketComments comments={comments} actions={actions} />,
+      content: <TicketComments comments={comments} actions={actions} boardId={ticket.boardId} />,
     },
     {
       key: 'questions',
