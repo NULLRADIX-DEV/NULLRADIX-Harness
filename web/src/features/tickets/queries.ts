@@ -156,10 +156,8 @@ export function useMoveTicket() {
         ticketKeys.detail(ticket.key),
         (detail) => detail && { ...detail, ticket },
       );
-      queryClient.setQueryData<TicketCard[]>(
-        ticketKeys.list(ticket.boardId),
-        (cards) =>
-          cards?.map((card) => (card.key === ticket.key ? movedCard(card, ticket) : card)),
+      queryClient.setQueryData<TicketCard[]>(ticketKeys.list(ticket.boardId), (cards) =>
+        cards?.map((card) => (card.key === ticket.key ? movedCard(card, ticket) : card)),
       );
     },
     onSettled: changed,
