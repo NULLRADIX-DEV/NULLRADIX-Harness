@@ -9,6 +9,7 @@ import { overviewDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { dispatchRun, runDetail, transcriptLine } from '../../test/runFixtures';
 import { DispatcherOverview } from './DispatcherOverview';
+import { LateFailureProvider } from './lateFailure';
 import { describeOp } from './SuggestionsSection';
 
 type SuggestionList = components['schemas']['SuggestionListDto'];
@@ -140,7 +141,9 @@ function renderOverview(
   render(
     <AppProviders queryClient={createQueryClient({ retry: false })}>
       <MemoryRouter>
-        <DispatcherOverview boardId={boardId} onClose={onClose} />
+        <LateFailureProvider>
+          <DispatcherOverview boardId={boardId} onClose={onClose} />
+        </LateFailureProvider>
       </MemoryRouter>
     </AppProviders>,
   );

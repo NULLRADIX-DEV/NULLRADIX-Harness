@@ -9,11 +9,7 @@ interface LateFailure {
   clear: () => void;
 }
 
-const LateFailureContext = createContext<LateFailure>({
-  error: null,
-  report: () => undefined,
-  clear: () => undefined,
-});
+const LateFailureContext = createContext<LateFailure | null>(null);
 
 // Lives as long as the signed-in layout; a new sign-in starts without an old failure.
 export function LateFailureProvider({ children }: { children: ReactNode }) {
@@ -25,8 +21,11 @@ export function LateFailureProvider({ children }: { children: ReactNode }) {
   return <LateFailureContext value={value}>{children}</LateFailureContext>;
 }
 
+// Without the provider a failure after its view closed would vanish without a trace.
 export function useLateFailure(): LateFailure {
-  return useContext(LateFailureContext);
+  const late = useContext(LateFailureContext);
+  if (late === null) throw new Error('useLateFailure needs a LateFailureProvider');
+  return late;
 }
 
 // The failure of a dispatcher command whose view closed before the answer, on every page.

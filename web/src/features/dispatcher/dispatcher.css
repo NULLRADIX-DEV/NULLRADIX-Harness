@@ -233,12 +233,12 @@
   border-color: var(--primary);
 }
 
-/* A command failure no open view shows; bottom of every page until dismissed */
+/* A command failure no open view shows; top of every page under dialogs until dismissed */
 .late-failure {
   position: fixed;
+  top: 16px;
   right: 16px;
-  bottom: 16px;
-  z-index: 40;
+  z-index: 25;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -249,4 +249,9 @@
   background: var(--surface);
   color: var(--blocked-fg);
   box-shadow: 0 8px 24px var(--sheet-shadow);
+}
+
+.late-failure span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

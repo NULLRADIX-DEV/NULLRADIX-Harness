@@ -358,6 +358,32 @@ describe('CommandPalette', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('clears a late failure when the next command is sent', async () => {
+    const { api } = server();
+    const held = gate();
+    api.set('POST /api/v1/dispatcher/pause', async () => {
+      await held.opened;
+      return problem(409, 'pause-refused', 'The dispatcher is off.');
+    });
+    api.set('POST /api/v1/dispatcher/passes', () => json(200, { started: [], skipped: [] }));
+    renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.type(field(), 'pause');
+    await results().findByRole('option', { name: /Pause the dispatcher/ });
+    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard('{Escape}');
+    held.open();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The dispatcher is off.');
+    await openWithKeys();
+    await userEvent.type(field(), 'pass now');
+    await results().findByRole('option', { name: /Run a dispatcher pass now/ });
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(palette()).toBeNull();
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('scrolls the highlighted row into view', async () => {
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     server();

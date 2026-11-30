@@ -8,6 +8,7 @@ import { statusDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
 import { DispatcherIndicator } from './DispatcherIndicator';
+import { LateFailureProvider } from './lateFailure';
 import { dispatcherKeys } from './queries';
 import type { DispatcherPhase } from './statusQueries';
 
@@ -15,7 +16,9 @@ function renderIndicator(handlers: Parameters<typeof fakeApi>[0] = {}) {
   const api = fakeApi(handlers);
   render(
     <AppProviders queryClient={createQueryClient({ retry: false })}>
-      <DispatcherIndicator />
+      <LateFailureProvider>
+        <DispatcherIndicator />
+      </LateFailureProvider>
     </AppProviders>,
   );
   return api;
