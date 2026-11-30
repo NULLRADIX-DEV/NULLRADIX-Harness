@@ -950,6 +950,22 @@ export interface paths {
         patch: operations["rename_board"];
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board_branches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
         parameters: {
             query?: never;
@@ -2408,10 +2424,15 @@ export interface components {
             assignees: string[];
             labels: string[];
             noteLabels: string[];
+            specs: string[];
             targetBranches: string[];
         };
         BoardList: {
             items: components["schemas"]["BoardDto"][];
+        };
+        /** @description Branch names of the board's repository on the local runner, sorted. */
+        BranchList: {
+            items: string[];
         };
         CatalogDto: {
             /** @description Sorted by name, then id, then source. */
@@ -3305,15 +3326,17 @@ export interface components {
         };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
-        /** @description Labels of every board and the values Claude Code knows for model, effort and permission mode. */
+        /** @description Labels of every board and the values the dispatcher settings take. */
         KnownValues: {
             efforts: string[];
             /** @description Labels the dispatcher reads, such as `profile:large` or `model:opus`. */
             labelKeywords: string[];
             labels: string[];
-            /** @description Aliases; full names `claude-...` are taken as well. */
+            /** @description Aliases the stored settings take, Fable only once it is allowed; full names work as well. */
             models: string[];
             permissionModes: string[];
+            /** @description Tool names for the allowed tools, such as `Read` or `Bash(git diff:*)`. */
+            tools: string[];
         };
         /**
          * @description What a log line is about.
@@ -3803,9 +3826,12 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
-        /** @description Values the questions of a project hold, sorted and without repeats. */
+        /** @description Values the tickets and questions of a project hold; keys in number order. */
         ProjectKnownValues: {
+            /** @description Sorted and without repeats. */
             questionTags: string[];
+            questions: components["schemas"]["TitledKeyDto"][];
+            tickets: components["schemas"]["TitledKeyDto"][];
         };
         ProjectList: {
             items: components["schemas"]["ProjectDto"][];
@@ -4955,6 +4981,11 @@ export interface components {
             from: string;
             /** @description `HH:MM`, exclusive. */
             to: string;
+        };
+        /** @description A ticket or question key with the title it is known by. */
+        TitledKeyDto: {
+            key: string;
+            title: string;
         };
         TodoItemDto: {
             content: string;
@@ -9230,6 +9261,56 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    board_branches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Empty without a repository or a checkout */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `network-path-refused` for a checkout on an unlisted share, `git-failed` when git cannot read it */
             422: {
                 headers: {
                     [name: string]: unknown;

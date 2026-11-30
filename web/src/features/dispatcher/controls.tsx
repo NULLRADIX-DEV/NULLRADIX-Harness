@@ -19,6 +19,8 @@ export function TextSetting(
     mono?: boolean;
     // Known values offered while typing.
     choices?: Choices;
+    // Off for keys, where an unknown entry names nothing new.
+    marksNew?: boolean;
   },
 ) {
   const classes = [props.short === true ? 'short' : '', props.mono === true ? 'mono' : ''];
@@ -45,7 +47,9 @@ export function TextSetting(
             className={classes.join(' ').trim()}
             value={props.value}
             options={choices.options}
+            hints={choices.hints}
             problem={choices.problem}
+            marksNew={props.marksNew ?? true}
             {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
             onChange={props.onChange}
           />
@@ -122,21 +126,42 @@ export function SelectSetting(
 }
 
 export function AreaSetting(
-  props: Common & { value: string; onChange: (value: string) => void; rows?: number },
+  props: Common & {
+    value: string;
+    onChange: (value: string) => void;
+    rows?: number;
+    // Known values for a list with one entry per line.
+    choices?: Choices;
+  },
 ) {
+  const { choices } = props;
+  const rows = props.rows ?? 4;
   return (
     <SettingRow label={props.label} hint={props.hint} error={props.error} wide>
-      {(control) => (
-        <textarea
-          {...control}
-          rows={props.rows ?? 4}
-          value={props.value}
-          spellCheck={false}
-          onChange={(event) => {
-            props.onChange(event.target.value);
-          }}
-        />
-      )}
+      {(control) =>
+        choices === undefined ? (
+          <textarea
+            {...control}
+            rows={rows}
+            value={props.value}
+            spellCheck={false}
+            onChange={(event) => {
+              props.onChange(event.target.value);
+            }}
+          />
+        ) : (
+          <Combobox
+            {...control}
+            aria-labelledby={labelIdOf(control.id)}
+            rows={rows}
+            separator={'\n'}
+            value={props.value}
+            options={choices.options}
+            problem={choices.problem}
+            onChange={props.onChange}
+          />
+        )
+      }
     </SettingRow>
   );
 }

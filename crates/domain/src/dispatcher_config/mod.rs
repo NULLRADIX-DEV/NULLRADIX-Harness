@@ -9,7 +9,7 @@ mod values;
 
 pub use config::{DispatcherConfig, FALLBACK_PROFILE, PLAN_AGENT_PREFIX, RESEARCH_AGENT_PREFIX};
 pub use fingerprint::{FINGERPRINT_HASH_LEN, Fingerprint};
-pub use normalize::{ConfigError, ConfigFieldError, effort_problem, model_problem};
+pub use normalize::{ConfigError, ConfigFieldError, allowed_models, effort_problem, model_problem};
 pub use prompt_check::{
     RequiredPart, missing_parts, required_parts, size_problem, unknown_placeholders,
 };
@@ -19,8 +19,8 @@ pub use prompt_run::{
 };
 pub use prompt_template::{PromptValues, UnknownPlaceholders, placeholder_names, render_template};
 pub use values::{
-    AccountStrategy, AutopilotSettings, ClaudeSettings, DEFAULT_ALLOWED_TOOLS, EFFORT_LEVELS,
-    JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy, PERMISSION_MODES,
-    PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind, PromptTemplates, ResearchSettings,
-    Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
+    AccountStrategy, AutopilotSettings, CLAUDE_TOOLS, ClaudeSettings, DEFAULT_ALLOWED_TOOLS,
+    EFFORT_LEVELS, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy,
+    PERMISSION_MODES, PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind, PromptTemplates,
+    ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
 };

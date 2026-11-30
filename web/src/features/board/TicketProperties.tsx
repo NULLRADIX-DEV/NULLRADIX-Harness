@@ -7,7 +7,7 @@ import {
   isStatus,
   splitList,
 } from '../tickets/labels';
-import { useBoardChoices, useTicketLabelChoices } from '../knownValues/queries';
+import { useBoardChoices, useBranchChoices, useTicketLabelChoices } from '../knownValues/queries';
 import type { Ticket, TicketStatus } from '../tickets/queries';
 import { InlineField } from './InlineField';
 import { TicketSpec } from './TicketSpec';
@@ -34,7 +34,7 @@ export function TicketProperties({
   const { busy } = actions;
   const labels = useTicketLabelChoices(ticket.projectId, ticket.boardId);
   const assignees = useBoardChoices(ticket.projectId, ticket.boardId, 'assignees');
-  const branches = useBoardChoices(ticket.projectId, ticket.boardId, 'targetBranches');
+  const branches = useBranchChoices(ticket.projectId, ticket.boardId);
   return (
     <section className="db-properties-grid" aria-label="Properties">
       <div className="db-fields">

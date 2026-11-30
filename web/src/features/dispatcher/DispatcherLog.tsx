@@ -2,8 +2,10 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
+import { Combobox } from '../../shared/ui/Combobox';
 import { FormError } from '../../shared/ui/FormError';
 import { Modal } from '../board/Modal';
+import { useEveryKeyChoices } from '../knownValues/queries';
 import { logQuery, type LogFilter, type LogLevel } from './overviewQueries';
 
 const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
@@ -22,6 +24,7 @@ export function DispatcherLog({ onClose }: { onClose: () => void }) {
   const linesRef = useRef<HTMLOListElement>(null);
   const [filter, setFilter] = useState<LogFilter>({ level: 'info', subject: '' });
   const [subject, setSubject] = useState('');
+  const keys = useEveryKeyChoices(['tickets', 'questions']);
   const log = useInfiniteQuery(logQuery(filter));
   const lines = log.data?.pages.flatMap((page) => page.items) ?? [];
 
@@ -59,13 +62,16 @@ export function DispatcherLog({ onClose }: { onClose: () => void }) {
         </label>
         <label>
           Ticket or question
-          <input
+          <Combobox
+            aria-label="Ticket or question"
             value={subject}
+            options={keys.options}
+            hints={keys.hints}
+            problem={keys.problem}
+            marksNew={false}
             maxLength={100}
             placeholder="ARC-0001"
-            onChange={(event) => {
-              setSubject(event.target.value);
-            }}
+            onChange={setSubject}
           />
         </label>
         <Button type="submit">Filter</Button>

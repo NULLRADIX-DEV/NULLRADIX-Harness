@@ -139,6 +139,9 @@ fn invalid(error: &RepositoryError) -> AppError {
     AppError::text(*text, empty, error.to_string())
 }
 
+/// Branch names a checkout lists at most, its local and remote ones together.
+pub const MAX_BRANCHES: usize = 1000;
+
 pub struct RunnerService {
     runners: Arc<dyn RunnerRepository>,
     checkouts: Arc<dyn CheckoutRepository>,
@@ -349,6 +352,14 @@ impl RunnerService {
             Err(error) if error.code() == "not-a-git-project" => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    pub(crate) async fn branches(
+        &self,
+        runner: Id<Runner>,
+        root: &str,
+    ) -> Result<Vec<String>, AppError> {
+        self.port(runner).await?.branches(root).await
     }
 
     /// The repository checked out at `path` on `runner`, recorded on first sight.

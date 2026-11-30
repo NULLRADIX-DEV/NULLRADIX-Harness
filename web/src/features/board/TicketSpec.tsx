@@ -1,3 +1,4 @@
+import { useBoardChoices } from '../knownValues/queries';
 import { splitList } from '../tickets/labels';
 import type { Ticket } from '../tickets/queries';
 import { InlineField } from './InlineField';
@@ -26,6 +27,7 @@ const LOCKED = (separator: string) =>
 // The spec a ticket comes from and the areas it touches, uses and delivers.
 export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: TicketActions }) {
   const { busy } = actions;
+  const specs = useBoardChoices(ticket.projectId, ticket.boardId, 'specs');
   return (
     <>
       <InlineField
@@ -33,6 +35,7 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
         value={ticket.spec ?? ''}
         placeholder="e.g. 001-login"
         busy={busy}
+        choices={specs}
         onConflict={actions.conflict}
         onSave={(text) => void actions.save({ spec: orNull(text) })}
       />

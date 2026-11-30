@@ -3,8 +3,8 @@ import { liveRegistry } from '../../app/liveRegistry';
 import { knownValueKeys } from './queries';
 
 describe('known values', () => {
-  it('reload when a ticket, note or question changes what fields hold', () => {
-    for (const entity of ['ticket', 'note', 'question']) {
+  it('reload when a ticket, note, question or the repository of a board changes', () => {
+    for (const entity of ['ticket', 'note', 'question', 'board']) {
       expect(liveRegistry[entity]).toContainEqual(knownValueKeys.all);
     }
   });

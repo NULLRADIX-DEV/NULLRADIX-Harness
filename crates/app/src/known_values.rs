@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nullradix_domain::{Board, Id, Project, label_keywords};
+use nullradix_domain::{Board, Id, Project, allowed_models, known_tools, label_keywords};
 
 use crate::AppError;
 use crate::accounts::AccountRepository;
@@ -16,7 +16,33 @@ pub struct BoardValues {
     pub labels: Vec<String>,
     pub assignees: Vec<String>,
     pub target_branches: Vec<String>,
+    pub specs: Vec<String>,
     pub note_labels: Vec<String>,
+}
+
+/// A ticket or question by its key, with the title it is known by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Titled {
+    pub key: String,
+    pub title: String,
+}
+
+/// What the tickets and questions of one project hold, in key order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectValues {
+    /// Sorted and without repeats.
+    pub question_tags: Vec<String>,
+    pub tickets: Vec<Titled>,
+    pub questions: Vec<Titled>,
+}
+
+/// Values the dispatcher settings read under the stored configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatcherValues {
+    pub label_keywords: Vec<String>,
+    /// Model aliases the configuration takes, Fable only once it is allowed.
+    pub models: Vec<String>,
+    pub tools: Vec<String>,
 }
 
 #[async_trait]
@@ -27,8 +53,9 @@ pub trait KnownValueRepository: Send + Sync {
         project: Id<Project>,
         board: Id<Board>,
     ) -> Result<Option<BoardValues>, AppError>;
-    /// Tags of the questions of the project, sorted; `None` when there is no such project.
-    async fn question_tags(&self, project: Id<Project>) -> Result<Option<Vec<String>>, AppError>;
+    /// `None` when there is no such project.
+    async fn project_values(&self, project: Id<Project>)
+    -> Result<Option<ProjectValues>, AppError>;
     /// Labels of the tickets of every board, sorted.
     async fn ticket_labels(&self) -> Result<Vec<String>, AppError>;
 }
@@ -73,9 +100,9 @@ impl KnownValueService {
         }
     }
 
-    pub async fn question_tags(&self, project: Id<Project>) -> Result<Vec<String>, AppError> {
+    pub async fn project(&self, project: Id<Project>) -> Result<ProjectValues, AppError> {
         self.values
-            .question_tags(project)
+            .project_values(project)
             .await?
             .ok_or_else(|| projects::not_found(project))
     }
@@ -84,8 +111,8 @@ impl KnownValueService {
         self.values.ticket_labels().await
     }
 
-    /// Labels the stored dispatcher configuration reads, with its profiles and the stored accounts.
-    pub async fn label_keywords(&self) -> Result<Vec<String>, AppError> {
+    /// Keywords, models and tools under the stored configuration and the stored accounts.
+    pub async fn dispatcher(&self) -> Result<DispatcherValues, AppError> {
         let config = self.config.load().await?.config;
         let slugs: Vec<_> = self
             .accounts
@@ -94,6 +121,13 @@ impl KnownValueService {
             .iter()
             .map(|account| account.slug().clone())
             .collect();
-        Ok(label_keywords(&config, &slugs))
+        Ok(DispatcherValues {
+            label_keywords: label_keywords(&config, &slugs),
+            models: allowed_models(config.allow_fable)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            tools: known_tools(&config),
+        })
     }
 }

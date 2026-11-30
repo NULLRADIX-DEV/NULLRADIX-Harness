@@ -38,8 +38,8 @@ test('a label field offers the labels in use and the dispatcher keywords and tak
 
   await labels.pressSequentially('release-blocker');
   await expect(list).toBeHidden();
-  await expect(labels).toHaveAccessibleDescription('new');
-  await expect(dialog.getByText('new', { exact: true })).toBeVisible();
+  await expect(labels).toHaveAccessibleDescription('New: release-blocker');
+  await expect(dialog.getByText('New: release-blocker')).toBeVisible();
 
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page.getByText('ARC-0002 created.')).toBeVisible();
@@ -49,4 +49,29 @@ test('a label field offers the labels in use and the dispatcher keywords and tak
     'profile:large',
     'release-blocker',
   ]);
+});
+
+test('the active option of a long list scrolls into view', async ({ page, daemon }) => {
+  await seedProject(daemon);
+  await page.goto('/board');
+  await page.getByRole('button', { name: 'New ticket' }).click();
+  const dialog = page.getByRole('dialog', { name: /New ticket/ });
+  const labels = dialog.getByRole('combobox', { name: 'Labels' });
+  const list = dialog.getByRole('listbox', { name: 'Labels' });
+  await labels.focus();
+  await labels.press('ArrowDown');
+  const options = list.getByRole('option');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(options.first()).toBeInViewport();
+  // the dispatcher keywords alone are more than the list shows at once
+  await expect(options.last()).not.toBeInViewport();
+
+  await labels.press('ArrowUp');
+  await expect(options.last()).toHaveAttribute('aria-selected', 'true');
+  await expect(options.last()).toBeInViewport();
+  await expect(options.first()).not.toBeInViewport();
+
+  await labels.press('ArrowDown');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(options.first()).toBeInViewport();
 });

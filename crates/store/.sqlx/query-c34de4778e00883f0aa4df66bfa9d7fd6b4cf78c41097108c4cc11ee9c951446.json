@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT spec AS \"spec!\"\n               FROM tickets\n               WHERE board_id = ? AND spec IS NOT NULL\n               ORDER BY spec",
+  "describe": {
+    "columns": [
+      {
+        "name": "spec!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "spec"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c34de4778e00883f0aa4df66bfa9d7fd6b4cf78c41097108c4cc11ee9c951446"
+}

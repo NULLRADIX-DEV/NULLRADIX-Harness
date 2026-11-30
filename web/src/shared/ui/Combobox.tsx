@@ -1,18 +1,34 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from 'react';
 import './combobox.css';
+
+type FieldElement = HTMLInputElement | HTMLTextAreaElement;
 
 export interface ComboboxProps {
   value: string;
   onChange: (text: string) => void;
-  // Known values, none while loading; anything else can still be typed and gets a new badge.
+  // Known values, none while loading; anything else can still be typed and is listed as new.
   options: readonly string[] | undefined;
+  // Shown after an option and searched as well, such as the title of a ticket key.
+  hints?: ReadonlyMap<string, string> | undefined;
   // Set for a field holding a list; a suggestion then completes its last entry.
   separator?: string;
+  // A text area with this many rows, one entry per line; arrow keys move the caret while closed.
+  rows?: number;
   // Shown while the list is open, such as when the known values could not be loaded.
   problem?: string | undefined;
+  // Off for keys of tickets and questions, where an unknown entry names nothing new.
+  marksNew?: boolean;
   id?: string;
   className?: string;
   placeholder?: string;
+  maxLength?: number;
   readOnly?: boolean;
   title?: string | undefined;
   'aria-label'?: string;
@@ -21,7 +37,7 @@ export interface ComboboxProps {
   'aria-invalid'?: true | undefined;
   onBlur?: () => void;
   // Gets every key the open list does not use.
-  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onKeyDown?: (event: KeyboardEvent<FieldElement>) => void;
 }
 
 interface Parts {
@@ -38,31 +54,35 @@ function parts(value: string, separator: string | undefined): Parts {
 
 export interface Suggestions {
   matches: string[];
-  // The typed entry when no known value is exactly it.
-  fresh: string | null;
+  // Entries of the field no known value is exactly, each once, in the order typed.
+  fresh: string[];
 }
 
-// Known values holding the typed entry, those starting with it first; entries taken are left out.
+// Known values holding the typed entry or its hint, starting ones first, taken entries left out.
 export function suggest(
   options: readonly string[],
   value: string,
   separator?: string,
+  hints?: ReadonlyMap<string, string>,
 ): Suggestions {
   const { done, term } = parts(value, separator);
   const needle = term.toLowerCase();
   const known = [...new Set(options)];
   const open = known.filter((option) => !done.includes(option));
-  const holding = open.filter((option) => option.toLowerCase().includes(needle));
+  const found = (text: string) => text.toLowerCase().includes(needle);
+  const holding = open.filter((option) => found(option) || found(hints?.get(option) ?? ''));
   const starting = holding.filter((option) => option.toLowerCase().startsWith(needle));
   const matches = [...starting, ...holding.filter((option) => !starting.includes(option))];
-  const fresh = term !== '' && !known.includes(term) && !done.includes(term) ? term : null;
+  const entries = [...done, term].filter((entry) => entry !== '');
+  const fresh = [...new Set(entries)].filter((entry) => !known.includes(entry));
   return { matches, fresh };
 }
 
 function chosen(value: string, option: string, separator: string | undefined): string {
   if (separator === undefined) return option;
   const { done } = parts(value, separator);
-  return [...done, option].map((entry) => `${entry}${separator} `).join('');
+  const joint = separator.trim() === '' ? separator : `${separator} `;
+  return [...done, option].map((entry) => `${entry}${joint}`).join('');
 }
 
 // Text field with a list of known values to pick from, after the ARIA combobox pattern.
@@ -70,11 +90,15 @@ export function Combobox({
   value,
   onChange,
   options,
+  hints,
   separator,
+  rows,
   problem,
+  marksNew = true,
   id,
   className,
   placeholder,
+  maxLength,
   readOnly = false,
   title,
   onBlur,
@@ -84,12 +108,14 @@ export function Combobox({
   const own = useId();
   const inputId = id ?? own;
   const listId = `${inputId}-list`;
+  const newId = `${inputId}-new`;
   const listRef = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
-  const newId = `${inputId}-new`;
-  const { matches: items, fresh } = suggest(options ?? [], value, separator);
-  const marked = fresh !== null && options !== undefined && problem === undefined && !readOnly;
+  const { matches: items, fresh } = suggest(options ?? [], value, separator, hints);
+  const marked =
+    marksNew && fresh.length > 0 && options !== undefined && problem === undefined && !readOnly;
   const described = [aria['aria-describedby'], marked ? newId : undefined].filter(Boolean);
   const showing = open && !readOnly;
   const expanded = showing && items.length > 0;
@@ -131,9 +157,11 @@ export function Combobox({
     else setActive(current <= 0 ? last : current - 1);
   }
 
-  function keyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function keyDown(event: KeyboardEvent<FieldElement>) {
     if (!readOnly) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+      // a closed text area keeps its arrows for the caret; Alt+Down still opens it
+      if (arrow && (rows === undefined || expanded || event.altKey)) {
         event.preventDefault();
         step(event.key, event.altKey);
         return;
@@ -151,56 +179,57 @@ export function Combobox({
         close();
         return;
       }
-      if (event.key === 'Tab') close();
     }
     onKeyDown?.(event);
   }
 
+  const field = {
+    ...aria,
+    'aria-describedby': described.length === 0 ? undefined : described.join(' '),
+    id: inputId,
+    role: 'combobox',
+    'aria-autocomplete': 'list' as const,
+    'aria-expanded': expanded,
+    'aria-controls': listId,
+    'aria-activedescendant': current >= 0 ? optionId(current) : undefined,
+    className,
+    value,
+    placeholder,
+    maxLength,
+    readOnly,
+    title,
+    autoComplete: 'off',
+    spellCheck: false,
+    onChange: (event: ChangeEvent<FieldElement>) => {
+      onChange(event.target.value);
+      setOpen(true);
+      setActive(-1);
+    },
+    onClick: () => {
+      setOpen(true);
+    },
+    onFocus: () => {
+      setFocused(true);
+    },
+    onBlur: () => {
+      close();
+      setFocused(false);
+      onBlur?.();
+    },
+    onKeyDown: keyDown,
+  };
+
   return (
     <div className={readOnly ? 'combobox read-only' : 'combobox'}>
       <div className="combobox-field">
-        <input
-          {...aria}
-          aria-describedby={described.length === 0 ? undefined : described.join(' ')}
-          id={inputId}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={expanded}
-          aria-controls={listId}
-          aria-activedescendant={current >= 0 ? optionId(current) : undefined}
-          className={className}
-          value={value}
-          placeholder={placeholder}
-          readOnly={readOnly}
-          title={title}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => {
-            onChange(event.target.value);
-            setOpen(true);
-            setActive(-1);
-          }}
-          onClick={() => {
-            setOpen(true);
-          }}
-          onBlur={() => {
-            close();
-            onBlur?.();
-          }}
-          onKeyDown={keyDown}
-        />
-        {marked && (
-          <span id={newId} className="combobox-new" title={`${fresh} is not in use yet`}>
-            new
-          </span>
-        )}
+        {rows === undefined ? <input {...field} /> : <textarea {...field} rows={rows} />}
         <ul
           ref={listRef}
           id={listId}
           role="listbox"
           className="combobox-list"
-          aria-label={aria['aria-label']}
-          aria-labelledby={aria['aria-labelledby']}
+          aria-label={expanded ? aria['aria-label'] : undefined}
+          aria-labelledby={expanded ? aria['aria-labelledby'] : undefined}
           hidden={!expanded}
           onMouseDown={(event) => {
             // keeps the focus in the field; a blur would save half a choice
@@ -221,13 +250,25 @@ export function Combobox({
               }}
             >
               {item}
+              {hints?.has(item) === true && (
+                <>
+                  {' '}
+                  <span className="combobox-hint">{hints.get(item)}</span>
+                </>
+              )}
             </li>
           ))}
         </ul>
       </div>
-      {noticed && (
+      {marked && (
+        <p id={newId} className="combobox-new">
+          {`New: ${fresh.join(', ')}`}
+        </p>
+      )}
+      {focused && !readOnly && (
+        // present from the focus on; a reader announces the text once it appears
         <p className="combobox-problem" role="status">
-          {problem}
+          {noticed ? problem : ''}
         </p>
       )}
     </div>

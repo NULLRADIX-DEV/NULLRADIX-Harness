@@ -69,7 +69,7 @@ describe('TicketQuestions', () => {
     expect(tab.getByText(/No open question/)).toBeInTheDocument();
     await userEvent.click(tab.getByRole('button', { name: 'Ask a question' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Ask about ARC-0001' }));
-    expect(dialog.getByRole('textbox', { name: 'Tickets' })).toHaveValue('ARC-0001');
+    expect(dialog.getByRole('combobox', { name: 'Tickets' })).toHaveValue('ARC-0001');
     expect(dialog.getByRole('textbox', { name: 'Occasion' })).toHaveValue('Ticket ARC-0001');
     await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Which store?');
     await userEvent.click(dialog.getByRole('button', { name: 'Ask' }));

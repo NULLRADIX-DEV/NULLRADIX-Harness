@@ -5106,6 +5106,76 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/branches": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "board_branches",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Empty without a repository or a checkout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`network-path-refused` for a checkout on an unlisted share, `git-failed` when git cannot read it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
       "get": {
         "tags": [
@@ -12929,6 +12999,7 @@
           "labels",
           "assignees",
           "targetBranches",
+          "specs",
           "noteLabels"
         ],
         "properties": {
@@ -12945,6 +13016,12 @@
             }
           },
           "noteLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "specs": {
             "type": "array",
             "items": {
               "type": "string"
@@ -12968,6 +13045,21 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BoardDto"
+            }
+          }
+        }
+      },
+      "BranchList": {
+        "type": "object",
+        "description": "Branch names of the board's repository on the local runner, sorted.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -15867,13 +15959,14 @@
       },
       "KnownValues": {
         "type": "object",
-        "description": "Labels of every board and the values Claude Code knows for model, effort and permission mode.",
+        "description": "Labels of every board and the values the dispatcher settings take.",
         "required": [
           "labels",
           "labelKeywords",
           "models",
           "efforts",
-          "permissionModes"
+          "permissionModes",
+          "tools"
         ],
         "properties": {
           "efforts": {
@@ -15900,13 +15993,20 @@
             "items": {
               "type": "string"
             },
-            "description": "Aliases; full names `claude-...` are taken as well."
+            "description": "Aliases the stored settings take, Fable only once it is allowed; full names work as well."
           },
           "permissionModes": {
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tool names for the allowed tools, such as `Read` or `Bash(git diff:*)`."
           }
         }
       },
@@ -17441,15 +17541,30 @@
       },
       "ProjectKnownValues": {
         "type": "object",
-        "description": "Values the questions of a project hold, sorted and without repeats.",
+        "description": "Values the tickets and questions of a project hold; keys in number order.",
         "required": [
-          "questionTags"
+          "questionTags",
+          "tickets",
+          "questions"
         ],
         "properties": {
           "questionTags": {
             "type": "array",
             "items": {
               "type": "string"
+            },
+            "description": "Sorted and without repeats."
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
+            }
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
             }
           }
         }
@@ -21103,6 +21218,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "TitledKeyDto": {
+        "type": "object",
+        "description": "A ticket or question key with the title it is known by.",
+        "required": [
+          "key",
+          "title"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "TodoItemDto": {
         "type": "object",

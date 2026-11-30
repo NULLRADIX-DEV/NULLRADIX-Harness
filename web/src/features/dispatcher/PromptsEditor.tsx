@@ -6,6 +6,7 @@ import { useAskBeforeLeaving, useUnsavedChanges } from '../settings/unsaved';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
+import { useEveryKeyChoices } from '../knownValues/queries';
 import { TextSetting } from './controls';
 import { GROUP, LABEL } from './labels';
 import {
@@ -38,6 +39,7 @@ function Preview({ prompt, draft }: { prompt: PromptDto; draft: string }) {
   const [key, setKey] = useState('');
   const preview = usePreviewPrompt();
   const research = prompt.kind === 'research';
+  const keys = useEveryKeyChoices([research ? 'questions' : 'tickets']);
   const problems = templateProblems(preview.error);
   return (
     <div className="prompt-preview">
@@ -46,6 +48,8 @@ function Preview({ prompt, draft }: { prompt: PromptDto; draft: string }) {
         label={research ? LABEL.prompts.questionKey : LABEL.prompts.ticketKey}
         hint="Leave empty to use sample values. The text above is previewed, saved or not."
         placeholder={research ? 'ARC-Q0001' : 'ARC-0001'}
+        choices={keys}
+        marksNew={false}
         short
         value={key}
         onChange={setKey}

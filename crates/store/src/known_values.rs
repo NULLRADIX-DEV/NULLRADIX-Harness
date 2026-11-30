@@ -1,10 +1,14 @@
 use async_trait::async_trait;
 use nullradix_app::AppError;
-use nullradix_app::known_values::{BoardValues, KnownValueRepository};
-use nullradix_domain::{Board, Id, Project};
+use nullradix_app::known_values::{BoardValues, KnownValueRepository, ProjectValues, Titled};
+use nullradix_domain::{Board, Id, Project, ProjectKey, QuestionKey, TicketKey};
 
-use crate::Store;
 use crate::error::database;
+use crate::{Store, StoreError};
+
+fn number(value: i64, what: &str) -> Result<u32, StoreError> {
+    u32::try_from(value).map_err(|_| StoreError::Corrupt(format!("invalid {what} number {value}")))
+}
 
 #[async_trait]
 impl KnownValueRepository for Store {
@@ -58,6 +62,16 @@ impl KnownValueRepository for Store {
         .fetch_all(&mut *read)
         .await
         .map_err(database)?;
+        let specs = sqlx::query_scalar!(
+            r#"SELECT DISTINCT spec AS "spec!"
+               FROM tickets
+               WHERE board_id = ? AND spec IS NOT NULL
+               ORDER BY spec"#,
+            board,
+        )
+        .fetch_all(&mut *read)
+        .await
+        .map_err(database)?;
         let note_labels = sqlx::query_scalar!(
             "SELECT DISTINCT l.label
              FROM notes n JOIN note_labels l ON l.note_id = n.id
@@ -73,21 +87,27 @@ impl KnownValueRepository for Store {
             labels,
             assignees,
             target_branches,
+            specs,
             note_labels,
         }))
     }
 
-    async fn question_tags(&self, project: Id<Project>) -> Result<Option<Vec<String>>, AppError> {
+    async fn project_values(
+        &self,
+        project: Id<Project>,
+    ) -> Result<Option<ProjectValues>, AppError> {
         let project = project.as_uuid();
         let mut read = self.reader.begin().await.map_err(database)?;
-        let found = sqlx::query_scalar!("SELECT 1 FROM projects WHERE id = ?", project)
+        let Some(key) = sqlx::query_scalar!("SELECT key FROM projects WHERE id = ?", project)
             .fetch_optional(&mut *read)
             .await
-            .map_err(database)?;
-        if found.is_none() {
+            .map_err(database)?
+        else {
             return Ok(None);
-        }
-        let tags = sqlx::query_scalar!(
+        };
+        let key = ProjectKey::parse(&key)
+            .map_err(|_| StoreError::Corrupt(format!("invalid project key {key}")))?;
+        let question_tags = sqlx::query_scalar!(
             "SELECT DISTINCT t.tag
              FROM questions q JOIN question_tags t ON t.question_id = q.id
              WHERE q.project_id = ?
@@ -97,8 +117,44 @@ impl KnownValueRepository for Store {
         .fetch_all(&mut *read)
         .await
         .map_err(database)?;
+        let tickets = sqlx::query!(
+            "SELECT number, title FROM tickets WHERE project_id = ? ORDER BY number",
+            project,
+        )
+        .fetch_all(&mut *read)
+        .await
+        .map_err(database)?;
+        let questions = sqlx::query!(
+            "SELECT number, title FROM questions WHERE project_id = ? ORDER BY number",
+            project,
+        )
+        .fetch_all(&mut *read)
+        .await
+        .map_err(database)?;
         read.commit().await.map_err(database)?;
-        Ok(Some(tags))
+        let tickets = tickets
+            .into_iter()
+            .map(|row| {
+                Ok(Titled {
+                    key: TicketKey::new(key.clone(), number(row.number, "ticket")?).to_string(),
+                    title: row.title,
+                })
+            })
+            .collect::<Result<_, StoreError>>()?;
+        let questions = questions
+            .into_iter()
+            .map(|row| {
+                Ok(Titled {
+                    key: QuestionKey::new(key.clone(), number(row.number, "question")?).to_string(),
+                    title: row.title,
+                })
+            })
+            .collect::<Result<_, StoreError>>()?;
+        Ok(Some(ProjectValues {
+            question_tags,
+            tickets,
+            questions,
+        }))
     }
 
     async fn ticket_labels(&self) -> Result<Vec<String>, AppError> {

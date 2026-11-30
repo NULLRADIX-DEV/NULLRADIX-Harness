@@ -34,6 +34,23 @@ pub const DEFAULT_ALLOWED_TOOLS: [&str; 29] = [
     "Bash(git commit:*)",
 ];
 
+/// Built-in tools of Claude Code, as `--allowedTools` names them.
+pub const CLAUDE_TOOLS: [&str; 13] = [
+    "Agent",
+    "Bash",
+    "Edit",
+    "Glob",
+    "Grep",
+    "NotebookEdit",
+    "Read",
+    "Skill",
+    "Task",
+    "TodoWrite",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
 /// Effort levels of Claude Code; which ones a model can do is up to Claude Code.
 pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 

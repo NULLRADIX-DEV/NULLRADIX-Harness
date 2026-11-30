@@ -7,6 +7,7 @@ import { createQueryClient } from '../../app/queryClient';
 import type { components } from '../../shared/api/client';
 import { overviewDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
+import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { dispatchRun, runDetail, transcriptLine } from '../../test/runFixtures';
 import { DispatcherOverview } from './DispatcherOverview';
 import { describeOp } from './SuggestionsSection';
@@ -335,6 +336,26 @@ describe('DispatcherOverview', () => {
     await waitFor(() => {
       const query = queryOf(api.requests('GET /api/v1/dispatcher/log'), -1);
       expect([query.get('level'), query.get('subject')]).toEqual(['error', 'ARC-0007']);
+    });
+  });
+
+  it('offers the ticket and question keys of every project as the subject', async () => {
+    const { api } = renderOverview({
+      'GET /api/v1/dispatcher/log': () => json(200, { items: [], next: null }),
+      ...knownValueRoutes(),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Show the log' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Dispatcher log' }));
+    const subject = dialog.getByRole('combobox', { name: 'Ticket or question' });
+    await userEvent.type(subject, 'store');
+    const keys = dialog.getByRole('listbox', { name: 'Ticket or question' });
+    await waitFor(() => {
+      expect(optionNames(keys)).toEqual(['ARC-Q0001 Which store?']);
+    });
+    await userEvent.keyboard('{ArrowDown}{Enter}{Enter}');
+    await waitFor(() => {
+      const query = queryOf(api.requests('GET /api/v1/dispatcher/log'), -1);
+      expect(query.get('subject')).toBe('ARC-Q0001');
     });
   });
 

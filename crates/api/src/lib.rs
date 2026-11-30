@@ -152,7 +152,9 @@ pub use host::AllowedHosts;
 pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
 };
-pub use known_values::{BoardKnownValues, KnownValues, ProjectKnownValues};
+pub use known_values::{
+    BoardKnownValues, BranchList, KnownValues, ProjectKnownValues, TitledKeyDto,
+};
 pub use limits::Limits;
 pub use login::{
     AccountLoginDto, CreateAccountLogin, LoginCode, LoginDto, LoginStateDto, StartLogin,
@@ -533,6 +535,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(known_values::known_values))
         .routes(routes!(known_values::project_known_values))
         .routes(routes!(known_values::board_known_values))
+        .routes(routes!(known_values::board_branches))
         .routes(routes!(inbox::get_inbox))
         .routes(routes!(inbox::save_inbox_order, inbox::clear_inbox_order))
         .routes(routes!(sessions::list_sessions))

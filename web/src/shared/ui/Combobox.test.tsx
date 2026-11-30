@@ -19,7 +19,7 @@ function Field({
   separator?: string;
   readOnly?: boolean;
   problem?: string;
-  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
 }) {
   const [value, setValue] = useState(initial);
   return (
@@ -144,8 +144,7 @@ describe('Combobox', () => {
     const input = field();
     await userEvent.type(input, 'release-blocker');
     expect(input).toHaveAttribute('aria-expanded', 'false');
-    expect(input).toHaveAccessibleDescription('new');
-    expect(screen.getByText('new')).toHaveAttribute('title', 'release-blocker is not in use yet');
+    expect(input).toHaveAccessibleDescription('New: release-blocker');
     await userEvent.keyboard('{Escape}');
     expect(outer).toHaveBeenCalledWith('Escape');
     expect(input).toHaveValue('release-blocker');
@@ -153,16 +152,33 @@ describe('Combobox', () => {
     await userEvent.type(input, 'api');
     expect(shown()).toEqual(['api', 'rapid']);
     expect(input).not.toHaveAccessibleDescription();
-    expect(screen.queryByText('new')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^New:/)).not.toBeInTheDocument();
   });
 
-  it('marks nothing as new while the known values are still loading', () => {
-    render(<Combobox aria-label="Labels" value="ui" onChange={vi.fn()} options={undefined} />);
+  it('names every entry of a list nobody uses yet, each once', () => {
+    render(<Field initial="ui, infra, api, Infra, infra, beta" separator="," />);
+    expect(field()).toHaveAccessibleDescription('New: infra, Infra, beta');
+  });
+
+  it('marks nothing as new while the known values are still loading or for keys', () => {
+    const { rerender } = render(
+      <Combobox aria-label="Labels" value="ui" onChange={vi.fn()} options={undefined} />,
+    );
     expect(field()).not.toHaveAccessibleDescription();
-    expect(screen.queryByText('new')).not.toBeInTheDocument();
+    rerender(
+      <Combobox
+        aria-label="Labels"
+        value="arc-7"
+        onChange={vi.fn()}
+        options={['ARC-0001']}
+        marksNew={false}
+      />,
+    );
+    expect(field()).not.toHaveAccessibleDescription();
+    expect(screen.queryByText(/^New:/)).not.toBeInTheDocument();
   });
 
-  it('keeps a description of its own next to the new badge', () => {
+  it('keeps a description of its own next to the new entries', () => {
     render(
       <>
         <p id="hint">One word</p>
@@ -175,7 +191,56 @@ describe('Combobox', () => {
         />
       </>,
     );
-    expect(field()).toHaveAccessibleDescription('One word new');
+    expect(field()).toHaveAccessibleDescription('One word New: fresh');
+  });
+
+  it('shows the hint of an option and finds options by it', async () => {
+    const hints = new Map([
+      ['ARC-0001', 'Login page'],
+      ['ARC-0002', 'Logout'],
+    ]);
+    render(
+      <Combobox
+        aria-label="Labels"
+        value="page"
+        onChange={vi.fn()}
+        options={['ARC-0001', 'ARC-0002']}
+        hints={hints}
+      />,
+    );
+    await userEvent.click(field());
+    expect(shown()).toEqual(['ARC-0001 Login page']);
+  });
+
+  it('keeps the arrows of a closed text area for the caret and puts a choice on its own line', async () => {
+    function Lines() {
+      const [value, setValue] = useState('Read\n');
+      return (
+        <Combobox
+          aria-label="Labels"
+          rows={4}
+          separator={'\n'}
+          value={value}
+          onChange={setValue}
+          options={['Read', 'Bash', 'Bash(git diff:*)']}
+        />
+      );
+    }
+    render(<Lines />);
+    const area = field();
+    expect(area.tagName).toBe('TEXTAREA');
+    area.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(area).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.type(area, 'ba');
+    expect(shown()).toEqual(['Bash', 'Bash(git diff:*)']);
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(area).toHaveValue('Read\nBash(git diff:*)\n');
+  });
+
+  it('keeps the length limit it is given', () => {
+    render(<Combobox aria-label="Labels" value="" onChange={vi.fn()} options={[]} maxLength={3} />);
+    expect(field()).toHaveAttribute('maxlength', '3');
   });
 
   it('completes the last entry of a list and leaves out entries already in it', async () => {
@@ -233,19 +298,26 @@ describe('Combobox', () => {
   it('says why there are no suggestions while the list is open', async () => {
     render(<Field options={[]} problem="Known values could not be loaded." />);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    field().focus();
+    // the region exists and is empty before its text comes; a reader then announces it
+    const region = await screen.findByRole('status');
+    expect(region).toBeEmptyDOMElement();
     await userEvent.type(field(), 'x');
-    expect(screen.getByRole('status')).toHaveTextContent('Known values could not be loaded.');
-    expect(screen.queryByText('new')).not.toBeInTheDocument();
+    expect(region).toHaveTextContent('Known values could not be loaded.');
+    expect(screen.queryByText(/^New:/)).not.toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
+    expect(region).toBeEmptyDOMElement();
+    await userEvent.tab();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });
 
 describe('suggest', () => {
-  it('drops repeated options and marks only an unknown entry as new', () => {
-    expect(suggest(['ui', 'ui', 'api'], '')).toEqual({ matches: ['ui', 'api'], fresh: null });
-    expect(suggest(['ui'], ' UI ')).toEqual({ matches: ['ui'], fresh: 'UI' });
-    expect(suggest(['ui', 'api'], 'ui,api', ',')).toEqual({ matches: ['api'], fresh: null });
-    expect(suggest(['ui'], 'ui, ui', ',')).toEqual({ matches: [], fresh: null });
+  it('drops repeated options and marks every unknown entry as new', () => {
+    expect(suggest(['ui', 'ui', 'api'], '')).toEqual({ matches: ['ui', 'api'], fresh: [] });
+    expect(suggest(['ui'], ' UI ')).toEqual({ matches: ['ui'], fresh: ['UI'] });
+    expect(suggest(['ui', 'api'], 'ui,api', ',')).toEqual({ matches: ['api'], fresh: [] });
+    expect(suggest(['ui'], 'ui, ui', ',')).toEqual({ matches: [], fresh: [] });
+    expect(suggest(['ui'], 'x, ui, y', ',')).toEqual({ matches: [], fresh: ['x', 'y'] });
   });
 });

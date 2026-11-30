@@ -1,7 +1,16 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { USER_ID, boardServer, entry, step, stepId, ticket } from '../../test/boardServer';
+import {
+  BOARD_ID,
+  PROJECT_ID,
+  USER_ID,
+  boardServer,
+  entry,
+  step,
+  stepId,
+  ticket,
+} from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
 import { json, problem } from '../../test/fakeApi';
 import { knownValueRoutes, optionNames } from '../../test/knownValues';
@@ -172,7 +181,7 @@ describe('TicketPanel', () => {
     });
   });
 
-  it('offers the assignees and target branches the board already holds', async () => {
+  it('offers the assignees, and the target branches in use with those of the repository', async () => {
     const { api } = server();
     for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
     renderApp('/board');
@@ -184,13 +193,51 @@ describe('TicketPanel', () => {
     });
     await userEvent.click(panel.getByRole('combobox', { name: 'Target branch' }));
     const branches = await panel.findByRole('listbox', { name: 'Target branch' });
-    expect(optionNames(branches)).toEqual(['main', 'release/2']);
+    await waitFor(() => {
+      expect(optionNames(branches)).toEqual(['main', 'release/2', 'develop']);
+    });
     await userEvent.click(within(branches).getByRole('option', { name: 'release/2' }));
     await userEvent.tab();
 
     await panel.findByText(/Version 2/);
     expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
       targetBranch: 'release/2',
+      version: 1,
+    });
+  });
+
+  it('keeps the branches in use when those of the repository cannot be read', async () => {
+    const { api } = server();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    api.set(`GET /api/v1/projects/${PROJECT_ID}/boards/${BOARD_ID}/branches`, () =>
+      problem(422, 'git-failed', 'git could not read the checkout'),
+    );
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.click(panel.getByRole('combobox', { name: 'Target branch' }));
+    const branches = await panel.findByRole('listbox', { name: 'Target branch' });
+    await waitFor(() => {
+      expect(optionNames(branches)).toEqual(['main', 'release/2']);
+    });
+    expect(panel.getByRole('status')).toHaveTextContent(KNOWN_VALUES_PROBLEM);
+  });
+
+  it('offers the specs the board already uses', async () => {
+    const { api } = server();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    renderApp('/board');
+    const panel = await openTicket();
+    const spec = panel.getByRole('combobox', { name: 'Spec' });
+    await userEvent.type(spec, '00');
+    const specs = await panel.findByRole('listbox', { name: 'Spec' });
+    await waitFor(() => {
+      expect(optionNames(specs)).toEqual(['001-login', '002-pay']);
+    });
+    await userEvent.keyboard('{ArrowDown}{Enter}{Enter}');
+
+    await panel.findByText(/Version 2/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      spec: '001-login',
       version: 1,
     });
   });
@@ -234,7 +281,7 @@ describe('TicketPanel', () => {
     });
     renderApp('/board');
     const panel = await openTicket();
-    const spec = panel.getByRole('textbox', { name: 'Spec' });
+    const spec = panel.getByRole('combobox', { name: 'Spec' });
     expect(spec).toHaveValue('001-login');
     expect(panel.getByRole('textbox', { name: 'Spec task' })).toHaveValue('T012');
     await userEvent.clear(spec);
@@ -304,7 +351,7 @@ describe('TicketPanel', () => {
     api.set(`PATCH ${BASE}`, () =>
       problem(422, 'value-too-long', 'the spec has more than 200 characters'),
     );
-    await userEvent.type(panel.getByRole('textbox', { name: 'Spec' }), 'x{Enter}');
+    await userEvent.type(panel.getByRole('combobox', { name: 'Spec' }), 'x{Enter}');
 
     expect(await panel.findByRole('alert')).toHaveTextContent(
       'the spec has more than 200 characters',

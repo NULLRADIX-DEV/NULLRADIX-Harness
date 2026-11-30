@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import {
-  EFFORT_LEVELS,
   addLadderStep,
   addProfile,
   addRule,
@@ -140,6 +139,7 @@ export function ProfilesEditor({
   defaults,
 }: EditorProps & { defaults: DispatcherConfig }) {
   const models = useKnownChoices('models');
+  const efforts = useKnownChoices('efforts');
   return (
     <div className="dispatcher-table">
       <div className="dispatcher-row profile head" aria-hidden="true">
@@ -187,7 +187,10 @@ export function ProfilesEditor({
                   }}
                 >
                   <option value="">Default</option>
-                  {EFFORT_LEVELS.map((level) => (
+                  {efforts.options?.includes(profile.effort) === false && profile.effort !== '' && (
+                    <option value={profile.effort}>{profile.effort}</option>
+                  )}
+                  {efforts.options?.map((level) => (
                     <option key={level} value={level}>
                       {level}
                     </option>

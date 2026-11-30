@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::Author;
-use nullradix_app::known_values::{BoardValues, KnownValueService};
+use nullradix_app::known_values::{BoardValues, KnownValueService, ProjectValues, Titled};
 use nullradix_app::notes::{NewNote, NoteService};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{NewQuestion, QuestionService};
+use nullradix_app::repositories::RunnerService;
 use nullradix_app::tickets::{NewTicket, TicketPatch, TicketService, WriteOptions};
 use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
-use nullradix_domain::{Actor, Board, Id, Project};
+use nullradix_domain::{Actor, Board, Id, Project, allowed_models};
 use nullradix_store::Store;
 
 const PERSON: WriteOptions = WriteOptions {
@@ -34,6 +35,7 @@ struct Fixture {
     notes: NoteService,
     questions: QuestionService,
     boards: BoardService,
+    runners: Arc<RunnerService>,
     projects: ProjectService,
     person: Actor,
 }
@@ -44,6 +46,7 @@ async fn fixture() -> Fixture {
     let person = local_person(store.as_ref(), "anna", &UuidV7Generator, &SystemClock)
         .await
         .unwrap();
+    let runners = common::runners(&store, &signal).await;
     let clock = Arc::new(SystemClock);
     let ids = Arc::new(UuidV7Generator);
     let tickets = Arc::new(TicketService::new(
@@ -78,12 +81,13 @@ async fn fixture() -> Fixture {
             store.clone(),
             store.clone(),
             store.clone(),
-            common::runners(&store, &signal).await,
+            runners.clone(),
             clock.clone(),
             ids.clone(),
             signal.clone(),
         ),
         projects: ProjectService::new(store.clone(), clock, ids, signal),
+        runners,
         person,
     }
 }
@@ -125,6 +129,18 @@ impl Fixture {
             .ticket
             .key()
             .to_string()
+    }
+
+    async fn specced(&self, board: &Board, title: &str, spec: &str) {
+        let input = NewTicket {
+            title: title.to_owned(),
+            spec: Some(spec.to_owned()),
+            ..NewTicket::default()
+        };
+        self.tickets
+            .create(board.project(), board.id(), &input, &self.person, PERSON)
+            .await
+            .unwrap();
     }
 
     async fn assign(&self, key: &str, assignee: &str) {
@@ -187,6 +203,9 @@ async fn a_board_offers_what_its_tickets_and_notes_hold_sorted_once() {
     fx.note(&main, "Login is slow", &["perf", "web"]).await;
     fx.note(&main, "Cache misses", &["perf"]).await;
     fx.note(&side, "Elsewhere", &["side-note"]).await;
+    fx.specced(&main, "Log in", "001-login").await;
+    fx.specced(&main, "Log out", "001-login").await;
+    fx.specced(&side, "Pay", "002-pay").await;
 
     assert_eq!(
         fx.values.board(main.project(), main.id()).await.unwrap(),
@@ -194,6 +213,7 @@ async fn a_board_offers_what_its_tickets_and_notes_hold_sorted_once() {
             labels: strings(&["Docs", "api", "ui"]),
             assignees: strings(&["anna", "zoe"]),
             target_branches: strings(&["main", "release/2"]),
+            specs: strings(&["001-login"]),
             note_labels: strings(&["perf", "web"]),
         }
     );
@@ -222,8 +242,15 @@ async fn a_board_without_tickets_offers_nothing_and_a_missing_one_is_not_found()
     );
 }
 
+fn titled(key: &str, title: &str) -> Titled {
+    Titled {
+        key: key.to_owned(),
+        title: title.to_owned(),
+    }
+}
+
 #[tokio::test]
-async fn question_tags_stay_in_their_project() {
+async fn a_project_offers_its_question_tags_and_the_keys_of_its_tickets_and_questions() {
     let fx = fixture().await;
     let arc = fx.board(fx.project("ARC").await, "Main").await;
     let web = fx.board(fx.project("WEB").await, "Main").await;
@@ -231,17 +258,60 @@ async fn question_tags_stay_in_their_project() {
         .await;
     fx.question(&arc, "Which cache?", &["storage"]).await;
     fx.question(&web, "Which font?", &["design"]).await;
+    fx.specced(&arc, "Log in", "001-login").await;
+    fx.specced(&web, "Pick a font", "003-type").await;
     assert_eq!(
-        fx.values.question_tags(arc.project()).await.unwrap(),
-        strings(&["arch", "storage"])
+        fx.values.project(arc.project()).await.unwrap(),
+        ProjectValues {
+            question_tags: strings(&["arch", "storage"]),
+            tickets: vec![titled("ARC-0001", "Log in")],
+            questions: vec![
+                titled("ARC-Q0001", "Which database?"),
+                titled("ARC-Q0002", "Which cache?"),
+            ],
+        }
+    );
+    assert_eq!(
+        code(fx.values.project(Id::from_uuid(uuid::Uuid::nil())).await),
+        "project-not-found"
+    );
+}
+
+#[tokio::test]
+async fn a_board_lists_the_branches_of_its_checkout_and_none_without_one() {
+    let fx = fixture().await;
+    let board = fx.board(fx.project("ARC").await, "Main").await;
+    let without = fx
+        .boards
+        .branches(board.project(), board.id())
+        .await
+        .unwrap();
+    assert_eq!(without, Vec::<String>::new());
+    let local = fx.runners.local().id();
+    fx.boards
+        .set_repository(
+            board.project(),
+            board.id(),
+            local,
+            "/work/arches",
+            board.version(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fx.boards
+            .branches(board.project(), board.id())
+            .await
+            .unwrap(),
+        strings(&["main", "arches/next"])
     );
     assert_eq!(
         code(
-            fx.values
-                .question_tags(Id::from_uuid(uuid::Uuid::nil()))
+            fx.boards
+                .branches(board.project(), Id::from_uuid(uuid::Uuid::nil()))
                 .await
         ),
-        "project-not-found"
+        "board-not-found"
     );
 }
 
@@ -259,9 +329,9 @@ async fn ticket_labels_come_from_every_board() {
 }
 
 #[tokio::test]
-async fn label_keywords_come_from_the_stored_configuration_and_accounts() {
+async fn dispatcher_values_follow_the_stored_configuration_and_accounts() {
     let fx = fixture().await;
-    let keywords = fx.values.label_keywords().await.unwrap();
+    let values = fx.values.dispatcher().await.unwrap();
     for expected in [
         "auto",
         "profile:small",
@@ -270,9 +340,14 @@ async fn label_keywords_come_from_the_stored_configuration_and_accounts() {
         "account:default",
     ] {
         assert!(
-            keywords.contains(&expected.to_owned()),
-            "{expected} in {keywords:?}"
+            values.label_keywords.contains(&expected.to_owned()),
+            "{expected} in {:?}",
+            values.label_keywords
         );
     }
-    assert!(!keywords.contains(&String::from("model:fable")));
+    assert!(!values.label_keywords.contains(&String::from("model:fable")));
+    assert_eq!(values.models, allowed_models(false));
+    assert!(!values.models.contains(&String::from("fable")));
+    assert!(values.tools.contains(&String::from("Read")));
+    assert!(values.tools.contains(&String::from("Bash(git diff:*)")));
 }

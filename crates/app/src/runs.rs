@@ -182,6 +182,8 @@ pub trait RunnerPort: Send + Sync {
         branch: &str,
         path: &str,
     ) -> Result<BranchFile, AppError>;
+    /// Branches of the checkout at `root`, sorted, at most [`crate::repositories::MAX_BRANCHES`].
+    async fn branches(&self, root: &str) -> Result<Vec<String>, AppError>;
 }
 
 /// A file a run left on its runner.

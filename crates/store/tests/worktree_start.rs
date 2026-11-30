@@ -188,6 +188,10 @@ impl RunnerPort for FakeGit {
     ) -> Result<BranchFile, AppError> {
         Err(review_not_available("this runner reads no branches"))
     }
+
+    async fn branches(&self, _root: &str) -> Result<Vec<String>, AppError> {
+        Ok(Vec::new())
+    }
 }
 
 struct Fixture {

@@ -1,4 +1,4 @@
-use crate::{AccountSlug, DispatcherConfig, EFFORT_LEVELS, MODEL_ALIASES, model_problem};
+use crate::{AccountSlug, DispatcherConfig, EFFORT_LEVELS, allowed_models};
 
 use super::account_choice::ACCOUNT_LABEL_PREFIX;
 use super::escalation::{EFFORT_LABEL, MODEL_LABEL};
@@ -19,9 +19,8 @@ pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Ve
         .profiles
         .iter()
         .map(|profile| format!("{PROFILE_LABEL_PREFIX}{}", profile.name));
-    let models = MODEL_ALIASES
-        .iter()
-        .filter(|model| model_problem(model, config.allow_fable).is_none())
+    let models = allowed_models(config.allow_fable)
+        .into_iter()
         .map(|model| format!("{MODEL_LABEL}{model}"));
     let efforts = EFFORT_LEVELS
         .iter()

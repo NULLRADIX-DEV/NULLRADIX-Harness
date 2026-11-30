@@ -50,7 +50,7 @@ export function InlineField({
     onSave(draft);
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Enter') return;
     event.preventDefault();
     commit();

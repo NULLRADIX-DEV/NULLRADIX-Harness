@@ -154,6 +154,35 @@ describe('DispatcherSection', () => {
     expect(await offered(profiles, 'Permission mode')).toEqual(EVERYWHERE.permissionModes);
   });
 
+  it('offers the effort levels and the tool names the daemon knows', async () => {
+    const { api } = dispatcherServer();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    const profiles = await open('profiles');
+    const efforts = (name: string) =>
+      Array.from(within(profiles).getByRole<HTMLSelectElement>('combobox', { name }).options).map(
+        (option) => option.text,
+      );
+    await waitFor(() => {
+      expect(efforts('Profile 1 effort')).toEqual(['Default', 'low', 'high']);
+    });
+    // a level the daemon does not list stays visible and chosen
+    expect(efforts('Profile 3 effort')).toEqual(['Default', 'max', 'low', 'high']);
+    expect(within(profiles).getByRole('combobox', { name: 'Profile 3 effort' })).toHaveValue('max');
+
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Claude call',
+      }),
+    );
+    const tools = combobox(profiles, 'Allowed tools (one per line)');
+    expect(tools.tagName).toBe('TEXTAREA');
+    await userEvent.type(tools, '{Enter}ba');
+    const list = within(profiles).getByRole('listbox', { name: 'Allowed tools (one per line)' });
+    expect(optionNames(list)).toEqual(['Bash', 'Bash(git diff:*)']);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(tools).toHaveValue('Read\nEdit\nWrite\nBash\n');
+  });
+
   it('shows the configuration in force, grouped in sub-pages', async () => {
     dispatcherServer();
     const form = await open();
@@ -527,7 +556,7 @@ describe('DispatcherSection', () => {
     expect(alerts.length).toBeGreaterThanOrEqual(4);
     expect(command).toHaveAttribute('aria-invalid', 'true');
     expect(command.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
-    const tools = within(form).getByRole('textbox', { name: /Allowed tools/ });
+    const tools = within(form).getByRole('combobox', { name: /Allowed tools/ });
     expect(tools.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
     const steps = within(form).getByRole('list', { name: 'Worktree setup steps', hidden: true });
     expect(steps.parentElement).toHaveTextContent('confirm with `nullradix confirm`');
