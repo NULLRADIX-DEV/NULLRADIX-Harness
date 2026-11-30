@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { Button, PlainButton } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import '../board/board.css';
@@ -46,9 +46,17 @@ export function FormDialog({
   const titleId = useId();
   const hintId = useId();
   const [asking, setAsking] = useState(false);
+  const head = useRef<HTMLElement>(null);
   // a plain dialog stays usable whatever the theme does to the slot Button
   const Action = plain ? PlainButton : Button;
   useUnsavedChanges(dirty);
+
+  // the button of the discard question goes away with it: the focus returns into the form
+  function keepEditing() {
+    setAsking(false);
+    const form = head.current?.closest('form');
+    (form?.querySelector<HTMLElement>('input, select, textarea') ?? form)?.focus();
+  }
 
   function cancel() {
     if (pending) return;
@@ -64,7 +72,7 @@ export function FormDialog({
       className={`panel ${wide ? 'db-modal' : 'db-dialog'} form-dialog`}
       plain={plain}
       onEscape={() => {
-        if (asking) setAsking(false);
+        if (asking) keepEditing();
         else cancel();
       }}
       onSubmit={(event) => {
@@ -73,7 +81,7 @@ export function FormDialog({
         if (ready && !pending && !asking) onSubmit();
       }}
     >
-      <header className="form-dialog-head">
+      <header ref={head} className="form-dialog-head">
         <h2 id={titleId}>{title}</h2>
         {hint !== undefined && (
           <p id={hintId} className="muted">
@@ -83,13 +91,7 @@ export function FormDialog({
       </header>
       {children}
       {asking ? (
-        <DiscardPrompt
-          plain={plain}
-          onDiscard={onClose}
-          onKeep={() => {
-            setAsking(false);
-          }}
-        />
+        <DiscardPrompt plain={plain} onDiscard={onClose} onKeep={keepEditing} />
       ) : (
         <div className="actions form-dialog-actions">
           <Action

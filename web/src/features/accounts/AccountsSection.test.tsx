@@ -372,6 +372,31 @@ describe('AccountsSection', () => {
     expect(await screen.findByText('Max elsewhere')).toBeInTheDocument();
   });
 
+  it('refuses to save over a change the list loaded while the dialog was open', async () => {
+    const server = accountsServer();
+    renderApp('/settings#accounts');
+    const max = await row('Max');
+    const form = await dialogOf('Edit Max');
+    await userEvent.type(form.getByRole('textbox', { name: 'Week limit in percent' }), '50');
+    await waitFor(() => {
+      expect(FakeEventSource.instances).not.toHaveLength(0);
+    });
+    server.rename('Max elsewhere');
+    act(() => {
+      FakeEventSource.latest().emit(
+        'change',
+        { seq: 3, entity: 'account', entityId: MAX_ID, op: 'update', at: 2 },
+        '3',
+      );
+    });
+    expect(await screen.findByRole('listitem', { name: 'Max elsewhere' })).toBeInTheDocument();
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    expect(await form.findByRole('alert')).toHaveTextContent(CONFLICT_MESSAGE);
+    const [first] = server.api.requests(`PATCH /api/v1/accounts/${MAX_ID}`);
+    expect(await first?.clone().json()).toEqual({ limitWeek: 50, version: 1 });
+    expect(max).toBeTruthy();
+  });
+
   it('removes an account after confirmation and offers the folder only below the accounts folder', async () => {
     const { api } = accountsServer();
     renderApp('/settings#accounts');

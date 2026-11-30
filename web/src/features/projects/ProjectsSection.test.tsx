@@ -116,6 +116,12 @@ describe('ProjectsSection', () => {
     expect(form.getByRole('alertdialog', { name: 'Discard input' })).toBeInTheDocument();
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), '{Enter}');
     expect(api.requests(`PATCH /api/v1/projects/${ARC_ID}`)).toHaveLength(0);
+
+    await userEvent.click(form.getByRole('button', { name: 'Keep editing' }));
+    expect(form.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}{Escape}');
+    expect(form.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+    expect(form.queryByRole('alertdialog', { name: 'Discard input' })).not.toBeInTheDocument();
   });
 
   it('shows the problem detail of a validation error', async () => {

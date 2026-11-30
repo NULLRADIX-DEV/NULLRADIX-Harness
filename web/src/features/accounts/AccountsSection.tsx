@@ -26,6 +26,7 @@ import './accounts.css';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
+import { useOpenedItem } from '../settings/openedItem';
 
 export const NAME_MAX_LENGTH = 60;
 export const CONFLICT_MESSAGE = 'This account changed in the meantime. The list is up to date now.';
@@ -369,7 +370,14 @@ function LimitField({
   );
 }
 
-function EditAccountDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+function EditAccountDialog({
+  account: latest,
+  onClose,
+}: {
+  account: Account;
+  onClose: () => void;
+}) {
+  const [account, refused] = useOpenedItem(latest);
   const [name, setName] = useState(account.name);
   const [five, setFive] = useState(limitText(account.limitFiveHour));
   const [week, setWeek] = useState(limitText(account.limitWeek));
@@ -401,7 +409,7 @@ function EditAccountDialog({ account, onClose }: { account: Account; onClose: ()
       onSubmit={() => {
         update.mutate(
           { id: account.id, version: account.version, ...changes },
-          { onSuccess: onClose },
+          { onSuccess: onClose, onError: refused },
         );
       }}
       onClose={onClose}

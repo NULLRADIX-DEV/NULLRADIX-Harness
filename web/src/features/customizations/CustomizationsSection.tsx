@@ -17,6 +17,7 @@ import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
+import { useOpenedItem } from '../settings/openedItem';
 
 export const POINT_LABELS: Readonly<Record<ExtensionPoint, string>> = {
   skill: 'Skill',
@@ -107,7 +108,8 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function EditDialog({ item, onClose }: { item: Customization; onClose: () => void }) {
+function EditDialog({ item: latest, onClose }: { item: Customization; onClose: () => void }) {
+  const [item, refused] = useOpenedItem(latest);
   const [content, setContent] = useState(item.content);
   const update = useUpdateCustomization();
 
@@ -122,7 +124,7 @@ function EditDialog({ item, onClose }: { item: Customization; onClose: () => voi
       onSubmit={() => {
         update.mutate(
           { point: item.point, name: item.name, version: item.version, content },
-          { onSuccess: onClose },
+          { onSuccess: onClose, onError: refused },
         );
       }}
       onClose={onClose}

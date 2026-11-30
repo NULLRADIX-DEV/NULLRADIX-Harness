@@ -16,6 +16,7 @@ import './snippets.css';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
+import { useOpenedItem } from '../settings/openedItem';
 
 const NAME_MAX = 100;
 
@@ -94,7 +95,8 @@ function CreateDialog({ taken, onClose }: { taken: readonly string[]; onClose: (
   );
 }
 
-function EditDialog({ item, onClose }: { item: Snippet; onClose: () => void }) {
+function EditDialog({ item: latest, onClose }: { item: Snippet; onClose: () => void }) {
+  const [item, refused] = useOpenedItem(latest);
   const [name, setName] = useState(item.name);
   const [css, setCss] = useState(item.css);
   const update = useUpdateSnippet();
@@ -115,7 +117,7 @@ function EditDialog({ item, onClose }: { item: Snippet; onClose: () => void }) {
             ...(name.trim() !== item.name && { name: name.trim() }),
             ...(css !== item.css && { css }),
           },
-          { onSuccess: onClose },
+          { onSuccess: onClose, onError: refused },
         );
       }}
       onClose={onClose}

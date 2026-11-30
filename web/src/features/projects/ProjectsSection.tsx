@@ -14,6 +14,7 @@ import {
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
+import { useOpenedItem } from '../settings/openedItem';
 import { NAME_MAX_LENGTH } from './limits';
 import { ProjectKeyField, ProjectKeyHint, ProjectNameField } from './ProjectFields';
 
@@ -62,7 +63,8 @@ function CreateProjectDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function RenameDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+function RenameDialog({ project: latest, onClose }: { project: Project; onClose: () => void }) {
+  const [project, refused] = useOpenedItem(latest);
   const [name, setName] = useState(project.name);
   const rename = useRenameProject();
   const trimmed = name.trim();
@@ -75,7 +77,10 @@ function RenameDialog({ project, onClose }: { project: Project; onClose: () => v
       pending={rename.isPending}
       dirty={name !== project.name}
       onSubmit={() => {
-        rename.mutate({ id: project.id, name, version: project.version }, { onSuccess: onClose });
+        rename.mutate(
+          { id: project.id, name, version: project.version },
+          { onSuccess: onClose, onError: refused },
+        );
       }}
       onClose={onClose}
     >

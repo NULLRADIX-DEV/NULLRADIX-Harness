@@ -87,6 +87,7 @@ test('a settings form opens in a dialog that keeps the focus and gives it back',
   await page.keyboard.press('Escape');
   await expect(page.getByRole('alertdialog', { name: 'Discard input' })).toBeVisible();
   await page.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(key).toBeFocused();
   await expect(key).toHaveValue('NX');
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Nexus');
   await dialog.getByRole('button', { name: 'Create project' }).click();
