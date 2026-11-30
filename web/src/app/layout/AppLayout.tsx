@@ -1,28 +1,21 @@
 import { useBoards, type ShellParts, type ShellProps } from '@nullradix/theme-sdk';
 import { Fragment, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
+import { Outlet, useLocation } from 'react-router';
 import { UsageMeter } from '../../features/accounts/UsageMeter';
 import { BoardSwitcher } from '../../features/board/BoardSwitcher';
 import { DaemonStatus } from '../../features/daemon/DaemonStatus';
-import { NavIcon } from '../../shared/ui/ThemeIcon';
 import { SlotThemeContext } from '../../shared/ui/useSlot';
 import { useSlotted } from '../../shared/ui/useSlotted';
 import { NullradixThemeHost } from '../host/ThemeHost';
 import { DefaultShell } from './DefaultShell';
 import { NAV_ITEMS } from './navigation';
 import { ShellEscape, wantsBuiltinShell } from './ShellEscape';
+import { ShellNavLink } from './ShellNavLink';
 
 function buildParts(): ShellParts {
   const navItems: ShellParts['navItems'] = {};
-  for (const { id, path, label, Icon } of NAV_ITEMS) {
-    navItems[id] = (
-      <NavLink to={path}>
-        <NavIcon name={id}>
-          <Icon />
-        </NavIcon>
-        <span className="nav-label">{label}</span>
-      </NavLink>
-    );
+  for (const item of NAV_ITEMS) {
+    navItems[item.id] = <ShellNavLink {...item} />;
   }
   // one object serves the theme and the built-in shell; neither can change it for the other
   return Object.freeze({

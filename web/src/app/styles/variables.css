@@ -124,6 +124,10 @@
   --radius-panel: 16px;
   --control-height: 38px;
   --sidebar-width: 232px;
+  --sidebar-inset: 12px;
+  --nav-item-padding: 12px;
+  /* the icon column plus the item padding and the inset on both sides */
+  --sidebar-width-collapsed: calc(18px + 2 * (var(--sidebar-inset) + var(--nav-item-padding)));
   --page-width: 1360px;
   --page-width-narrow: 1040px;
   --gutter: 40px;

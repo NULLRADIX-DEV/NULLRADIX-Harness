@@ -1184,18 +1184,6 @@
   gap: 6px;
 }
 
-.shell-manage {
-  padding: 8px 12px;
-}
-
-.shell-manage .manage-boards {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  justify-content: flex-start;
-}
-
 .board-switcher .db-board-picker select {
   min-width: 0;
 }
