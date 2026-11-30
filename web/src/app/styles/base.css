@@ -198,13 +198,57 @@ textarea:focus {
 .shell-sidebar {
   flex: 0 0 var(--sidebar-width);
   width: var(--sidebar-width);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 20px 12px 16px;
+  padding: 20px 0 16px;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--line);
-  overflow-y: auto;
+  transition:
+    flex-basis 0.24s var(--ease-out),
+    width 0.24s var(--ease-out);
+}
+
+/* Icons keep their place when the sidebar collapses; the labels fade and stay as names */
+.shell-sidebar.collapsed {
+  flex-basis: var(--sidebar-width-collapsed);
+  width: var(--sidebar-width-collapsed);
+}
+
+.shell-sidebar :is(.nav a, .btn.ghost) {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.shell-sidebar :is(.nav-label, kbd) {
+  transition: opacity 0.16s ease 0.08s;
+}
+
+/* Labels and key hints fade; the names stay for screen readers */
+.shell-sidebar.collapsed :is(.nav-label, kbd) {
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+
+/* Collapsed, the icon under the pointer or the keyboard grows and gets bolder */
+.shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg {
+  transform-origin: center;
+  transition:
+    stroke-width 0.18s ease,
+    transform 0.22s ease;
+}
+
+.shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) {
+  color: var(--text);
+}
+
+.shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
+  stroke-width: 2.75px;
+  transform: scale(1.18);
+  transition:
+    stroke-width 0.18s ease,
+    transform 0.34s var(--ease-spring);
 }
 
 .shell-content {
@@ -222,6 +266,13 @@ textarea:focus {
   overflow-y: auto;
 }
 
+.shell-dock,
+.nav,
+.shell-actions,
+.shell-foot {
+  padding-inline: var(--sidebar-inset);
+}
+
 .shell-dock {
   display: flex;
   flex-direction: column;
@@ -231,20 +282,26 @@ textarea:focus {
 .dock-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 44px;
+  padding-inline: var(--nav-item-padding);
+}
+
+.shell-sidebar.collapsed .dock-row {
+  flex-direction: column;
+  padding-inline: 0;
 }
 
 .shell-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-width: 0;
-  padding: 0 2px 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
   color: var(--text);
   font-size: 14px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: 0.02em;
 }
 
 .shell-brand svg {
@@ -254,35 +311,61 @@ textarea:focus {
   fill: currentColor;
 }
 
+/* The list scrolls on short windows; the brand and the actions stay */
 .nav {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 4px;
+  overflow-y: auto;
+}
+
+.shell-actions {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.nav a {
+.shell-foot {
+  margin-top: auto;
+}
+
+/* Links and the buttons under them share one look and one left edge */
+.nav a,
+.shell-sidebar .btn.ghost {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
+  width: 100%;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 var(--nav-item-padding);
+  border: 0;
   border-radius: var(--radius-control);
+  background: none;
+  box-shadow: none;
   color: var(--muted);
   font-size: 14px;
   font-weight: 500;
   transition: color 0.15s ease;
 }
 
-.nav a .nav-icon {
+.nav a .nav-icon,
+.shell-sidebar .btn.ghost svg {
   transition: stroke-width 0.15s ease;
 }
 
-.nav a:hover {
+.nav a:hover,
+.shell-sidebar .btn.ghost:hover {
+  background: none;
   color: var(--text);
   font-weight: 600;
 }
 
-.nav a:hover .nav-icon {
+.nav a:hover .nav-icon,
+.shell-sidebar .btn.ghost:hover svg {
   stroke-width: 2.25px;
 }
 
@@ -302,6 +385,7 @@ textarea:focus {
 
 .nav-label {
   flex: 1;
+  text-align: left;
 }
 
 /* Daemon status: a dot left of the brand, the text shows on hover and keyboard focus */
@@ -310,7 +394,7 @@ textarea:focus {
   flex: none;
   display: grid;
   place-items: center;
-  padding-left: 4px;
+  width: 18px;
 }
 
 .live {
@@ -388,9 +472,10 @@ textarea:focus {
   opacity: 1;
 }
 
+/* Pages start next to the sidebar; a wide window leaves the room on the right */
 .page {
   max-width: var(--page-width);
-  margin: 0 auto;
+  margin: 0;
   padding: 36px var(--gutter) 64px;
 }
 
@@ -964,16 +1049,25 @@ textarea:focus {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 16px;
-    padding: 10px 16px;
+    gap: 8px;
+    padding: 10px 4px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    overflow: visible;
+  }
+
+  .nav,
+  .shell-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
   }
 
   .nav {
-    flex-direction: row;
-    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .nav a,
+  .shell-sidebar .btn.ghost {
+    width: auto;
   }
 
   .shell-dock {
@@ -994,7 +1088,16 @@ textarea:focus {
 @media (prefers-reduced-motion: reduce) {
   .nav a,
   .nav a .nav-icon,
+  .shell-sidebar,
+  .shell-sidebar :is(.nav-label, kbd),
+  .shell-sidebar .btn.ghost,
+  .shell-sidebar .btn.ghost svg,
+  .shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg,
   .shell-status .live-text {
     transition: none;
+  }
+
+  .shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
+    transform: none;
   }
 }
