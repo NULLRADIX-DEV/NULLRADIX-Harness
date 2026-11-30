@@ -205,12 +205,49 @@ textarea:focus {
   padding: 20px 0 16px;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--line);
+  transition:
+    flex-basis 0.24s var(--ease-out),
+    width 0.24s var(--ease-out);
 }
 
-/* Icons keep their place when the sidebar collapses; only the labels go */
+/* Icons keep their place when the sidebar collapses; the labels fade and stay as names */
 .shell-sidebar.collapsed {
   flex-basis: var(--sidebar-width-collapsed);
   width: var(--sidebar-width-collapsed);
+}
+
+.shell-sidebar :is(.nav a, .btn.ghost) {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.shell-sidebar .nav-label {
+  transition: opacity 0.16s ease 0.08s;
+}
+
+.shell-sidebar.collapsed .nav-label {
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+
+/* Collapsed, the icon under the pointer or the keyboard grows and gets bolder */
+.shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg {
+  transform-origin: center;
+  transition:
+    stroke-width 0.18s ease,
+    transform 0.22s ease;
+}
+
+.shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) {
+  color: var(--text);
+}
+
+.shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
+  stroke-width: 2.75px;
+  transform: scale(1.18);
+  transition:
+    stroke-width 0.18s ease,
+    transform 0.34s var(--ease-spring);
 }
 
 .shell-content {
@@ -994,8 +1031,7 @@ textarea:focus {
     height: auto;
   }
 
-  .shell-sidebar,
-  .shell-sidebar.collapsed {
+  .shell-sidebar {
     flex: none;
     width: auto;
     flex-direction: row;
@@ -1022,14 +1058,6 @@ textarea:focus {
     width: auto;
   }
 
-  .shell-sidebar.collapsed .dock-row {
-    flex-direction: row;
-  }
-
-  .shell-foot {
-    margin: 0 0 0 auto;
-  }
-
   .shell-dock {
     flex-direction: row;
     flex-wrap: wrap;
@@ -1048,9 +1076,16 @@ textarea:focus {
 @media (prefers-reduced-motion: reduce) {
   .nav a,
   .nav a .nav-icon,
+  .shell-sidebar,
+  .shell-sidebar .nav-label,
   .shell-sidebar .btn.ghost,
   .shell-sidebar .btn.ghost svg,
+  .shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg,
   .shell-status .live-text {
     transition: none;
+  }
+
+  .shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
+    transform: none;
   }
 }

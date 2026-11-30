@@ -1,17 +1,18 @@
 import type { ShellProps } from '@nullradix/theme-sdk';
 import { ManageBoardsButton } from '../../features/board/ManageBoardsButton';
-import { useStoredOpen } from '../../shared/lib/useStoredOpen';
 import { BrandMark } from '../../shared/ui/BrandMark';
 import { SidebarIcon } from '../../shared/ui/icons';
-import { SIDEBAR_STORAGE_KEY, SidebarCollapsedContext, useSidebarShortcut } from './sidebar';
-
-const SHORTCUT = 'Ctrl+B';
+import {
+  SidebarCollapsedContext,
+  shortcutText,
+  useSidebarCollapse,
+  useSidebarShortcut,
+} from './sidebar';
 
 // The built-in shell: sidebar with the status dot, brand and navigation, then the content.
 export function DefaultShell({ nav, content, parts }: ShellProps) {
-  const [expanded, toggle] = useStoredOpen(SIDEBAR_STORAGE_KEY);
-  const collapsed = !expanded;
-  useSidebarShortcut(toggle);
+  const { collapsed, canCollapse, toggle } = useSidebarCollapse();
+  useSidebarShortcut(toggle, canCollapse);
   const action = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   return (
     <SidebarCollapsedContext value={collapsed}>
@@ -35,19 +36,22 @@ export function DefaultShell({ nav, content, parts }: ShellProps) {
         <div className="shell-actions">
           <ManageBoardsButton iconOnly={collapsed} />
         </div>
-        <footer className="shell-foot">
-          <button
-            type="button"
-            className="btn ghost sidebar-toggle"
-            aria-label={action}
-            aria-keyshortcuts="Control+B Meta+B"
-            title={`${action} (${SHORTCUT})`}
-            onClick={toggle}
-          >
-            <SidebarIcon />
-            {!collapsed && <span className="nav-label">Collapse</span>}
-          </button>
-        </footer>
+        {canCollapse && (
+          <footer className="shell-foot">
+            <button
+              type="button"
+              className="btn ghost sidebar-toggle"
+              aria-label={action}
+              aria-expanded={!collapsed}
+              aria-keyshortcuts="Control+B Meta+B"
+              title={`${action} (${shortcutText(navigator.userAgent)})`}
+              onClick={toggle}
+            >
+              <SidebarIcon />
+              <span className="nav-label">Collapse</span>
+            </button>
+          </footer>
+        )}
       </aside>
       {content}
     </SidebarCollapsedContext>

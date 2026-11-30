@@ -1,8 +1,15 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { mockMatchMedia } from '../../test/matchMedia';
 import { renderApp } from '../../test/renderApp';
-import { SIDEBAR_STORAGE_KEY, isSidebarShortcut } from './sidebar';
+import {
+  LAPTOP_QUERY,
+  NARROW_QUERY,
+  SIDEBAR_STORAGE_KEY,
+  isSidebarShortcut,
+  shortcutText,
+} from './sidebar';
 
 function daemonOffline() {
   vi.stubGlobal(
@@ -37,35 +44,59 @@ describe('sidebar', () => {
     renderApp('/board');
     const nav = screen.getByRole('navigation', { name: 'Main navigation' });
     expect(within(nav).getByRole('link', { name: 'Inbox' })).not.toHaveAttribute('title');
+    const toggle = screen.getByRole('button', { name: 'Collapse sidebar' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    await userEvent.click(toggle);
     expect(sidebar()).toHaveClass('collapsed');
-    const inbox = within(nav).getByRole('link', { name: 'Inbox' });
-    expect(inbox).toHaveAttribute('title', 'Inbox');
-    expect(within(inbox).getByText('Inbox')).toHaveClass('visually-hidden');
+    expect(within(nav).getByRole('link', { name: 'Inbox' })).toHaveAttribute('title', 'Inbox');
     expect(screen.getByRole('button', { name: 'Manage boards' })).toHaveAttribute(
       'title',
       'Manage boards',
     );
-    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute(
-      'title',
-      'Expand sidebar (Ctrl+B)',
-    );
+    const expand = screen.getByRole('button', { name: 'Expand sidebar' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    expect(expand).toHaveAttribute('title', 'Expand sidebar (Ctrl+B)');
     expect(sidebar().querySelector('.shell-status')).not.toBeNull();
   });
 
-  it('remembers the choice for the next visit', async () => {
+  it('remembers a choice for the next visit', async () => {
     daemonOffline();
     const first = renderApp('/board');
     await userEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
-    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('0');
+    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('collapsed');
     first.unmount();
 
     renderApp('/inbox');
     expect(sidebar()).toHaveClass('collapsed');
+    // back to what the width gives: the choice is dropped
     await userEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(sidebar()).not.toHaveClass('collapsed');
-    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('1');
+    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBeNull();
+  });
+
+  it('starts collapsed on a laptop width and keeps only an expanded choice there', async () => {
+    mockMatchMedia((query) => query === LAPTOP_QUERY);
+    daemonOffline();
+    renderApp('/board');
+    expect(sidebar()).toHaveClass('collapsed');
+    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+    expect(sidebar()).not.toHaveClass('collapsed');
+    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('expanded');
+  });
+
+  it('never collapses the bar of a narrow window and offers no toggle there', async () => {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, 'collapsed');
+    mockMatchMedia((query) => query === NARROW_QUERY);
+    daemonOffline();
+    renderApp('/board');
+    expect(sidebar()).not.toHaveClass('collapsed');
+    expect(sidebar().querySelector('.shell-brand')).toHaveTextContent(/^NULLRADIX$/);
+    expect(screen.queryByRole('button', { name: /sidebar/ })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Control>}b{/Control}');
+    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('collapsed');
   });
 
   it('toggles on Ctrl+B and Cmd+B but not while typing', async () => {
@@ -81,14 +112,24 @@ describe('sidebar', () => {
     fireEvent.keyDown(field, { key: 'b', ctrlKey: true });
     expect(sidebar()).not.toHaveClass('collapsed');
     field.remove();
+
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    document.body.append(box);
+    fireEvent.keyDown(box, { key: 'b', ctrlKey: true });
+    expect(sidebar()).toHaveClass('collapsed');
+    box.remove();
   });
 });
 
 describe('isSidebarShortcut', () => {
-  it('leaves keys alone that another handler took or that carry more modifiers', () => {
+  it('leaves keys alone that another handler took, repeat or carry more modifiers', () => {
     const taken = new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, cancelable: true });
     taken.preventDefault();
     expect(isSidebarShortcut(taken)).toBe(false);
+    expect(
+      isSidebarShortcut(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, repeat: true })),
+    ).toBe(false);
     expect(
       isSidebarShortcut(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, shiftKey: true })),
     ).toBe(false);
@@ -97,5 +138,10 @@ describe('isSidebarShortcut', () => {
     ).toBe(false);
     expect(isSidebarShortcut(new KeyboardEvent('keydown', { key: 'b' }))).toBe(false);
     expect(isSidebarShortcut(new KeyboardEvent('keydown', { key: 'B', ctrlKey: true }))).toBe(true);
+  });
+
+  it('names the key of the platform', () => {
+    expect(shortcutText('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)')).toBe('Cmd+B');
+    expect(shortcutText('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('Ctrl+B');
   });
 });

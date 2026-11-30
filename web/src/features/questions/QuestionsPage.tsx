@@ -13,7 +13,7 @@ import { QuestionDetail, STATE_LABELS } from './QuestionDetail';
 import { QuestionFilters } from './QuestionFilters';
 import { questionsQuery, type Question, type QuestionCounts, type StateFilter } from './queries';
 import { QUESTION_PARAM, QUESTION_TICKET_PARAM } from './params';
-import { useStoredOpen } from '../../shared/lib/useStoredOpen';
+import { useStoredOpen } from './useStoredOpen';
 import './questions.css';
 
 export { QUESTION_PARAM } from './params';

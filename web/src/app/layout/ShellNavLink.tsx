@@ -12,7 +12,7 @@ export function ShellNavLink({ id, path, label, Icon }: NavItem) {
       <NavIcon name={id}>
         <Icon />
       </NavIcon>
-      <span className={collapsed ? 'nav-label visually-hidden' : 'nav-label'}>{label}</span>
+      <span className="nav-label">{label}</span>
     </NavLink>
   );
 }

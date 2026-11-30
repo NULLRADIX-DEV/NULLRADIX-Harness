@@ -11,11 +11,12 @@ function sidebar(page: Page): Locator {
   return page.locator('aside.shell-sidebar');
 }
 
-test.use({ viewport: { width: 1280, height: 800 } });
+const GUTTER = 40;
 
-test('the sidebar sits on the left edge with every item on one line', async ({ page }) => {
+test.use({ viewport: { width: 1920, height: 1080 } });
+
+test('every sidebar item starts on one line', async ({ page }) => {
   await page.goto('/board');
-  expect((await box(sidebar(page))).x).toBe(0);
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   const icons = [
     ...(await nav.locator('a svg').all()),
@@ -33,6 +34,16 @@ test('the sidebar sits on the left edge with every item on one line', async ({ p
   expect(new Set(starts).size).toBe(1);
 });
 
+test('a page starts right next to the sidebar in a wide window', async ({ page }) => {
+  for (const path of ['/settings', '/inbox', '/sessions']) {
+    await page.goto(path);
+    const heading = page.getByRole('heading', { level: 1 });
+    await expect(heading).toBeVisible();
+    const edge = await box(sidebar(page));
+    expect((await box(heading)).x, path).toBe(edge.x + edge.width + GUTTER);
+  }
+});
+
 test('the sidebar collapses to icons and remembers it', async ({ page }) => {
   await page.goto('/board');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
@@ -40,8 +51,11 @@ test('the sidebar collapses to icons and remembers it', async ({ page }) => {
   await expect(sidebar(page).locator('.shell-brand')).toHaveText('NULLRADIX');
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  const narrow = await box(sidebar(page));
-  expect(narrow.width).toBeLessThan(80);
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await expect.poll(async () => (await box(sidebar(page))).width).toBeLessThan(80);
   await expect(nav.getByRole('link', { name: 'Inbox' })).toHaveAttribute('title', 'Inbox');
   expect((await box(nav.getByRole('link', { name: 'Inbox' }).locator('svg'))).x).toBe(iconBefore.x);
   await expect(sidebar(page).locator('.shell-brand svg')).toBeVisible();
@@ -54,5 +68,20 @@ test('the sidebar collapses to icons and remembers it', async ({ page }) => {
 
   await page.locator('body').press('Control+b');
   await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
-  expect((await box(sidebar(page))).width).toBeGreaterThan(200);
+  await expect.poll(async () => (await box(sidebar(page))).width).toBeGreaterThan(200);
+});
+
+test('a laptop width starts with the icons and a narrow window keeps its labels', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/board');
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(page.getByRole('button', { name: /sidebar/ })).toHaveCount(0);
+  await expect(sidebar(page).locator('.shell-brand')).toHaveText('NULLRADIX');
+  await expect(
+    page.getByRole('navigation', { name: 'Main navigation' }).getByText('Inbox'),
+  ).toBeVisible();
 });
