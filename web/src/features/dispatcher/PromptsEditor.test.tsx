@@ -3,6 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { configView } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
+import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
 import { PROMPT_CONFLICT_MESSAGE } from './PromptsEditor';
 import type { PromptDto, PromptKind, PromptPreview } from './queries';
@@ -319,7 +320,7 @@ describe('PromptsEditor', () => {
     });
     const section = await open();
     await userEvent.type(area(section, 'Work template'), '!');
-    await userEvent.type(within(section).getByRole('textbox', { name: 'Ticket key' }), 'arc-1');
+    await userEvent.type(within(section).getByRole('combobox', { name: 'Ticket key' }), 'arc-1');
     await userEvent.click(within(section).getByRole('button', { name: 'Preview' }));
     expect(await within(section).findByLabelText('Rendered instruction')).toHaveTextContent(
       'You are worker-ARC-0001',
@@ -330,11 +331,29 @@ describe('PromptsEditor', () => {
     ]);
   });
 
+  it('offers ticket keys for a ticket prompt and question keys in research', async () => {
+    const server = promptServer();
+    for (const [route, handler] of Object.entries(knownValueRoutes()))
+      server.api.set(route, handler);
+    const section = await open();
+    await userEvent.click(within(section).getByRole('combobox', { name: 'Ticket key' }));
+    const tickets = within(section).getByRole('listbox', { name: 'Ticket key' });
+    await waitFor(() => {
+      expect(optionNames(tickets)).toEqual(['ARC-0001 Show the board', 'ARC-0002 Serve the API']);
+    });
+    await userEvent.click(within(section).getByRole('button', { name: 'Research' }));
+    await userEvent.click(within(section).getByRole('combobox', { name: 'Question key' }));
+    const questions = within(section).getByRole('listbox', { name: 'Question key' });
+    await waitFor(() => {
+      expect(optionNames(questions)).toEqual(['ARC-Q0001 Which store?', 'ARC-Q0002 Which host?']);
+    });
+  });
+
   it('previews with sample values for an empty key and asks for a question key in research', async () => {
     const server = promptServer();
     const section = await open();
     await userEvent.click(within(section).getByRole('button', { name: 'Research' }));
-    expect(within(section).getByRole('textbox', { name: 'Question key' })).toBeInTheDocument();
+    expect(within(section).getByRole('combobox', { name: 'Question key' })).toBeInTheDocument();
     await userEvent.click(within(section).getByRole('button', { name: 'Preview' }));
     expect(await within(section).findByText('RENDERED')).toBeInTheDocument();
     expect(within(section).getByText('These are sample values', { exact: false })).toBeVisible();

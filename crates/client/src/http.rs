@@ -2127,6 +2127,12 @@ mod tests {
             merges: assembled.merges,
             retries: assembled.retries,
             notes,
+            known_values: Arc::new(nullradix_app::known_values::KnownValueService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+            )),
             inbox: inbox_service(&store, &signal),
             runners,
             person: Arc::new(person),

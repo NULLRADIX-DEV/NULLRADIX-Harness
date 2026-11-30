@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ticketsQuery } from '../tickets/queries';
+import { cardsQuery } from '../tickets/queries';
 import { dependentsOf } from './graphView';
 import { SEARCH_MAX, pickerGroups, type PickerEntry, type PickerTarget } from './picker';
 import { dependencyGraphQuery } from './queries';
@@ -27,7 +27,7 @@ function PickerList({
   const [query, setQuery] = useState('');
   const [active, setActive] = useState<string | null>(null);
   const { key } = target;
-  const board = useQuery(ticketsQuery(target.boardId));
+  const board = useQuery(cardsQuery(target.boardId));
   // a ticket not yet created has no dependents to close a cycle with
   const graph = useQuery({
     ...dependencyGraphQuery(target.projectId, { kind: 'ticket', key: key ?? '' }, true),

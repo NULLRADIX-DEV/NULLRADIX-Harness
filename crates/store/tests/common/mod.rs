@@ -129,6 +129,15 @@ impl RunnerPort for FolderRunner {
     ) -> Result<BranchFile, AppError> {
         Err(review_not_available("this runner reads no branches"))
     }
+
+    async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {
+        match root.strip_prefix("/work/") {
+            Some(name) if !name.is_empty() => {
+                Ok(vec![String::from("main"), format!("{name}/next")])
+            }
+            _ => Err(not_a_git_project(root)),
+        }
+    }
 }
 
 pub(crate) async fn runners(store: &Arc<Store>, signal: &ChangeSignal) -> Arc<RunnerService> {

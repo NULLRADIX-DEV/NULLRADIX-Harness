@@ -115,6 +115,15 @@ pub fn model_problem(model: &str, allow_fable: bool) -> Option<String> {
     })
 }
 
+/// The model aliases `model_problem` takes under the Fable setting, in their usual order.
+#[must_use]
+pub fn allowed_models(allow_fable: bool) -> Vec<&'static str> {
+    MODEL_ALIASES
+        .into_iter()
+        .filter(|model| model_problem(model, allow_fable).is_none())
+        .collect()
+}
+
 /// Why an effort level is refused, or none.
 #[must_use]
 pub fn effort_problem(effort: &str) -> Option<String> {
@@ -642,6 +651,17 @@ mod tests {
             });
         });
         assert!(overnight.normalized().is_ok());
+    }
+
+    #[test]
+    fn allowed_models_leave_out_fable_until_it_is_allowed() {
+        let refused = allowed_models(false);
+        assert!(refused.contains(&"opus[1m]"));
+        for fable in ["fable", "best", "fable[1m]"] {
+            assert!(!refused.contains(&fable), "{fable}");
+            assert!(allowed_models(true).contains(&fable), "{fable}");
+        }
+        assert_eq!(allowed_models(true), MODEL_ALIASES);
     }
 
     #[test]

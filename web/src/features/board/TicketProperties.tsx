@@ -7,6 +7,7 @@ import {
   isStatus,
   splitList,
 } from '../tickets/labels';
+import { useBoardChoices, useBranchChoices, useTicketLabelChoices } from '../knownValues/queries';
 import type { Ticket, TicketStatus } from '../tickets/queries';
 import { InlineField } from './InlineField';
 import { TicketSpec } from './TicketSpec';
@@ -31,6 +32,9 @@ export function TicketProperties({
   onStatus: (status: TicketStatus) => void;
 }) {
   const { busy } = actions;
+  const labels = useTicketLabelChoices(ticket.projectId, ticket.boardId);
+  const assignees = useBoardChoices(ticket.projectId, ticket.boardId, 'assignees');
+  const branches = useBranchChoices(ticket.projectId, ticket.boardId);
   return (
     <section className="db-properties-grid" aria-label="Properties">
       <div className="db-fields">
@@ -84,6 +88,7 @@ export function TicketProperties({
           value={ticket.assignee ?? ''}
           placeholder="Nobody"
           busy={busy}
+          choices={assignees}
           onConflict={actions.conflict}
           onSave={(text) => void actions.save({ assignee: orNull(text) })}
         />
@@ -93,6 +98,8 @@ export function TicketProperties({
           placeholder="comma separated"
           busy={busy}
           normalize={labelText}
+          choices={labels}
+          separator=","
           onConflict={actions.conflict}
           onSave={(text) => void actions.save({ labels: splitList(text) })}
         />
@@ -102,6 +109,7 @@ export function TicketProperties({
           placeholder="Default branch"
           busy={busy}
           readOnly={Boolean(ticket.branch)}
+          choices={branches}
           hint={ticket.branch ? 'Fixed once the ticket has started' : undefined}
           onConflict={actions.conflict}
           onSave={(text) => void actions.save({ targetBranch: orNull(text) })}

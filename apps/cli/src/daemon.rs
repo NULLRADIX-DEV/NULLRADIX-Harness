@@ -32,6 +32,7 @@ use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::images::ImageService;
 use nullradix_app::inbox::InboxService;
+use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::memory::MemoryService;
 use nullradix_app::notes::NoteService;
@@ -386,6 +387,12 @@ async fn serve(
         merges: deciding.merges,
         retries: deciding.retries,
         notes: board.notes,
+        known_values: Arc::new(KnownValueService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+        )),
         inbox: board.inbox,
         runners,
         person: board.person,

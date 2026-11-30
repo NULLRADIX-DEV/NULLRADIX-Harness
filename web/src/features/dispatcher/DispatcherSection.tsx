@@ -4,6 +4,7 @@ import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { accountsQuery } from '../accounts/queries';
+import { useKnownChoices } from '../knownValues/queries';
 import { checkForm, toConfig, toForm, type DispatcherForm, type FieldErrors } from './configForm';
 import {
   AreaSetting,
@@ -84,6 +85,7 @@ interface FormProps {
 }
 
 function Operation({ form, errors, edit }: FormProps) {
+  const labels = useKnownChoices('labels');
   const set = <K extends keyof DispatcherForm>(key: K, value: DispatcherForm[K]) => {
     edit((current) => ({ ...current, [key]: value }));
   };
@@ -132,6 +134,7 @@ function Operation({ form, errors, edit }: FormProps) {
         <TextSetting
           label={LABEL.operation.onlyTicketsWithLabel}
           placeholder="empty means all ready tickets"
+          choices={labels}
           value={form.optInLabel}
           onChange={(value) => {
             set('optInLabel', value);
@@ -139,6 +142,7 @@ function Operation({ form, errors, edit }: FormProps) {
         />
         <TextSetting
           label={LABEL.operation.neverTicketsWithLabel}
+          choices={labels}
           value={form.optOutLabel}
           onChange={(value) => {
             set('optOutLabel', value);
@@ -176,6 +180,7 @@ function Operation({ form, errors, edit }: FormProps) {
         <TextSetting
           label={LABEL.autopilot.autopilotExceptionLabel}
           placeholder="empty means no exception"
+          choices={labels}
           value={form.autopilotExceptLabel}
           onChange={(value) => {
             set('autopilotExceptLabel', value);
@@ -470,6 +475,8 @@ function AutoRuns({ form, errors, edit }: FormProps) {
 }
 
 function ClaudeSettings({ form, errors, edit }: FormProps) {
+  const modes = useKnownChoices('permissionModes');
+  const tools = useKnownChoices('tools');
   const set = <K extends keyof DispatcherForm>(key: K, value: DispatcherForm[K]) => {
     edit((current) => ({ ...current, [key]: value }));
   };
@@ -488,6 +495,7 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
       <TextSetting
         label={LABEL.claude.permissionMode}
         hint="Value of --permission-mode."
+        choices={modes}
         value={form.permissionMode}
         error={errors['claude.permissionMode']}
         onChange={(value) => {
@@ -508,6 +516,7 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
         label={LABEL.claude.allowedToolsOnePerLine}
         hint="What the agent may do without asking (--allowedTools)."
         rows={6}
+        adder={{ label: 'Add a tool', choices: tools }}
         value={form.allowedTools}
         error={errors['claude.allowedTools'] ?? errors['claude.extraArgs']}
         onChange={(value) => {

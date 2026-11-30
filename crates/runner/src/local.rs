@@ -268,6 +268,11 @@ impl RunnerPort for LocalRunner {
         self.refuse_networks(&[root])?;
         crate::review::file(root, branch, path).await
     }
+
+    async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {
+        self.refuse_networks(&[root])?;
+        crate::branches::branches(root).await
+    }
 }
 
 /// A screenshot file name is one plain segment; it cannot leave the run folder.
@@ -531,6 +536,7 @@ mod tests {
             path: String::from("a.txt"),
         };
         refused(runner.session_diff(&diff).await.unwrap_err().code());
+        refused(runner.branches(&share).await.unwrap_err().code());
     }
 
     fn text_of(path: &std::path::Path) -> String {

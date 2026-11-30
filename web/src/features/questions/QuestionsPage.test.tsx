@@ -1,9 +1,10 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PROJECT_ID } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem } from '../../test/fakeApi';
+import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
 import type { Run } from '../runs/queries';
 import type { Question, QuestionDetail } from './queries';
@@ -101,6 +102,30 @@ function server(found: QuestionDetail = detail(), runs: Run[] = []) {
 }
 
 describe('QuestionsPage', () => {
+  it('offers the tags of the questions of the project when asking and editing', async () => {
+    const api = server(detail({ tags: ['storage'] }));
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    renderApp('/questions?question=ARC-Q0001');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'New question' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Tags' }));
+    const asked = dialog.getByRole('listbox', { name: 'Tags' });
+    await waitFor(() => {
+      expect(optionNames(asked)).toEqual(['arch', 'storage']);
+    });
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    const form = within(panel.getByRole('form', { name: 'Edit the question' }));
+    const tags = form.getByRole('combobox', { name: 'Tags' });
+    await userEvent.type(tags, ', ');
+    expect(optionNames(form.getByRole('listbox', { name: 'Tags' }))).toEqual(['arch']);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(tags).toHaveValue('storage, arch, ');
+  });
+
   it('lists open questions with counts and answers one by an option', async () => {
     const api = server();
     api.set(`POST ${DETAIL}/answer`, () =>
@@ -329,8 +354,8 @@ describe('QuestionsPage editing and links', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New question' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
     await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), ' Which host? ');
-    await userEvent.type(dialog.getByRole('textbox', { name: 'Tickets' }), 'ARC-0001, arc-2');
-    await userEvent.type(dialog.getByRole('textbox', { name: 'Tags' }), 'ops, ');
+    await userEvent.type(dialog.getByRole('combobox', { name: 'Tickets' }), 'ARC-0001, arc-2');
+    await userEvent.type(dialog.getByRole('combobox', { name: 'Tags' }), 'ops, ');
     await userEvent.click(dialog.getByRole('button', { name: 'Ask' }));
 
     const [sent] = api.requests(`POST ${LIST}`);
@@ -355,13 +380,13 @@ describe('QuestionsPage editing and links', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New question' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
     await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Why?');
-    await userEvent.type(dialog.getByRole('textbox', { name: 'Tickets' }), 'ZED-1');
+    await userEvent.type(dialog.getByRole('combobox', { name: 'Tickets' }), 'ZED-1');
     await userEvent.click(dialog.getByRole('button', { name: 'Ask' }));
 
     expect(await dialog.findByRole('alert')).toHaveTextContent(
       'A question is only about tickets of its own project.',
     );
-    expect(dialog.getByRole('textbox', { name: 'Tickets' })).toHaveAttribute(
+    expect(dialog.getByRole('combobox', { name: 'Tickets' })).toHaveAttribute(
       'aria-invalid',
       'true',
     );
@@ -384,7 +409,7 @@ describe('QuestionsPage editing and links', () => {
     await userEvent.clear(title);
     await userEvent.type(title, 'Which database?');
     await userEvent.clear(form.getByRole('textbox', { name: 'Occasion' }));
-    const tags = form.getByRole('textbox', { name: 'Tags' });
+    const tags = form.getByRole('combobox', { name: 'Tags' });
     await userEvent.clear(tags);
     await userEvent.type(tags, 'data');
     await userEvent.click(form.getByRole('button', { name: 'Save' }));
@@ -400,6 +425,37 @@ describe('QuestionsPage editing and links', () => {
     expect(panel.queryByRole('form', { name: 'Edit the question' })).not.toBeInTheDocument();
   });
 
+  it('offers the keys of the project with their titles, without those linked already', async () => {
+    const api = server(detail({ dependsOn: ['ARC-Q0002'] }));
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    api.set(`PUT ${DETAIL}/tickets`, () => json(200, detail({ version: 2 })));
+    renderApp('/questions?question=ARC-Q0001');
+
+    const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
+    await userEvent.click(rail.getByRole('combobox', { name: 'Add a ticket' }));
+    const tickets = rail.getByRole('listbox', { name: 'Add a ticket' });
+    await waitFor(() => {
+      expect(optionNames(tickets)).toEqual(['ARC-0002 Serve the API']);
+    });
+    await userEvent.click(rail.getByRole('combobox', { name: 'Add a dependency' }));
+    const depends = rail.getByRole('listbox', { name: 'Add a dependency' });
+    expect(optionNames(depends)).toEqual(['ARC-0001 Show the board', 'ARC-0002 Serve the API']);
+    await userEvent.type(rail.getByRole('combobox', { name: 'Add a ticket' }), 'serve');
+    await userEvent.keyboard('{ArrowDown}{Enter}{Enter}');
+    const [linked] = api.requests(`PUT ${DETAIL}/tickets`);
+    expect(await linked?.json()).toEqual({ version: 1, tickets: ['ARC-0001', 'ARC-0002'] });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'New question' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
+    await userEvent.type(dialog.getByRole('combobox', { name: 'Tickets' }), 'board');
+    expect(optionNames(dialog.getByRole('listbox', { name: 'Tickets' }))).toEqual([
+      'ARC-0001 Show the board',
+    ]);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(dialog.getByRole('combobox', { name: 'Tickets' })).toHaveValue('ARC-0001, ');
+    expect(dialog.getByRole('combobox', { name: 'Tickets' })).not.toHaveAccessibleDescription();
+  });
+
   it('adds and removes tickets and dependencies in the rail', async () => {
     const api = server(
       detail({ dependsOn: ['ARC-Q0002'], waitingOn: [{ key: 'ARC-Q0002', state: 'open' }] }),
@@ -410,13 +466,13 @@ describe('QuestionsPage editing and links', () => {
 
     const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
     expect(rail.getByText('still open')).toBeInTheDocument();
-    await userEvent.type(rail.getByRole('textbox', { name: 'Add a ticket' }), 'arc-2');
+    await userEvent.type(rail.getByRole('combobox', { name: 'Add a ticket' }), 'arc-2');
     const tickets = within(rail.getByRole('region', { name: 'Tickets' }));
     await userEvent.click(tickets.getByRole('button', { name: 'Add' }));
     const [linked] = api.requests(`PUT ${DETAIL}/tickets`);
     expect(await linked?.json()).toEqual({ version: 1, tickets: ['ARC-0001', 'ARC-2'] });
     await vi.waitFor(() => {
-      expect(rail.getByRole('textbox', { name: 'Add a ticket' })).toHaveValue('');
+      expect(rail.getByRole('combobox', { name: 'Add a ticket' })).toHaveValue('');
     });
 
     await userEvent.click(rail.getByRole('button', { name: 'Remove ARC-Q0002' }));
@@ -439,11 +495,11 @@ describe('QuestionsPage editing and links', () => {
     renderApp('/questions?question=ARC-Q0001');
 
     const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
-    await userEvent.type(rail.getByRole('textbox', { name: 'Add a dependency' }), 'ARC-Q0002');
+    await userEvent.type(rail.getByRole('combobox', { name: 'Add a dependency' }), 'ARC-Q0002');
     const depends = within(rail.getByRole('region', { name: 'Depends on' }));
     await userEvent.click(depends.getByRole('button', { name: 'Add' }));
     expect(await rail.findByRole('alert')).toHaveTextContent('ARC-Q0001 -> ARC-Q0002 -> ARC-Q0001');
-    expect(rail.getByRole('textbox', { name: 'Add a dependency' })).toHaveValue('ARC-Q0002');
+    expect(rail.getByRole('combobox', { name: 'Add a dependency' })).toHaveValue('ARC-Q0002');
 
     await userEvent.click(rail.getByRole('button', { name: 'Remove ARC-0001' }));
     await vi.waitFor(() => {
@@ -472,7 +528,7 @@ describe('QuestionsPage editing and links', () => {
     const show = await screen.findByRole('button', { name: 'Show the question list, 1 question' });
     await userEvent.click(show);
     await userEvent.click(await screen.findByRole('button', { name: /Show links and details/ }));
-    expect(await screen.findByRole('textbox', { name: 'Add a ticket' })).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: 'Add a ticket' })).toBeInTheDocument();
   });
 
   it('searches and filters by tag, ticket and origin', async () => {
@@ -546,14 +602,14 @@ describe('QuestionsPage conflicts, field errors, rail facts and live updates', (
     current = detail({ title: 'Renamed elsewhere', version: 2 });
     failing = true;
     const form = within(panel.getByRole('form', { name: 'Edit the question' }));
-    await userEvent.type(form.getByRole('textbox', { name: 'Tags' }), ', mine');
+    await userEvent.type(form.getByRole('combobox', { name: 'Tags' }), ', mine');
     await userEvent.click(form.getByRole('button', { name: 'Save' }));
 
     const choice = within(await form.findByRole('alertdialog', { name: 'Save conflict' }));
     expect(choice.getByRole('status')).toHaveTextContent('Waiting for the newer version...');
     expect(choice.getByRole('button', { name: 'Keep mine' })).toBeDisabled();
     expect(choice.getByRole('button', { name: 'Reload' })).toBeEnabled();
-    expect(form.getByRole('textbox', { name: 'Tags' })).toHaveValue('storage, mine');
+    expect(form.getByRole('combobox', { name: 'Tags' })).toHaveValue('storage, mine');
     expect(panel.getByText('Could not load the newest version.')).toBeInTheDocument();
     failing = false;
     act(() => {
@@ -582,7 +638,7 @@ describe('QuestionsPage conflicts, field errors, rail facts and live updates', (
     const rail = within(await screen.findByRole('complementary', { name: 'Links and details' }));
     current = detail({ version: 2 });
     failing = true;
-    await userEvent.type(rail.getByRole('textbox', { name: 'Add a ticket' }), 'ARC-0002');
+    await userEvent.type(rail.getByRole('combobox', { name: 'Add a ticket' }), 'ARC-0002');
     const tickets = within(rail.getByRole('region', { name: 'Tickets' }));
     await userEvent.click(tickets.getByRole('button', { name: 'Add' }));
 
@@ -651,7 +707,7 @@ describe('QuestionsPage conflicts, field errors, rail facts and live updates', (
     await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
     current = detail({ title: 'Renamed elsewhere', version: 2 });
     const form = within(panel.getByRole('form', { name: 'Edit the question' }));
-    await userEvent.type(form.getByRole('textbox', { name: 'Tags' }), ', mine');
+    await userEvent.type(form.getByRole('combobox', { name: 'Tags' }), ', mine');
     await userEvent.click(form.getByRole('button', { name: 'Save' }));
     const choice = within(await form.findByRole('alertdialog', { name: 'Save conflict' }));
     await vi.waitFor(() => {
@@ -660,7 +716,7 @@ describe('QuestionsPage conflicts, field errors, rail facts and live updates', (
     await userEvent.click(choice.getByRole('button', { name: 'Reload' }));
 
     expect(form.getByRole('textbox', { name: 'Title' })).toHaveValue('Renamed elsewhere');
-    expect(form.getByRole('textbox', { name: 'Tags' })).toHaveValue('storage');
+    expect(form.getByRole('combobox', { name: 'Tags' })).toHaveValue('storage');
     expect(form.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
@@ -700,11 +756,11 @@ describe('QuestionsPage conflicts, field errors, rail facts and live updates', (
     const dialog = within(await screen.findByRole('dialog', { name: 'New question in ARC' }));
     expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveFocus();
     await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Why?');
-    await userEvent.type(dialog.getByRole('textbox', { name: 'Tags' }), 'x');
+    await userEvent.type(dialog.getByRole('combobox', { name: 'Tags' }), 'x');
     await userEvent.click(dialog.getByRole('button', { name: 'Ask' }));
 
     expect(await dialog.findByRole('alert')).toHaveTextContent('label x is too long');
-    expect(dialog.getByRole('textbox', { name: 'Tags' })).toHaveAttribute('aria-invalid', 'true');
+    expect(dialog.getByRole('combobox', { name: 'Tags' })).toHaveAttribute('aria-invalid', 'true');
     expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveAttribute('aria-invalid', 'false');
   });
 
@@ -731,7 +787,7 @@ describe('QuestionsPage conflicts, field errors, rail facts and live updates', (
         { key: 'ARC-0003', title: 'Linked elsewhere', status: 'backlog' },
       ],
     });
-    await userEvent.type(rail.getByRole('textbox', { name: 'Add a ticket' }), 'ARC-0002');
+    await userEvent.type(rail.getByRole('combobox', { name: 'Add a ticket' }), 'ARC-0002');
     const tickets = within(rail.getByRole('region', { name: 'Tickets' }));
     await userEvent.click(tickets.getByRole('button', { name: 'Add' }));
     const choice = within(await tickets.findByRole('alertdialog', { name: 'Save conflict' }));

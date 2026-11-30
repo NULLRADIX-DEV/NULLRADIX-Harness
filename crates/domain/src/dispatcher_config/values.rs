@@ -34,6 +34,23 @@ pub const DEFAULT_ALLOWED_TOOLS: [&str; 29] = [
     "Bash(git commit:*)",
 ];
 
+/// Built-in tools of Claude Code, as `--allowedTools` names them.
+pub const CLAUDE_TOOLS: [&str; 13] = [
+    "Agent",
+    "Bash",
+    "Edit",
+    "Glob",
+    "Grep",
+    "NotebookEdit",
+    "Read",
+    "Skill",
+    "Task",
+    "TodoWrite",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
 /// Effort levels of Claude Code; which ones a model can do is up to Claude Code.
 pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -50,6 +67,16 @@ pub const MODEL_ALIASES: [&str; 11] = [
     "opus[1m]",
     "opusplan[1m]",
     "fable[1m]",
+];
+
+/// Values of `--permission-mode` Claude Code knows; the setting takes others as well.
+pub const PERMISSION_MODES: [&str; 6] = [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "dontAsk",
+    "bypassPermissions",
 ];
 
 pub const PROFILE_NAME_MAX: usize = 60;

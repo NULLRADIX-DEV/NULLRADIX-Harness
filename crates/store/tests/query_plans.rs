@@ -7,10 +7,11 @@
 mod common;
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::dependency_graph::{DependencyGraphService, GraphRequest};
+use nullradix_app::known_values::KnownValueService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::runs::{RunFilter, RunLink, RunRepository};
 use nullradix_app::tickets::{
@@ -28,6 +29,28 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 /// Every statement sqlx runs, as its query log reports it.
 #[derive(Clone, Default)]
 struct Statements(Arc<Mutex<Vec<String>>>);
+
+impl Statements {
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+/// The process-wide recorder; sqlx logs from its own threads, out of reach of a local subscriber.
+fn recorder() -> &'static Statements {
+    static RECORDER: OnceLock<Statements> = OnceLock::new();
+    RECORDER.get_or_init(|| {
+        let statements = Statements::default();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(statements.clone()),
+        )
+        .unwrap();
+        statements
+    })
+}
+
+/// Tests recording take turns; tests in one process would see each other's statements otherwise.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Default)]
 struct Fields {
@@ -214,7 +237,7 @@ async fn board(dir: &std::path::Path) -> Board {
     }
 }
 
-/// Detail, lists by board and project, create, move, save, a new dependency, graphs and run lists.
+/// Ticket reads and writes, dependencies, graphs, run lists and known values.
 async fn use_the_board(board: &Board) {
     let Board {
         store,
@@ -310,6 +333,9 @@ async fn use_the_board(board: &Board) {
             .await
             .unwrap();
     }
+    let values = KnownValueService::new(store.clone(), store.clone(), store.clone(), store.clone());
+    values.board(main.project(), main.id()).await.unwrap();
+    values.project(main.project()).await.unwrap();
 }
 
 /// Plan lines of the recorded statements that read a whole table, each with its statement.
@@ -351,16 +377,13 @@ async fn table_scans(path: &std::path::Path, seen: &BTreeSet<String>) -> Vec<Str
 
 #[tokio::test]
 async fn board_reads_and_writes_find_their_rows_through_indexes() {
+    let _turn = TURN.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let board = board(dir.path()).await;
-    let statements = Statements::default();
-    // sqlx runs statements on a thread per connection, so only a global subscriber sees them
-    tracing::subscriber::set_global_default(
-        tracing_subscriber::registry().with(statements.clone()),
-    )
-    .unwrap();
+    let statements = recorder();
+    statements.take();
     use_the_board(&board).await;
-    let seen: BTreeSet<String> = statements.0.lock().unwrap().iter().cloned().collect();
+    let seen: BTreeSet<String> = statements.take().into_iter().collect();
     board.store.close().await;
 
     let found = table_scans(&board.path, &seen).await;
@@ -369,5 +392,102 @@ async fn board_reads_and_writes_find_their_rows_through_indexes() {
     assert!(
         seen.iter().any(|sql| sql.contains("WITH RECURSIVE")),
         "the dependency index was not read: {seen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn the_newest_keys_of_every_project_are_read_without_sorting_the_whole_table() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let statements = recorder();
+    statements.take();
+    KnownValueService::new(
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+    )
+    .keys()
+    .await
+    .unwrap();
+    let seen = statements.take();
+    board.store.close().await;
+
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let reads: Vec<&String> = seen.iter().filter(|sql| sql.contains("LIMIT")).collect();
+    assert_eq!(reads.len(), 2, "{seen:#?}");
+    for sql in reads {
+        let plan: Vec<String> =
+            sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+                .fetch_all(&mut connection)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get::<String, _>("detail"))
+                .collect();
+        // the row id order is the newest first; the limit stops the walk without a sort
+        assert!(
+            plan.iter().all(|line| !line.contains("TEMP B-TREE")),
+            "{sql}: {plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("SEARCH p USING INDEX")),
+            "{sql}: {plan:?}"
+        );
+    }
+    connection.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let statements = recorder();
+    statements.take();
+    KnownValueService::new(
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+    )
+    .ticket_labels()
+    .await
+    .unwrap();
+    let seen = statements.take();
+    board.store.close().await;
+
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let sql = seen
+        .iter()
+        .find(|sql| sql.contains("FROM ticket_labels"))
+        .unwrap_or_else(|| panic!("the label read was not seen: {seen:#?}"));
+    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+        .fetch_all(&mut connection)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
+    connection.close().await.unwrap();
+    // every label has to be read; the covering index keeps the ticket rows out of it
+    assert_eq!(
+        plan,
+        vec![String::from(
+            "SCAN ticket_labels USING COVERING INDEX ix_ticket_labels_label"
+        )],
+        "{sql}"
     );
 }

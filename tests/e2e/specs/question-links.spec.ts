@@ -17,7 +17,7 @@ test('a question asked from a ticket holds it and gets linked', async ({ page, d
   const dialog = page.getByRole('dialog', { name: 'Ask about ARC-0001' });
   await expect(dialog.getByLabel('Tickets')).toHaveValue('ARC-0001');
   await dialog.getByLabel('Title').fill('Which store?');
-  await dialog.getByLabel('Tags').fill('storage');
+  await dialog.getByRole('combobox', { name: 'Tags' }).fill('storage');
   await dialog.getByRole('button', { name: 'Ask' }).click();
 
   await expect(panel.getByRole('tab', { name: 'Questions (1)' })).toBeVisible();

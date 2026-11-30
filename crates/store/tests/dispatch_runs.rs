@@ -169,6 +169,10 @@ impl RunnerPort for ScriptedRunner {
     ) -> Result<BranchFile, AppError> {
         common::FolderRunner.review_file(root, branch, path).await
     }
+
+    async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {
+        common::FolderRunner.branches(root).await
+    }
 }
 
 #[async_trait]

@@ -1,6 +1,7 @@
 //! Executes runs on this machine under detached supervisors.
 
 mod accounts;
+mod branches;
 mod catalog_fetch;
 mod checks;
 mod claude_login;

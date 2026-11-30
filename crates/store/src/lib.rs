@@ -22,6 +22,7 @@ mod favorites;
 mod hooks;
 mod images;
 mod inbox;
+mod known_values;
 mod memory;
 mod merge_jobs;
 mod notes;

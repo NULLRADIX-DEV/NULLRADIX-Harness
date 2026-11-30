@@ -165,6 +165,23 @@ impl BoardService {
         }
     }
 
+    /// Branches of the board's repository on the local runner; none without a checkout.
+    pub async fn branches(
+        &self,
+        project: Id<Project>,
+        id: Id<Board>,
+    ) -> Result<Vec<String>, AppError> {
+        let summary = self.get(project, id).await?;
+        let Some(repository) = summary.board.repository() else {
+            return Ok(Vec::new());
+        };
+        let local = self.runners.local().id();
+        match self.runners.root(local, repository).await? {
+            Some(root) => self.runners.branches(local, &root).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// Renames the board; the same name returns it unchanged.
     pub async fn rename(
         &self,

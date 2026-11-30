@@ -19,6 +19,8 @@ import './notes.css';
 import { Button } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { Input } from '../../shared/ui/Input';
+import { Combobox } from '../../shared/ui/Combobox';
+import { useBoardChoices } from '../knownValues/queries';
 
 const FILTERS: readonly { key: NoteFilter; label: string }[] = [
   { key: 'open', label: 'Open' },
@@ -93,6 +95,8 @@ export function NotesDialog({
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
+  const labelsId = useId();
+  const known = useBoardChoices(board.projectId, board.id, 'noteLabels');
   const busy = add.isPending || seen.isPending || promote.isPending || drop.isPending;
   const dirty =
     title.trim() !== '' ||
@@ -272,14 +276,15 @@ export function NotesDialog({
         />
       </label>
       <label className="field">
-        <span>Labels of the note</span>
-        <input
+        <span id={labelsId}>Labels of the note</span>
+        <Combobox
+          aria-labelledby={labelsId}
           value={labels}
+          options={known.options}
+          problem={known.problem}
+          separator=","
           placeholder="comma separated"
-          autoComplete="off"
-          onChange={(event) => {
-            setLabels(event.target.value);
-          }}
+          onChange={setLabels}
         />
       </label>
       {similar ? (

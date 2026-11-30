@@ -290,6 +290,10 @@ impl RunnerPort for Machine {
             .cloned()
             .ok_or_else(|| review_file_unknown(path, "branch"))
     }
+
+    async fn branches(&self, _root: &str) -> Result<Vec<String>, AppError> {
+        Ok(Vec::new())
+    }
 }
 
 #[async_trait]

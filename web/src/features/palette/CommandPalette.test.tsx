@@ -199,7 +199,7 @@ describe('CommandPalette', () => {
     const { router } = renderApp('/settings#dispatcher');
     const form = await screen.findByRole('form', { name: 'Dispatcher configuration' });
     await userEvent.type(
-      within(form).getByRole('textbox', { name: 'Never tickets with label' }),
+      within(form).getByRole('combobox', { name: 'Never tickets with label' }),
       'x',
     );
     await openWithKeys();

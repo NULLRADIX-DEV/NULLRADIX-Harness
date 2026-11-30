@@ -25,6 +25,7 @@ mod hooks;
 mod host;
 mod images;
 mod inbox;
+mod known_values;
 mod limits;
 mod login;
 mod mcp;
@@ -76,6 +77,7 @@ use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::inbox::InboxService;
+use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::notes::NoteService;
 use nullradix_app::projects::ProjectService;
@@ -161,6 +163,9 @@ pub use host::AllowedHosts;
 pub use images::ImageDto;
 pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
+};
+pub use known_values::{
+    BoardKnownValues, BranchList, KnownKeys, KnownValues, ProjectKnownValues, TitledKeyDto,
 };
 pub use limits::BACKUP_TIMEOUT;
 pub use limits::Limits;
@@ -296,6 +301,7 @@ pub struct ApiState {
     pub merges: Arc<nullradix_app::dispatch::merge_jobs::MergeQueue>,
     pub retries: Arc<nullradix_app::dispatch::merge_retry::MergeRetry>,
     pub notes: Arc<NoteService>,
+    pub known_values: Arc<KnownValueService>,
     pub inbox: Arc<InboxService>,
     pub runners: Arc<RunnerService>,
     /// The person every token and browser session acts for.
@@ -553,6 +559,11 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(notes::seen_note))
         .routes(routes!(notes::promote_note))
         .routes(routes!(notes::drop_note))
+        .routes(routes!(known_values::known_values))
+        .routes(routes!(known_values::known_keys))
+        .routes(routes!(known_values::project_known_values))
+        .routes(routes!(known_values::board_known_values))
+        .routes(routes!(known_values::board_branches))
         .routes(routes!(inbox::get_inbox))
         .routes(routes!(inbox::save_inbox_order, inbox::clear_inbox_order))
         .routes(routes!(sessions::list_sessions))
@@ -1242,6 +1253,12 @@ pub(crate) mod tests {
             merges: assembled.merges.clone(),
             retries: assembled.retries.clone(),
             notes,
+            known_values: Arc::new(KnownValueService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+            )),
             inbox: Arc::new(InboxService::new(
                 store.clone(),
                 Arc::new(SystemClock),

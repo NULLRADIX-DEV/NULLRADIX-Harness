@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT t.tag\n             FROM questions q JOIN question_tags t ON t.question_id = q.id\n             WHERE q.project_id = ?\n             ORDER BY t.tag",
+  "describe": {
+    "columns": [
+      {
+        "name": "tag",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "question_tags",
+            "name": "tag"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b6c80625c9ea39adf34868ee9d6ccb25aa1c9bbc7d42286602c4602e375c2653"
+}

@@ -3531,6 +3531,62 @@
         }
       }
     },
+    "/api/v1/known-keys": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "known_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnownKeys"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/known-values": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "known_values",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnownValues"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/inbox": {
       "get": {
         "tags": [
@@ -5658,6 +5714,144 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/branches": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "board_branches",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Empty without a repository or a checkout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`network-path-refused` for a checkout on an unlisted share, `git-failed` when git cannot read it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "board_known_values",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardKnownValues"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/notes": {
       "get": {
         "tags": [
@@ -6287,6 +6481,64 @@
           },
           "422": {
             "description": "`graph-scope-invalid`: not exactly one scope or a blank spec; `ticket-id-invalid`: no ticket key; `value-too-long`: the spec is too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/known-values": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "project_known_values",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectKnownValues"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -13678,6 +13930,49 @@
           }
         }
       },
+      "BoardKnownValues": {
+        "type": "object",
+        "description": "Values the tickets and notes of a board hold, each list sorted and without repeats.",
+        "required": [
+          "labels",
+          "assignees",
+          "targetBranches",
+          "specs",
+          "noteLabels"
+        ],
+        "properties": {
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "noteLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "specs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetBranches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "BoardList": {
         "type": "object",
         "required": [
@@ -13688,6 +13983,21 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BoardDto"
+            }
+          }
+        }
+      },
+      "BranchList": {
+        "type": "object",
+        "description": "Branch names of the board's repository on the local runner, sorted.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -16999,6 +17309,74 @@
           "same-spec"
         ]
       },
+      "KnownKeys": {
+        "type": "object",
+        "description": "Ticket and question keys of every project, newest first, 1000 each at most.",
+        "required": [
+          "tickets",
+          "questions"
+        ],
+        "properties": {
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
+            }
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
+            }
+          }
+        }
+      },
+      "KnownValues": {
+        "type": "object",
+        "description": "Labels of every board and the values the dispatcher settings take.",
+        "required": [
+          "labels",
+          "labelKeywords",
+          "models",
+          "permissionModes",
+          "tools"
+        ],
+        "properties": {
+          "labelKeywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels the dispatcher reads, such as `profile:large` or `model:opus`."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Aliases the stored settings take, Fable only once it is allowed; full names work as well."
+          },
+          "permissionModes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tool names for the allowed tools, such as `Read` or `Bash(git diff:*)`."
+          }
+        }
+      },
       "LastRestoreDto": {
         "type": "object",
         "required": [
@@ -18556,6 +18934,36 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ProjectKnownValues": {
+        "type": "object",
+        "description": "Values the tickets and questions of a project hold; keys newest first, 1000 each at most.",
+        "required": [
+          "questionTags",
+          "tickets",
+          "questions"
+        ],
+        "properties": {
+          "questionTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sorted and without repeats."
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
+            }
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitledKeyDto"
+            }
           }
         }
       },
@@ -22307,6 +22715,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "TitledKeyDto": {
+        "type": "object",
+        "description": "A ticket or question key with the title it is known by.",
+        "required": [
+          "key",
+          "title"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "TodoItemDto": {
         "type": "object",

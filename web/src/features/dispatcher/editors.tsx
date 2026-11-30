@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   EFFORT_LEVELS,
   addCheckStep,
@@ -21,7 +21,10 @@ import {
 import { AccountPicker, type AccountChoice } from './controls';
 import type { DispatcherConfig } from './queries';
 import { Button } from '../../shared/ui/Button';
+import { Combobox } from '../../shared/ui/Combobox';
+import { useKnownChoices } from '../knownValues/queries';
 import { FormDialog } from '../settings/FormDialog';
+import { PRIORITIES } from '../tickets/labels';
 import { LABEL } from './labels';
 
 const PROFILE_FIELD = LABEL.profiles;
@@ -170,6 +173,8 @@ function ProfileDialog({
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
+  const modelId = useId();
+  const models = useKnownChoices('models');
   const set = (patch: Partial<ProfileFields>) => {
     setDraft((current) => ({ ...current, ...patch }));
   };
@@ -199,17 +204,21 @@ function ProfileDialog({
         />
       </label>
       <div className="form-row dispatcher-dialog-row">
-        <label className="field">
-          <span>{PROFILE_FIELD.model}</span>
-          <input
+        <div className="field">
+          <label htmlFor={modelId}>{PROFILE_FIELD.model}</label>
+          <Combobox
+            id={modelId}
+            aria-label={PROFILE_FIELD.model}
             value={draft.model}
+            options={models.options}
+            problem={models.problem}
+            marksNew={false}
             placeholder="sonnet, opus ..."
-            autoComplete="off"
-            onChange={(event) => {
-              set({ model: event.target.value });
+            onChange={(model) => {
+              set({ model });
             }}
           />
-        </label>
+        </div>
         <label className="field">
           <span>{PROFILE_FIELD.effort}</span>
           <select
@@ -476,6 +485,9 @@ function RuleDialog({
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
+  const labelsId = useId();
+  const priorityId = useId();
+  const labels = useKnownChoices('labels');
   const set = (patch: Partial<RuleFields>) => {
     setDraft((current) => ({ ...current, ...patch }));
   };
@@ -483,14 +495,12 @@ function RuleDialog({
     label: string,
     value: string,
     patch: (value: string) => Partial<RuleFields>,
-    options: { placeholder?: string; numeric?: boolean } = {},
   ): ReactNode => (
     <label className="field">
       <span>{label}</span>
       <input
         value={value}
-        placeholder={options.placeholder}
-        inputMode={options.numeric === true ? 'numeric' : undefined}
+        inputMode="numeric"
         autoComplete="off"
         onChange={(event) => {
           set(patch(event.target.value));
@@ -513,18 +523,39 @@ function RuleDialog({
       onClose={onClose}
     >
       <div className="form-row dispatcher-dialog-row">
-        {field(RULE_FIELD.labels, draft.labels, (labels) => ({ labels }), {
-          placeholder: 'docs, typo',
-        })}
-        {field(RULE_FIELD.priorities, draft.priorities, (priorities) => ({ priorities }), {
-          placeholder: 'urgent',
-        })}
+        <div className="field">
+          <label htmlFor={labelsId}>{RULE_FIELD.labels}</label>
+          <Combobox
+            id={labelsId}
+            aria-label={RULE_FIELD.labels}
+            value={draft.labels}
+            options={labels.options}
+            problem={labels.problem}
+            separator=","
+            placeholder="docs, typo"
+            onChange={(text) => {
+              set({ labels: text });
+            }}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={priorityId}>{RULE_FIELD.priorities}</label>
+          <Combobox
+            id={priorityId}
+            aria-label={RULE_FIELD.priorities}
+            value={draft.priorities}
+            options={PRIORITIES}
+            separator=","
+            placeholder="urgent"
+            onChange={(priorities) => {
+              set({ priorities });
+            }}
+          />
+        </div>
       </div>
       <div className="form-row dispatcher-dialog-row">
-        {field(RULE_FIELD.files, draft.filesMin, (filesMin) => ({ filesMin }), { numeric: true })}
-        {field(RULE_FIELD.plan, draft.planMinChars, (planMinChars) => ({ planMinChars }), {
-          numeric: true,
-        })}
+        {field(RULE_FIELD.files, draft.filesMin, (filesMin) => ({ filesMin }))}
+        {field(RULE_FIELD.plan, draft.planMinChars, (planMinChars) => ({ planMinChars }))}
       </div>
       <label className="field">
         <span>{RULE_FIELD.profile}</span>

@@ -3,6 +3,8 @@ import { Button } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
+import { Combobox } from '../../shared/ui/Combobox';
+import { useKeyChoices, useQuestionTagChoices } from '../knownValues/queries';
 import { Modal } from '../board/Modal';
 import { splitList } from '../tickets/labels';
 import { problemField, questionProblem } from './messages';
@@ -25,6 +27,10 @@ export function AskQuestionDialog({
   onCreated: (detail: QuestionDetail) => void;
 }) {
   const titleId = useId();
+  const ticketsId = useId();
+  const knownTickets = useKeyChoices(projectId, ['tickets']);
+  const tagsId = useId();
+  const knownTags = useQuestionTagChoices(projectId);
   const initialOccasion = ticketKey === undefined ? '' : `Ticket ${ticketKey}`;
   const initialTickets = ticketKey ?? '';
   const [title, setTitle] = useState('');
@@ -109,17 +115,19 @@ export function AskQuestionDialog({
       </label>
       {at('description')}
       <label className="field">
-        <span>Tickets</span>
-        <input
+        <span id={ticketsId}>Tickets</span>
+        <Combobox
+          aria-labelledby={ticketsId}
           className="mono"
           value={tickets}
+          options={knownTickets.options}
+          hints={knownTickets.hints}
+          problem={knownTickets.problem}
+          marksNew={false}
+          separator=","
           placeholder={`${projectKey}-0007, ...`}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={field === 'tickets'}
-          onChange={(event) => {
-            setTickets(event.target.value);
-          }}
+          aria-invalid={field === 'tickets' ? true : undefined}
+          onChange={setTickets}
         />
       </label>
       {at('tickets')}
@@ -136,15 +144,16 @@ export function AskQuestionDialog({
       </label>
       {at('occasion')}
       <label className="field">
-        <span>Tags</span>
-        <input
+        <span id={tagsId}>Tags</span>
+        <Combobox
+          aria-labelledby={tagsId}
           value={tags}
+          options={knownTags.options}
+          problem={knownTags.problem}
+          separator=","
           placeholder="comma separated"
-          autoComplete="off"
-          aria-invalid={field === 'tags'}
-          onChange={(event) => {
-            setTags(event.target.value);
-          }}
+          aria-invalid={field === 'tags' ? true : undefined}
+          onChange={setTags}
         />
       </label>
       {at('tags')}

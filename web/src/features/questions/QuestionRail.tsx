@@ -1,9 +1,11 @@
 import { useState, type ReactNode, type SubmitEvent } from 'react';
 import { Link } from 'react-router';
 import { Button } from '../../shared/ui/Button';
+import { Combobox } from '../../shared/ui/Combobox';
 import { CopyCommand } from '../../shared/ui/CopyCommand';
 import { FormError } from '../../shared/ui/FormError';
 import { TICKET_PARAM } from '../board/BoardPage';
+import { useKeyChoices, type Choices } from '../knownValues/queries';
 import { COLUMN_LABELS } from '../tickets/labels';
 import { ConflictChoice } from './ConflictChoice';
 import type { OriginKind } from './filter';
@@ -45,11 +47,14 @@ function AddField({
   label,
   placeholder,
   busy,
+  choices,
   onAdd,
 }: {
   label: string;
   placeholder: string;
   busy: boolean;
+  // Keys to offer, without those the list holds already.
+  choices: Choices;
   onAdd: (key: string, done: () => void) => void;
 }) {
   const [value, setValue] = useState('');
@@ -63,16 +68,16 @@ function AddField({
   }
   return (
     <form className="qx-add" onSubmit={submit}>
-      <input
+      <Combobox
         className="mono"
         aria-label={label}
         placeholder={placeholder}
         value={value}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(event) => {
-          setValue(event.target.value);
-        }}
+        options={choices.options}
+        hints={choices.hints}
+        problem={choices.problem}
+        marksNew={false}
+        onChange={setValue}
       />
       <Button type="submit" className="small" disabled={busy || key === ''}>
         Add
@@ -130,6 +135,12 @@ export function QuestionRail({
   const busy = tickets.isPending || depends.isPending;
   const waiting = new Set(question.waitingOn.map((entry) => entry.key));
   const ticketKeys = question.tickets.map((ticket) => ticket.key);
+  const projectTickets = useKeyChoices(question.projectId, ['tickets']);
+  const projectKeys = useKeyChoices(question.projectId, ['questions', 'tickets']);
+  const without = (choices: Choices, taken: readonly string[]): Choices => ({
+    ...choices,
+    options: choices.options?.filter((key) => !taken.includes(key)),
+  });
   const held = isOpen ? question.tickets.length : 0;
   const decision = question.decision;
 
@@ -227,6 +238,7 @@ export function QuestionRail({
           label="Add a ticket"
           placeholder={`${question.key.split('-')[0] ?? ''}-0007`}
           busy={busy}
+          choices={without(projectTickets, ticketKeys)}
           onAdd={(key, done) => {
             send({ target: 'tickets', change: added(key), done }, question.version);
           }}
@@ -267,6 +279,7 @@ export function QuestionRail({
           label="Add a dependency"
           placeholder="Question or ticket"
           busy={busy}
+          choices={without(projectKeys, [question.key, ...question.dependsOn])}
           onAdd={(key, done) => {
             send({ target: 'dependsOn', change: added(key), done }, question.version);
           }}

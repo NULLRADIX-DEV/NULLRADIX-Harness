@@ -16,6 +16,11 @@ interface SettingRowProps {
   children: (control: RowControlProps) => ReactNode;
 }
 
+// Id of the label of the control with `controlId`, for a popup of the control to name itself.
+export function labelIdOf(controlId: string): string {
+  return `${controlId}-label`;
+}
+
 // One setting: label and short help on the left, the control on the right.
 export function SettingRow({ label, hint, error, wide, children }: SettingRowProps) {
   const id = useId();
@@ -26,7 +31,7 @@ export function SettingRow({ label, hint, error, wide, children }: SettingRowPro
     <div className={wide ? 'setting-row wide' : 'setting-row'}>
       <div className="setting-text">
         <div className="setting-title">
-          <label className="setting-label" htmlFor={id}>
+          <label className="setting-label" id={labelIdOf(id)} htmlFor={id}>
             {label}
           </label>
         </div>

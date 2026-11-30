@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { configView, defaultConfig } from '../../test/dispatcherFixture';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
+import { EVERYWHERE, knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
 import { CONFLICT_MESSAGE, INVALID_MESSAGE } from './DispatcherSection';
 import { DISPATCHER_PAGES } from './pages';
@@ -96,6 +97,10 @@ function textbox(form: HTMLElement, name: string): HTMLInputElement {
   return within(form).getByRole<HTMLInputElement>('textbox', { name });
 }
 
+function combobox(form: HTMLElement, name: string): HTMLInputElement {
+  return within(form).getByRole<HTMLInputElement>('combobox', { name });
+}
+
 // The shown values of a profile or rule row, such as `profile 2` or `rule 4`, in column order.
 function cells(form: HTMLElement, row: string): string[] {
   const item = within(form).getByRole('listitem', { name: row });
@@ -122,7 +127,84 @@ async function save(form: HTMLElement) {
   await userEvent.click(within(form).getByRole('button', { name: 'Save dispatcher settings' }));
 }
 
+// Opens the list of the field and gives the values it offers.
+async function offered(form: HTMLElement, name: string) {
+  await userEvent.clear(combobox(form, name));
+  await userEvent.click(combobox(form, name));
+  const list = within(form).getByRole('listbox', { name });
+  await waitFor(() => {
+    expect(optionNames(list).length).toBeGreaterThan(0);
+  });
+  return optionNames(list);
+}
+
 describe('DispatcherSection', () => {
+  it('offers the labels in use, the models, the permission modes and the priorities', async () => {
+    const { api } = dispatcherServer();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    const operation = await open();
+    for (const name of [
+      'Only tickets with label',
+      'Never tickets with label',
+      'Autopilot exception label',
+    ]) {
+      expect(await offered(operation, name)).toEqual(EVERYWHERE.labels);
+    }
+    await userEvent.click(within(operation).getByRole('option', { name: 'docs' }));
+    expect(combobox(operation, 'Autopilot exception label').value).toBe('docs');
+
+    const profiles = await screen.findByRole('form', { name: 'Dispatcher configuration' });
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Profiles and rules',
+      }),
+    );
+    await userEvent.click(within(profiles).getByRole('button', { name: 'Edit profile 1' }));
+    const profileDialog = screen.getByRole('dialog');
+    expect(await offered(profileDialog, 'Model')).toEqual(EVERYWHERE.models);
+    await userEvent.click(within(profileDialog).getByRole('option', { name: 'opus' }));
+    await userEvent.click(within(profileDialog).getByRole('button', { name: 'Apply' }));
+    expect(cells(profiles, 'profile 1')[1]).toBe('opus');
+
+    await userEvent.click(within(profiles).getByRole('button', { name: 'Edit rule 1' }));
+    const ruleDialog = screen.getByRole('dialog');
+    expect(await offered(ruleDialog, 'Labels (any)')).toEqual(EVERYWHERE.labels);
+    await userEvent.click(within(ruleDialog).getByRole('option', { name: 'docs' }));
+    expect(await offered(ruleDialog, 'Priority')).toEqual(['urgent', 'high', 'normal', 'low']);
+    await userEvent.click(within(ruleDialog).getByRole('option', { name: 'urgent' }));
+    await userEvent.click(within(ruleDialog).getByRole('button', { name: 'Apply' }));
+    expect(cells(profiles, 'rule 1').slice(0, 2)).toEqual(['docs, ', 'urgent, ']);
+
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Claude call',
+      }),
+    );
+    expect(await offered(profiles, 'Permission mode')).toEqual(EVERYWHERE.permissionModes);
+  });
+
+  it('adds allowed tools from the names the daemon knows or as typed', async () => {
+    const { api } = dispatcherServer();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    const form = await open('claude');
+    const tools = textbox(form, 'Allowed tools (one per line)');
+    const adder = combobox(form, 'Add a tool');
+    await userEvent.type(adder, 'ba');
+    const list = within(form).getByRole('listbox', { name: 'Add a tool' });
+    await waitFor(() => {
+      expect(optionNames(list)).toEqual(['Bash', 'Bash(git diff:*)']);
+    });
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(tools).toHaveValue('Read\nEdit\nWrite\nBash');
+    expect(adder).toHaveValue('');
+    // a tool listed already is not offered again
+    await userEvent.type(adder, 'rea');
+    expect(within(form).queryByRole('listbox', { name: 'Add a tool' })).not.toBeInTheDocument();
+    await userEvent.clear(adder);
+    await userEvent.type(adder, 'Bash(cargo test:*){Enter}');
+    expect(tools).toHaveValue('Read\nEdit\nWrite\nBash\nBash(cargo test:*)');
+  });
+
   it('shows the configuration in force, grouped in sub-pages', async () => {
     dispatcherServer();
     const form = await open();
@@ -137,7 +219,7 @@ describe('DispatcherSection', () => {
     expect(within(form).queryByRole('heading', { name: 'Merging' })).not.toBeInTheDocument();
     expect(within(form).getByLabelText('Dispatcher on')).not.toBeChecked();
     expect(textbox(form, 'Parallel tickets (WIP)').value).toBe('1');
-    expect(textbox(form, 'Never tickets with label').value).toBe('manual');
+    expect(combobox(form, 'Never tickets with label').value).toBe('manual');
     expect(within(form).getByRole('button', { name: 'Save dispatcher settings' })).toBeDisabled();
 
     await go('Merge and worktrees');

@@ -1,4 +1,6 @@
-import type { KeyboardEvent } from 'react';
+import { useId, type KeyboardEvent } from 'react';
+import { Combobox } from '../../shared/ui/Combobox';
+import type { Choices } from '../knownValues/queries';
 import { useDraft } from './useDraft';
 
 function trimmed(text: string): string {
@@ -15,6 +17,8 @@ export function InlineField({
   readOnly = false,
   hint,
   normalize = trimmed,
+  choices,
+  separator,
   onSave,
   onConflict,
 }: {
@@ -27,10 +31,14 @@ export function InlineField({
   // Shown on hover, e.g. why the field is read only.
   hint?: string | undefined;
   normalize?: (text: string) => string;
+  // Known values offered while typing; a field holding a list also names its separator.
+  choices?: Choices | undefined;
+  separator?: string;
   onSave: (text: string) => void;
   onConflict: (label: string) => void;
 }) {
   const { draft, setDraft, behind, acknowledge } = useDraft(value, normalize);
+  const labelId = useId();
 
   function commit() {
     if (busy || readOnly || normalize(draft) === normalize(value)) return;
@@ -42,7 +50,7 @@ export function InlineField({
     onSave(draft);
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Enter') return;
     event.preventDefault();
     commit();
@@ -50,19 +58,35 @@ export function InlineField({
 
   return (
     <label className={wide ? 'field wide' : 'field'}>
-      <span>{label}</span>
-      <input
-        value={draft}
-        placeholder={placeholder}
-        readOnly={readOnly}
-        title={hint}
-        autoComplete="off"
-        onChange={(event) => {
-          setDraft(event.target.value);
-        }}
-        onBlur={commit}
-        onKeyDown={onKeyDown}
-      />
+      <span id={labelId}>{label}</span>
+      {choices === undefined ? (
+        <input
+          value={draft}
+          placeholder={placeholder}
+          readOnly={readOnly}
+          title={hint}
+          autoComplete="off"
+          onChange={(event) => {
+            setDraft(event.target.value);
+          }}
+          onBlur={commit}
+          onKeyDown={onKeyDown}
+        />
+      ) : (
+        <Combobox
+          aria-labelledby={labelId}
+          value={draft}
+          options={choices.options}
+          problem={choices.problem}
+          {...(separator === undefined ? {} : { separator })}
+          placeholder={placeholder}
+          readOnly={readOnly}
+          title={hint}
+          onChange={setDraft}
+          onBlur={commit}
+          onKeyDown={onKeyDown}
+        />
+      )}
     </label>
   );
 }

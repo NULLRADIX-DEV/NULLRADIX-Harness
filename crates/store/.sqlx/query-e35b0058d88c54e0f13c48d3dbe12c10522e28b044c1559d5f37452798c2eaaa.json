@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT assignee AS \"assignee!\"\n               FROM tickets\n               WHERE board_id = ? AND assignee IS NOT NULL\n               ORDER BY assignee",
+  "describe": {
+    "columns": [
+      {
+        "name": "assignee!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "assignee"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "e35b0058d88c54e0f13c48d3dbe12c10522e28b044c1559d5f37452798c2eaaa"
+}
