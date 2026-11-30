@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
@@ -61,17 +61,21 @@ export function BoardPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
-  // a dialog asked for by link waits until the boards are known
+  // a dialog asked for by link waits until the boards are known, then opens once per visit
+  const location = useLocation();
+  const [opened, setOpened] = useState<string | null>(null);
   const asked = (param: string) => searchParams.get(param) === '1' && boards.data !== undefined;
   const linked = DIALOG_PARAMS.filter(
     (param) => searchParams.has(param) && (asked(param) || boards.status !== 'pending'),
   );
-  if (asked(NEW_PARAM) && board && !creating) setCreating(true);
-  if (asked(NEW_PARAM) && !board && notice !== NO_BOARD_NOTICE) setNotice(NO_BOARD_NOTICE);
-  if (asked(NOTES_PARAM) && board && !noting) setNoting(true);
-  if (asked(NEW_BOARD_PARAM) && dialog?.kind !== 'new')
-    setDialog({ kind: 'new', projectId: board?.projectId ?? null });
-  if (asked(OVERVIEW_PARAM) && !overview) setOverview(true);
+  if (opened !== location.key && DIALOG_PARAMS.some(asked)) {
+    setOpened(location.key);
+    if (asked(NEW_PARAM) && board) setCreating(true);
+    if (asked(NEW_PARAM) && !board) setNotice(NO_BOARD_NOTICE);
+    if (asked(NOTES_PARAM) && board) setNoting(true);
+    if (asked(NEW_BOARD_PARAM)) setDialog({ kind: 'new', projectId: board?.projectId ?? null });
+    if (asked(OVERVIEW_PARAM)) setOverview(true);
+  }
   const linkedKey = linked.join(',');
 
   // A link chose the board or a dialog; keep the choice and clear the address.
