@@ -3,11 +3,25 @@ import { createContext, useEffect } from 'react';
 // The layout provides the opener; outside of it the search button does nothing.
 export const OpenPaletteContext = createContext<() => void>(() => undefined);
 
-// Ctrl+K or Cmd+K; a field that already handled the keys keeps them.
-export function isPaletteShortcut(event: KeyboardEvent): boolean {
+// Apple systems take Cmd; their Ctrl+K deletes to the end of the line in a text field.
+export function usesCommandKey(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.userAgent);
+}
+
+export function shortcutLabel(command = usesCommandKey()): string {
+  return command ? 'Cmd K' : 'Ctrl K';
+}
+
+export function shortcutKeys(command = usesCommandKey()): string {
+  return command ? 'Meta+K' : 'Control+K';
+}
+
+// Cmd+K on Apple systems, Ctrl+K elsewhere; a field that already handled the keys keeps them.
+export function isPaletteShortcut(event: KeyboardEvent, command = usesCommandKey()): boolean {
+  const modifier = command ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   return (
     !event.defaultPrevented &&
-    (event.ctrlKey || event.metaKey) &&
+    modifier &&
     !event.altKey &&
     !event.shiftKey &&
     event.key.toLowerCase() === 'k'

@@ -15,13 +15,7 @@ import { FormError } from '../../shared/ui/FormError';
 import { SearchIcon } from '../../shared/ui/icons';
 import { Modal } from '../board/Modal';
 import { boardsQuery, type Board } from '../boards/queries';
-import {
-  dispatcherStatusQuery,
-  usePauseDispatcher,
-  useResumeDispatcher,
-  useRunDispatcherPass,
-  useSetDispatcherEnabled,
-} from '../dispatcher/statusQueries';
+import { dispatcherStatusQuery, useDispatcherCommands } from '../dispatcher/statusQueries';
 import { ticketsQuery, type Ticket } from '../tickets/queries';
 import {
   GROUP_TITLES,
@@ -31,7 +25,6 @@ import {
   searchEntries,
   settingsEntries,
   ticketEntries,
-  type DispatcherCommand,
   type PaletteEntry,
 } from './entries';
 import './palette.css';
@@ -40,38 +33,6 @@ import './palette.css';
 export const QUERY_MAX = 200;
 
 const STATIC_ENTRIES = [...pageEntries(), ...settingsEntries()];
-
-interface Callbacks {
-  onSuccess: () => void;
-  onError: (error: Error) => void;
-}
-
-// The mutations of the dispatcher buttons; the daemon decides who may use them.
-function useDispatcherCommands() {
-  const setEnabled = useSetDispatcherEnabled();
-  const pause = usePauseDispatcher();
-  const resume = useResumeDispatcher();
-  const pass = useRunDispatcherPass();
-  const busy = [setEnabled, pause, resume, pass].some((mutation) => mutation.isPending);
-  function run(command: DispatcherCommand, callbacks: Callbacks) {
-    switch (command) {
-      case 'enable':
-      case 'disable':
-        setEnabled.mutate(command === 'enable', callbacks);
-        return;
-      case 'pause':
-        pause.mutate(undefined, callbacks);
-        return;
-      case 'resume':
-        resume.mutate(undefined, callbacks);
-        return;
-      case 'pass':
-        pass.mutate(undefined, callbacks);
-        return;
-    }
-  }
-  return { busy, run };
-}
 
 interface TicketSearch {
   entries: PaletteEntry[];
@@ -107,8 +68,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const id = useId();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
-  const [failure, setFailure] = useState<Error | null>(null);
+  // the highlighted entry; rows arriving or changing later do not move it to another one
+  const [chosen, setChosen] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const boards = useQuery(boardsQuery());
   const status = useQuery(dispatcherStatusQuery());
@@ -130,7 +91,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     [entries, tickets.entries, words],
   );
   const hits = groups.flatMap((group) => group.entries);
-  const current = Math.min(active, Math.max(hits.length - 1, 0));
+  const found = hits.findIndex((entry) => entry.id === chosen);
+  const current = Math.max(found, 0);
+  const first = hits[0];
+  if (found < 0 && first) setChosen(first.id);
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const activeId = hits.length > 0 ? optionId(current) : undefined;
 
@@ -148,18 +112,22 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       void navigate(target.to);
       return;
     }
-    setFailure(null);
-    commands.run(target.command, { onSuccess: onClose, onError: setFailure });
+    commands.run(target.command, { onSuccess: onClose });
+  }
+
+  function move(step: number) {
+    const next = hits[(current + step + hits.length) % hits.length];
+    if (next) setChosen(next.id);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (hits.length === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setActive((current + 1) % hits.length);
+      move(1);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActive((current - 1 + hits.length) % hits.length);
+      move(-1);
     }
   }
 
@@ -204,12 +172,12 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setActive(0);
+            setChosen(null);
           }}
           onKeyDown={onKeyDown}
         />
       </label>
-      <FormError message={problemMessage(failure, {}, 'The dispatcher request failed.')} />
+      <FormError message={problemMessage(commands.error, {}, 'The dispatcher request failed.')} />
       <div className="palette-body">
         <div
           ref={listRef}
@@ -239,7 +207,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                     aria-selected={at === current}
                     className={at === current ? 'palette-option active' : 'palette-option'}
                     onMouseMove={() => {
-                      if (at !== current) setActive(at);
+                      if (at !== current) setChosen(entry.id);
                     }}
                     // the focus stays in the field for the keys after a click
                     onMouseDown={(event) => {

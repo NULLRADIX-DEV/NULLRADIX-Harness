@@ -1,10 +1,10 @@
 import { useContext } from 'react';
 import { SearchIcon } from '../../shared/ui/icons';
 import { NavIcon } from '../../shared/ui/ThemeIcon';
-import { OpenPaletteContext } from './shortcut';
+import { OpenPaletteContext, shortcutKeys, shortcutLabel } from './shortcut';
 import './palette.css';
 
-// The way into the command palette from the sidebar; Ctrl+K opens it too.
+// The way into the command palette from the sidebar; the shortcut opens it too.
 export function PaletteButton() {
   const open = useContext(OpenPaletteContext);
   return (
@@ -12,7 +12,7 @@ export function PaletteButton() {
       type="button"
       className="btn ghost palette-button"
       aria-haspopup="dialog"
-      aria-keyshortcuts="Control+K Meta+K"
+      aria-keyshortcuts={shortcutKeys()}
       title="Search boards, tickets, settings and actions"
       onClick={open}
     >
@@ -21,7 +21,7 @@ export function PaletteButton() {
       </NavIcon>
       <span className="nav-label">Search</span>
       <kbd className="palette-kbd" aria-hidden="true">
-        Ctrl K
+        {shortcutLabel()}
       </kbd>
     </button>
   );

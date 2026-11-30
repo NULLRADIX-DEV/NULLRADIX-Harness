@@ -109,3 +109,15 @@
   font-family: var(--font-mono);
   font-size: 11px;
 }
+
+@media (forced-colors: active) {
+  .palette-input:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .palette-option.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

@@ -18,6 +18,11 @@ function focusables(node: HTMLElement): HTMLElement[] {
 // Every form of this component carries the attribute, so a closing one finds the dialog below it.
 const MODALS = '[data-modal]';
 
+// Whether a dialog of this component holds the page right now.
+export function isModalOpen(): boolean {
+  return document.querySelector(MODALS) !== null;
+}
+
 export interface ModalProps {
   labelledBy: string;
   describedBy?: string;

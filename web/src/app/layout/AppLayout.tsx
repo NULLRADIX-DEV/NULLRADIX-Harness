@@ -3,6 +3,7 @@ import { Fragment, useCallback, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { UsageMeter } from '../../features/accounts/UsageMeter';
 import { BoardSwitcher } from '../../features/board/BoardSwitcher';
+import { isModalOpen } from '../../features/board/Modal';
 import { DaemonStatus } from '../../features/daemon/DaemonStatus';
 import { CommandPalette } from '../../features/palette/CommandPalette';
 import { PaletteButton } from '../../features/palette/PaletteButton';
@@ -78,8 +79,9 @@ function Shell({ parts }: { parts: ShellParts }) {
 export function AppLayout() {
   const [parts] = useState(buildParts);
   const [searching, setSearching] = useState(false);
+  // a dialog keeps the page until it closes; leaving under it would drop what it holds
   const openSearch = useCallback(() => {
-    setSearching(true);
+    if (!isModalOpen()) setSearching(true);
   }, []);
   usePaletteShortcut(openSearch);
   return (

@@ -7,10 +7,8 @@ import { dispatcherConfigQuery, dispatcherKeys } from './queries';
 import { nextEdgeDelay } from './statusEdge';
 import {
   dispatcherStatusQuery,
-  usePauseDispatcher,
-  useResumeDispatcher,
-  useRunDispatcherPass,
-  useSetDispatcherEnabled,
+  useDispatcherCommands,
+  type DispatcherCommand,
   type DispatcherStatus,
 } from './statusQueries';
 import './dispatcher.css';
@@ -61,21 +59,17 @@ function useRefetchAtEdge(status: UseQueryResult<DispatcherStatus>) {
 export function DispatcherIndicator({ boardId = null }: { boardId?: string | null }) {
   const status = useQuery(dispatcherStatusQuery());
   useRefetchAtEdge(status);
-  const setEnabled = useSetDispatcherEnabled();
-  const pause = usePauseDispatcher();
-  const resume = useResumeDispatcher();
-  const runPass = useRunDispatcherPass();
+  const commands = useDispatcherCommands();
   const [open, setOpen] = useState(false);
   const [overview, setOverview] = useState(false);
   const data = status.data;
   if (!data) return null;
 
-  const error = [setEnabled, pause, resume, runPass].find((action) => action.isError)?.error;
   const paused = data.state === 'paused';
 
-  function act(run: () => Promise<unknown>) {
+  function act(command: DispatcherCommand) {
     setOpen(false);
-    run().catch(() => undefined);
+    commands.run(command);
   }
 
   return (
@@ -110,7 +104,7 @@ export function DispatcherIndicator({ boardId = null }: { boardId?: string | nul
             role="menuitem"
             className="btn"
             onClick={() => {
-              act(() => setEnabled.mutateAsync(!data.enabled));
+              act(data.enabled ? 'disable' : 'enable');
             }}
           >
             {data.enabled ? 'Disable' : 'Enable'}
@@ -121,7 +115,7 @@ export function DispatcherIndicator({ boardId = null }: { boardId?: string | nul
               role="menuitem"
               className="btn"
               onClick={() => {
-                act(() => resume.mutateAsync());
+                act('resume');
               }}
             >
               Resume
@@ -132,7 +126,7 @@ export function DispatcherIndicator({ boardId = null }: { boardId?: string | nul
               role="menuitem"
               className="btn"
               onClick={() => {
-                act(() => pause.mutateAsync());
+                act('pause');
               }}
             >
               Pause 1 h
@@ -143,14 +137,14 @@ export function DispatcherIndicator({ boardId = null }: { boardId?: string | nul
             role="menuitem"
             className="btn"
             onClick={() => {
-              act(() => runPass.mutateAsync());
+              act('pass');
             }}
           >
             Run pass now
           </button>
         </div>
       )}
-      <FormError message={problemMessage(error, {}, 'The dispatcher request failed.')} />
+      <FormError message={problemMessage(commands.error, {}, 'The dispatcher request failed.')} />
       {overview && (
         <DispatcherOverview
           boardId={boardId}

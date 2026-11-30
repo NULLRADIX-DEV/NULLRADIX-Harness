@@ -9,7 +9,7 @@ import {
   TICKET_PARAM,
 } from '../board/BoardPage';
 import type { Board } from '../boards/queries';
-import type { DispatcherStatus } from '../dispatcher/statusQueries';
+import type { DispatcherCommand, DispatcherStatus } from '../dispatcher/statusQueries';
 import { SECTIONS, sectionText, subPageText } from '../settings/sections';
 import { COLUMN_LABELS } from '../tickets/labels';
 import type { Ticket } from '../tickets/queries';
@@ -34,8 +34,6 @@ export const GROUP_TITLES: Readonly<Record<PaletteGroup, string>> = {
 
 // Hits a group shows at most; the rest asks for a narrower search.
 export const GROUP_LIMIT = 20;
-
-export type DispatcherCommand = 'pause' | 'resume' | 'enable' | 'disable' | 'pass';
 
 export type PaletteTarget =
   { kind: 'go'; to: string } | { kind: 'dispatcher'; command: DispatcherCommand };

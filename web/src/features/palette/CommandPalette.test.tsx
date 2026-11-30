@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { board, boardServer, entry, ticket } from '../../test/boardServer';
 import { configView, statusDto } from '../../test/dispatcherFixture';
 import { json, problem } from '../../test/fakeApi';
@@ -42,8 +42,12 @@ function selected() {
   return results().getByRole('option', { selected: true });
 }
 
+beforeEach(() => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0)');
+});
+
 describe('CommandPalette', () => {
-  it('opens on Ctrl+K and Cmd+K with the field focused and gives the focus back on Escape', async () => {
+  it('opens on Ctrl+K with the field focused and gives the focus back on Escape', async () => {
     server();
     renderApp('/inbox');
     const inbox = await screen.findByRole('link', { name: 'Inbox' });
@@ -54,8 +58,8 @@ describe('CommandPalette', () => {
     expect(palette()).toBeNull();
     expect(inbox).toHaveFocus();
 
-    await openWithKeys('{Meta>}k{/Meta}');
-    await userEvent.keyboard('{Escape}');
+    // off Apple systems Cmd+K is not the shortcut
+    await userEvent.keyboard('{Meta>}k{/Meta}');
     expect(palette()).toBeNull();
   });
 
@@ -63,7 +67,8 @@ describe('CommandPalette', () => {
     server();
     renderApp('/inbox');
     const button = await screen.findByRole('button', { name: /^Search/ });
-    expect(button).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K');
+    expect(button).toHaveAttribute('aria-keyshortcuts', 'Control+K');
+    expect(button).toHaveTextContent('Ctrl K');
     await userEvent.click(button);
     expect(field()).toHaveFocus();
     await userEvent.keyboard('{Escape}');
