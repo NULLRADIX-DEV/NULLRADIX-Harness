@@ -101,6 +101,28 @@ function combobox(form: HTMLElement, name: string): HTMLInputElement {
   return within(form).getByRole<HTMLInputElement>('combobox', { name });
 }
 
+// The shown values of a profile or rule row, such as `profile 2` or `rule 4`, in column order.
+function cells(form: HTMLElement, row: string): string[] {
+  const item = within(form).getByRole('listitem', { name: row });
+  return Array.from(item.querySelectorAll('.dispatcher-cell')).map((cell) => cell.textContent);
+}
+
+// Changes a profile or rule in its dialog: text fields are typed over, selects are picked.
+async function editRow(form: HTMLElement, opener: string, fields: Record<string, string>) {
+  await userEvent.click(within(form).getByRole('button', { name: opener }));
+  const dialog = within(screen.getByRole('dialog'));
+  for (const [label, value] of Object.entries(fields)) {
+    const control = dialog.getByLabelText(label);
+    if (control instanceof HTMLSelectElement) {
+      await userEvent.selectOptions(control, value);
+    } else {
+      await userEvent.clear(control);
+      if (value !== '') await userEvent.type(control, value);
+    }
+  }
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+}
+
 async function save(form: HTMLElement) {
   await userEvent.click(within(form).getByRole('button', { name: 'Save dispatcher settings' }));
 }
@@ -137,14 +159,21 @@ describe('DispatcherSection', () => {
         name: 'Profiles and rules',
       }),
     );
-    expect(await offered(profiles, 'Profile 1 model')).toEqual(EVERYWHERE.models);
-    expect(await offered(profiles, 'Rule 1 labels')).toEqual(EVERYWHERE.labels);
-    expect(await offered(profiles, 'Rule 3 priorities')).toEqual([
-      'urgent',
-      'high',
-      'normal',
-      'low',
-    ]);
+    await userEvent.click(within(profiles).getByRole('button', { name: 'Edit profile 1' }));
+    const profileDialog = screen.getByRole('dialog');
+    expect(await offered(profileDialog, 'Model')).toEqual(EVERYWHERE.models);
+    await userEvent.click(within(profileDialog).getByRole('option', { name: 'opus' }));
+    await userEvent.click(within(profileDialog).getByRole('button', { name: 'Apply' }));
+    expect(cells(profiles, 'profile 1')[1]).toBe('opus');
+
+    await userEvent.click(within(profiles).getByRole('button', { name: 'Edit rule 1' }));
+    const ruleDialog = screen.getByRole('dialog');
+    expect(await offered(ruleDialog, 'Labels (any)')).toEqual(EVERYWHERE.labels);
+    await userEvent.click(within(ruleDialog).getByRole('option', { name: 'docs' }));
+    expect(await offered(ruleDialog, 'Priority')).toEqual(['urgent', 'high', 'normal', 'low']);
+    await userEvent.click(within(ruleDialog).getByRole('option', { name: 'urgent' }));
+    await userEvent.click(within(ruleDialog).getByRole('button', { name: 'Apply' }));
+    expect(cells(profiles, 'rule 1').slice(0, 2)).toEqual(['docs, ', 'urgent, ']);
 
     await userEvent.click(
       within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
@@ -199,12 +228,12 @@ describe('DispatcherSection', () => {
 
     await go('Profiles and rules');
     headings('Profiles', 'Escalation ladder', 'Rules');
-    expect(textbox(form, 'Profile 2 name').value).toBe('medium');
-    expect(textbox(form, 'Profile 3 turns').value).toBe('150');
+    expect(cells(form, 'profile 2')[0]).toBe('medium');
+    expect(cells(form, 'profile 3')[3]).toBe('150');
     expect(within(form).getByLabelText('Default profile')).toHaveValue('medium');
     expect(within(form).getByLabelText('Ladder step 3 profile')).toHaveValue('large');
-    expect(textbox(form, 'Rule 4 files').value).toBe('6');
-    expect(within(form).getByLabelText('Rule 2 profile')).toHaveValue('large');
+    expect(cells(form, 'rule 4')[2]).toBe('6');
+    expect(cells(form, 'rule 2')[4]).toBe('large');
 
     await go('Account choice');
     headings('Accounts');
@@ -361,11 +390,11 @@ describe('DispatcherSection', () => {
     it('focuses the list of problems of a row in a table', async () => {
       dispatcherServer();
       const form = await open('profiles');
-      await userEvent.clear(textbox(form, 'Profile 1 name'));
+      await editRow(form, 'Edit profile 1', { Name: 'medium' });
       await toPage('Operation');
       await save(form);
       const list = within(form)
-        .getByText(/A profile needs a name/)
+        .getByText(/Another profile has this name/)
         .closest('ul');
       expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Profiles and rules');
       expect(list).toHaveFocus();
@@ -493,9 +522,7 @@ describe('DispatcherSection', () => {
   it('shows the fields the daemon refuses and keeps the edits', async () => {
     const server = dispatcherServer();
     const form = await open('profiles');
-    const turns = textbox(form, 'Profile 2 turns');
-    await userEvent.clear(turns);
-    await userEvent.type(turns, '5');
+    await editRow(form, 'Edit profile 2', { Turns: '5' });
     server.refuseNext(() =>
       invalid({
         type: 'about:blank',
@@ -514,8 +541,8 @@ describe('DispatcherSection', () => {
     expect(await within(form).findByText(INVALID_MESSAGE)).toBeInTheDocument();
     expect(within(form).getByText('maxTurns: must be a whole number from 10')).toBeInTheDocument();
     expect(within(form).getByText('must be a whole number from 50 to 100')).toBeInTheDocument();
-    expect(turns.value).toBe('5');
-    await userEvent.type(turns, '0');
+    expect(cells(form, 'profile 2')[3]).toBe('5');
+    await editRow(form, 'Edit profile 2', { Turns: '50' });
     expect(within(form).queryByText(INVALID_MESSAGE)).not.toBeInTheDocument();
   });
 
@@ -679,10 +706,8 @@ describe('DispatcherSection', () => {
   it('follows a renamed profile through the default, the ladder and the rules', async () => {
     const server = dispatcherServer();
     const form = await open('profiles');
-    const name = textbox(form, 'Profile 3 name');
-    await userEvent.clear(name);
-    await userEvent.type(name, 'huge');
-    expect(within(form).getByLabelText('Rule 2 profile')).toHaveValue('huge');
+    await editRow(form, 'Edit profile 3', { Name: 'huge' });
+    expect(cells(form, 'rule 2')[4]).toBe('huge');
     expect(within(form).getByLabelText('Ladder step 3 profile')).toHaveValue('huge');
     await save(form);
 
@@ -699,19 +724,16 @@ describe('DispatcherSection', () => {
     const server = dispatcherServer();
     const form = await open('profiles');
     await userEvent.click(within(form).getByRole('button', { name: 'Remove profile 3' }));
-    expect(within(form).queryByLabelText('Profile 3 name')).not.toBeInTheDocument();
+    expect(within(form).queryByRole('listitem', { name: 'profile 3' })).not.toBeInTheDocument();
     expect(within(form).queryByLabelText('Ladder step 3 profile')).not.toBeInTheDocument();
-    expect(within(form).getByLabelText('Rule 2 profile')).toHaveValue('');
+    expect(cells(form, 'rule 2')[4]).toBe('-');
 
     await save(form);
     expect((await within(form).findAllByText(/Pick a profile./)).length).toBeGreaterThanOrEqual(3);
     expect(server.saves).toHaveLength(0);
 
     for (const rule of [2, 3, 4]) {
-      await userEvent.selectOptions(
-        within(form).getByLabelText(`Rule ${String(rule)} profile`),
-        'medium',
-      );
+      await editRow(form, `Edit rule ${String(rule)}`, { Profile: 'medium' });
     }
     await save(form);
     await waitFor(() => {
@@ -729,17 +751,15 @@ describe('DispatcherSection', () => {
     const server = dispatcherServer();
     const form = await open('profiles');
     await userEvent.click(within(form).getByRole('button', { name: 'Move profile 1 down' }));
-    expect(textbox(form, 'Profile 1 name').value).toBe('medium');
+    expect(cells(form, 'profile 1')[0]).toBe('medium');
     expect(within(form).getByRole('button', { name: 'Move profile 3 down' })).toBeDisabled();
 
-    await userEvent.click(within(form).getByRole('button', { name: 'Add profile' }));
-    await userEvent.type(textbox(form, 'Profile 4 name'), 'tiny');
+    await editRow(form, 'Add profile', { Name: 'tiny' });
     await userEvent.click(within(form).getByRole('button', { name: 'Add step' }));
     expect(within(form).getByLabelText('Ladder step 4 profile')).toHaveValue('tiny');
     await userEvent.click(within(form).getByRole('button', { name: 'Remove ladder step 1' }));
 
-    await userEvent.click(within(form).getByRole('button', { name: 'Add rule' }));
-    await userEvent.type(combobox(form, 'Rule 5 labels'), 'quick, easy');
+    await editRow(form, 'Add rule', { 'Labels (any)': 'quick, easy' });
     await userEvent.click(within(form).getByRole('button', { name: 'Move rule 5 up' }));
     await userEvent.click(within(form).getByRole('button', { name: 'Remove rule 1' }));
     await save(form);
@@ -763,7 +783,7 @@ describe('DispatcherSection', () => {
   it('asks for a condition and a profile on every rule', async () => {
     const server = dispatcherServer();
     const form = await open('profiles');
-    await userEvent.click(within(form).getByRole('button', { name: 'Add rule' }));
+    await editRow(form, 'Add rule', {});
     await save(form);
     expect(await within(form).findByText('when: Set at least one condition.')).toBeInTheDocument();
     expect(server.saves).toHaveLength(0);
@@ -778,16 +798,22 @@ describe('DispatcherSection', () => {
       ],
     });
     const form = await open('profiles');
-    const picker = await within(form).findByRole('group', { name: 'Profile 3 accounts' });
+    await within(form).findByRole('listitem', { name: 'profile 3' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Edit profile 3' }));
+    const picker = within(screen.getByRole('dialog')).getByRole('group', { name: 'Accounts' });
     expect(within(picker).getByText('any')).toBeInTheDocument();
     await userEvent.click(within(picker).getByText('any'));
-    await userEvent.click(within(picker).getByLabelText('Profile 3 accounts: Work'));
-    await userEvent.click(within(picker).getByLabelText('Profile 3 accounts: Max'));
+    await userEvent.click(within(picker).getByLabelText('Accounts: Work'));
+    await userEvent.click(within(picker).getByLabelText('Accounts: Max'));
     expect(within(picker).getByText('Work, Max')).toBeInTheDocument();
     expect(within(picker).getByText('off')).toBeInTheDocument();
-    const rulePicker = within(form).getByRole('group', { name: 'Rule 1 accounts' });
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(cells(form, 'profile 3')[5]).toBe('Work, Max');
+    await userEvent.click(within(form).getByRole('button', { name: 'Edit rule 1' }));
+    const rulePicker = within(screen.getByRole('dialog')).getByRole('group', { name: 'Accounts' });
     await userEvent.click(within(rulePicker).getByText('as profile'));
-    await userEvent.click(within(rulePicker).getByLabelText('Rule 1 accounts: Max'));
+    await userEvent.click(within(rulePicker).getByLabelText('Accounts: Max'));
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await save(form);
 
     await waitFor(() => {
@@ -798,14 +824,33 @@ describe('DispatcherSection', () => {
     expect(config?.rules[0]?.accounts).toEqual(['max']);
   });
 
+  it('closes an open account list on Escape and keeps the dialog', async () => {
+    dispatcherServer();
+    const form = await open('profiles');
+    await userEvent.click(await within(form).findByRole('button', { name: 'Edit profile 1' }));
+    const dialog = screen.getByRole('dialog');
+    const picker = within(dialog).getByRole('group', { name: 'Accounts' });
+    await userEvent.click(within(picker).getByText('any'));
+    expect(picker).toHaveAttribute('open');
+    await userEvent.keyboard('{Escape}');
+    expect(picker).not.toHaveAttribute('open');
+    expect(dialog).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('keeps an account that is gone visible so it can be unticked', async () => {
     const config = defaultConfig();
     if (config.profiles[0]) config.profiles[0].accounts = ['gone'];
     dispatcherServer(configView(config));
     const form = await open('profiles');
-    const picker = await within(form).findByRole('group', { name: 'Profile 1 accounts' });
+    expect(
+      (await within(form).findByRole('listitem', { name: 'profile 1' })).textContent,
+    ).toContain('gone');
+    await userEvent.click(within(form).getByRole('button', { name: 'Edit profile 1' }));
+    const picker = within(screen.getByRole('dialog')).getByRole('group', { name: 'Accounts' });
     expect(within(picker).getByText('unknown')).toBeInTheDocument();
-    await userEvent.click(within(picker).getByLabelText('Profile 1 accounts: gone'));
+    await userEvent.click(within(picker).getByLabelText('Accounts: gone'));
     expect(within(picker).getByText('any')).toBeInTheDocument();
   });
 

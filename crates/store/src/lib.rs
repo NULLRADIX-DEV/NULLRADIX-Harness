@@ -3,6 +3,7 @@
 mod accounts;
 mod auth;
 mod auto_runs;
+pub mod backups;
 mod boards;
 mod change_feed;
 mod claude_theme;
@@ -31,6 +32,9 @@ mod reviews;
 mod runs;
 mod sessions;
 mod snippets;
+pub mod swap;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 mod theme_catalog;
 mod themes;
 mod tickets;
@@ -81,12 +85,26 @@ impl Store {
             .max_connections(1)
             .connect_with(writer_options)
             .await?;
-        MIGRATOR.run(&writer).await?;
-        let reader = SqlitePoolOptions::new()
+        match Self::readers_after_migrating(&writer, base).await {
+            Ok(reader) => Ok(Self { writer, reader }),
+            Err(error) => {
+                // a pool left open holds the file, and Windows then refuses to move or remove it
+                writer.close().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Migrates through `writer`, then opens the read pool; any failure lets the caller close.
+    async fn readers_after_migrating(
+        writer: &SqlitePool,
+        base: SqliteConnectOptions,
+    ) -> Result<SqlitePool, StoreError> {
+        MIGRATOR.run(writer).await?;
+        Ok(SqlitePoolOptions::new()
             .max_connections(READERS)
             .connect_with(base.read_only(true))
-            .await?;
-        Ok(Self { writer, reader })
+            .await?)
     }
 
     /// Private in-memory database for tests.

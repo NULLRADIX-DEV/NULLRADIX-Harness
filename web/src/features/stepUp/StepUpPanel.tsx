@@ -105,6 +105,7 @@ export function StepUpPanel() {
           <div className="step-up-code-row">
             <input
               aria-label={STEP_UP_CODE_LABEL}
+              placeholder={STEP_UP_CODE_LABEL}
               className="mono"
               value={code}
               autoComplete="off"

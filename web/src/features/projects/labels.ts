@@ -2,4 +2,5 @@
 export const PROJECT_LABEL = {
   key: 'Key',
   name: 'Name',
+  create: 'New project',
 } as const;

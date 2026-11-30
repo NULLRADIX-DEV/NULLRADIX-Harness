@@ -143,6 +143,16 @@ async function row(name: string) {
   return within(await screen.findByRole('listitem', { name }));
 }
 
+// Opens a dialog with its button; it takes the button's name unless told.
+async function dialogOf(button: string, title = button) {
+  await userEvent.click(screen.getByRole('button', { name: button }));
+  return within(screen.getByRole('dialog', { name: title }));
+}
+
+function newAccount() {
+  return dialogOf('Add account', 'New account');
+}
+
 describe('AccountsSection', () => {
   it('lists the accounts with their switches, limits and folders', async () => {
     accountsServer([
@@ -156,13 +166,17 @@ describe('AccountsSection', () => {
     expect(max.getByText(`${ACCOUNTS_DIR}/max`)).toBeInTheDocument();
     expect(max.getByRole('checkbox', { name: 'Enabled' })).toBeChecked();
     expect(max.getByRole('checkbox', { name: 'Only as fallback' })).toBeChecked();
-    expect(max.getByRole('textbox', { name: '5 hours limit in percent' })).toHaveValue('50');
-    expect(max.getByRole('textbox', { name: 'Week limit in percent' })).toHaveValue('80');
+    expect(max.getByText('Limits: 5 hours 50%, week 80%')).toBeInTheDocument();
     expect(max.getByText('set')).toBeInTheDocument();
+    const edit = await dialogOf('Edit Max');
+    expect(edit.getByRole('textbox', { name: '5 hours limit in percent' })).toHaveValue('50');
+    expect(edit.getByRole('textbox', { name: 'Week limit in percent' })).toHaveValue('80');
+    await userEvent.keyboard('{Escape}');
     const server = await row('Default');
     expect(server.getByText('server login')).toBeInTheDocument();
+    expect(server.getByText('No usage limits')).toBeInTheDocument();
     expect(server.queryByRole('button', { name: 'Remove Default' })).not.toBeInTheDocument();
-    expect(server.getByRole('button', { name: 'Rename Default' })).toBeInTheDocument();
+    expect(server.getByRole('button', { name: 'Edit Default' })).toBeInTheDocument();
   });
 
   it('shows a paused account and resumes it before the pause ends', async () => {
@@ -189,14 +203,15 @@ describe('AccountsSection', () => {
     const { api } = accountsServer([defaultAccount()]);
     renderApp('/settings#accounts');
     await row('Default');
-    const form = within(screen.getByRole('form', { name: 'New account' }));
+    let form = await newAccount();
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Work');
     await userEvent.click(form.getByRole('button', { name: 'Add account' }));
     expect(await row('Work')).toBeTruthy();
     const [first] = api.requests('POST /api/v1/accounts');
     expect(await first?.clone().json()).toEqual({ name: 'Work' });
-    expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('');
+    expect(screen.queryByRole('dialog', { name: 'New account' })).not.toBeInTheDocument();
 
+    form = await newAccount();
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Max');
     await userEvent.click(screen.getByText('Use an existing Claude folder'));
     await userEvent.type(form.getByRole('textbox', { name: 'Folder' }), ' ~/.mcacc/max ');
@@ -208,6 +223,22 @@ describe('AccountsSection', () => {
     expect(await second?.clone().json()).toEqual({ name: 'Max', configDir: '~/.mcacc/max' });
   });
 
+  it('takes over a typed folder on Enter instead of starting a login', async () => {
+    const { api } = accountsServer([defaultAccount()]);
+    renderApp('/settings#accounts');
+    await row('Default');
+    const form = await newAccount();
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Max');
+    await userEvent.click(form.getByText('Use an existing Claude folder'));
+    await userEvent.type(form.getByRole('textbox', { name: 'Folder' }), '/x/claude{Enter}');
+    await waitFor(() => {
+      expect(api.requests('POST /api/v1/accounts')).toHaveLength(1);
+    });
+    const [request] = api.requests('POST /api/v1/accounts');
+    expect(await request?.clone().json()).toEqual({ name: 'Max', configDir: '/x/claude' });
+    expect(api.requests('POST /api/v1/accounts/login')).toHaveLength(0);
+  });
+
   it('shows what the daemon says about a refused folder', async () => {
     const { api } = accountsServer([defaultAccount()]);
     api.set('POST /api/v1/accounts', () =>
@@ -215,7 +246,7 @@ describe('AccountsSection', () => {
     );
     renderApp('/settings#accounts');
     await row('Default');
-    const form = within(screen.getByRole('form', { name: 'New account' }));
+    const form = await newAccount();
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Odd');
     await userEvent.click(form.getByRole('button', { name: 'Add account' }));
     expect(await form.findByRole('alert')).toHaveTextContent('the folder gone does not exist');
@@ -244,21 +275,18 @@ describe('AccountsSection', () => {
     ]);
   });
 
-  it('saves a limit when the field is left and removes it when emptied', async () => {
+  it('saves a limit and removes it when emptied', async () => {
     const { api } = accountsServer();
     renderApp('/settings#accounts');
     const max = await row('Max');
-    const week = max.getByRole('textbox', { name: 'Week limit in percent' });
-    await userEvent.type(week, '80');
-    await userEvent.tab();
-    await waitFor(() => {
-      expect(api.requests(`PATCH /api/v1/accounts/${MAX_ID}`)).toHaveLength(1);
-    });
-    await waitFor(() => {
-      expect(week).toBeEnabled();
-    });
-    await userEvent.clear(week);
-    await userEvent.type(week, '{Enter}');
+    let edit = await dialogOf('Edit Max');
+    await userEvent.type(edit.getByRole('textbox', { name: 'Week limit in percent' }), '80');
+    await userEvent.click(edit.getByRole('button', { name: 'Save' }));
+    expect(await max.findByText('Limits: 5 hours -, week 80%')).toBeInTheDocument();
+    expect(api.requests(`PATCH /api/v1/accounts/${MAX_ID}`)).toHaveLength(1);
+    edit = await dialogOf('Edit Max');
+    await userEvent.clear(edit.getByRole('textbox', { name: 'Week limit in percent' }));
+    await userEvent.keyboard('{Enter}');
     await waitFor(() => {
       expect(api.requests(`PATCH /api/v1/accounts/${MAX_ID}`)).toHaveLength(2);
     });
@@ -274,13 +302,15 @@ describe('AccountsSection', () => {
   it('refuses a limit outside 1 to 100 without asking the daemon', async () => {
     const { api } = accountsServer();
     renderApp('/settings#accounts');
-    const max = await row('Max');
-    const five = max.getByRole('textbox', { name: '5 hours limit in percent' });
+    await row('Max');
+    const edit = await dialogOf('Edit Max');
+    const five = edit.getByRole('textbox', { name: '5 hours limit in percent' });
     for (const bad of ['0', '101', '5.5', 'many']) {
       await userEvent.clear(five);
-      await userEvent.type(five, bad);
-      await userEvent.tab();
-      expect(await max.findByText(LIMIT_MESSAGE)).toBeInTheDocument();
+      await userEvent.type(five, `${bad}{Enter}`);
+      expect(edit.getByText(LIMIT_MESSAGE)).toBeInTheDocument();
+      expect(five).toHaveAttribute('aria-invalid', 'true');
+      expect(edit.getByRole('button', { name: 'Save' })).toBeDisabled();
     }
     expect(api.requests(`PATCH /api/v1/accounts/${MAX_ID}`)).toHaveLength(0);
   });
@@ -289,10 +319,11 @@ describe('AccountsSection', () => {
     const { api } = accountsServer();
     renderApp('/settings#accounts');
     const max = await row('Max');
-    const input = max.getByLabelText('Run token');
+    const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+    const input = form.getByLabelText('Run token');
     expect(input).toHaveAttribute('type', 'password');
     await userEvent.type(input, FAKE_TOKEN);
-    await userEvent.click(max.getByRole('button', { name: 'Save token' }));
+    await userEvent.click(form.getByRole('button', { name: 'Save token' }));
 
     expect(await max.findByText('set')).toBeInTheDocument();
     const [request] = api.requests(`PUT /api/v1/accounts/${MAX_ID}/run-token`);
@@ -305,10 +336,11 @@ describe('AccountsSection', () => {
   it('explains a run token of the wrong shape and keeps no copy of it in the page', async () => {
     accountsServer();
     renderApp('/settings#accounts');
-    const max = await row('Max');
-    await userEvent.type(max.getByLabelText('Run token'), 'sk-ant-api03-not-a-run-token');
-    await userEvent.click(max.getByRole('button', { name: 'Save token' }));
-    expect(await max.findByRole('alert')).toHaveTextContent(
+    await row('Max');
+    const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+    await userEvent.type(form.getByLabelText('Run token'), 'sk-ant-api03-not-a-run-token');
+    await userEvent.click(form.getByRole('button', { name: 'Save token' }));
+    expect(await form.findByRole('alert')).toHaveTextContent(
       'This does not look like a token of `claude setup-token`',
     );
     expect(document.body.textContent).not.toContain('sk-ant-api03-not-a-run-token');
@@ -319,7 +351,9 @@ describe('AccountsSection', () => {
     renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('button', { name: 'Remove the run token of Max' }));
-    expect(await max.findByLabelText('Run token')).toBeInTheDocument();
+    expect(
+      await max.findByRole('button', { name: 'Set the run token of Max' }),
+    ).toBeInTheDocument();
     const [request] = api.requests(`DELETE /api/v1/accounts/${MAX_ID}/run-token`);
     expect(new URL(request?.url ?? '').search).toBe('?version=1');
   });
@@ -327,10 +361,9 @@ describe('AccountsSection', () => {
   it('renames an account and reports a conflict with a refetch', async () => {
     const server = accountsServer();
     renderApp('/settings#accounts');
-    const max = await row('Max');
-    await userEvent.click(max.getByRole('button', { name: 'Rename Max' }));
+    await row('Max');
+    const form = await dialogOf('Edit Max');
     server.rename('Max elsewhere');
-    const form = within(screen.getByRole('form', { name: 'Rename Max' }));
     const input = form.getByRole('textbox', { name: 'Name' });
     await userEvent.clear(input);
     await userEvent.type(input, 'Mine');
@@ -339,17 +372,42 @@ describe('AccountsSection', () => {
     expect(await screen.findByText('Max elsewhere')).toBeInTheDocument();
   });
 
+  it('refuses to save over a change the list loaded while the dialog was open', async () => {
+    const server = accountsServer();
+    renderApp('/settings#accounts');
+    const max = await row('Max');
+    const form = await dialogOf('Edit Max');
+    await userEvent.type(form.getByRole('textbox', { name: 'Week limit in percent' }), '50');
+    await waitFor(() => {
+      expect(FakeEventSource.instances).not.toHaveLength(0);
+    });
+    server.rename('Max elsewhere');
+    act(() => {
+      FakeEventSource.latest().emit(
+        'change',
+        { seq: 3, entity: 'account', entityId: MAX_ID, op: 'update', at: 2 },
+        '3',
+      );
+    });
+    expect(await screen.findByRole('listitem', { name: 'Max elsewhere' })).toBeInTheDocument();
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    expect(await form.findByRole('alert')).toHaveTextContent(CONFLICT_MESSAGE);
+    const [first] = server.api.requests(`PATCH /api/v1/accounts/${MAX_ID}`);
+    expect(await first?.clone().json()).toEqual({ limitWeek: 50, version: 1 });
+    expect(max).toBeTruthy();
+  });
+
   it('removes an account after confirmation and offers the folder only below the accounts folder', async () => {
     const { api } = accountsServer();
     renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('button', { name: 'Remove Max' }));
-    const confirm = within(screen.getByRole('group', { name: 'Remove Max' }));
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Remove Max' }));
     await userEvent.click(confirm.getByRole('button', { name: 'Cancel' }));
     expect(api.requests(`DELETE /api/v1/accounts/${MAX_ID}`)).toHaveLength(0);
 
     await userEvent.click(max.getByRole('button', { name: 'Remove Max' }));
-    const again = within(screen.getByRole('group', { name: 'Remove Max' }));
+    const again = within(screen.getByRole('alertdialog', { name: 'Remove Max' }));
     await userEvent.click(again.getByRole('checkbox'));
     await userEvent.click(again.getByRole('button', { name: 'Remove' }));
     await waitFor(() => {
@@ -364,7 +422,7 @@ describe('AccountsSection', () => {
     renderApp('/settings#accounts');
     const max = await row('Max');
     await userEvent.click(max.getByRole('button', { name: 'Remove Max' }));
-    const confirm = within(screen.getByRole('group', { name: 'Remove Max' }));
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Remove Max' }));
     expect(confirm.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
@@ -557,7 +615,7 @@ describe('AccountsSection login', () => {
     );
     renderApp('/settings#accounts');
     await row('Default');
-    const form = within(screen.getByRole('form', { name: 'New account' }));
+    const form = await newAccount();
     await userEvent.type(form.getByRole('textbox', { name: 'Email' }), ' me@example.com ');
     await userEvent.click(form.getByRole('button', { name: 'Add and log in with Claude' }));
     await waitFor(() => {
@@ -565,14 +623,14 @@ describe('AccountsSection login', () => {
     });
     const [request] = api.requests('POST /api/v1/accounts/login');
     expect(await request?.clone().json()).toEqual({ email: 'me@example.com' });
-    expect(form.getByRole('textbox', { name: 'Email' })).toHaveValue('');
+    expect(screen.queryByRole('dialog', { name: 'New account' })).not.toBeInTheDocument();
   });
 
   it('keeps a plain add independent of the email', async () => {
     const { api } = accountsServer([defaultAccount()]);
     renderApp('/settings#accounts');
     await row('Default');
-    const form = within(screen.getByRole('form', { name: 'New account' }));
+    const form = await newAccount();
     expect(form.getByRole('button', { name: 'Add account' })).toBeDisabled();
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Work');
     await userEvent.click(form.getByRole('button', { name: 'Add account' }));

@@ -4,7 +4,10 @@ import { expect } from './fixtures';
 // Only the person can allow code; the package goes in through the app and its confirm dialog.
 export async function installAsPerson(page: Page, pack: string, title: string): Promise<void> {
   await page.goto('/settings#themes');
-  await page.getByLabel('Install a theme package').setInputFiles(pack);
+  await page.getByRole('button', { name: 'Install a theme package' }).click();
+  const install = page.getByRole('dialog', { name: 'Install a theme package' });
+  await install.getByLabel('Package file').setInputFiles(pack);
+  await install.getByRole('button', { name: 'Install', exact: true }).click();
   const dialog = page.getByRole('alertdialog', { name: title });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('This package contains code');
@@ -14,4 +17,5 @@ export async function installAsPerson(page: Page, pack: string, title: string): 
   const version = /(\d+\.\d+\.\d+)\?$/.exec(title)?.[1];
   if (version === undefined) throw new Error(`no version in the title ${title}`);
   await expect(page.getByRole('list', { name: 'Installed themes' })).toContainText(`v${version}`);
+  await expect(install).toBeHidden();
 }

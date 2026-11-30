@@ -8,10 +8,10 @@ const VARIANT_CLASS: Record<NonNullable<ButtonProps['variant']>, string> = {
   ghost: ' ghost',
 };
 
-// The button of the interface; the slot Button of the theme may replace it.
-export function Button(props: ButtonProps) {
+// The button without any theme code, for places theme code must never reach.
+export function PlainButton(props: ButtonProps) {
   const { variant = 'secondary', type = 'button', className, children, ...rest } = props;
-  const standard = (
+  return (
     <button
       type={type}
       className={`btn${VARIANT_CLASS[variant]}${className ? ` ${className}` : ''}`}
@@ -20,5 +20,10 @@ export function Button(props: ButtonProps) {
       {children}
     </button>
   );
-  return useSlotted('Button', { ...props, variant, type }, standard).node;
+}
+
+// The button of the interface; the slot Button of the theme may replace it.
+export function Button(props: ButtonProps) {
+  const { variant = 'secondary', type = 'button' } = props;
+  return useSlotted('Button', { ...props, variant, type }, <PlainButton {...props} />).node;
 }

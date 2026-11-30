@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { THEME_LABEL } from './labels';
-import { useState, type SubmitEvent } from 'react';
+import { useState } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import {
@@ -13,6 +13,7 @@ import {
   type CatalogTheme,
 } from '../../shared/query/themeCatalog';
 import { FormError } from '../../shared/ui/FormError';
+import { FormDialog } from '../settings/FormDialog';
 import { ThemeConfirmDialog, confirmationOf } from './ThemeConfirmDialog';
 import './themes.css';
 
@@ -120,6 +121,7 @@ function ThemeRow({ theme, loadedAt }: { theme: CatalogTheme; loadedAt: number }
           type="button"
           className="btn"
           disabled={install.isPending}
+          aria-haspopup={elsewhere ? 'dialog' : undefined}
           aria-label={`${label} ${theme.name}`}
           onClick={() => {
             if (elsewhere) setConfirming(true);
@@ -130,47 +132,33 @@ function ThemeRow({ theme, loadedAt }: { theme: CatalogTheme; loadedAt: number }
         </button>
       )}
       {confirming && elsewhere && (
-        <div
-          className="project-confirm"
-          role="group"
-          aria-label={`Replace ${theme.name}`}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') setConfirming(false);
+        <FormDialog
+          title={`Replace ${theme.name}`}
+          hint={
+            <>
+              <strong>{theme.name}</strong> is installed from another source or by upload. Replace
+              it with this one?
+            </>
+          }
+          submitLabel="Replace"
+          danger
+          plain
+          ready
+          pending={install.isPending}
+          onSubmit={() => {
+            install.mutate(
+              { sourceId: theme.sourceId, id: theme.id, replace: true },
+              {
+                onSettled: () => {
+                  setConfirming(false);
+                },
+              },
+            );
           }}
-        >
-          <p>
-            <strong>{theme.name}</strong> is installed from another source or by upload. Replace it
-            with this one?
-          </p>
-          <div className="form-row">
-            <button
-              type="button"
-              className="btn danger"
-              disabled={install.isPending}
-              onClick={() => {
-                install.mutate(
-                  { sourceId: theme.sourceId, id: theme.id, replace: true },
-                  {
-                    onSettled: () => {
-                      setConfirming(false);
-                    },
-                  },
-                );
-              }}
-            >
-              Replace
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setConfirming(false);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
+          onClose={() => {
+            setConfirming(false);
+          }}
+        />
       )}
       <FormError
         message={
@@ -225,15 +213,62 @@ function Problems({ sources }: { sources: CatalogSourceStatus[] }) {
   );
 }
 
+function AddSourceDialog({ onClose }: { onClose: () => void }) {
+  const add = useAddCatalogSource();
+  const [url, setUrl] = useState('');
+  const [publicKey, setPublicKey] = useState('');
+  const keyProblem = fieldMessage(add.error, 'publicKey');
+  return (
+    <FormDialog
+      title={THEME_LABEL.addSource}
+      hint="The https address of an index file that lists themes. With a key, every file of the source must be signed with it."
+      submitLabel="Add source"
+      plain
+      ready={url.trim() !== ''}
+      pending={add.isPending}
+      dirty={url !== '' || publicKey !== ''}
+      onSubmit={() => {
+        add.mutate({ url, publicKey: publicKey.trim() }, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{THEME_LABEL.sourceAddress}</span>
+        <input
+          type="url"
+          value={url}
+          placeholder="https://example.com/themes.json"
+          onChange={(event) => {
+            setUrl(event.target.value);
+          }}
+        />
+      </label>
+      <label className="field">
+        <span>{THEME_LABEL.publicKey}</span>
+        <input
+          type="text"
+          value={publicKey}
+          placeholder="RWQ..."
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => {
+            setPublicKey(event.target.value);
+          }}
+        />
+      </label>
+      <FormError
+        message={keyProblem ?? problemMessage(add.error, ADD_MESSAGES, 'Could not add the source.')}
+      />
+    </FormDialog>
+  );
+}
+
 export function CatalogSection() {
   const sources = useQuery(catalogSourcesQuery());
   const items = sources.data?.items ?? [];
   const themes = useQuery(catalogThemesQuery(items.length > 0));
-  const add = useAddCatalogSource();
   const remove = useRemoveCatalogSource();
-  const [url, setUrl] = useState('');
-  const [publicKey, setPublicKey] = useState('');
-  const keyProblem = fieldMessage(add.error, 'publicKey');
+  const [adding, setAdding] = useState(false);
   const liveSources = new Set(items.map((source) => source.id));
   const offeredThemes = (themes.data?.items ?? []).filter((theme) =>
     liveSources.has(theme.sourceId),
@@ -242,22 +277,21 @@ export function CatalogSection() {
     liveSources.has(status.source.id),
   );
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    add.mutate(
-      { url, publicKey: publicKey.trim() },
-      {
-        onSuccess: () => {
-          setUrl('');
-          setPublicKey('');
-        },
-      },
-    );
-  }
-
   return (
     <section className="panel page-section settings-card" aria-labelledby="catalog-heading">
-      <h3 id="catalog-heading">{THEME_LABEL.catalog}</h3>
+      <div className="settings-card-head">
+        <h3 id="catalog-heading">{THEME_LABEL.catalog}</h3>
+        <button
+          type="button"
+          className="btn"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setAdding(true);
+          }}
+        >
+          {THEME_LABEL.addSource}
+        </button>
+      </div>
       {sources.isError && <FormError message="Could not load the catalog sources." />}
       {sources.data && items.length === 0 && (
         <p className="muted">
@@ -285,38 +319,13 @@ export function CatalogSection() {
       <FormError
         message={problemMessage(remove.error, REMOVE_MESSAGES, 'Could not remove the source.')}
       />
-      <form className="catalog-add" onSubmit={submit}>
-        <label className="field">
-          <span>{THEME_LABEL.addSource}</span>
-          <input
-            type="url"
-            value={url}
-            placeholder="https://example.com/themes.json"
-            onChange={(event) => {
-              setUrl(event.target.value);
-            }}
-          />
-        </label>
-        <label className="field">
-          <span>{THEME_LABEL.publicKey}</span>
-          <input
-            type="text"
-            value={publicKey}
-            placeholder="RWQ..."
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => {
-              setPublicKey(event.target.value);
-            }}
-          />
-        </label>
-        <button type="submit" className="btn" disabled={add.isPending || url.trim() === ''}>
-          Add source
-        </button>
-      </form>
-      <FormError
-        message={keyProblem ?? problemMessage(add.error, ADD_MESSAGES, 'Could not add the source.')}
-      />
+      {adding && (
+        <AddSourceDialog
+          onClose={() => {
+            setAdding(false);
+          }}
+        />
+      )}
       {items.length > 0 && (
         <>
           <h4>{THEME_LABEL.available}</h4>
