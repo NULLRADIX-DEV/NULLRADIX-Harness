@@ -255,6 +255,7 @@ async fn use_the_board(board: &Board) {
         project: None,
         board: Some(main.id()),
     };
+    tickets.cards(scope).await.unwrap();
     tickets
         .list(&TicketFilter {
             scope,

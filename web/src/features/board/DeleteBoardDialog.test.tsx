@@ -59,7 +59,7 @@ describe('DeleteBoardDialog', () => {
 
   it('cannot delete while the tickets are not counted', async () => {
     const server = boardAdminServer();
-    server.api.set('GET /api/v1/tickets', () => problem(500, 'internal', 'broken'));
+    server.api.set('GET /api/v1/cards', () => problem(500, 'internal', 'broken'));
     renderApp('/board');
     const dialog = await openDialog();
     expect(await dialog.findByText('Could not count the tickets.')).toBeInTheDocument();

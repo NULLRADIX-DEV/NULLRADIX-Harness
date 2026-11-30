@@ -177,7 +177,7 @@ describe('BoardPage', () => {
     expect(await screen.findByText('Elsewhere')).toBeInTheDocument();
     expect(screen.queryByText('Show the board')).not.toBeInTheDocument();
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(OTHER_BOARD);
-    const lists = api.requests('GET /api/v1/tickets');
+    const lists = api.requests('GET /api/v1/cards');
     expect(new URL(lists.at(-1)?.url ?? '').searchParams.get('boardId')).toBe(OTHER_BOARD);
 
     view.unmount();

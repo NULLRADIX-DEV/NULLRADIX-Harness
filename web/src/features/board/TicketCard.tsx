@@ -1,7 +1,8 @@
-import { Card } from '../../shared/ui/Card';
+import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
+import type { HostAttributes } from '../../shared/ui/SlotHost';
 import { PRIORITY_LABELS } from '../tickets/labels';
-import type { Ticket } from '../tickets/queries';
+import type { TicketCard as Card } from '../tickets/queries';
 
 function StepsProgress({ done, total }: { done: number; total: number }) {
   const complete = done >= total;
@@ -29,10 +30,19 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
   );
 }
 
-export function TicketCard({ ticket, onOpen }: { ticket: Ticket; onOpen: (key: string) => void }) {
+// The card element takes the list item role, position and ref of the column it sits in.
+export function TicketCard({
+  ticket,
+  onOpen,
+  ...host
+}: { ticket: Card; onOpen: (key: string) => void } & Omit<HostAttributes, 'as'>) {
   const blocked = ticket.status === 'blocked';
   return (
-    <Card as="article" className={ticket.waiting ? 'card db-card is-waiting' : 'card db-card'}>
+    <CardFrame
+      {...host}
+      as="article"
+      className={ticket.waiting ? 'card db-card is-waiting' : 'card db-card'}
+    >
       <button
         type="button"
         className="db-card-open"
@@ -60,16 +70,13 @@ export function TicketCard({ ticket, onOpen }: { ticket: Ticket; onOpen: (key: s
           {ticket.assignee && <span className="badge">@{ticket.assignee}</span>}
           {ticket.needsPlanning && <span className="badge waiting">Planning</span>}
           {ticket.openQuestions.length > 0 && (
-            <span
-              className="badge waiting"
-              title={ticket.openQuestions.map((question) => question.key).join(', ')}
-            >
+            <span className="badge waiting" title={ticket.openQuestions.join(', ')}>
               Question
             </span>
           )}
-          {ticket.plan.trim() !== '' && <span className="badge">Plan</span>}
-          {ticket.handbook.trim() !== '' && <span className="badge">Handbook</span>}
-          {ticket.diagram.trim() !== '' && <span className="badge">Diagram</span>}
+          {ticket.texts.includes('plan') && <span className="badge">Plan</span>}
+          {ticket.texts.includes('handbook') && <span className="badge">Handbook</span>}
+          {ticket.texts.includes('diagram') && <span className="badge">Diagram</span>}
           {ticket.labels.map((label) => (
             <span key={label} className="tag">
               {label}
@@ -83,6 +90,6 @@ export function TicketCard({ ticket, onOpen }: { ticket: Ticket; onOpen: (key: s
           <span className="card-waiting">waits on {ticket.dependsOpen.join(', ')}</span>
         )}
       </button>
-    </Card>
+    </CardFrame>
   );
 }

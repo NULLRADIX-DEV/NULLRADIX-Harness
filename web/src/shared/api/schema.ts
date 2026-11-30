@@ -325,6 +325,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_cards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customizations": {
         parameters: {
             query?: never;
@@ -2638,6 +2654,48 @@ export interface components {
         BranchList: {
             items: string[];
         };
+        /** @description What a board card shows of a ticket; the ticket itself loads when it opens. */
+        CardDto: {
+            assignee?: string | null;
+            blockedReason?: string | null;
+            column: components["schemas"]["ColumnDto"];
+            dependsOpen: string[];
+            /** @description Human key such as `ARC-0007`. */
+            key: string;
+            labels: string[];
+            needsPlanning: boolean;
+            /**
+             * Format: int32
+             * @description The number in the key, which the search also accepts as `ARC-7`.
+             */
+            number: number;
+            /** @description Keys of the open questions about the ticket. */
+            openQuestions: string[];
+            priority: components["schemas"]["PriorityDto"];
+            status: components["schemas"]["TicketStatusDto"];
+            /** Format: int32 */
+            stepsDone: number;
+            /** Format: int32 */
+            stepsTotal: number;
+            /** @description The long texts that hold more than whitespace. */
+            texts: components["schemas"]["CardTextDto"][];
+            title: string;
+            /**
+             * Format: int64
+             * @description Version of the ticket, for a change straight from the card.
+             */
+            version: number;
+            /** @description Ahead of the work with an open dependency. */
+            waiting: boolean;
+        };
+        CardList: {
+            items: components["schemas"]["CardDto"][];
+        };
+        /**
+         * @description A long text of a ticket that a card only flags.
+         * @enum {string}
+         */
+        CardTextDto: "plan" | "handbook" | "diagram";
         CatalogDto: {
             /** @description Sorted by name, then id, then source. */
             items: components["schemas"]["CatalogThemeDto"][];
@@ -6822,6 +6880,53 @@ export interface operations {
             };
             /** @description The runner is not connected */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_cards: {
+        parameters: {
+            query: {
+                /** @description The board whose cards to read. */
+                boardId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cards of the board in display order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

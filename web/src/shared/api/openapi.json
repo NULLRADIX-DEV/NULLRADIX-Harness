@@ -1486,6 +1486,65 @@
         }
       }
     },
+    "/api/v1/cards": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "list_cards",
+        "parameters": [
+          {
+            "name": "boardId",
+            "in": "query",
+            "description": "The board whose cards to read.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cards of the board in display order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/customizations": {
       "get": {
         "tags": [
@@ -13845,6 +13904,134 @@
             }
           }
         }
+      },
+      "CardDto": {
+        "type": "object",
+        "description": "What a board card shows of a ticket; the ticket itself loads when it opens.",
+        "required": [
+          "key",
+          "number",
+          "title",
+          "status",
+          "priority",
+          "labels",
+          "needsPlanning",
+          "texts",
+          "version",
+          "column",
+          "waiting",
+          "dependsOpen",
+          "stepsDone",
+          "stepsTotal",
+          "openQuestions"
+        ],
+        "properties": {
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blockedReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "column": {
+            "$ref": "#/components/schemas/ColumnDto"
+          },
+          "dependsOpen": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key": {
+            "type": "string",
+            "description": "Human key such as `ARC-0007`."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "needsPlanning": {
+            "type": "boolean"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number in the key, which the search also accepts as `ARC-7`.",
+            "minimum": 0
+          },
+          "openQuestions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the open questions about the ticket."
+          },
+          "priority": {
+            "$ref": "#/components/schemas/PriorityDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatusDto"
+          },
+          "stepsDone": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "stepsTotal": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "texts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardTextDto"
+            },
+            "description": "The long texts that hold more than whitespace."
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version of the ticket, for a change straight from the card."
+          },
+          "waiting": {
+            "type": "boolean",
+            "description": "Ahead of the work with an open dependency."
+          }
+        }
+      },
+      "CardList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardDto"
+            }
+          }
+        }
+      },
+      "CardTextDto": {
+        "type": "string",
+        "description": "A long text of a ticket that a card only flags.",
+        "enum": [
+          "plan",
+          "handbook",
+          "diagram"
+        ]
       },
       "CatalogDto": {
         "type": "object",

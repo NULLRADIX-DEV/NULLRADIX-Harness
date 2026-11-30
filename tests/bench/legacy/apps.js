@@ -239,6 +239,11 @@ export class Main extends App {
     return this.get(`/api/v1/tickets?boardId=${board.id}`);
   }
 
+  // What the board loads; a build before the card list answers 404.
+  async cardList(board) {
+    return this.get(`/api/v1/cards?boardId=${board.id}`);
+  }
+
   async ticketDetail(key) {
     return this.get(`/api/v1/tickets/${key}`);
   }

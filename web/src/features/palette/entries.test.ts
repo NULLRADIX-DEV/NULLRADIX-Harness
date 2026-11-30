@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { queryWords } from '../../shared/lib/words';
-import { board, ticket } from '../../test/boardServer';
+import { board, cardOf, ticket } from '../../test/boardServer';
+import type { Ticket } from '../tickets/queries';
 import { statusDto } from '../../test/dispatcherFixture';
 import {
   GROUP_LIMIT,
@@ -23,14 +24,19 @@ function labels(entries: readonly PaletteEntry[], query: string): string[] {
 
 const main = board();
 
+// The palette searches the cards of each board.
+function card(overrides: Partial<Ticket> = {}) {
+  return cardOf(ticket(overrides));
+}
+
 describe('ticketEntries', () => {
   const tickets = ticketEntries([
     {
       board: main,
       tickets: [
-        ticket({ number: 7, title: 'Style the login', labels: ['ui'] }),
-        ticket({ number: 70, title: 'Build the price list', labels: ['backend'] }),
-        ticket({ number: 8, title: 'Mentions ARC-7 in passing', column: 'done' }),
+        card({ number: 7, title: 'Style the login', labels: ['ui'] }),
+        card({ number: 70, title: 'Build the price list', labels: ['backend'] }),
+        card({ number: 8, title: 'Mentions ARC-7 in passing', column: 'done' }),
       ],
     },
   ]);
@@ -58,9 +64,7 @@ describe('ticketEntries', () => {
   });
 
   it('does not look into the description', () => {
-    const quiet = ticketEntries([
-      { board: main, tickets: [ticket({ description: 'secret word' })] },
-    ]);
+    const quiet = ticketEntries([{ board: main, tickets: [card({ description: 'secret word' })] }]);
     expect(search(quiet, 'secret')).toEqual([]);
   });
 });
@@ -71,7 +75,7 @@ describe('searchEntries', () => {
       {
         board: main,
         tickets: Array.from({ length: GROUP_LIMIT + 5 }, (_, at) =>
-          ticket({ number: at + 1, title: `Task ${String(at + 1)}` }),
+          card({ number: at + 1, title: `Task ${String(at + 1)}` }),
         ),
       },
     ]);
@@ -86,7 +90,7 @@ describe('searchEntries', () => {
       {
         board: main,
         tickets: Array.from({ length: GROUP_LIMIT + 5 }, (_, at) =>
-          ticket({ number: at + 1, title: 'Same' }),
+          card({ number: at + 1, title: 'Same' }),
         ),
       },
     ]);
@@ -99,7 +103,7 @@ describe('searchEntries', () => {
   it('orders the groups as actions, pages, boards, tickets and settings', () => {
     const entries = [
       ...settingsEntries(),
-      ...ticketEntries([{ board: main, tickets: [ticket({ title: 'Board polish' })] }]),
+      ...ticketEntries([{ board: main, tickets: [card({ title: 'Board polish' })] }]),
       ...boardEntries([board({ name: 'Board two' })]),
       ...pageEntries(),
       ...actionEntries(true, undefined),

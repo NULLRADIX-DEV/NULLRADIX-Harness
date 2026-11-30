@@ -70,6 +70,8 @@ pub trait TicketRepository: Send + Sync {
     async fn list(&self, scope: TicketScope) -> Result<TicketSnapshot, AppError>;
     /// Reads the ticket, its history and every dependency in one snapshot.
     async fn get(&self, key: &TicketKey) -> Result<Option<TicketRead>, AppError>;
+    /// Reads what the cards show in one snapshot; fails like [`Self::list`] for a missing scope.
+    async fn cards(&self, scope: TicketScope) -> Result<CardSnapshot, AppError>;
 }
 
 /// How far a dependency index reads along the dependencies of the tickets it is read around.
@@ -223,6 +225,62 @@ impl TicketView {
     fn order(&self) -> (Column, u8, u32, String) {
         let record = self.ticket.record();
         display_order(self.column, record.priority, &record.key)
+    }
+}
+
+/// Which long texts of a ticket hold more than whitespace, as a card flags them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CardTexts {
+    pub plan: bool,
+    pub handbook: bool,
+    pub diagram: bool,
+}
+
+/// What a board card shows of a ticket; the rest loads when the ticket opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardRow {
+    pub key: TicketKey,
+    pub title: TicketTitle,
+    pub status: TicketStatus,
+    pub priority: Priority,
+    pub labels: Vec<String>,
+    pub assignee: Option<String>,
+    pub needs_planning: bool,
+    pub blocked_reason: Option<String>,
+    pub texts: CardTexts,
+    pub depends_on: Vec<TicketKey>,
+    pub steps: StepProgress,
+    pub open_questions: Vec<OpenQuestion>,
+    pub version: Version,
+}
+
+/// Cards with the dependency index around them, read at the same moment.
+#[derive(Debug, Clone, Default)]
+pub struct CardSnapshot {
+    pub cards: Vec<CardRow>,
+    pub index: DependencyIndex,
+}
+
+/// A card in its column, with the dependencies it still waits on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardView {
+    pub card: CardRow,
+    pub column: Column,
+    pub depends_open: Vec<TicketKey>,
+}
+
+impl CardView {
+    fn new(card: CardRow, index: &DependencyIndex) -> Self {
+        let depends_open = index.open_dependencies(&card.depends_on);
+        Self {
+            column: Column::of(card.status, !depends_open.is_empty()),
+            depends_open,
+            card,
+        }
+    }
+
+    fn order(&self) -> (Column, u8, u32, String) {
+        display_order(self.column, self.card.priority, &self.card.key)
     }
 }
 
@@ -752,6 +810,18 @@ impl TicketService {
             .filter(|view| filter.accepts(view, query.as_deref()))
             .collect();
         views.sort_by_cached_key(TicketView::order);
+        Ok(views)
+    }
+
+    /// Cards in the display order of [`Self::list`]; they leave out the long texts.
+    pub async fn cards(&self, scope: TicketScope) -> Result<Vec<CardView>, AppError> {
+        let snapshot = self.repository.cards(scope).await?;
+        let mut views: Vec<CardView> = snapshot
+            .cards
+            .into_iter()
+            .map(|card| CardView::new(card, &snapshot.index))
+            .collect();
+        views.sort_by_cached_key(CardView::order);
         Ok(views)
     }
 

@@ -185,7 +185,7 @@ export function BoardPage() {
           }}
         />
       )}
-      {board && <BoardColumns board={board} onOpen={openTicket} />}
+      {board && <BoardColumns board={board} openKey={openKey} onOpen={openTicket} />}
       {creating && board && (
         <NewTicketDialog
           board={board}

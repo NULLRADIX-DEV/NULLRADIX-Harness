@@ -71,9 +71,13 @@ test('a ticket is created, dispatched, reviewed and merged', async ({ page, daem
   await expect(ticket.getByText('price.ts', { exact: true })).toBeVisible();
   await ticket.getByRole('button', { name: 'Accept', exact: true }).click();
 
-  await expect(card('Done')).toBeVisible();
-  // the accept queues the merge; a pass carries it out, and the panel covers the menu
+  // done starts folded away with its count; the panel covers it, so close it and open done
+  const done = page.getByRole('region', { name: 'Done' });
+  await expect(done.getByRole('button', { name: 'Show 1' })).toBeVisible();
   await ticket.getByRole('button', { name: 'Close' }).click();
+  await done.getByRole('button', { name: 'Show 1' }).click();
+  await expect(card('Done')).toBeVisible();
+  // the accept queues the merge; a pass carries it out
   await dispatcherMenu(page, 'Run pass now');
   await card('Done').click();
   await ticket.getByRole('tab', { name: 'Merges' }).click();

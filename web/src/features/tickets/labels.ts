@@ -1,4 +1,4 @@
-import type { Column, Priority, Ticket, TicketStatus } from './queries';
+import type { Column, Priority, TicketStatus } from './queries';
 
 export const COLUMNS: readonly Column[] = [
   'backlog',
@@ -57,8 +57,10 @@ export function splitList(text: string, separator = ','): string[] {
 }
 
 // Tickets per column, each in the order the daemon returned them.
-export function byColumn(tickets: readonly Ticket[]): ReadonlyMap<Column, Ticket[]> {
-  const columns = new Map<Column, Ticket[]>(COLUMNS.map((column) => [column, []]));
+export function byColumn<T extends { column: Column }>(
+  tickets: readonly T[],
+): ReadonlyMap<Column, T[]> {
+  const columns = new Map<Column, T[]>(COLUMNS.map((column) => [column, []]));
   for (const ticket of tickets) columns.get(ticket.column)?.push(ticket);
   return columns;
 }

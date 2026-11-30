@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { BOARD_ID, board, boardServer, entry, ticket } from '../../test/boardServer';
+import { BOARD_ID, board, boardServer, cardOf, entry, ticket } from '../../test/boardServer';
 import { configView, statusDto } from '../../test/dispatcherFixture';
 import { json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
@@ -111,13 +111,13 @@ describe('CommandPalette', () => {
     renderApp('/inbox');
     await openWithKeys();
     await results().findByRole('option', { name: /Side/ });
-    expect(api.requests('GET /api/v1/tickets')).toHaveLength(0);
+    expect(api.requests('GET /api/v1/cards')).toHaveLength(0);
     await userEvent.type(field(), 'price');
     expect(await results().findByRole('option', { name: /ARC-0008/ })).toHaveTextContent(
       'Side - Backlog',
     );
     const boards = api
-      .requests('GET /api/v1/tickets')
+      .requests('GET /api/v1/cards')
       .map((request) => new URL(request.url).searchParams.get('boardId'));
     expect(boards.sort()).toEqual([board().id, OTHER_BOARD].sort());
   });
@@ -293,10 +293,12 @@ describe('CommandPalette', () => {
   it('keeps the highlighted row when tickets arrive later', async () => {
     const { api } = server();
     const held = gate();
-    api.set('GET /api/v1/tickets', async (request) => {
+    api.set('GET /api/v1/cards', async (request) => {
       await held.opened;
       const shown = new URL(request.url).searchParams.get('boardId') === BOARD_ID;
-      return json(200, { items: shown ? [ticket({ number: 9, title: 'Projects cleanup' })] : [] });
+      return json(200, {
+        items: shown ? [cardOf(ticket({ number: 9, title: 'Projects cleanup' }))] : [],
+      });
     });
     const { router } = renderApp('/inbox');
     await openWithKeys();
@@ -408,7 +410,7 @@ describe('CommandPalette', () => {
   it('says while the tickets load and when a list fails', async () => {
     const { api } = server();
     const held = gate();
-    api.set('GET /api/v1/tickets', async () => {
+    api.set('GET /api/v1/cards', async () => {
       await held.opened;
       return problem(500, 'internal', 'boom');
     });
