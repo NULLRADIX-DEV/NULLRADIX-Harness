@@ -5852,6 +5852,103 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/dependency-graph": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "dependency_graph",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "query",
+            "description": "The tickets of this board with at least one edge.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "spec",
+            "in": "query",
+            "description": "The tickets of this spec in the project.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketKey",
+            "in": "query",
+            "description": "This ticket with everything it needs and everything needing it, across boards.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeDone",
+            "in": "query",
+            "description": "Whether done and not needed tickets show; on by default.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DependencyGraphDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project, board or ticket does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`graph-scope-invalid`: not exactly one scope, or a blank spec",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/questions": {
       "get": {
         "tags": [
@@ -14539,6 +14636,56 @@
           }
         }
       },
+      "DependencyGraphDto": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "edges",
+          "criticalPath",
+          "cycleEdges",
+          "hiddenWithoutEdges",
+          "hiddenDone"
+        ],
+        "properties": {
+          "criticalPath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Open tickets of the longest chain, from the first dependency to the end."
+          },
+          "cycleEdges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdgeDto"
+            },
+            "description": "Edges closing a cycle in the stored data; they are missing in `edges`."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdgeDto"
+            },
+            "description": "Edges free of cycles, by target and then source."
+          },
+          "hiddenDone": {
+            "type": "integer",
+            "description": "Done and not needed tickets left out.",
+            "minimum": 0
+          },
+          "hiddenWithoutEdges": {
+            "type": "integer",
+            "description": "Board tickets without any edge, left out of the board scope.",
+            "minimum": 0
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNodeDto"
+            }
+          }
+        }
+      },
       "DiffHunkDto": {
         "type": "object",
         "required": [
@@ -15512,6 +15659,78 @@
           },
           "ticket": {
             "$ref": "#/components/schemas/TicketDto"
+          }
+        }
+      },
+      "GraphEdgeDto": {
+        "type": "object",
+        "description": "The edge `to` depends on `from`.",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphNodeDto": {
+        "type": "object",
+        "description": "A ticket in a dependency graph.",
+        "required": [
+          "key",
+          "title",
+          "status",
+          "column",
+          "boardId",
+          "boardName",
+          "stepsDone",
+          "stepsTotal",
+          "external"
+        ],
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "boardName": {
+            "type": "string"
+          },
+          "column": {
+            "$ref": "#/components/schemas/ColumnDto"
+          },
+          "external": {
+            "type": "boolean",
+            "description": "A direct neighbour outside the scope, on another board or in another spec."
+          },
+          "key": {
+            "type": "string"
+          },
+          "spec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatusDto"
+          },
+          "stepsDone": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "stepsTotal": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

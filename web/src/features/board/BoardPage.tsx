@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
+import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
 import { NotesDialog } from '../notes/NotesDialog';
 import { BoardColumns } from './BoardColumns';
@@ -58,6 +59,7 @@ export function BoardPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const [noting, setNoting] = useState(false);
   const [overview, setOverview] = useState(false);
+  const [graphing, setGraphing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
@@ -95,6 +97,7 @@ export function BoardPage() {
     setCreating(false);
     setDialog(null);
     setNoting(false);
+    setGraphing(false);
     if (openKey !== null) closeTicket();
   });
   useEffect(() => {
@@ -160,6 +163,15 @@ export function BoardPage() {
         </Button>
         <Button
           type="button"
+          disabled={!board}
+          onClick={() => {
+            setGraphing(true);
+          }}
+        >
+          Dependencies
+        </Button>
+        <Button
+          type="button"
           variant="primary"
           disabled={!board}
           onClick={() => {
@@ -206,6 +218,19 @@ export function BoardPage() {
           }}
           onOpenTicket={(key) => {
             setNoting(false);
+            openTicket(key);
+          }}
+        />
+      )}
+      {graphing && board && (
+        <DependencyGraphDialog
+          projectId={board.projectId}
+          scopes={[{ label: 'Board', scope: { kind: 'board', boardId: board.id } }]}
+          onClose={() => {
+            setGraphing(false);
+          }}
+          onOpenTicket={(key) => {
+            setGraphing(false);
             openTicket(key);
           }}
         />

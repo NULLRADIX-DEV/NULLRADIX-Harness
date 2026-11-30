@@ -7,6 +7,7 @@ mod check;
 mod comment;
 mod css_check;
 mod customization;
+mod dependency_graph;
 mod dispatch_optimizer;
 mod dispatch_overview;
 mod dispatch_pass;
@@ -65,6 +66,9 @@ pub use customization::{
     Base, BaseState, ExtensionPoint, Finding, FrontMatter, OVERLAY_CONTENT_MAX, OVERLAY_NAME_MAX,
     Overlay, OverlayError, OverlayKind, OverlayName, OverlayRecord, OverlayState, base_state,
     check_front_matter, overlay_content, overlay_state, refused_keys,
+};
+pub use dependency_graph::{
+    DependencyGraph, GraphEdge, GraphNode, GraphScope, GraphTicket, dependency_graph,
 };
 pub use dispatch_optimizer::{
     Advice, FactsInput, InsufficientData, OPTIMIZER_DAYS, OPTIMIZER_MAX_RUNS, OptimizerBasis,

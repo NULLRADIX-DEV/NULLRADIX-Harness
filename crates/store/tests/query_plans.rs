@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::dependency_graph::{DependencyGraphService, GraphRequest};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::runs::{RunFilter, RunLink, RunRepository};
 use nullradix_app::tickets::{
@@ -213,7 +214,7 @@ async fn board(dir: &std::path::Path) -> Board {
     }
 }
 
-/// Detail, lists by board and project, create, move, save, a new dependency and run lists.
+/// Detail, lists by board and project, create, move, save, a new dependency, graphs and run lists.
 async fn use_the_board(board: &Board) {
     let Board {
         store,
@@ -273,6 +274,23 @@ async fn use_the_board(board: &Board) {
         })
         .await
         .unwrap();
+    let graphs = DependencyGraphService::new(store.clone());
+    for request in [
+        GraphRequest {
+            board: Some(main.id()),
+            ..GraphRequest::default()
+        },
+        GraphRequest {
+            spec: Some(String::from("001-login")),
+            ..GraphRequest::default()
+        },
+        GraphRequest {
+            ticket: Some(String::from("ARC-2")),
+            ..GraphRequest::default()
+        },
+    ] {
+        graphs.graph(main.project(), request).await.unwrap();
+    }
     let link = RunLink {
         claude_session: String::from("session-1"),
         run: Some(Id::from_uuid(uuid::Uuid::nil())),

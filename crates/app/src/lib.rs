@@ -10,6 +10,7 @@ pub mod claude_theme;
 mod clock;
 pub mod comments;
 pub mod customizations;
+pub mod dependency_graph;
 pub mod dispatch;
 pub mod dispatcher_config;
 pub mod dispatcher_prompts;

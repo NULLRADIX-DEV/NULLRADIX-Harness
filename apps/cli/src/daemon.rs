@@ -14,6 +14,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
+use nullradix_app::dependency_graph::DependencyGraphService;
 use nullradix_app::dispatch::accounts::AccountPauses;
 use nullradix_app::dispatch::assemble::{DispatcherDeps, assemble};
 use nullradix_app::dispatch::control::DispatcherService;
@@ -262,6 +263,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         logins: account_services.logins.clone(),
         boards: board.boards,
         tickets: board.tickets,
+        dependency_graph: Arc::new(DependencyGraphService::new(Arc::new(store.clone()))),
         comments: board.comments,
         questions: board.questions,
         worktrees: board.worktrees,
