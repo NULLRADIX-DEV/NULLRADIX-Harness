@@ -66,8 +66,9 @@ function projectList() {
   return screen.findByRole('list', { name: 'Projects' });
 }
 
-function createForm() {
-  return within(screen.getByRole('form', { name: 'New project' }));
+async function createForm() {
+  await userEvent.click(screen.getByRole('button', { name: 'New project' }));
+  return within(screen.getByRole('dialog', { name: 'New project' }));
 }
 
 describe('ProjectsSection', () => {
@@ -89,7 +90,7 @@ describe('ProjectsSection', () => {
     const { api } = projectsServer([]);
     renderApp('/settings#projects');
     await screen.findByText('No projects yet.');
-    const form = createForm();
+    const form = await createForm();
     await userEvent.type(form.getByRole('textbox', { name: 'Key' }), 'nx1');
     expect(form.getByRole('textbox', { name: 'Key' })).toHaveValue('NX1');
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Nexus');
@@ -100,7 +101,27 @@ describe('ProjectsSection', () => {
     expect(within(list).getByText('Nexus')).toBeInTheDocument();
     const [request] = api.requests('POST /api/v1/projects');
     expect(await request?.clone().json()).toEqual({ key: 'NX1', name: 'Nexus' });
-    expect(form.getByRole('textbox', { name: 'Key' })).toHaveValue('');
+    expect(screen.queryByRole('dialog', { name: 'New project' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New project' })).toHaveFocus();
+  });
+
+  it('sends nothing on Enter while it asks about dropping the input', async () => {
+    const { api } = projectsServer();
+    renderApp('/settings#projects');
+    await projectList();
+    await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
+    const form = within(screen.getByRole('dialog', { name: 'Rename ARC' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), ' 2');
+    await userEvent.keyboard('{Escape}');
+    expect(form.getByRole('alertdialog', { name: 'Discard input' })).toBeInTheDocument();
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), '{Enter}');
+    expect(api.requests(`PATCH /api/v1/projects/${ARC_ID}`)).toHaveLength(0);
+
+    await userEvent.click(form.getByRole('button', { name: 'Keep editing' }));
+    expect(form.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}{Escape}');
+    expect(form.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+    expect(form.queryByRole('alertdialog', { name: 'Discard input' })).not.toBeInTheDocument();
   });
 
   it('shows the problem detail of a validation error', async () => {
@@ -110,7 +131,7 @@ describe('ProjectsSection', () => {
     );
     renderApp('/settings#projects');
     await screen.findByText('No projects yet.');
-    const form = createForm();
+    const form = await createForm();
     await userEvent.type(form.getByRole('textbox', { name: 'Key' }), '1A');
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Broken');
     await userEvent.click(form.getByRole('button', { name: 'Create project' }));
@@ -124,7 +145,7 @@ describe('ProjectsSection', () => {
     api.set('POST /api/v1/projects', () => problem(409, 'project-exists', 'ARC is taken'));
     renderApp('/settings#projects');
     await projectList();
-    const form = createForm();
+    const form = await createForm();
     await userEvent.type(form.getByRole('textbox', { name: 'Key' }), 'ARC');
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Again');
     await userEvent.click(form.getByRole('button', { name: 'Create project' }));
@@ -136,14 +157,14 @@ describe('ProjectsSection', () => {
     renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
-    const form = within(screen.getByRole('form', { name: 'Rename ARC' }));
+    const form = within(screen.getByRole('dialog', { name: 'Rename ARC' }));
     const input = form.getByRole('textbox', { name: 'Name' });
     await userEvent.clear(input);
     await userEvent.type(input, 'Arches 2');
     await userEvent.click(form.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('Arches 2')).toBeInTheDocument();
-    expect(screen.queryByRole('form', { name: 'Rename ARC' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Rename ARC' })).not.toBeInTheDocument();
     const [request] = api.requests(`PATCH /api/v1/projects/${ARC_ID}`);
     expect(await request?.clone().json()).toEqual({ name: 'Arches 2', version: 1 });
   });
@@ -157,7 +178,7 @@ describe('ProjectsSection', () => {
     server.bumpElsewhere('Arches elsewhere');
     const before = listCalls();
 
-    const form = within(screen.getByRole('form', { name: 'Rename ARC' }));
+    const form = within(screen.getByRole('dialog', { name: 'Rename ARC' }));
     const input = form.getByRole('textbox', { name: 'Name' });
     await userEvent.clear(input);
     await userEvent.type(input, 'Mine');
@@ -180,7 +201,7 @@ describe('ProjectsSection', () => {
     renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
-    const confirm = within(screen.getByRole('group', { name: 'Delete ARC' }));
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Delete ARC' }));
     expect(confirm.getByText(/This cannot be undone/)).toBeInTheDocument();
 
     await userEvent.click(confirm.getByRole('button', { name: 'Cancel' }));
@@ -188,7 +209,7 @@ describe('ProjectsSection', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
     await userEvent.click(
-      within(screen.getByRole('group', { name: 'Delete ARC' })).getByRole('button', {
+      within(screen.getByRole('alertdialog', { name: 'Delete ARC' })).getByRole('button', {
         name: 'Delete',
       }),
     );
@@ -203,7 +224,7 @@ describe('ProjectsSection', () => {
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
     server.bumpElsewhere('Arches elsewhere');
-    const confirm = within(screen.getByRole('group', { name: 'Delete ARC' }));
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Delete ARC' }));
     await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
     expect(await confirm.findByRole('alert')).toHaveTextContent(CONFLICT_MESSAGE);
     expect(await confirm.findByText('Arches elsewhere')).toBeInTheDocument();
@@ -217,7 +238,7 @@ describe('ProjectsSection', () => {
     renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
-    const confirm = within(screen.getByRole('group', { name: 'Delete ARC' }));
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Delete ARC' }));
     await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
     expect(await confirm.findByRole('alert')).toHaveTextContent(
       'Delete them first under Manage boards.',
@@ -249,7 +270,7 @@ describe('ProjectsSection', () => {
     renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
-    const form = within(screen.getByRole('form', { name: 'Rename ARC' }));
+    const form = within(screen.getByRole('dialog', { name: 'Rename ARC' }));
     const input = form.getByRole('textbox', { name: 'Name' });
     const save = form.getByRole('button', { name: 'Save' });
     expect(input).toHaveFocus();
@@ -270,7 +291,7 @@ describe('ProjectsSection', () => {
     const trigger = screen.getByRole('button', { name: 'Rename ARC' });
     await userEvent.click(trigger);
     await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('form', { name: 'Rename ARC' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Rename ARC' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Rename ARC' })).toHaveFocus();
 
     await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
@@ -284,11 +305,11 @@ describe('ProjectsSection', () => {
     renderApp('/settings#projects');
     await projectList();
     await userEvent.click(screen.getByRole('button', { name: 'Delete ARC' }));
-    const confirm = within(screen.getByRole('group', { name: 'Delete ARC' }));
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Delete ARC' }));
     expect(confirm.getByRole('button', { name: 'Cancel' })).toHaveFocus();
 
     await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('group', { name: 'Delete ARC' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog', { name: 'Delete ARC' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete ARC' })).toHaveFocus();
 
     await userEvent.keyboard('{Enter}');

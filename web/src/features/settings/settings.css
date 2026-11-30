@@ -204,6 +204,57 @@
   font-size: 14px;
 }
 
+/* The intro of a card with its main action on the right */
+.settings-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+
+.settings-card-head > p {
+  max-width: 70ch;
+  margin: 0;
+}
+
+.settings-card-head > .btn {
+  flex: none;
+}
+
+/* Create, edit and confirm forms over the page */
+.form-dialog {
+  gap: 16px;
+}
+
+.form-dialog-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-dialog-head h2 {
+  font-size: 18px;
+}
+
+.form-dialog-head p {
+  margin: 0;
+}
+
+/* A field with its hint below it, closer than the gap between fields */
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-group > .field-hint {
+  margin: 0;
+}
+
+.form-dialog-actions {
+  margin-top: 4px;
+}
+
 /* One setting: label and help on the left, the control on the right */
 .setting-row {
   display: grid;
@@ -219,6 +270,15 @@
 
 .setting-row + .setting-row {
   border-top: 1px solid var(--line-soft);
+}
+
+/* The separator padding stays between rows, the panel pads its edges */
+.setting-row:first-child {
+  padding-top: 0;
+}
+
+.setting-row:last-child {
+  padding-bottom: 0;
 }
 
 .setting-text {
@@ -613,6 +673,10 @@
 }
 
 @media (max-width: 600px) {
+  .settings-card-head {
+    flex-direction: column;
+  }
+
   .setting-row {
     grid-template-columns: minmax(0, 1fr);
   }

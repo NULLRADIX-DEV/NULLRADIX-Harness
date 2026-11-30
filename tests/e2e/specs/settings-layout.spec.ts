@@ -185,7 +185,7 @@ test('a narrow window shows the shown sub-page in the strip and keeps the save b
   await expect(link).toBeInViewport({ ratio: 1 });
 
   const form = page.getByRole('form', { name: 'Dispatcher configuration' });
-  await form.getByRole('textbox', { name: 'Profile 1 turns' }).fill('11');
+  await form.getByLabel('Default profile').selectOption('small');
   const bar = page.locator('.settings-footer');
   await expect(bar).toBeVisible();
   expect(

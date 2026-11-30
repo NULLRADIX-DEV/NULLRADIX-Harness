@@ -54,7 +54,8 @@ button {
   font: inherit;
 }
 
-input,
+/* Text fields only; checkboxes, radios and file pickers keep their own box */
+input:not([type='checkbox'], [type='radio'], [type='file']),
 select,
 textarea {
   min-height: var(--control-height);
@@ -97,7 +98,7 @@ textarea {
   font-size: 13px;
 }
 
-input:focus,
+input:not([type='checkbox'], [type='radio'], [type='file']):focus,
 select:focus,
 textarea:focus {
   outline: none;
@@ -109,6 +110,43 @@ textarea:focus {
 :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+input[type='file'] {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* The native picker button; it cannot carry the class of the buttons */
+input[type='file']::file-selector-button {
+  min-height: var(--control-height);
+  margin-right: 12px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* A checkbox or radio with its text beside it */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .visually-hidden {
@@ -499,6 +537,15 @@ textarea:focus {
   box-shadow: 0 1px 2px var(--shadow-faint);
 }
 
+/* The panel gap spaces its parts: no margins of their own, an empty list takes no room */
+.panel > p {
+  margin: 0;
+}
+
+.panel > :is(ul, ol):empty {
+  display: none;
+}
+
 .state {
   display: flex;
   flex-direction: column;
@@ -641,10 +688,6 @@ textarea:focus {
 .project-actions {
   display: flex;
   gap: 8px;
-}
-
-.project-confirm p {
-  margin: 0 0 10px;
 }
 
 /* Runs on the dashboard: one row per run, the chosen run's output below */

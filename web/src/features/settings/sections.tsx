@@ -92,8 +92,10 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     keywords: [
       THEME_LABEL.installed,
       THEME_LABEL.installPackage,
+      THEME_LABEL.packageFile,
       THEME_LABEL.catalog,
       THEME_LABEL.addSource,
+      THEME_LABEL.sourceAddress,
       THEME_LABEL.publicKey,
       THEME_LABEL.available,
     ],

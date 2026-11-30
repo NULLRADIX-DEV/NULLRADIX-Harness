@@ -54,14 +54,41 @@
   gap: 8px;
 }
 
-.dispatcher-row.profile {
-  grid-template-columns: minmax(90px, 1.2fr) minmax(80px, 1fr) 90px 72px 80px minmax(80px, 1fr) auto;
+/* Profiles and rules: the heads and every row share one grid and its columns */
+.dispatcher-table.summary {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 0.7fr) minmax(0, 0.8fr)
+    minmax(0, 1fr) auto;
+  gap: 8px 12px;
 }
 
-.dispatcher-row.rule {
-  grid-template-columns:
-    minmax(90px, 1.2fr) minmax(70px, 1fr) 72px 88px minmax(80px, 1fr) minmax(80px, 1fr)
-    auto;
+.dispatcher-table.summary > *,
+.dispatcher-table.summary :is(.dispatcher-item, .dispatcher-row, .dispatcher-row-errors) {
+  grid-column: 1 / -1;
+}
+
+.dispatcher-table.summary :is(.dispatcher-rows, .dispatcher-item, .dispatcher-row) {
+  display: grid;
+  grid-template-columns: subgrid;
+}
+
+/* A read-only cell of a profile or rule; the dialog shows the whole value */
+.dispatcher-cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dispatcher-item {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.dispatcher-dialog-row > .field {
+  flex: 1;
+  min-width: 140px;
 }
 
 .dispatcher-row.ladder {
@@ -160,9 +187,12 @@
     display: none;
   }
 
-  .dispatcher-row.profile,
-  .dispatcher-row.rule {
-    grid-template-columns: 1fr 1fr;
+  .dispatcher-table.summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .dispatcher-table.summary .dispatcher-actions {
+    grid-column: 1 / -1;
   }
 }
 

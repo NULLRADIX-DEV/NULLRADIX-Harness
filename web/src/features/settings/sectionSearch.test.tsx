@@ -1,4 +1,5 @@
 import { queryAllByRole, screen } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { configView } from '../../test/dispatcherFixture';
 import { fakeApi, json } from '../../test/fakeApi';
@@ -18,6 +19,21 @@ function searchable(root: HTMLElement): string[] {
   queryAllByRole(root, 'heading', { hidden: true, level: 3, name: take });
   queryAllByRole(root, 'heading', { hidden: true, level: 4, name: take });
   return [...found];
+}
+
+// The page and every dialog its buttons open, such as the form for a new entry.
+async function searchableWithDialogs(root: HTMLElement): Promise<string[]> {
+  const found = searchable(root);
+  const openers = queryAllByRole(root, 'button').filter(
+    (button) => button.getAttribute('aria-haspopup') === 'dialog' && !button.closest('li'),
+  );
+  for (const opener of openers) {
+    found.push(opener.textContent);
+    await userEvent.click(opener);
+    found.push(...searchable(screen.getByRole('dialog')));
+    await userEvent.keyboard('{Escape}');
+  }
+  return found;
 }
 
 function dispatcherApi() {
@@ -61,7 +77,7 @@ describe('the filter', () => {
     'finds %s by every label, heading and control name on its pages',
     async (_id, section) => {
       const content = await shown(section);
-      const texts = searchable(content);
+      const texts = await searchableWithDialogs(content);
       expect(texts.length).toBeGreaterThan(0);
       expect(texts.filter((text) => !sectionMatches(section, text))).toEqual([]);
     },

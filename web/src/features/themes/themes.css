@@ -1,6 +1,6 @@
 .theme-list {
   list-style: none;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   display: grid;
   gap: 8px;
@@ -45,33 +45,10 @@
   text-transform: uppercase;
 }
 
-.theme-install {
-  margin-top: 12px;
-}
-
 .theme-settings {
   display: grid;
   gap: 12px;
   margin-top: 12px;
-}
-
-.theme-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.catalog-add {
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-  margin-top: 12px;
-}
-
-.catalog-add .field {
-  flex: 1;
-  min-width: 0;
 }
 
 .catalog-skipped {

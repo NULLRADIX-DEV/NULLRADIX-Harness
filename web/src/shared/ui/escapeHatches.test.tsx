@@ -188,12 +188,17 @@ describe('the way out of theme code never runs through slots', () => {
       },
     });
     expect(await screen.findByRole('button', { name: 'Install Night Blue' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Add a source' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a source' }));
+    const adding = within(screen.getByRole('dialog', { name: 'Add a source' }));
+    await userEvent.type(adding.getByRole('textbox', { name: 'Index address' }), 'x');
+    await userEvent.click(adding.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(adding.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('dialog', { name: 'Add a source' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Replace Forest' }));
-    const group = within(screen.getByRole('group', { name: 'Replace Forest' }));
+    const group = within(screen.getByRole('alertdialog', { name: 'Replace Forest' }));
     expect(group.getByRole('button', { name: 'Replace' })).toBeInTheDocument();
     await userEvent.click(group.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('group', { name: 'Replace Forest' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog', { name: 'Replace Forest' })).not.toBeInTheDocument();
     expect(screen.queryByText('dead button')).not.toBeInTheDocument();
   });
 });
