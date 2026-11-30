@@ -14,6 +14,7 @@ import {
   type AccountChoice,
 } from './controls';
 import {
+  ChecksEditor,
   LadderEditor,
   ProfileOptions,
   ProfilesEditor,
@@ -244,6 +245,17 @@ function WorktreeSetup({ form, errors, edit }: FormProps) {
           edit((current) => ({ ...current, worktreeSetupTimeoutMinutes: value }));
         }}
       />
+    </Group>
+  );
+}
+
+function Checks({ form, errors, edit }: FormProps) {
+  return (
+    <Group
+      title={GROUP.checks}
+      hint="Build, tests and linters run in the worktree after a work run, before the review. A failed required check sends the ticket back to the agent with the end of its output and counts as an attempt; a failed advisory check is shown to the reviewer."
+    >
+      <ChecksEditor form={form} errors={errors} edit={edit} />
     </Group>
   );
 }
@@ -625,6 +637,7 @@ function ConfigEditor({
       )}
       <Operation {...props} />
       <WorktreeSetup {...props} />
+      <Checks {...props} />
       <Profiles {...props} base={base} />
       <AccountSettings {...props} />
       <AutoRuns {...props} />

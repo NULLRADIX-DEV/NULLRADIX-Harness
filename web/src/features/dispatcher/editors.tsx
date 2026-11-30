@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import {
   EFFORT_LEVELS,
+  addCheckStep,
   addLadderStep,
   addProfile,
   addRule,
   addSetupStep,
   changeProfile,
+  moveCheckStep,
   moveLadderStep,
   moveProfile,
   moveRule,
@@ -731,6 +733,111 @@ export function SetupStepsEditor({ form, errors, edit }: Omit<EditorProps, 'acco
           }}
         >
           Add setup step
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function ChecksEditor({ form, errors, edit }: Omit<EditorProps, 'accounts'>) {
+  return (
+    <div className="dispatcher-table">
+      <ol className="dispatcher-rows" aria-label="Project checks">
+        {form.checks.map((step, at) => {
+          const n = String(at + 1);
+          const set = (patch: Partial<Omit<(typeof form.checks)[number], 'key'>>) => {
+            edit((current) => ({
+              ...current,
+              checks: current.checks.map((item) =>
+                item.key === step.key ? { ...item, ...patch } : item,
+              ),
+            }));
+          };
+          return (
+            <li key={step.key} className="dispatcher-item">
+              <div className="dispatcher-row check">
+                <span className="muted">{n}.</span>
+                <input
+                  aria-label={`Check ${n} folder`}
+                  value={step.cwd}
+                  placeholder=". (worktree root)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    set({ cwd: event.target.value });
+                  }}
+                />
+                <input
+                  className="mono"
+                  aria-label={`Check ${n} command`}
+                  value={step.run}
+                  placeholder="cargo test"
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    set({ run: event.target.value });
+                  }}
+                />
+                <label className="dispatcher-required">
+                  <input
+                    type="checkbox"
+                    aria-label={`Check ${n} required`}
+                    checked={step.required}
+                    onChange={(event) => {
+                      set({ required: event.target.checked });
+                    }}
+                  />
+                  Required
+                </label>
+                <input
+                  aria-label={`Check ${n} timeout in minutes`}
+                  inputMode="numeric"
+                  value={step.timeoutMinutes}
+                  onChange={(event) => {
+                    set({ timeoutMinutes: event.target.value });
+                  }}
+                />
+                <span className="dispatcher-actions">
+                  <Move
+                    label={`check ${n}`}
+                    at={at}
+                    count={form.checks.length}
+                    onMove={(to) => {
+                      edit((current) => moveCheckStep(current, at, to));
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    aria-label={`Remove check ${n}`}
+                    onClick={() => {
+                      edit((current) => ({
+                        ...current,
+                        checks: current.checks.filter((item) => item.key !== step.key),
+                      }));
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </span>
+              </div>
+              <RowErrors errors={errors} prefix={`checks[${String(at)}]`} />
+            </li>
+          );
+        })}
+      </ol>
+      {errors['checks'] !== undefined && (
+        <p className="form-error" role="alert" data-problem tabIndex={-1}>
+          {errors['checks']}
+        </p>
+      )}
+      <div>
+        <Button
+          type="button"
+          onClick={() => {
+            edit(addCheckStep);
+          }}
+        >
+          Add check
         </Button>
       </div>
     </div>

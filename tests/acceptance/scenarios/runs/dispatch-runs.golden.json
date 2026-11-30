@@ -347,6 +347,7 @@
           "mcp__plugin_nullradix-dev_memory__memory_get",
           "mcp__plugin_nullradix-dev_memory__memory_propose"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [],
@@ -550,6 +551,7 @@
           "mcp__plugin_nullradix-dev_memory__memory_get",
           "mcp__plugin_nullradix-dev_memory__memory_propose"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [],
@@ -712,6 +714,7 @@
           "mcp__plugin_nullradix-dev_memory__memory_search",
           "mcp__plugin_nullradix-dev_memory__memory_get"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [],
@@ -910,6 +913,7 @@
           "mcp__plugin_nullradix-dev_memory__memory_search",
           "mcp__plugin_nullradix-dev_memory__memory_get"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [

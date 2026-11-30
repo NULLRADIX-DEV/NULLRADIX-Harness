@@ -129,6 +129,7 @@
       "json": {
         "accountPauses": [],
         "boardDispatches": true,
+        "checks": [],
         "merges": [],
         "research": {
           "active": 0,

@@ -7,6 +7,7 @@ export const GROUP = {
   autopilot: 'Autopilot',
   merging: 'Merging',
   worktreeSetup: 'Worktree setup',
+  checks: 'Project checks',
   profiles: 'Profiles',
   escalationLadder: 'Escalation ladder',
   rules: 'Rules',
@@ -42,6 +43,7 @@ export const LABEL = {
   worktreeSetup: {
     setupTimeoutMinutes: 'Setup timeout (minutes)',
   },
+  checks: {},
   profiles: {
     name: 'Name',
     model: 'Model',

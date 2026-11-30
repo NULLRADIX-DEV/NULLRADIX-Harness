@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::Author;
+use nullradix_app::dispatch::runs::RunFilesPort;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::{DispatcherPromptService, PreviewRequest};
 use nullradix_app::memory::{MemoryActor, MemoryInput, MemoryService, ScopeInput};
@@ -14,9 +15,32 @@ use nullradix_app::questions::{Answer, NewQuestion, QuestionService};
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
 use nullradix_app::{AppError, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Actor, Board, OptionDraft, PromptKind, Version, WorktreeSetupStep, default_template,
+    Actor, Board, CheckReport, Id, OptionDraft, PromptKind, Run, Version, WorktreeSetupStep,
+    default_template,
 };
 use nullradix_store::Store;
+
+/// Runs without files: no screenshots and no checks.
+struct NoRunFiles;
+
+#[async_trait::async_trait]
+impl RunFilesPort for NoRunFiles {
+    async fn read_screenshot(
+        &self,
+        _run: Id<Run>,
+        _file: &str,
+    ) -> Result<Option<Vec<u8>>, AppError> {
+        Ok(None)
+    }
+
+    async fn read_checks(&self, _run: Id<Run>) -> Result<Option<CheckReport>, AppError> {
+        Ok(None)
+    }
+
+    async fn write_checks(&self, _run: Id<Run>, _report: &CheckReport) -> Result<(), AppError> {
+        Ok(())
+    }
+}
 
 struct Fixture {
     prompts: DispatcherPromptService,
@@ -89,6 +113,7 @@ async fn fixture() -> Fixture {
             tickets.clone(),
             questions.clone(),
             memory.clone(),
+            Arc::new(NoRunFiles),
         ),
         memory,
         config,
