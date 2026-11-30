@@ -109,7 +109,11 @@ export function Modal({
         className={className}
         data-slot={replaced ? 'Dialog' : undefined}
         onKeyDown={onKeyDown}
-        onSubmit={onSubmit}
+        onSubmit={(event) => {
+          // the portal keeps React bubbling: a form around the opener must not submit too
+          event.stopPropagation();
+          onSubmit(event);
+        }}
       >
         {content}
       </form>

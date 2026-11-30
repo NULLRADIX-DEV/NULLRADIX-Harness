@@ -54,14 +54,29 @@
   gap: 8px;
 }
 
-.dispatcher-row.profile {
-  grid-template-columns: minmax(90px, 1.2fr) minmax(80px, 1fr) 90px 72px 80px minmax(80px, 1fr) auto;
-}
-
+.dispatcher-row.profile,
 .dispatcher-row.rule {
   grid-template-columns:
-    minmax(90px, 1.2fr) minmax(70px, 1fr) 72px 88px minmax(80px, 1fr) minmax(80px, 1fr)
-    auto;
+    minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 0.6fr) minmax(0, 0.6fr)
+    minmax(0, 1fr) auto;
+}
+
+/* A read-only cell of a profile or rule; the dialog shows the whole value */
+.dispatcher-cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dispatcher-item {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.dispatcher-dialog-row > .field {
+  flex: 1;
+  min-width: 140px;
 }
 
 .dispatcher-row.ladder {
@@ -147,7 +162,12 @@
 
   .dispatcher-row.profile,
   .dispatcher-row.rule {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .dispatcher-row.profile .dispatcher-actions,
+  .dispatcher-row.rule .dispatcher-actions {
+    grid-column: 1 / -1;
   }
 }
 

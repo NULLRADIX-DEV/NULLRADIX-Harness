@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   EFFORT_LEVELS,
   addLadderStep,
@@ -13,10 +13,17 @@ import {
   removeProfile,
   type DispatcherForm,
   type FieldErrors,
+  type ProfileRow,
+  type RuleRow,
 } from './configForm';
 import { AccountPicker, type AccountChoice } from './controls';
 import type { DispatcherConfig } from './queries';
 import { Button } from '../../shared/ui/Button';
+import { FormDialog } from '../settings/FormDialog';
+import { LABEL } from './labels';
+
+const PROFILE_FIELD = LABEL.profiles;
+const RULE_FIELD = LABEL.rules;
 
 export type Edit = (update: (form: DispatcherForm) => DispatcherForm) => void;
 
@@ -129,6 +136,161 @@ function Move({
   );
 }
 
+type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref'>;
+
+function profileFields({ name, model, effort, maxTurns, timeoutMinutes, accounts }: ProfileRow) {
+  return { name, model, effort, maxTurns, timeoutMinutes, accounts };
+}
+
+function accountsText(
+  value: readonly string[],
+  accounts: readonly AccountChoice[],
+  empty: string,
+): string {
+  if (value.length === 0) return empty;
+  return value
+    .map((slug) => accounts.find((account) => account.slug === slug)?.name ?? slug)
+    .join(', ');
+}
+
+// Edits a copy of one profile; Apply hands it to the form, which is saved as a whole.
+function ProfileDialog({
+  title,
+  initial,
+  accounts,
+  onApply,
+  onClose,
+}: {
+  title: string;
+  initial: ProfileFields;
+  accounts: readonly AccountChoice[];
+  onApply: (fields: ProfileFields) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  const set = (patch: Partial<ProfileFields>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+  };
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  return (
+    <FormDialog
+      title={title}
+      hint="Empty fields use the defaults of Claude Code. Changes count once the dispatcher settings are saved."
+      submitLabel="Apply"
+      ready={draft.name.trim() !== ''}
+      pending={false}
+      dirty={dirty}
+      onSubmit={() => {
+        onApply(draft);
+        onClose();
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{PROFILE_FIELD.name}</span>
+        <input
+          value={draft.name}
+          autoComplete="off"
+          onChange={(event) => {
+            set({ name: event.target.value });
+          }}
+        />
+      </label>
+      <div className="form-row dispatcher-dialog-row">
+        <label className="field">
+          <span>{PROFILE_FIELD.model}</span>
+          <input
+            value={draft.model}
+            placeholder="sonnet, opus ..."
+            autoComplete="off"
+            onChange={(event) => {
+              set({ model: event.target.value });
+            }}
+          />
+        </label>
+        <label className="field">
+          <span>{PROFILE_FIELD.effort}</span>
+          <select
+            value={draft.effort}
+            onChange={(event) => {
+              set({ effort: event.target.value });
+            }}
+          >
+            <option value="">Default</option>
+            {EFFORT_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="form-row dispatcher-dialog-row">
+        <label className="field">
+          <span>{PROFILE_FIELD.turns}</span>
+          <input
+            inputMode="numeric"
+            value={draft.maxTurns}
+            onChange={(event) => {
+              set({ maxTurns: event.target.value });
+            }}
+          />
+        </label>
+        <label className="field">
+          <span>{PROFILE_FIELD.minutes}</span>
+          <input
+            inputMode="numeric"
+            value={draft.timeoutMinutes}
+            onChange={(event) => {
+              set({ timeoutMinutes: event.target.value });
+            }}
+          />
+        </label>
+      </div>
+      <div className="field">
+        <span>{PROFILE_FIELD.accounts}</span>
+        <AccountPicker
+          label={PROFILE_FIELD.accounts}
+          value={draft.accounts}
+          accounts={accounts}
+          emptyText="any"
+          onChange={(value) => {
+            set({ accounts: value });
+          }}
+        />
+      </div>
+    </FormDialog>
+  );
+}
+
+function RowActions({
+  label,
+  at,
+  count,
+  onEdit,
+  onMove,
+  onRemove,
+}: {
+  label: string;
+  at: number;
+  count: number;
+  onEdit: () => void;
+  onMove: (to: number) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="dispatcher-actions">
+      <Button aria-haspopup="dialog" aria-label={`Edit ${label}`} onClick={onEdit}>
+        Edit
+      </Button>
+      <Move label={label} at={at} count={count} onMove={onMove} />
+      <Button aria-label={`Remove ${label}`} onClick={onRemove}>
+        Remove
+      </Button>
+    </span>
+  );
+}
+
 export function ProfilesEditor({
   form,
   errors,
@@ -136,118 +298,88 @@ export function ProfilesEditor({
   edit,
   defaults,
 }: EditorProps & { defaults: DispatcherConfig }) {
+  // the key of the profile in the dialog, or null for a new one
+  const [open, setOpen] = useState<{ key: number | null } | null>(null);
+  const shown =
+    open === null
+      ? undefined
+      : open.key === null
+        ? addProfile(form, defaults).profiles.at(-1)
+        : form.profiles.find((profile) => profile.key === open.key);
+  const close = () => {
+    setOpen(null);
+  };
   return (
     <div className="dispatcher-table">
       <div className="dispatcher-row profile head" aria-hidden="true">
-        <span>Name</span>
-        <span>Model</span>
-        <span>Effort</span>
-        <span>Turns</span>
-        <span>Minutes</span>
-        <span>Accounts</span>
+        <span>{PROFILE_FIELD.name}</span>
+        <span>{PROFILE_FIELD.model}</span>
+        <span>{PROFILE_FIELD.effort}</span>
+        <span>{PROFILE_FIELD.turns}</span>
+        <span>{PROFILE_FIELD.minutes}</span>
+        <span>{PROFILE_FIELD.accounts}</span>
         <span />
       </div>
       <ul className="dispatcher-rows" aria-label="Profiles">
         {form.profiles.map((profile, at) => {
           const label = `profile ${String(at + 1)}`;
-          const path = `profiles[${String(at)}]`;
-          const set = (patch: Parameters<typeof changeProfile>[2]) => {
-            edit((current) => changeProfile(current, profile.key, patch));
-          };
           return (
-            <li key={profile.key} className="dispatcher-item">
+            <li key={profile.key} className="dispatcher-item" aria-label={label}>
               <div className="dispatcher-row profile">
-                <input
-                  aria-label={`Profile ${String(at + 1)} name`}
-                  value={profile.name}
-                  autoComplete="off"
-                  onChange={(event) => {
-                    set({ name: event.target.value });
-                  }}
-                />
-                <input
-                  aria-label={`Profile ${String(at + 1)} model`}
-                  value={profile.model}
-                  placeholder="sonnet, opus ..."
-                  autoComplete="off"
-                  onChange={(event) => {
-                    set({ model: event.target.value });
-                  }}
-                />
-                <select
-                  aria-label={`Profile ${String(at + 1)} effort`}
-                  value={profile.effort}
-                  onChange={(event) => {
-                    set({ effort: event.target.value });
-                  }}
-                >
-                  <option value="">Default</option>
-                  {EFFORT_LEVELS.map((level) => (
-                    <option key={level} value={level}>
-                      {level}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  aria-label={`Profile ${String(at + 1)} turns`}
-                  inputMode="numeric"
-                  value={profile.maxTurns}
-                  onChange={(event) => {
-                    set({ maxTurns: event.target.value });
-                  }}
-                />
-                <input
-                  aria-label={`Profile ${String(at + 1)} minutes`}
-                  inputMode="numeric"
-                  value={profile.timeoutMinutes}
-                  onChange={(event) => {
-                    set({ timeoutMinutes: event.target.value });
-                  }}
-                />
-                <AccountPicker
-                  label={`Profile ${String(at + 1)} accounts`}
-                  value={profile.accounts}
-                  accounts={accounts}
-                  emptyText="any"
-                  onChange={(value) => {
-                    set({ accounts: value });
-                  }}
-                />
-                <span className="dispatcher-actions">
-                  <Move
-                    label={label}
-                    at={at}
-                    count={form.profiles.length}
-                    onMove={(to) => {
-                      edit((current) => moveProfile(current, at, to));
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    aria-label={`Remove ${label}`}
-                    onClick={() => {
-                      edit((current) => removeProfile(current, profile.key));
-                    }}
-                  >
-                    Remove
-                  </Button>
+                <strong className="dispatcher-cell">{profile.name || '-'}</strong>
+                <span className="dispatcher-cell">{profile.model || 'default'}</span>
+                <span className="dispatcher-cell">{profile.effort || 'default'}</span>
+                <span className="dispatcher-cell">{profile.maxTurns || '-'}</span>
+                <span className="dispatcher-cell">{profile.timeoutMinutes || '-'}</span>
+                <span className="dispatcher-cell">
+                  {accountsText(profile.accounts, accounts, 'any')}
                 </span>
+                <RowActions
+                  label={label}
+                  at={at}
+                  count={form.profiles.length}
+                  onEdit={() => {
+                    setOpen({ key: profile.key });
+                  }}
+                  onMove={(to) => {
+                    edit((current) => moveProfile(current, at, to));
+                  }}
+                  onRemove={() => {
+                    edit((current) => removeProfile(current, profile.key));
+                  }}
+                />
               </div>
-              <RowErrors errors={errors} prefix={path} />
+              <RowErrors errors={errors} prefix={`profiles[${String(at)}]`} />
             </li>
           );
         })}
       </ul>
       <div>
         <Button
-          type="button"
+          aria-haspopup="dialog"
           onClick={() => {
-            edit((current) => addProfile(current, defaults));
+            setOpen({ key: null });
           }}
         >
           Add profile
         </Button>
       </div>
+      {open !== null && shown !== undefined && (
+        <ProfileDialog
+          title={open.key === null ? 'New profile' : `Edit profile ${shown.name || ''}`.trim()}
+          initial={profileFields(shown)}
+          accounts={accounts}
+          onApply={(fields) => {
+            edit((current) => {
+              if (open.key !== null) return changeProfile(current, open.key, fields);
+              const added = addProfile(current, defaults);
+              const fresh = added.profiles.at(-1);
+              return fresh === undefined ? added : changeProfile(added, fresh.key, fields);
+            });
+          }}
+          onClose={close}
+        />
+      )}
     </div>
   );
 }
@@ -320,100 +452,156 @@ export function LadderEditor({ form, errors, edit }: Omit<EditorProps, 'accounts
   );
 }
 
+type RuleFields = Omit<RuleRow, 'key' | 'id'>;
+
+function ruleFields({ labels, priorities, filesMin, planMinChars, profile, accounts }: RuleRow) {
+  return { labels, priorities, filesMin, planMinChars, profile, accounts };
+}
+
+function RuleDialog({
+  title,
+  initial,
+  names,
+  accounts,
+  onApply,
+  onClose,
+}: {
+  title: string;
+  initial: RuleFields;
+  names: readonly string[];
+  accounts: readonly AccountChoice[];
+  onApply: (fields: RuleFields) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  const set = (patch: Partial<RuleFields>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+  };
+  const field = (
+    label: string,
+    value: string,
+    patch: (value: string) => Partial<RuleFields>,
+    options: { placeholder?: string; numeric?: boolean } = {},
+  ): ReactNode => (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        value={value}
+        placeholder={options.placeholder}
+        inputMode={options.numeric === true ? 'numeric' : undefined}
+        autoComplete="off"
+        onChange={(event) => {
+          set(patch(event.target.value));
+        }}
+      />
+    </label>
+  );
+  return (
+    <FormDialog
+      title={title}
+      hint="All set conditions must hold. Changes count once the dispatcher settings are saved."
+      submitLabel="Apply"
+      ready
+      pending={false}
+      dirty={JSON.stringify(draft) !== JSON.stringify(initial)}
+      onSubmit={() => {
+        onApply(draft);
+        onClose();
+      }}
+      onClose={onClose}
+    >
+      <div className="form-row dispatcher-dialog-row">
+        {field(RULE_FIELD.labels, draft.labels, (labels) => ({ labels }), {
+          placeholder: 'docs, typo',
+        })}
+        {field(RULE_FIELD.priorities, draft.priorities, (priorities) => ({ priorities }), {
+          placeholder: 'urgent',
+        })}
+      </div>
+      <div className="form-row dispatcher-dialog-row">
+        {field(RULE_FIELD.files, draft.filesMin, (filesMin) => ({ filesMin }), { numeric: true })}
+        {field(RULE_FIELD.plan, draft.planMinChars, (planMinChars) => ({ planMinChars }), {
+          numeric: true,
+        })}
+      </div>
+      <label className="field">
+        <span>{RULE_FIELD.profile}</span>
+        <select
+          value={draft.profile}
+          onChange={(event) => {
+            set({ profile: event.target.value });
+          }}
+        >
+          <ProfileOptions names={names} value={draft.profile} empty="-" />
+        </select>
+      </label>
+      <div className="field">
+        <span>{RULE_FIELD.accounts}</span>
+        <AccountPicker
+          label={RULE_FIELD.accounts}
+          value={draft.accounts}
+          accounts={accounts}
+          emptyText="as profile"
+          onChange={(value) => {
+            set({ accounts: value });
+          }}
+        />
+      </div>
+    </FormDialog>
+  );
+}
+
 export function RulesEditor({ form, errors, accounts, edit }: EditorProps) {
   const names = profileNames(form);
+  const [open, setOpen] = useState<{ key: number | null } | null>(null);
+  const shown =
+    open === null
+      ? undefined
+      : open.key === null
+        ? addRule(form).rules.at(-1)
+        : form.rules.find((rule) => rule.key === open.key);
   return (
     <div className="dispatcher-table">
       <div className="dispatcher-row rule head" aria-hidden="true">
-        <span>Labels (any)</span>
-        <span>Priority</span>
-        <span>Files from</span>
-        <span>Plan chars from</span>
-        <span>Profile</span>
-        <span>Accounts</span>
+        <span>{RULE_FIELD.labels}</span>
+        <span>{RULE_FIELD.priorities}</span>
+        <span>{RULE_FIELD.files}</span>
+        <span>{RULE_FIELD.plan}</span>
+        <span>{RULE_FIELD.profile}</span>
+        <span>{RULE_FIELD.accounts}</span>
         <span />
       </div>
       <ul className="dispatcher-rows" aria-label="Rules">
         {form.rules.map((rule, at) => {
-          const n = String(at + 1);
-          const set = (patch: Partial<Omit<(typeof form.rules)[number], 'key'>>) => {
-            edit((current) => ({
-              ...current,
-              rules: current.rules.map((item) =>
-                item.key === rule.key ? { ...item, ...patch } : item,
-              ),
-            }));
-          };
-          const field = (
-            label: string,
-            value: string,
-            patch: (value: string) => Parameters<typeof set>[0],
-            options: { placeholder?: string; numeric?: boolean } = {},
-          ): ReactNode => (
-            <input
-              aria-label={`Rule ${n} ${label}`}
-              value={value}
-              placeholder={options.placeholder}
-              inputMode={options.numeric === true ? 'numeric' : undefined}
-              autoComplete="off"
-              onChange={(event) => {
-                set(patch(event.target.value));
-              }}
-            />
-          );
+          const label = `rule ${String(at + 1)}`;
           return (
-            <li key={rule.key} className="dispatcher-item">
+            <li key={rule.key} className="dispatcher-item" aria-label={label}>
               <div className="dispatcher-row rule">
-                {field('labels', rule.labels, (labels) => ({ labels }), {
-                  placeholder: 'docs, typo',
-                })}
-                {field('priorities', rule.priorities, (priorities) => ({ priorities }), {
-                  placeholder: 'urgent',
-                })}
-                {field('files', rule.filesMin, (filesMin) => ({ filesMin }), { numeric: true })}
-                {field('plan characters', rule.planMinChars, (planMinChars) => ({ planMinChars }), {
-                  numeric: true,
-                })}
-                <select
-                  aria-label={`Rule ${n} profile`}
-                  value={rule.profile}
-                  onChange={(event) => {
-                    set({ profile: event.target.value });
+                <span className="dispatcher-cell">{rule.labels || 'any'}</span>
+                <span className="dispatcher-cell">{rule.priorities || 'any'}</span>
+                <span className="dispatcher-cell">{rule.filesMin || '-'}</span>
+                <span className="dispatcher-cell">{rule.planMinChars || '-'}</span>
+                <strong className="dispatcher-cell">{rule.profile || '-'}</strong>
+                <span className="dispatcher-cell">
+                  {accountsText(rule.accounts, accounts, 'as profile')}
+                </span>
+                <RowActions
+                  label={label}
+                  at={at}
+                  count={form.rules.length}
+                  onEdit={() => {
+                    setOpen({ key: rule.key });
                   }}
-                >
-                  <ProfileOptions names={names} value={rule.profile} empty="-" />
-                </select>
-                <AccountPicker
-                  label={`Rule ${n} accounts`}
-                  value={rule.accounts}
-                  accounts={accounts}
-                  emptyText="as profile"
-                  onChange={(value) => {
-                    set({ accounts: value });
+                  onMove={(to) => {
+                    edit((current) => moveRule(current, at, to));
+                  }}
+                  onRemove={() => {
+                    edit((current) => ({
+                      ...current,
+                      rules: current.rules.filter((item) => item.key !== rule.key),
+                    }));
                   }}
                 />
-                <span className="dispatcher-actions">
-                  <Move
-                    label={`rule ${n}`}
-                    at={at}
-                    count={form.rules.length}
-                    onMove={(to) => {
-                      edit((current) => moveRule(current, at, to));
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    aria-label={`Remove rule ${n}`}
-                    onClick={() => {
-                      edit((current) => ({
-                        ...current,
-                        rules: current.rules.filter((item) => item.key !== rule.key),
-                      }));
-                    }}
-                  >
-                    Remove
-                  </Button>
-                </span>
               </div>
               <RowErrors errors={errors} prefix={`rules[${String(at)}]`} />
             </li>
@@ -422,14 +610,41 @@ export function RulesEditor({ form, errors, accounts, edit }: EditorProps) {
       </ul>
       <div>
         <Button
-          type="button"
+          aria-haspopup="dialog"
           onClick={() => {
-            edit(addRule);
+            setOpen({ key: null });
           }}
         >
           Add rule
         </Button>
       </div>
+      {open !== null && shown !== undefined && (
+        <RuleDialog
+          title={
+            open.key === null
+              ? 'New rule'
+              : `Edit rule ${String(form.rules.findIndex((rule) => rule.key === open.key) + 1)}`
+          }
+          initial={ruleFields(shown)}
+          names={names}
+          accounts={accounts}
+          onApply={(fields) => {
+            edit((current) => {
+              const target = open.key === null ? addRule(current) : current;
+              const key = open.key ?? target.rules.at(-1)?.key;
+              return {
+                ...target,
+                rules: target.rules.map((item) =>
+                  item.key === key ? { ...item, ...fields } : item,
+                ),
+              };
+            });
+          }}
+          onClose={() => {
+            setOpen(null);
+          }}
+        />
+      )}
     </div>
   );
 }
