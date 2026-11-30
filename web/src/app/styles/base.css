@@ -933,6 +933,15 @@ textarea:focus {
   color: var(--test-fail);
 }
 
+.run-checks ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.run-check-fail > .mono {
+  color: var(--test-fail);
+}
+
 .run-denied ul,
 .run-usage ul {
   margin: 4px 0 0;

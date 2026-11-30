@@ -17,11 +17,14 @@ use nullradix_app::session_detail::{
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
-use nullradix_domain::{Id, NetworkShares, Run};
+use nullradix_domain::{CheckReport, Id, NetworkShares, Run};
 use nullradix_os::{create_data_dir, spawn_detached, write_atomic};
 
 use crate::accounts::refuses_typed;
-use crate::protocol::{EnvFile, RunFiles, SpecFile, read_output, read_report, supervisor_alive};
+use crate::protocol::{
+    EnvFile, RunFiles, SpecFile, read_checks, read_output, read_report, supervisor_alive,
+    write_checks,
+};
 use crate::transcript::{TranscriptRoots, Transcripts};
 
 /// How the runner starts the supervisor: a program plus leading arguments, the run dir follows.
@@ -289,6 +292,17 @@ impl RunFilesPort for LocalRunner {
             Err(error) => Err(error),
         })
         .await
+    }
+
+    async fn read_checks(&self, run: Id<Run>) -> Result<Option<CheckReport>, AppError> {
+        let files = self.files(run);
+        blocking(move || read_checks(&files)).await
+    }
+
+    async fn write_checks(&self, run: Id<Run>, report: &CheckReport) -> Result<(), AppError> {
+        let files = self.files(run);
+        let report = report.clone();
+        blocking(move || write_checks(&files, &report)).await
     }
 }
 
@@ -573,5 +587,54 @@ mod tests {
             .insert(String::from("CLAUDE_CONFIG_DIR"), text_of(dir.path()));
         assert!(runner.check(&local).await.is_ok());
         assert!(!dir.path().join("runs").exists());
+    }
+
+    #[tokio::test]
+    async fn the_checks_of_a_run_are_kept_beside_it_and_read_back() {
+        use nullradix_domain::{CheckResult, CheckStatus};
+        let dir = tempfile::tempdir().unwrap();
+        let runner = runner(dir.path());
+        let id = Id::from_uuid(uuid::Uuid::from_u128(7));
+        assert_eq!(runner.read_checks(id).await.unwrap(), None);
+        fs::create_dir_all(dir.path().join("runs").join(id.to_string())).unwrap();
+        assert_eq!(runner.read_checks(id).await.unwrap(), None);
+        let report = CheckReport {
+            results: vec![CheckResult {
+                cwd: String::from("web"),
+                run: String::from("npm test"),
+                required: false,
+                status: CheckStatus::TimedOut,
+                code: None,
+                output: String::from("half way"),
+                duration_ms: 60_000,
+            }],
+        };
+        runner.write_checks(id, &report).await.unwrap();
+        assert_eq!(runner.read_checks(id).await.unwrap(), Some(report));
+        let file = dir
+            .path()
+            .join("runs")
+            .join(id.to_string())
+            .join("checks.json");
+        let broken = fs::read_to_string(&file)
+            .unwrap()
+            .replace("timed-out", "exploded");
+        fs::write(&file, broken).unwrap();
+        assert_eq!(
+            runner.read_checks(id).await.unwrap_err().code(),
+            "runner-failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn checks_of_a_run_without_its_folder_are_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = runner(dir.path());
+        let id = Id::from_uuid(uuid::Uuid::from_u128(8));
+        let error = runner
+            .write_checks(id, &CheckReport::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "runner-failed");
     }
 }

@@ -228,6 +228,19 @@ pub struct DispatcherOverviewDto {
     /// With `boardId`: whether the dispatcher takes tickets of this board.
     pub board_dispatches: Option<bool>,
     pub research: ResearchStatusDto,
+    /// Tickets whose project checks run now, by key.
+    pub checks: Vec<CheckingDto>,
+}
+
+/// A ticket whose project checks run now, after its work run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckingDto {
+    pub ticket: String,
+    /// The work run the checks belong to.
+    pub run_id: Uuid,
+    pub started_at: i64,
+    pub steps: u32,
 }
 
 fn run_line(run: &Run) -> Option<DispatcherRunDto> {
@@ -353,6 +366,16 @@ impl From<DispatcherOverview> for DispatcherOverviewDto {
                 today: research.automation.today,
                 retry_until: research.automation.retry_at.map(Timestamp::as_millis),
             },
+            checks: overview
+                .checks
+                .into_iter()
+                .map(|found| CheckingDto {
+                    ticket: found.key,
+                    run_id: found.checking.run.as_uuid(),
+                    started_at: found.checking.started_at.as_millis(),
+                    steps: count(found.checking.steps),
+                })
+                .collect(),
         }
     }
 }

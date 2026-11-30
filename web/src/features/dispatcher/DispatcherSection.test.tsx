@@ -826,6 +826,52 @@ describe('DispatcherSection', () => {
     ]);
   });
 
+  it('edits the project checks: add, mark advisory, order, remove and save', async () => {
+    const server = dispatcherServer(
+      configView({
+        ...defaultConfig(),
+        checks: [{ cwd: '.', run: 'cargo test', required: true, timeoutMinutes: 30 }],
+      }),
+    );
+    const form = await open('merging');
+    expect(textbox(form, 'Check 1 command').value).toBe('cargo test');
+    expect(textbox(form, 'Check 1 timeout in minutes').value).toBe('30');
+    expect(within(form).getByRole('checkbox', { name: 'Check 1 required' })).toBeChecked();
+    await userEvent.click(within(form).getByRole('button', { name: 'Add check' }));
+    await userEvent.type(textbox(form, 'Check 2 folder'), 'web');
+    await userEvent.type(textbox(form, 'Check 2 command'), 'npm run lint');
+    await userEvent.click(within(form).getByRole('checkbox', { name: 'Check 2 required' }));
+    await userEvent.clear(textbox(form, 'Check 2 timeout in minutes'));
+    await userEvent.type(textbox(form, 'Check 2 timeout in minutes'), '5');
+    await userEvent.click(within(form).getByRole('button', { name: 'Move check 2 up' }));
+    expect(textbox(form, 'Check 1 command').value).toBe('npm run lint');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add check' }));
+    await userEvent.type(textbox(form, 'Check 3 command'), 'gone');
+    await userEvent.click(within(form).getByRole('button', { name: 'Remove check 3' }));
+    await save(form);
+    await waitFor(() => {
+      expect(server.saves).toHaveLength(1);
+    });
+    expect(server.saves[0]?.config.checks).toEqual([
+      { cwd: 'web', run: 'npm run lint', required: false, timeoutMinutes: 5 },
+      { cwd: '.', run: 'cargo test', required: true, timeoutMinutes: 30 },
+    ]);
+  });
+
+  it('refuses a check without a command or over its limit before saving', async () => {
+    const server = dispatcherServer();
+    const form = await open('merging');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add check' }));
+    await userEvent.clear(textbox(form, 'Check 1 timeout in minutes'));
+    await userEvent.type(textbox(form, 'Check 1 timeout in minutes'), '300');
+    await save(form);
+    expect(await within(form).findByText('run: Enter a command.')).toBeInTheDocument();
+    expect(
+      within(form).getByText('timeoutMinutes: Enter a whole number from 1 to 240.'),
+    ).toBeInTheDocument();
+    expect(server.saves).toHaveLength(0);
+  });
+
   it('wants a command in every setup step and shows the folder the daemon refuses', async () => {
     const server = dispatcherServer();
     const form = await open('merging');

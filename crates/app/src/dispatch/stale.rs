@@ -101,6 +101,7 @@ impl PassStep for ReleaseStale {
                     run: None,
                     agent: assignee,
                     reason: &reason,
+                    detail: None,
                     standing: Standing::Claimed,
                     expected: Some(record.version),
                     superseded: false,

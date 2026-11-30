@@ -1,0 +1,1728 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "file": "<WORK>/arches/README.md",
+    "lines": 0,
+    "name": "the readme"
+  },
+  {
+    "name": "stage the files",
+    "request": {
+      "body": {
+        "args": [
+          "add",
+          "-A"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git add",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git add",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "staged",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "first commit",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "-q",
+          "-m",
+          "init"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "git commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "committed",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "name": "long paths on already, so every platform prints the same",
+    "request": {
+      "body": {
+        "args": [
+          "config",
+          "core.longpaths",
+          "true"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git config",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-7>",
+        "label": "git config",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "configured",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-7>"
+  },
+  {
+    "cli": [
+      "board",
+      "repo",
+      "<ID-2>",
+      "<WORK>/arches"
+    ],
+    "exitCode": 0,
+    "name": "bind the board",
+    "stderr": "",
+    "stdout": "board <ID-2> works in arches at <WORK>/arches\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Build the discount",
+      "--board",
+      "<ID-2>",
+      "--label",
+      "auto",
+      "--acceptance",
+      "The price drops",
+      "--planned"
+    ],
+    "exitCode": 0,
+    "name": "a ready ticket",
+    "stderr": "",
+    "stdout": "ARC-0001 created: Build the discount\n"
+  },
+  {
+    "cli": [
+      "plan",
+      "write",
+      "ARC-1",
+      "--plan",
+      "Apply it",
+      "--handbook",
+      "cargo test"
+    ],
+    "exitCode": 0,
+    "name": "plan it",
+    "stderr": "",
+    "stdout": "ARC-0001 planned (planned)\n"
+  },
+  {
+    "name": "read the configuration for its row ids",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher/config"
+    },
+    "response": {
+      "json": {
+        "config": {
+          "checks": []
+        },
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a token cannot add checks, they run commands",
+    "request": {
+      "body": {
+        "config": {
+          "accountLimitPercent": 90,
+          "accountReserveFiveHour": 10,
+          "accountReserveWeek": 2,
+          "accountResetGraceMinutes": 30,
+          "accountStrategy": "most-free",
+          "agentPrefix": "worker-",
+          "allowFable": false,
+          "autopilot": {
+            "enabled": false,
+            "exceptLabel": "interactive",
+            "maxMergeSessions": 3
+          },
+          "checks": [
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo build ok",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo two warnings && exit 2",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo tests failed && exit 3",
+              "timeoutMinutes": 5
+            }
+          ],
+          "claude": {
+            "allowedTools": [
+              "Read",
+              "Edit",
+              "Write",
+              "Glob",
+              "Grep",
+              "Bash(nullradix ticket show:*)",
+              "Bash(nullradix ticket list:*)",
+              "Bash(nullradix ticket comment:*)",
+              "Bash(nullradix ticket set:*)",
+              "Bash(nullradix ticket done:*)",
+              "Bash(nullradix step check:*)",
+              "Bash(nullradix step add:*)",
+              "Bash(nullradix step edit:*)",
+              "Bash(nullradix note add:*)",
+              "Bash(nullradix note list:*)",
+              "Bash(nullradix note seen:*)",
+              "Bash(nullradix note show:*)",
+              "Bash(nullradix question add:*)",
+              "Bash(nullradix question show:*)",
+              "Bash(nullradix question list:*)",
+              "Bash(nullradix question comment:*)",
+              "Bash(npm test:*)",
+              "Bash(npm run:*)",
+              "Bash(git status:*)",
+              "Bash(git diff:*)",
+              "Bash(git log:*)",
+              "Bash(git branch:*)",
+              "Bash(git add:*)",
+              "Bash(git commit:*)"
+            ],
+            "command": "claude",
+            "effort": null,
+            "extraArgs": [],
+            "gitBashPath": null,
+            "maxTurns": 80,
+            "model": "sonnet",
+            "permissionMode": "acceptEdits",
+            "timeoutMinutes": 60,
+            "useSubscription": true
+          },
+          "defaultProfile": "medium",
+          "enabled": false,
+          "escalate": true,
+          "joinWorktrees": "none",
+          "ladder": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "maxAttempts": 2,
+          "mergeStrategy": "merge",
+          "optInLabel": "auto",
+          "optOutLabel": "manual",
+          "pauseMinutesOnLimit": 60,
+          "planning": {
+            "acceptance": true,
+            "auto": false,
+            "profile": null,
+            "wip": 1
+          },
+          "profiles": [
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-8>",
+              "maxTurns": 40,
+              "model": "sonnet",
+              "name": "small",
+              "timeoutMinutes": 45
+            },
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-9>",
+              "maxTurns": 80,
+              "model": "opus",
+              "name": "medium",
+              "timeoutMinutes": 90
+            },
+            {
+              "accounts": [],
+              "effort": "max",
+              "id": "<ID-10>",
+              "maxTurns": 150,
+              "model": "opus",
+              "name": "large",
+              "timeoutMinutes": 120
+            }
+          ],
+          "promptExtra": "",
+          "prompts": {
+            "merge": null,
+            "plan": null,
+            "research": null,
+            "work": null
+          },
+          "research": {
+            "auto": false,
+            "maxPerDay": 10,
+            "profile": null,
+            "wip": 1
+          },
+          "reviewBeforeMerge": true,
+          "rules": [
+            {
+              "accounts": [],
+              "id": "<ID-11>",
+              "profile": "small",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "docs",
+                  "typo",
+                  "small"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-12>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "architecture",
+                  "refactoring"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-13>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": [
+                  "urgent"
+                ]
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-14>",
+              "profile": "large",
+              "when": {
+                "filesMin": 6,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": null
+              }
+            }
+          ],
+          "staleMinutes": 150,
+          "window": null,
+          "wip": 1,
+          "worktreeSetup": [],
+          "worktreeSetupTimeoutMinutes": 15
+        },
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/dispatcher/config"
+    },
+    "response": {
+      "json": {
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "checks",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a code for the person",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/auth/step-up-codes"
+    },
+    "response": {
+      "json": {},
+      "status": 201
+    }
+  },
+  {
+    "name": "the person confirms the session",
+    "request": {
+      "auth": "session",
+      "body": {
+        "code": "<SECRET>"
+      },
+      "method": "POST",
+      "path": "/api/v1/auth/step-up"
+    },
+    "response": {
+      "json": {
+        "elevatedUntil": "<TIME>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a check without a command is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "config": {
+          "accountLimitPercent": 90,
+          "accountReserveFiveHour": 10,
+          "accountReserveWeek": 2,
+          "accountResetGraceMinutes": 30,
+          "accountStrategy": "most-free",
+          "agentPrefix": "worker-",
+          "allowFable": false,
+          "autopilot": {
+            "enabled": false,
+            "exceptLabel": "interactive",
+            "maxMergeSessions": 3
+          },
+          "checks": [
+            {
+              "cwd": "..",
+              "required": true,
+              "run": " ",
+              "timeoutMinutes": 241
+            }
+          ],
+          "claude": {
+            "allowedTools": [
+              "Read",
+              "Edit",
+              "Write",
+              "Glob",
+              "Grep",
+              "Bash(nullradix ticket show:*)",
+              "Bash(nullradix ticket list:*)",
+              "Bash(nullradix ticket comment:*)",
+              "Bash(nullradix ticket set:*)",
+              "Bash(nullradix ticket done:*)",
+              "Bash(nullradix step check:*)",
+              "Bash(nullradix step add:*)",
+              "Bash(nullradix step edit:*)",
+              "Bash(nullradix note add:*)",
+              "Bash(nullradix note list:*)",
+              "Bash(nullradix note seen:*)",
+              "Bash(nullradix note show:*)",
+              "Bash(nullradix question add:*)",
+              "Bash(nullradix question show:*)",
+              "Bash(nullradix question list:*)",
+              "Bash(nullradix question comment:*)",
+              "Bash(npm test:*)",
+              "Bash(npm run:*)",
+              "Bash(git status:*)",
+              "Bash(git diff:*)",
+              "Bash(git log:*)",
+              "Bash(git branch:*)",
+              "Bash(git add:*)",
+              "Bash(git commit:*)"
+            ],
+            "command": "claude",
+            "effort": null,
+            "extraArgs": [],
+            "gitBashPath": null,
+            "maxTurns": 80,
+            "model": "sonnet",
+            "permissionMode": "acceptEdits",
+            "timeoutMinutes": 60,
+            "useSubscription": true
+          },
+          "defaultProfile": "medium",
+          "enabled": false,
+          "escalate": true,
+          "joinWorktrees": "none",
+          "ladder": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "maxAttempts": 2,
+          "mergeStrategy": "merge",
+          "optInLabel": "auto",
+          "optOutLabel": "manual",
+          "pauseMinutesOnLimit": 60,
+          "planning": {
+            "acceptance": true,
+            "auto": false,
+            "profile": null,
+            "wip": 1
+          },
+          "profiles": [
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-8>",
+              "maxTurns": 40,
+              "model": "sonnet",
+              "name": "small",
+              "timeoutMinutes": 45
+            },
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-9>",
+              "maxTurns": 80,
+              "model": "opus",
+              "name": "medium",
+              "timeoutMinutes": 90
+            },
+            {
+              "accounts": [],
+              "effort": "max",
+              "id": "<ID-10>",
+              "maxTurns": 150,
+              "model": "opus",
+              "name": "large",
+              "timeoutMinutes": 120
+            }
+          ],
+          "promptExtra": "",
+          "prompts": {
+            "merge": null,
+            "plan": null,
+            "research": null,
+            "work": null
+          },
+          "research": {
+            "auto": false,
+            "maxPerDay": 10,
+            "profile": null,
+            "wip": 1
+          },
+          "reviewBeforeMerge": true,
+          "rules": [
+            {
+              "accounts": [],
+              "id": "<ID-11>",
+              "profile": "small",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "docs",
+                  "typo",
+                  "small"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-12>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "architecture",
+                  "refactoring"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-13>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": [
+                  "urgent"
+                ]
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-14>",
+              "profile": "large",
+              "when": {
+                "filesMin": 6,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": null
+              }
+            }
+          ],
+          "staleMinutes": 150,
+          "window": null,
+          "wip": 1,
+          "worktreeSetup": [],
+          "worktreeSetupTimeoutMinutes": 15
+        },
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/dispatcher/config"
+    },
+    "response": {
+      "json": {
+        "code": "dispatcher-config-invalid",
+        "detail": "the dispatcher configuration has invalid fields",
+        "errors": [
+          {
+            "field": "checks[0].run",
+            "message": "is empty"
+          },
+          {
+            "field": "checks[0].cwd",
+            "message": "\"..\" leaves the worktree (.. is not allowed)"
+          },
+          {
+            "field": "checks[0].timeoutMinutes",
+            "message": "must be a whole number from 1 to 240"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:dispatcher-config-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the person adds the checks",
+    "request": {
+      "auth": "session",
+      "body": {
+        "config": {
+          "accountLimitPercent": 90,
+          "accountReserveFiveHour": 10,
+          "accountReserveWeek": 2,
+          "accountResetGraceMinutes": 30,
+          "accountStrategy": "most-free",
+          "agentPrefix": "worker-",
+          "allowFable": false,
+          "autopilot": {
+            "enabled": false,
+            "exceptLabel": "interactive",
+            "maxMergeSessions": 3
+          },
+          "checks": [
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo build ok",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo two warnings && exit 2",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo tests failed && exit 3",
+              "timeoutMinutes": 5
+            }
+          ],
+          "claude": {
+            "allowedTools": [
+              "Read",
+              "Edit",
+              "Write",
+              "Glob",
+              "Grep",
+              "Bash(nullradix ticket show:*)",
+              "Bash(nullradix ticket list:*)",
+              "Bash(nullradix ticket comment:*)",
+              "Bash(nullradix ticket set:*)",
+              "Bash(nullradix ticket done:*)",
+              "Bash(nullradix step check:*)",
+              "Bash(nullradix step add:*)",
+              "Bash(nullradix step edit:*)",
+              "Bash(nullradix note add:*)",
+              "Bash(nullradix note list:*)",
+              "Bash(nullradix note seen:*)",
+              "Bash(nullradix note show:*)",
+              "Bash(nullradix question add:*)",
+              "Bash(nullradix question show:*)",
+              "Bash(nullradix question list:*)",
+              "Bash(nullradix question comment:*)",
+              "Bash(npm test:*)",
+              "Bash(npm run:*)",
+              "Bash(git status:*)",
+              "Bash(git diff:*)",
+              "Bash(git log:*)",
+              "Bash(git branch:*)",
+              "Bash(git add:*)",
+              "Bash(git commit:*)"
+            ],
+            "command": "claude",
+            "effort": null,
+            "extraArgs": [],
+            "gitBashPath": null,
+            "maxTurns": 80,
+            "model": "sonnet",
+            "permissionMode": "acceptEdits",
+            "timeoutMinutes": 60,
+            "useSubscription": true
+          },
+          "defaultProfile": "medium",
+          "enabled": false,
+          "escalate": true,
+          "joinWorktrees": "none",
+          "ladder": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "maxAttempts": 2,
+          "mergeStrategy": "merge",
+          "optInLabel": "auto",
+          "optOutLabel": "manual",
+          "pauseMinutesOnLimit": 60,
+          "planning": {
+            "acceptance": true,
+            "auto": false,
+            "profile": null,
+            "wip": 1
+          },
+          "profiles": [
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-8>",
+              "maxTurns": 40,
+              "model": "sonnet",
+              "name": "small",
+              "timeoutMinutes": 45
+            },
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-9>",
+              "maxTurns": 80,
+              "model": "opus",
+              "name": "medium",
+              "timeoutMinutes": 90
+            },
+            {
+              "accounts": [],
+              "effort": "max",
+              "id": "<ID-10>",
+              "maxTurns": 150,
+              "model": "opus",
+              "name": "large",
+              "timeoutMinutes": 120
+            }
+          ],
+          "promptExtra": "",
+          "prompts": {
+            "merge": null,
+            "plan": null,
+            "research": null,
+            "work": null
+          },
+          "research": {
+            "auto": false,
+            "maxPerDay": 10,
+            "profile": null,
+            "wip": 1
+          },
+          "reviewBeforeMerge": true,
+          "rules": [
+            {
+              "accounts": [],
+              "id": "<ID-11>",
+              "profile": "small",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "docs",
+                  "typo",
+                  "small"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-12>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "architecture",
+                  "refactoring"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-13>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": [
+                  "urgent"
+                ]
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-14>",
+              "profile": "large",
+              "when": {
+                "filesMin": 6,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": null
+              }
+            }
+          ],
+          "staleMinutes": 150,
+          "window": null,
+          "wip": 1,
+          "worktreeSetup": [],
+          "worktreeSetupTimeoutMinutes": 15
+        },
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/dispatcher/config"
+    },
+    "response": {
+      "json": {
+        "config": {
+          "checks": [
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo build ok",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo two warnings && exit 2",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo tests failed && exit 3",
+              "timeoutMinutes": 5
+            }
+          ]
+        },
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "enable"
+    ],
+    "exitCode": 0,
+    "name": "switch on",
+    "stderr": "",
+    "stdout": "idle: Idle\n0 of 1 places in use, 0 planning\n  ARC-0001 Build the discount: ready\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass starts the ticket",
+    "stderr": "",
+    "stdout": "started: ARC-0001\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the run ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+  },
+  {
+    "name": "the run",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "status": "succeeded"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "ticket",
+      "move",
+      "ARC-1",
+      "done",
+      "--acceptance",
+      "The price drops",
+      "--author",
+      "worker-ARC-0001"
+    ],
+    "exitCode": 0,
+    "name": "the agent finishes its ticket",
+    "stderr": "",
+    "stdout": "ARC-0001 -> done\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "the next pass starts the checks",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "field": "checks.requiredFailed",
+    "name": "the checks ended",
+    "reached": true,
+    "wait": "/api/v1/runs/<ID-15>"
+  },
+  {
+    "name": "the run keeps its checks: an advisory and a required one failed",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-15>"
+    },
+    "response": {
+      "json": {
+        "checks": {
+          "requiredFailed": true,
+          "results": {
+            "0": {
+              "code": 0,
+              "required": true,
+              "run": "echo build ok",
+              "status": "passed"
+            },
+            "1": {
+              "code": 2,
+              "required": false,
+              "run": "echo two warnings && exit 2",
+              "status": "failed"
+            },
+            "2": {
+              "code": 3,
+              "required": true,
+              "run": "echo tests failed && exit 3",
+              "status": "failed"
+            }
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "the next pass sends the ticket back and starts it again",
+    "stderr": "",
+    "stdout": "started: ARC-0001\n"
+  },
+  {
+    "name": "the first run counts as an aborted attempt",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "status": "running"
+          },
+          "1": {
+            "id": "<ID-15>",
+            "result": {
+              "outcome": "abort"
+            }
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "ticket",
+      "show",
+      "ARC-1"
+    ],
+    "exitCode": 0,
+    "name": "the abort comment carries the end of the output",
+    "stderr": "",
+    "stdout": "ARC-0001  Build the discount\nStatus in-progress | Priority normal | version 11 | @worker-ARC-0001 | auto\nAcceptance: The price drops\nBranch: ticket/ARC-0001-build-the-discount (worktree <WORK>/arches-worktrees/ARC-0001)\n\n## Plan\nApply it\n\n## Handbook\ncargo test\n\n## Comments\n<TIME>  dispatcher (agent): [dispatch] start: handed to worker-ARC-0001. Branch ticket/ARC-0001-build-the-discount, profile medium (model opus, effort high, max 80 turns, 90 min). Reason: default profile medium.\n    Account: default (all accounts -> default; reserve 5 h 10 %, week 2 % (buffer)).\n<TIME>  dispatcher (agent): [dispatch] abort: attempt 1/2: required check .$ echo tests failed && exit 3 failed (exit code 3).\n    The ticket goes back to planned.\n    Run: <ID-15>\n    \n    The end of the output:\n    tests failed\n<TIME>  dispatcher (agent): [dispatch] start: handed to worker-ARC-0001. Branch ticket/ARC-0001-build-the-discount, profile large (model opus, effort max, max 150 turns, 120 min). Reason: default profile medium, attempt 2: escalated to large.\n    Account: default (all accounts -> default; reserve 5 h 10 %, week 2 % (buffer)).\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the second run ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+  },
+  {
+    "name": "the second run",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "dispatch": {
+              "profile": {
+                "name": "large"
+              }
+            }
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "its prompt tells the agent what failed",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-16>"
+    },
+    "response": {
+      "json": {
+        "prompt": "You are worker-ARC-0001, a junior developer agent. Implement ticket ARC-0001 (\"Build the discount\").\n\nEverything you need for this run is in this instruction. You do not have to load the \"board\" skill.\n\nImportant:\n- The ticket is already assigned to you. Do not claim it again and do not touch any other ticket.\n- Read first: nullradix ticket show ARC-0001 (plan, handbook, comments; older agent comments with --all-comments).\n- You work in the current folder (your own worktree) on branch ticket/ARC-0001-build-the-discount. Existing commits come from an\n  earlier run - continue there instead of starting over. Do not push, do not merge, do not switch branches.\n- Never delete or imitate comments that start with \"[dispatch]\" - the dispatcher counts its attempts by them.\n- Do not create links, junctions or symlinks to the main folder or other worktrees (not even for node_modules).\n  If dependencies are missing, install them in the worktree itself (for example npm ci); if that is not possible, use the outcome \"blocked with reason\".\n- Read files with Read and change them with Edit or Write - not through cat/sed/head or node/python scripts.\n  Use Bash/PowerShell only for commands (tests, build, git, nullradix), each with a short description.\n- Always run commands in the foreground (no run_in_background, no Monitor/ScheduleWakeup), long ones with timeout: 1800000.\n  If a command ends up in the background anyway, do not wait for it: restart it in the foreground and wait for the result.\n\nThe project checks failed after your last run (work instruction):\n- The required check `.$ echo tests failed && exit 3` failed (exit code 3). The end of its output:\n  tests failed\nFix the cause on the same branch and run the check yourself, then finish with \"done\" again.\n- Run tests, build and lint with Bash or PowerShell - the results show up in the review before the merge.\n- Check off steps: nullradix step check ARC-0001 <n>\n- Post progress as a comment: nullradix ticket comment ARC-0001 \"...\" --author worker-ARC-0001\n- Anything you notice that does not belong to this ticket becomes a note, not a comment. First read nullradix note list --md:\n  if the finding is already there, nullradix note seen <n> --from ARC-0001; otherwise nullradix note add \"<one sentence on what is broken - without a ticket key>\" --details \"<where, how to see it, cause, proposal>\" --from ARC-0001 --author worker-ARC-0001.\n  Write for someone who does not know this ticket; no \"unrelated to ...\" or \"not caused by me\".\n- End with exactly one of four outcomes:\n  done - everything committed, evidence as a comment, then: nullradix ticket done ARC-0001 --acceptance \"<how to tell it is done>\" --author worker-ARC-0001;\n  Human Interaction - finished, a person still has to look at it: nullradix ticket set ARC-0001 --status blocked --blocked-reason \"Human Interaction: <what>\" --author worker-ARC-0001;\n  question - you need a decision before it makes sense to go on:\n    nullradix question add \"<question>\" --description \"<description>\" --ticket ARC-0001 --author worker-ARC-0001\n    Write title and description by the writing rules below. Then end the run, do not wait - the dispatcher continues once it is decided;\n  blocked with reason - something is missing that is not a decision (access, environment): nullradix ticket set ARC-0001 --status blocked --blocked-reason \"<reason>\" --author worker-ARC-0001.\n- Without one of these outcomes the run counts as aborted and the ticket goes back.\n\nWriting rules for a question. The reader is an outsider: they know neither the ticket nor the code and still must be able to decide in two minutes.\n- One question, one decision. Several related decisions become several questions; the later one refers to the earlier one with --depends <question>.\n- Title: a question with a question mark, at most 80 characters, in the language of the domain, without a ticket number and without class names.\n- Description (Markdown, at most 200 words) in these sections:\n  **What it is about** - 2-3 sentences: what happens today and why that needs a decision;\n  **Today** - up to 4 bullet points, described as behavior;\n  **To decide** - one sentence;\n  **Options** - one line per option: title - most important consequence;\n  **Recommendation** - one sentence with the reason.\n- Spell out abbreviations on first use; class and file names only if nothing is understandable without them."
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a token cannot make a required check advisory",
+    "request": {
+      "body": {
+        "config": {
+          "accountLimitPercent": 90,
+          "accountReserveFiveHour": 10,
+          "accountReserveWeek": 2,
+          "accountResetGraceMinutes": 30,
+          "accountStrategy": "most-free",
+          "agentPrefix": "worker-",
+          "allowFable": false,
+          "autopilot": {
+            "enabled": false,
+            "exceptLabel": "interactive",
+            "maxMergeSessions": 3
+          },
+          "checks": [
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo build ok",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo two warnings && exit 2",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo tests failed && exit 3",
+              "timeoutMinutes": 5
+            }
+          ],
+          "claude": {
+            "allowedTools": [
+              "Read",
+              "Edit",
+              "Write",
+              "Glob",
+              "Grep",
+              "Bash(nullradix ticket show:*)",
+              "Bash(nullradix ticket list:*)",
+              "Bash(nullradix ticket comment:*)",
+              "Bash(nullradix ticket set:*)",
+              "Bash(nullradix ticket done:*)",
+              "Bash(nullradix step check:*)",
+              "Bash(nullradix step add:*)",
+              "Bash(nullradix step edit:*)",
+              "Bash(nullradix note add:*)",
+              "Bash(nullradix note list:*)",
+              "Bash(nullradix note seen:*)",
+              "Bash(nullradix note show:*)",
+              "Bash(nullradix question add:*)",
+              "Bash(nullradix question show:*)",
+              "Bash(nullradix question list:*)",
+              "Bash(nullradix question comment:*)",
+              "Bash(npm test:*)",
+              "Bash(npm run:*)",
+              "Bash(git status:*)",
+              "Bash(git diff:*)",
+              "Bash(git log:*)",
+              "Bash(git branch:*)",
+              "Bash(git add:*)",
+              "Bash(git commit:*)"
+            ],
+            "command": "claude",
+            "effort": null,
+            "extraArgs": [],
+            "gitBashPath": null,
+            "maxTurns": 80,
+            "model": "sonnet",
+            "permissionMode": "acceptEdits",
+            "timeoutMinutes": 60,
+            "useSubscription": true
+          },
+          "defaultProfile": "medium",
+          "enabled": false,
+          "escalate": true,
+          "joinWorktrees": "none",
+          "ladder": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "maxAttempts": 2,
+          "mergeStrategy": "merge",
+          "optInLabel": "auto",
+          "optOutLabel": "manual",
+          "pauseMinutesOnLimit": 60,
+          "planning": {
+            "acceptance": true,
+            "auto": false,
+            "profile": null,
+            "wip": 1
+          },
+          "profiles": [
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-8>",
+              "maxTurns": 40,
+              "model": "sonnet",
+              "name": "small",
+              "timeoutMinutes": 45
+            },
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-9>",
+              "maxTurns": 80,
+              "model": "opus",
+              "name": "medium",
+              "timeoutMinutes": 90
+            },
+            {
+              "accounts": [],
+              "effort": "max",
+              "id": "<ID-10>",
+              "maxTurns": 150,
+              "model": "opus",
+              "name": "large",
+              "timeoutMinutes": 120
+            }
+          ],
+          "promptExtra": "",
+          "prompts": {
+            "merge": null,
+            "plan": null,
+            "research": null,
+            "work": null
+          },
+          "research": {
+            "auto": false,
+            "maxPerDay": 10,
+            "profile": null,
+            "wip": 1
+          },
+          "reviewBeforeMerge": true,
+          "rules": [
+            {
+              "accounts": [],
+              "id": "<ID-11>",
+              "profile": "small",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "docs",
+                  "typo",
+                  "small"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-12>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "architecture",
+                  "refactoring"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-13>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": [
+                  "urgent"
+                ]
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-14>",
+              "profile": "large",
+              "when": {
+                "filesMin": 6,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": null
+              }
+            }
+          ],
+          "staleMinutes": 150,
+          "window": null,
+          "wip": 1,
+          "worktreeSetup": [],
+          "worktreeSetupTimeoutMinutes": 15
+        },
+        "version": 2
+      },
+      "method": "PUT",
+      "path": "/api/v1/dispatcher/config"
+    },
+    "response": {
+      "json": {
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "checks",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person makes that check advisory",
+    "request": {
+      "auth": "session",
+      "body": {
+        "config": {
+          "accountLimitPercent": 90,
+          "accountReserveFiveHour": 10,
+          "accountReserveWeek": 2,
+          "accountResetGraceMinutes": 30,
+          "accountStrategy": "most-free",
+          "agentPrefix": "worker-",
+          "allowFable": false,
+          "autopilot": {
+            "enabled": false,
+            "exceptLabel": "interactive",
+            "maxMergeSessions": 3
+          },
+          "checks": [
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo build ok",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo two warnings && exit 2",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo tests failed && exit 3",
+              "timeoutMinutes": 5
+            }
+          ],
+          "claude": {
+            "allowedTools": [
+              "Read",
+              "Edit",
+              "Write",
+              "Glob",
+              "Grep",
+              "Bash(nullradix ticket show:*)",
+              "Bash(nullradix ticket list:*)",
+              "Bash(nullradix ticket comment:*)",
+              "Bash(nullradix ticket set:*)",
+              "Bash(nullradix ticket done:*)",
+              "Bash(nullradix step check:*)",
+              "Bash(nullradix step add:*)",
+              "Bash(nullradix step edit:*)",
+              "Bash(nullradix note add:*)",
+              "Bash(nullradix note list:*)",
+              "Bash(nullradix note seen:*)",
+              "Bash(nullradix note show:*)",
+              "Bash(nullradix question add:*)",
+              "Bash(nullradix question show:*)",
+              "Bash(nullradix question list:*)",
+              "Bash(nullradix question comment:*)",
+              "Bash(npm test:*)",
+              "Bash(npm run:*)",
+              "Bash(git status:*)",
+              "Bash(git diff:*)",
+              "Bash(git log:*)",
+              "Bash(git branch:*)",
+              "Bash(git add:*)",
+              "Bash(git commit:*)"
+            ],
+            "command": "claude",
+            "effort": null,
+            "extraArgs": [],
+            "gitBashPath": null,
+            "maxTurns": 80,
+            "model": "sonnet",
+            "permissionMode": "acceptEdits",
+            "timeoutMinutes": 60,
+            "useSubscription": true
+          },
+          "defaultProfile": "medium",
+          "enabled": false,
+          "escalate": true,
+          "joinWorktrees": "none",
+          "ladder": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "maxAttempts": 2,
+          "mergeStrategy": "merge",
+          "optInLabel": "auto",
+          "optOutLabel": "manual",
+          "pauseMinutesOnLimit": 60,
+          "planning": {
+            "acceptance": true,
+            "auto": false,
+            "profile": null,
+            "wip": 1
+          },
+          "profiles": [
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-8>",
+              "maxTurns": 40,
+              "model": "sonnet",
+              "name": "small",
+              "timeoutMinutes": 45
+            },
+            {
+              "accounts": [],
+              "effort": "high",
+              "id": "<ID-9>",
+              "maxTurns": 80,
+              "model": "opus",
+              "name": "medium",
+              "timeoutMinutes": 90
+            },
+            {
+              "accounts": [],
+              "effort": "max",
+              "id": "<ID-10>",
+              "maxTurns": 150,
+              "model": "opus",
+              "name": "large",
+              "timeoutMinutes": 120
+            }
+          ],
+          "promptExtra": "",
+          "prompts": {
+            "merge": null,
+            "plan": null,
+            "research": null,
+            "work": null
+          },
+          "research": {
+            "auto": false,
+            "maxPerDay": 10,
+            "profile": null,
+            "wip": 1
+          },
+          "reviewBeforeMerge": true,
+          "rules": [
+            {
+              "accounts": [],
+              "id": "<ID-11>",
+              "profile": "small",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "docs",
+                  "typo",
+                  "small"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-12>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": [
+                  "architecture",
+                  "refactoring"
+                ],
+                "planMinChars": null,
+                "priorities": null
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-13>",
+              "profile": "large",
+              "when": {
+                "filesMin": null,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": [
+                  "urgent"
+                ]
+              }
+            },
+            {
+              "accounts": [],
+              "id": "<ID-14>",
+              "profile": "large",
+              "when": {
+                "filesMin": 6,
+                "labels": null,
+                "planMinChars": null,
+                "priorities": null
+              }
+            }
+          ],
+          "staleMinutes": 150,
+          "window": null,
+          "wip": 1,
+          "worktreeSetup": [],
+          "worktreeSetupTimeoutMinutes": 15
+        },
+        "version": 2
+      },
+      "method": "PUT",
+      "path": "/api/v1/dispatcher/config"
+    },
+    "response": {
+      "json": {
+        "config": {
+          "checks": [
+            {
+              "cwd": ".",
+              "required": true,
+              "run": "echo build ok",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo two warnings && exit 2",
+              "timeoutMinutes": 5
+            },
+            {
+              "cwd": ".",
+              "required": false,
+              "run": "echo tests failed && exit 3",
+              "timeoutMinutes": 5
+            }
+          ]
+        },
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "ticket",
+      "move",
+      "ARC-1",
+      "done",
+      "--acceptance",
+      "The price drops",
+      "--author",
+      "worker-ARC-0001"
+    ],
+    "exitCode": 0,
+    "name": "the agent finishes again",
+    "stderr": "",
+    "stdout": "ARC-0001 -> done\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "the next pass checks again",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "field": "checks.requiredFailed",
+    "name": "the second checks ended",
+    "reached": false,
+    "wait": "/api/v1/runs/<ID-16>"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "the next pass holds the ticket for review",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "show",
+      "ARC-1"
+    ],
+    "exitCode": 0,
+    "name": "the review comment shows the failed advisory checks",
+    "stderr": "",
+    "stdout": "ARC-0001  Build the discount\nStatus blocked | Priority normal | version 14 | unassigned | auto\nBlocked: Human Interaction: review before merge\nAcceptance: The price drops\nBranch: ticket/ARC-0001-build-the-discount (worktree <WORK>/arches-worktrees/ARC-0001)\n\n## Plan\nApply it\n\n## Handbook\ncargo test\n\n## Comments\n(1 older agent comment hidden; --all-comments shows them)\n<TIME>  dispatcher (agent): [dispatch] abort: attempt 1/2: required check .$ echo tests failed && exit 3 failed (exit code 3).\n    The ticket goes back to planned.\n    Run: <ID-15>\n    \n    The end of the output:\n    tests failed\n<TIME>  dispatcher (agent): [dispatch] start: handed to worker-ARC-0001. Branch ticket/ARC-0001-build-the-discount, profile large (model opus, effort max, max 150 turns, 120 min). Reason: default profile medium, attempt 2: escalated to large.\n    Account: default (all accounts -> default; reserve 5 h 10 %, week 2 % (buffer)).\n<TIME>  dispatcher (agent): [dispatch] review: waiting for approval - 0 files changed (+0/-0), tests: none found, checks: 1/3 passed, advisory failed: .$ echo two warnings && exit 2 (exit code 2), .$ echo tests failed && exit 3 (exit code 3).\n    Accept it or return it to the agent in the review panel.\n"
+  },
+  {
+    "name": "the overview lists no checks once they ended",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher/overview"
+    },
+    "response": {
+      "json": {
+        "checks": []
+      },
+      "status": 200
+    }
+  }
+]

@@ -13333,6 +13333,136 @@
           }
         }
       },
+      "CheckReportDto": {
+        "type": "object",
+        "description": "The project checks of one work run, in the configured order.",
+        "required": [
+          "results",
+          "requiredFailed"
+        ],
+        "properties": {
+          "requiredFailed": {
+            "type": "boolean",
+            "description": "A required check failed; the ticket goes back to the agent."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckResultDto"
+            }
+          }
+        }
+      },
+      "CheckResultDto": {
+        "type": "object",
+        "description": "One project check as it ran.",
+        "required": [
+          "cwd",
+          "run",
+          "required",
+          "status",
+          "output",
+          "durationMs"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Exit code; none when it timed out, was skipped or never started."
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "output": {
+            "type": "string",
+            "description": "The end of what it printed."
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "run": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatusDto"
+          }
+        }
+      },
+      "CheckStatusDto": {
+        "type": "string",
+        "description": "How one project check ended.",
+        "enum": [
+          "passed",
+          "failed",
+          "timed-out",
+          "skipped"
+        ]
+      },
+      "CheckStepDto": {
+        "type": "object",
+        "description": "Build, test or lint command run in the worktree after a work run, before the review.",
+        "required": [
+          "cwd",
+          "run",
+          "required",
+          "timeoutMinutes"
+        ],
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Folder relative to the worktree root; `.` is the root itself."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "A failed required check sends the ticket back to the agent; an advisory one is shown."
+          },
+          "run": {
+            "type": "string"
+          },
+          "timeoutMinutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From 1 to 240."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CheckingDto": {
+        "type": "object",
+        "description": "A ticket whose project checks run now, after its work run.",
+        "required": [
+          "ticket",
+          "runId",
+          "startedAt",
+          "steps"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The work run the checks belong to."
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "steps": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
       "CheckoutDto": {
         "type": "object",
         "description": "Where a repository is checked out.",
@@ -14612,6 +14742,7 @@
           "joinWorktrees",
           "worktreeSetup",
           "worktreeSetupTimeoutMinutes",
+          "checks",
           "claude",
           "profiles",
           "defaultProfile",
@@ -14656,6 +14787,13 @@
           },
           "autopilot": {
             "$ref": "#/components/schemas/AutopilotSettingsDto"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckStepDto"
+            },
+            "description": "Run in order after a work run finished its ticket, before the review or the merge."
           },
           "claude": {
             "$ref": "#/components/schemas/ClaudeSettingsDto"
@@ -14802,7 +14940,8 @@
           "steps",
           "merges",
           "accountPauses",
-          "research"
+          "research",
+          "checks"
         ],
         "properties": {
           "accountPauses": {
@@ -14817,6 +14956,13 @@
               "null"
             ],
             "description": "With `boardId`: whether the dispatcher takes tickets of this board."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckingDto"
+            },
+            "description": "Tickets whose project checks run now, by key."
           },
           "merges": {
             "type": "array",
@@ -18673,6 +18819,17 @@
                   "type": "string"
                 },
                 "description": "Arguments after the program, as the run was started."
+              },
+              "checks": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckReportDto",
+                    "description": "The project checks run after a work run; none while none finished or none were set."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "cwd": {
                 "type": [
