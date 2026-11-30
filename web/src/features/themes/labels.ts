@@ -3,6 +3,7 @@ export const THEME_LABEL = {
   choice: 'Theme',
   installed: 'Installed themes',
   installPackage: 'Install a theme package',
+  packageFile: 'Package file',
   catalog: 'Theme catalog',
   addSource: 'Add a source',
   sourceAddress: 'Index address',

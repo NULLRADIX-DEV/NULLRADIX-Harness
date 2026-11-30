@@ -44,14 +44,16 @@ function CreateProjectDialog({ onClose }: { onClose: () => void }) {
       }}
       onClose={onClose}
     >
-      <ProjectKeyField
-        label={PROJECT_LABEL.key}
-        className="project-key-field"
-        value={key}
-        onChange={setKey}
-        hintId={hintId}
-      />
-      <ProjectKeyHint id={hintId} />
+      <div className="field-group">
+        <ProjectKeyField
+          label={PROJECT_LABEL.key}
+          className="project-key-field"
+          value={key}
+          onChange={setKey}
+          hintId={hintId}
+        />
+        <ProjectKeyHint id={hintId} />
+      </div>
       <ProjectNameField label={PROJECT_LABEL.name} value={name} onChange={setName} />
       <FormError
         message={problemMessage(create.error, MESSAGES, 'Could not create the project.')}

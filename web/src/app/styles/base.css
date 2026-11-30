@@ -605,10 +605,6 @@ input[type='file']::file-selector-button {
   gap: 8px;
 }
 
-.project-confirm p {
-  margin: 0 0 10px;
-}
-
 /* Runs on the dashboard: one row per run, the chosen run's output below */
 .run-list {
   display: flex;

@@ -95,6 +95,14 @@ afterEach(() => {
   delete document.documentElement.dataset['themeMode'];
 });
 
+// Opens the install dialog, picks the file and installs it.
+async function installPackage(file: File) {
+  await userEvent.click(screen.getByRole('button', { name: 'Install a theme package' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Install a theme package' }));
+  await userEvent.upload(dialog.getByLabelText('Package file'), file);
+  await userEvent.click(dialog.getByRole('button', { name: 'Install' }));
+}
+
 describe('safe mode', () => {
   const stored = JSON.stringify({
     id: 'night-blue',
@@ -160,16 +168,21 @@ describe('ThemesSection', () => {
     const api = themesServer();
     renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
-    const input = screen.getByLabelText('Install a theme package');
-    await userEvent.upload(input, new File(['zip'], 'night-blue.nullradix'));
+    await installPackage(new File(['zip'], 'night-blue.nullradix'));
     const list = screen.getByRole('list', { name: 'Installed themes' });
     expect(await within(list).findByText('Night Blue')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('dialog', { name: 'Install a theme package' }),
+    ).not.toBeInTheDocument();
     const [request] = api.requests('POST /api/v1/themes');
     expect(request?.headers.get('content-type')).toBe('application/octet-stream');
     expect(await request?.clone().text()).toBe('zip');
 
-    await userEvent.upload(input, new File([], 'empty.nullradix'));
-    expect(await screen.findByText('This is not a valid theme package.')).toBeInTheDocument();
+    await installPackage(new File([], 'empty.nullradix'));
+    const dialog = screen.getByRole('dialog', { name: 'Install a theme package' });
+    expect(
+      await within(dialog).findByText('This is not a valid theme package.'),
+    ).toBeInTheDocument();
   });
 
   it('removes a theme after asking and reports a stale version', async () => {
@@ -342,10 +355,7 @@ describe('ThemesSection', () => {
     });
     renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
-    await userEvent.upload(
-      screen.getByLabelText('Install a theme package'),
-      new File(['zip'], 'night-blue.nullradix'),
-    );
+    await installPackage(new File(['zip'], 'night-blue.nullradix'));
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Install Night Blue 1.2.0?',
     });
@@ -382,10 +392,7 @@ describe('ThemesSection', () => {
     );
     renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
-    await userEvent.upload(
-      screen.getByLabelText('Install a theme package'),
-      new File(['zip'], 'night-blue.nullradix'),
-    );
+    await installPackage(new File(['zip'], 'night-blue.nullradix'));
     const dialog = await screen.findByRole('alertdialog', { name: 'Update Night Blue 1.0.0?' });
     expect(within(dialog).getByText(line)).toBeInTheDocument();
   });
@@ -401,10 +408,7 @@ describe('ThemesSection', () => {
     );
     renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
-    await userEvent.upload(
-      screen.getByLabelText('Install a theme package'),
-      new File(['zip'], 'night-blue.nullradix'),
-    );
+    await installPackage(new File(['zip'], 'night-blue.nullradix'));
     const dialog = await screen.findByRole('alertdialog', { name: 'Update Night Blue 1.0.0?' });
     expect(within(dialog).getByText('a.b.com (new)')).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
@@ -418,10 +422,7 @@ describe('ThemesSection', () => {
     api.set('POST /api/v1/themes', () => confirmation({ hasCode: true }));
     renderApp('/settings#themes');
     await screen.findByText(/No theme package is installed/);
-    await userEvent.upload(
-      screen.getByLabelText('Install a theme package'),
-      new File(['zip'], 'night-blue.nullradix'),
-    );
+    await installPackage(new File(['zip'], 'night-blue.nullradix'));
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Install Night Blue 1.0.0?',
     });

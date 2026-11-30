@@ -157,7 +157,19 @@ export function AccountPicker({
     onChange(value.includes(slug) ? value.filter((item) => item !== slug) : [...value, slug]);
   };
   return (
-    <details className="account-picker" role="group" aria-label={label}>
+    <details
+      className="account-picker"
+      role="group"
+      aria-label={label}
+      onKeyDown={(event) => {
+        const picker = event.currentTarget;
+        if (event.key !== 'Escape' || !picker.open) return;
+        // an open list closes on its own Escape; the dialog around it stays
+        event.stopPropagation();
+        picker.open = false;
+        picker.querySelector('summary')?.focus();
+      }}
+    >
       <summary>{value.length === 0 ? emptyText : value.map(name).join(', ')}</summary>
       <div className="account-picker-menu">
         {choices.map((choice) => (

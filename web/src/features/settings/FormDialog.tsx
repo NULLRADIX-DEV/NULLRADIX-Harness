@@ -69,7 +69,8 @@ export function FormDialog({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready && !pending) onSubmit();
+        // Enter while the discard question shows answers nothing
+        if (ready && !pending && !asking) onSubmit();
       }}
     >
       <header className="form-dialog-head">

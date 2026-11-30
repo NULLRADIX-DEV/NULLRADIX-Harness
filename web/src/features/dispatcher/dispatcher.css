@@ -54,7 +54,7 @@
   gap: 8px;
 }
 
-/* Profiles and rules: one grid for the heads and every row, so the columns line up */
+/* Profiles and rules: the heads and every row share one grid and its columns */
 .dispatcher-table.summary {
   display: grid;
   grid-template-columns:

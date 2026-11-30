@@ -1,23 +1,33 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { seedProject } from '../support/seed';
 import { expect, test } from '../support/fixtures';
 
-const PAGES = [
-  'general',
-  'appearance',
-  'themes',
-  'snippets',
-  'projects',
-  'accounts',
-  'customizations',
-  'security',
-  'dispatcher/operation',
-  'dispatcher/merging',
-  'dispatcher/profiles',
-  'dispatcher/accounts',
-  'dispatcher/research',
-  'dispatcher/claude',
-  'dispatcher/prompts',
+const DISPATCHER = (page: Page) => page.getByRole('form', { name: 'Dispatcher configuration' });
+
+// Each settings page with what shows once its data is in.
+const PAGES: readonly (readonly [string, (page: Page) => Locator])[] = [
+  ['general', (page) => page.getByText(/NULLRADIX starts|cannot start NULLRADIX/)],
+  ['appearance', (page) => page.getByRole('radio', { name: 'NULLRADIX' })],
+  ['themes', (page) => page.getByText(/No source yet/)],
+  ['snippets', (page) => page.getByRole('list', { name: 'Snippets' }).getByText('Bigger cards')],
+  [
+    'projects',
+    (page) => page.getByRole('list', { name: 'Projects' }).getByText('ARC', { exact: true }),
+  ],
+  [
+    'accounts',
+    (page) =>
+      page.getByRole('listitem', { name: 'Work' }).getByText('not logged in', { exact: true }),
+  ],
+  ['customizations', (page) => page.getByText('Nothing is customized yet.')],
+  ['security', (page) => page.getByText(/Not confirmed|Confirmed until/)],
+  ['dispatcher/operation', DISPATCHER],
+  ['dispatcher/merging', DISPATCHER],
+  ['dispatcher/profiles', (page) => page.getByRole('listitem', { name: 'profile 1' })],
+  ['dispatcher/accounts', DISPATCHER],
+  ['dispatcher/research', DISPATCHER],
+  ['dispatcher/claude', DISPATCHER],
+  ['dispatcher/prompts', (page) => page.getByRole('textbox', { name: 'Work template' })],
 ];
 
 // Lists the controls in a scope whose boxes cross; hidden and folded-away ones do not count.
@@ -99,10 +109,9 @@ for (const width of [1280, 900]) {
     await daemon.api('POST', '/api/v1/accounts', { name: 'Work' });
     await page.setViewportSize({ width, height: 800 });
     let opened = 0;
-    for (const shown of PAGES) {
+    for (const [shown, loaded] of PAGES) {
       await page.goto(`/settings#${shown}`);
-      await expect(page.getByRole('heading', { level: 2 })).toBeVisible();
-      await page.waitForLoadState('networkidle');
+      await expect(loaded(page)).toBeVisible();
       expect(await overlaps(page, 'main'), shown).toEqual([]);
       const openers = page.locator('main button[aria-haspopup="dialog"]:visible');
       for (let at = 0; at < (await openers.count()); at += 1) {

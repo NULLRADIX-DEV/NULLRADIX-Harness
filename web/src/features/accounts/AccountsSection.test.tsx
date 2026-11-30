@@ -223,6 +223,22 @@ describe('AccountsSection', () => {
     expect(await second?.clone().json()).toEqual({ name: 'Max', configDir: '~/.mcacc/max' });
   });
 
+  it('takes over a typed folder on Enter instead of starting a login', async () => {
+    const { api } = accountsServer([defaultAccount()]);
+    renderApp('/settings#accounts');
+    await row('Default');
+    const form = await newAccount();
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Max');
+    await userEvent.click(form.getByText('Use an existing Claude folder'));
+    await userEvent.type(form.getByRole('textbox', { name: 'Folder' }), '/x/claude{Enter}');
+    await waitFor(() => {
+      expect(api.requests('POST /api/v1/accounts')).toHaveLength(1);
+    });
+    const [request] = api.requests('POST /api/v1/accounts');
+    expect(await request?.clone().json()).toEqual({ name: 'Max', configDir: '/x/claude' });
+    expect(api.requests('POST /api/v1/accounts/login')).toHaveLength(0);
+  });
+
   it('shows what the daemon says about a refused folder', async () => {
     const { api } = accountsServer([defaultAccount()]);
     api.set('POST /api/v1/accounts', () =>

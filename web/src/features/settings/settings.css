@@ -240,8 +240,15 @@
   margin: 0;
 }
 
-.form-dialog .field-hint {
-  margin: -8px 0 0;
+/* A field with its hint below it, closer than the gap between fields */
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-group > .field-hint {
+  margin: 0;
 }
 
 .form-dialog-actions {

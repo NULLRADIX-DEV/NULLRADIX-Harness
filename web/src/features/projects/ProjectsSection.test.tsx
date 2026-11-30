@@ -105,6 +105,19 @@ describe('ProjectsSection', () => {
     expect(screen.getByRole('button', { name: 'New project' })).toHaveFocus();
   });
 
+  it('sends nothing on Enter while it asks about dropping the input', async () => {
+    const { api } = projectsServer();
+    renderApp('/settings#projects');
+    await projectList();
+    await userEvent.click(screen.getByRole('button', { name: 'Rename ARC' }));
+    const form = within(screen.getByRole('dialog', { name: 'Rename ARC' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), ' 2');
+    await userEvent.keyboard('{Escape}');
+    expect(form.getByRole('alertdialog', { name: 'Discard input' })).toBeInTheDocument();
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), '{Enter}');
+    expect(api.requests(`PATCH /api/v1/projects/${ARC_ID}`)).toHaveLength(0);
+  });
+
   it('shows the problem detail of a validation error', async () => {
     const { api } = projectsServer([]);
     api.set('POST /api/v1/projects', () =>

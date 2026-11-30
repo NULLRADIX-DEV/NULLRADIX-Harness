@@ -244,6 +244,9 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
   const createWithLogin = useCreateAccountLogin();
   const busy = create.isPending || createWithLogin.isPending;
 
+  // a typed folder is taken over as it is; a login would make a new one
+  const adopting = dir.trim() !== '';
+
   function addAndLogIn() {
     createWithLogin.mutate(
       {
@@ -254,26 +257,22 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
     );
   }
 
+  function add() {
+    create.mutate({ name, ...(adopting ? { configDir: dir.trim() } : {}) }, { onSuccess: onClose });
+  }
+
+  const plainAdd = { label: ACCOUNT_LABEL.add, ready: name.trim() !== '', onClick: add };
   return (
     <FormDialog
       title="New account"
       hint="The email is optional and fills the login page. Without a name, the account is named after the email once it is logged in."
-      submitLabel="Add and log in with Claude"
-      ready
+      submitLabel={adopting ? ACCOUNT_LABEL.add : 'Add and log in with Claude'}
+      ready={adopting ? name.trim() !== '' : true}
       pending={busy}
       dirty={name !== '' || email !== '' || dir !== ''}
-      onSubmit={addAndLogIn}
+      onSubmit={adopting ? add : addAndLogIn}
       onClose={onClose}
-      secondary={{
-        label: ACCOUNT_LABEL.add,
-        ready: name.trim() !== '',
-        onClick: () => {
-          create.mutate(
-            { name, ...(dir.trim() === '' ? {} : { configDir: dir.trim() }) },
-            { onSuccess: onClose },
-          );
-        },
-      }}
+      {...(adopting ? {} : { secondary: plainAdd })}
     >
       <label className="field">
         <span>{ACCOUNT_LABEL.name}</span>
@@ -315,8 +314,8 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
           />
         </label>
         <p className="field-hint muted">
-          For a folder where Claude Code is already logged in, added with Add account. Without one,
-          the account gets its own folder.
+          For a folder where Claude Code is already logged in; the account takes it over without a
+          new login. Without one, the account gets its own folder.
         </p>
       </details>
       <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the account.')} />
@@ -355,7 +354,6 @@ function LimitField({
       <span>{label}</span>
       <span className="account-limit">
         <input
-          className="short"
           inputMode="numeric"
           value={value}
           placeholder="-"

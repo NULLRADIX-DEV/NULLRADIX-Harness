@@ -742,6 +742,21 @@ describe('DispatcherSection', () => {
     expect(config?.rules[0]?.accounts).toEqual(['max']);
   });
 
+  it('closes an open account list on Escape and keeps the dialog', async () => {
+    dispatcherServer();
+    const form = await open('profiles');
+    await userEvent.click(await within(form).findByRole('button', { name: 'Edit profile 1' }));
+    const dialog = screen.getByRole('dialog');
+    const picker = within(dialog).getByRole('group', { name: 'Accounts' });
+    await userEvent.click(within(picker).getByText('any'));
+    expect(picker).toHaveAttribute('open');
+    await userEvent.keyboard('{Escape}');
+    expect(picker).not.toHaveAttribute('open');
+    expect(dialog).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('keeps an account that is gone visible so it can be unticked', async () => {
     const config = defaultConfig();
     if (config.profiles[0]) config.profiles[0].accounts = ['gone'];

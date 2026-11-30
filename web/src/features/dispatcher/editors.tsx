@@ -153,7 +153,7 @@ function accountsText(
     .join(', ');
 }
 
-// Edits a copy of one profile; Apply hands it to the form, which is saved as a whole.
+// Edits a copy of one profile; Apply hands it to the form and the form saves it with the rest.
 function ProfileDialog({
   title,
   initial,
