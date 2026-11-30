@@ -13,7 +13,7 @@ use nullradix_client::{Client, Discovery, DiscoveryFile, STOP_GRACE, StartHold};
 use nullradix_os::{Paths, spawn_detached};
 
 use crate::config::Profile;
-use crate::connect::connect;
+use crate::connect::local_client;
 
 const STARTUP: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(150);
@@ -41,7 +41,6 @@ pub(crate) fn run(
         println!("daemon is not running");
         return Ok(ExitCode::SUCCESS);
     };
-    // the updater replaces the program; a daemon started now would hold it
     let hold = StartHold::in_dir(&paths.data);
     if args.restart
         && let Some(holder) = hold.holder()?
@@ -50,7 +49,8 @@ pub(crate) fn run(
             "an update is installing (pid {holder}); stop without --restart or try again after it"
         );
     }
-    connect(profile, home)?.stop_daemon()?;
+    // no handshake: the daemon an update left behind may speak another API version
+    local_client(&paths, &old)?.stop_daemon()?;
     if !old.wait_until_gone(STOP_GRACE) {
         bail!(
             "the daemon did not stop within {} seconds",
@@ -60,6 +60,12 @@ pub(crate) fn run(
     if !args.restart {
         println!("daemon stopped");
         return Ok(ExitCode::SUCCESS);
+    }
+    // the updater replaces the program; a daemon started now would hold it
+    if let Some(holder) = hold.holder()? {
+        bail!(
+            "the daemon stopped, but an update began installing (pid {holder});              it starts again with the desktop app"
+        );
     }
     let program = env::current_exe().context("cannot find this program")?;
     let started = spawn_detached(&program, &serve_args(profile, home, &old), &paths.data)

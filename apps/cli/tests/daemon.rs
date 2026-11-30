@@ -1,7 +1,11 @@
 #![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::Output;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 mod common;
@@ -257,6 +261,99 @@ fn no_restart_while_the_desktop_app_installs_an_update() {
     assert!(
         status(home.path()).status.success(),
         "the daemon must keep running"
+    );
+    hold.release().unwrap();
+}
+
+const ACCEPTED: &[u8] = b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const REFUSED: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+/// A daemon an update left behind: it speaks another API version and answers only the stop.
+struct OldDaemon {
+    requests: mpsc::Receiver<String>,
+}
+
+impl OldDaemon {
+    /// Takes over the discovery of `home`; on the stop it runs `on_stop`, then its process ends.
+    fn start(home: &Path, on_stop: impl FnOnce() + Send + 'static) -> Self {
+        let other = tempfile::tempdir().unwrap();
+        // a process living until the stop: a real daemon of another home
+        let process = Daemon::start(other.path());
+        let pid = discovered(other.path())["pid"].as_u64().unwrap();
+        let token = std::fs::read_to_string(other.path().join("config").join("cli-token")).unwrap();
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        std::fs::write(home.join("config").join("cli-token"), &token).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let record = serde_json::json!({
+            "pid": pid,
+            "address": listener.local_addr().unwrap().to_string(),
+            "version": "0.1.0",
+            "apiVersion": 999,
+            "startedAt": 0,
+        });
+        std::fs::create_dir_all(home.join("data")).unwrap();
+        std::fs::write(home.join("data").join("daemon.json"), record.to_string()).unwrap();
+        let (sent, requests) = mpsc::channel();
+        let bearer = format!("authorization: bearer {}", token.trim());
+        thread::spawn(move || {
+            let _other = other;
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let line = head.lines().next().unwrap_or("").to_owned();
+                let stop = line.starts_with("post /api/v1/daemon/stop") && head.contains(&bearer);
+                sent.send(line).unwrap();
+                if stop {
+                    stream.write_all(ACCEPTED).unwrap();
+                    drop(stream);
+                    on_stop();
+                    drop(process);
+                    return;
+                }
+                stream.write_all(REFUSED).unwrap();
+            }
+        });
+        Self { requests }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.try_iter().collect()
+    }
+}
+
+#[test]
+fn stop_ends_a_daemon_of_another_api_version() {
+    let home = tempfile::tempdir().unwrap();
+    let old = OldDaemon::start(home.path(), || {});
+    let stopped = run(home.path(), &["stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert_eq!(stdout(&stopped).trim(), "daemon stopped");
+    // the stop alone, with the token; a handshake would refuse the old version
+    assert_eq!(old.requests(), ["post /api/v1/daemon/stop http/1.1"]);
+}
+
+#[test]
+fn no_restart_when_an_update_begins_while_the_daemon_stops() {
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join("data");
+    let hold = nullradix_client::StartHold::in_dir(&data);
+    let updater = nullradix_client::StartHold::in_dir(&data);
+    let _old = OldDaemon::start(home.path(), move || updater.hold().unwrap());
+    let refused = run(home.path(), &["stop", "--restart"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("an update began installing"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        stdout(&status(home.path())).contains("not running"),
+        "no daemon may hold the program the update replaces"
     );
     hold.release().unwrap();
 }
