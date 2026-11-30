@@ -153,13 +153,6 @@ function setup(boards: Board[], initial: Entry[]) {
   const entries = new Map(initial.map((item) => [item.ticket.key, item]));
   const api = fakeApi({
     'GET /api/v1/boards': () => json(200, { items: boards }),
-    'GET /api/v1/tickets': (request) => {
-      const boardId = urlOf(request).searchParams.get('boardId');
-      const items = [...entries.values()]
-        .map((item) => item.ticket)
-        .filter((item) => boardId === null || item.boardId === boardId);
-      return json(200, { items });
-    },
     'GET /api/v1/cards': (request) => {
       const boardId = urlOf(request).searchParams.get('boardId');
       const items = [...entries.values()]

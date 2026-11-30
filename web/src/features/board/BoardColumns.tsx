@@ -17,10 +17,13 @@ import { TicketCard } from './TicketCard';
 export const WAITING_HINT =
   'Waiting follows from open dependencies; it changes when they are done.';
 
-/** Columns with more cards than this render only the cards in view. */
+/**
+ * Columns with more cards than this render only the cards in view. A column that crosses it
+ * swaps its list, so a card focused in it at that moment loses focus.
+ */
 export const WINDOWED_FROM = 40;
 /** Columns that start folded away; their count stays in the head. */
-const FOLDED: ReadonlySet<Column> = new Set(['done']);
+const FOLDED: ReadonlySet<Column> = new Set(['done', 'not-needed']);
 /** A first guess of a card's height before it is measured. */
 const CARD_ESTIMATE = 112;
 const CARD_GAP = 8;
@@ -68,6 +71,8 @@ function AllCards({ cards, label, onOpen }: CardsProps) {
 }
 
 // A long column: the cards in view, plus the focused and the open one so neither is lost.
+// The list's top within the column is measured once; a head that changes its height later
+// shifts which cards count as in view by that much, which the overscan covers.
 function WindowedCards({
   cards,
   label,
@@ -77,6 +82,9 @@ function WindowedCards({
 }: CardsProps & { scroller: HTMLElement }) {
   const list = useRef<HTMLDivElement>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
+  // the card opened last stays after its panel closes, so the panel can hand focus back to it
+  const [lastOpen, setLastOpen] = useState(openKey);
+  if (openKey !== null && openKey !== lastOpen) setLastOpen(openKey);
   const [offset, setOffset] = useState(0);
   // the head above the list scrolls with the column, so the list starts below it
   useLayoutEffect(() => {
@@ -87,10 +95,10 @@ function WindowedCards({
   }, [scroller]);
   const kept = useMemo(
     () =>
-      [focusKey, openKey]
+      [focusKey, openKey, lastOpen]
         .map((key) => cards.findIndex((card) => card.key === key))
         .filter((index) => index >= 0),
-    [cards, focusKey, openKey],
+    [cards, focusKey, openKey, lastOpen],
   );
   const extract = useCallback(
     (range: Range) =>

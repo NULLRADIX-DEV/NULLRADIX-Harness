@@ -116,4 +116,40 @@ describe('BoardColumns', () => {
     expect(first).toHaveFocus();
     expect(within(list).queryByText('Ticket 2')).not.toBeInTheDocument();
   });
+
+  it('hands focus back to the opened card after the column scrolled it away', async () => {
+    const total = WINDOWED_FROM * 5;
+    boardServer({ entries: many(total, { status: 'planned', column: 'planned' }) });
+    renderApp('/board');
+    const planned = await column('Planned');
+    const list = await within(planned).findByRole('list');
+    const first = await within(list).findByRole('button', { name: /Ticket 1$/ });
+    await userEvent.click(first);
+    const panel = await screen.findByRole('dialog', { name: `Ticket ${key(1)}` });
+    act(() => {
+      planned.scrollTop = CARD_HEIGHT * (total / 2);
+      fireEvent.scroll(planned);
+    });
+    await waitFor(() => {
+      expect(within(list).queryByText('Ticket 2')).not.toBeInTheDocument();
+    });
+
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(panel).not.toBeInTheDocument();
+    });
+    expect(first).toBeInTheDocument();
+    expect(first).toHaveFocus();
+  });
+
+  it('folds the not-needed column away too', async () => {
+    boardServer({ entries: many(2, { status: 'not-needed', column: 'not-needed' }) });
+    renderApp('/board');
+    const dropped = await column('Not needed');
+    expect(within(dropped).getByRole('button', { name: 'Show 2' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(within(dropped).queryByText('Ticket 1')).not.toBeInTheDocument();
+  });
 });

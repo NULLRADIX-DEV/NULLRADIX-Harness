@@ -139,7 +139,8 @@ function movedCard(card: TicketCard, ticket: Ticket): TicketCard {
   };
 }
 
-// The card moves as soon as the daemon answers; the refetch after it settles the others.
+// The card moves as soon as the daemon answers, unless a newer card came in first; the
+// refetch after it settles the others.
 export function useMoveTicket() {
   const queryClient = useQueryClient();
   const changed = useTicketsChanged();
@@ -157,7 +158,9 @@ export function useMoveTicket() {
         (detail) => detail && { ...detail, ticket },
       );
       queryClient.setQueryData<TicketCard[]>(ticketKeys.list(ticket.boardId), (cards) =>
-        cards?.map((card) => (card.key === ticket.key ? movedCard(card, ticket) : card)),
+        cards?.map((card) =>
+          card.key === ticket.key && card.version < ticket.version ? movedCard(card, ticket) : card,
+        ),
       );
     },
     onSettled: changed,

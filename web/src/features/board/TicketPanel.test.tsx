@@ -428,6 +428,40 @@ describe('TicketPanel', () => {
     release();
   });
 
+  it('keeps a newer card when the answer to an earlier move comes late', async () => {
+    const fake = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    let answer = (): void => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const moved = ticket({ status: 'in-progress', column: 'in-progress', version: 2 });
+    fake.api.set(`POST ${BASE}/move`, async () => {
+      await answered;
+      return json(200, moved);
+    });
+    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
+    // meanwhile another client blocks the ticket twice over, and the board shows that
+    fake.bumpElsewhere(KEY, { status: 'blocked', column: 'blocked' });
+    fake.bumpElsewhere(KEY, {});
+    act(() => {
+      FakeEventSource.latest().emit('change', { seq: 1, entity: 'ticket' });
+    });
+    const blocked = screen.getByRole('region', { name: 'Blocked' });
+    expect(await within(blocked).findByText('Show the board')).toBeInTheDocument();
+
+    // the refetch after the move stays out, so the board shows what the late answer did
+    fake.api.set('GET /api/v1/cards', () => new Promise<Response>(() => undefined));
+    const before = fake.api.requests('GET /api/v1/cards').length;
+    answer();
+    // the move asks for the cards again once its answer is in
+    await waitFor(() => {
+      expect(fake.api.requests('GET /api/v1/cards').length).toBeGreaterThan(before);
+    });
+    expect(within(blocked).getByText('Show the board')).toBeInTheDocument();
+  });
+
   it('checks a step and adds one', async () => {
     const { api } = server();
     renderApp('/board');
