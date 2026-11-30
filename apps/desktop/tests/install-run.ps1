@@ -72,14 +72,22 @@ function Get-Texts($window) {
     (@($all | ForEach-Object { $_.Current.Name }) + $window.Current.Name) -join ' | '
 }
 
+Add-Type -Namespace Native -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr window);
+[DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr window);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+'@
+
+# posts the click and returns at once; an invoke would wait while the click shows a modal box
 function Invoke-Button($window, [string]$name) {
     $condition = [Windows.Automation.AndCondition]::new(
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button),
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name))
     $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
     if (-not $button -or -not $button.Current.IsEnabled) { return $false }
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $true
+    $handle = [IntPtr]$button.Current.NativeWindowHandle
+    $command = 0x0111
+    [Native.Win]::PostMessage([Native.Win]::GetParent($handle), $command, [IntPtr][Native.Win]::GetDlgCtrlID($handle), $handle)
 }
 
 # clicks through the pages like a person and notes where the leave hook speaks
@@ -89,12 +97,21 @@ function Update-ThroughPages {
     $root = [Windows.Automation.AutomationElement]::RootElement
     $left = $false
     $hint = $null
+    $seen = ''
     $deadline = (Get-Date).AddSeconds(300)
     while (-not $installer.HasExited) {
-        if ((Get-Date) -gt $deadline) { Assert-True $false 'the update finishes within 300 s' }
         $windows = @($root.FindAll([Windows.Automation.TreeScope]::Children, $byProcess) | ForEach-Object {
             [pscustomobject]@{ Element = $_; Texts = Get-Texts $_ }
         })
+        $shown = @($windows | ForEach-Object { $_.Texts }) -join ' || '
+        if ($shown -ne $seen) {
+            $seen = $shown
+            Write-Host "  page: $shown"
+        }
+        if ((Get-Date) -gt $deadline) {
+            Stop-Process -Id $installer.Id -Force
+            Assert-True $false "the update finishes within 300 s (last page: $seen)"
+        }
         foreach ($window in $windows) {
             if ($window.Texts -match 'Uninstall before installing|already installed') {
                 Assert-True $false 'no page offers to uninstall first'
