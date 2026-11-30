@@ -20,7 +20,7 @@ pub use prompt_run::{
 pub use prompt_template::{PromptValues, UnknownPlaceholders, placeholder_names, render_template};
 pub use values::{
     AccountStrategy, AutopilotSettings, ClaudeSettings, DEFAULT_ALLOWED_TOOLS, EFFORT_LEVELS,
-    JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy, PROFILE_NAME_MAX,
-    PlanningSettings, Profile, PromptKind, PromptTemplates, ResearchSettings, Rule, RuleCondition,
-    TimeWindow, WorktreeSetupStep,
+    JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy, PERMISSION_MODES,
+    PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind, PromptTemplates, ResearchSettings,
+    Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
 };

@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::known_values::KnownValueService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::runs::{RunFilter, RunLink, RunRepository};
 use nullradix_app::tickets::{
@@ -213,7 +214,7 @@ async fn board(dir: &std::path::Path) -> Board {
     }
 }
 
-/// Detail, lists by board and project, create, move, save, a new dependency and run lists.
+/// Detail, lists by board and project, create, move, save, a new dependency, run lists and values.
 async fn use_the_board(board: &Board) {
     let Board {
         store,
@@ -291,6 +292,9 @@ async fn use_the_board(board: &Board) {
             .await
             .unwrap();
     }
+    let values = KnownValueService::new(store.clone(), store.clone(), store.clone(), store.clone());
+    values.board(main.project(), main.id()).await.unwrap();
+    values.question_tags(main.project()).await.unwrap();
 }
 
 /// Plan lines of the recorded statements that read a whole table, each with its statement.
@@ -350,5 +354,54 @@ async fn board_reads_and_writes_find_their_rows_through_indexes() {
     assert!(
         seen.iter().any(|sql| sql.contains("WITH RECURSIVE")),
         "the dependency index was not read: {seen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let statements = Statements::default();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(statements.clone()),
+    )
+    .unwrap();
+    KnownValueService::new(
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+    )
+    .ticket_labels()
+    .await
+    .unwrap();
+    let seen: Vec<String> = statements.0.lock().unwrap().clone();
+    board.store.close().await;
+
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let sql = seen
+        .iter()
+        .find(|sql| sql.contains("FROM ticket_labels"))
+        .unwrap_or_else(|| panic!("the label read was not seen: {seen:#?}"));
+    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+        .fetch_all(&mut connection)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
+    connection.close().await.unwrap();
+    // every label has to be read; the covering index keeps the ticket rows out of it
+    assert_eq!(
+        plan,
+        vec![String::from(
+            "SCAN ticket_labels USING COVERING INDEX ix_ticket_labels_label"
+        )],
+        "{sql}"
     );
 }

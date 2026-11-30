@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { Button } from '../../shared/ui/Button';
-import { SettingRow } from '../settings/SettingRow';
+import { Combobox } from '../../shared/ui/Combobox';
+import type { Choices } from '../knownValues/queries';
+import { SettingRow, labelIdOf } from '../settings/SettingRow';
 
 interface Common {
   label: string;
@@ -15,24 +17,40 @@ export function TextSetting(
     placeholder?: string;
     short?: boolean;
     mono?: boolean;
+    // Known values offered while typing.
+    choices?: Choices;
   },
 ) {
   const classes = [props.short === true ? 'short' : '', props.mono === true ? 'mono' : ''];
+  const { choices } = props;
   return (
     <SettingRow label={props.label} hint={props.hint} error={props.error}>
-      {(control) => (
-        <input
-          {...control}
-          className={classes.join(' ').trim()}
-          value={props.value}
-          placeholder={props.placeholder}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => {
-            props.onChange(event.target.value);
-          }}
-        />
-      )}
+      {(control) =>
+        choices === undefined ? (
+          <input
+            {...control}
+            className={classes.join(' ').trim()}
+            value={props.value}
+            placeholder={props.placeholder}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              props.onChange(event.target.value);
+            }}
+          />
+        ) : (
+          <Combobox
+            {...control}
+            aria-labelledby={labelIdOf(control.id)}
+            className={classes.join(' ').trim()}
+            value={props.value}
+            options={choices.options}
+            problem={choices.problem}
+            {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
+            onChange={props.onChange}
+          />
+        )
+      }
     </SettingRow>
   );
 }

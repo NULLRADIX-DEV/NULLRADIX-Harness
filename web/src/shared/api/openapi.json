@@ -3024,6 +3024,34 @@
         ]
       }
     },
+    "/api/v1/known-values": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "known_values",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnownValues"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/inbox": {
       "get": {
         "tags": [
@@ -4302,6 +4330,74 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "board_known_values",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardKnownValues"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/notes": {
       "get": {
         "tags": [
@@ -4825,6 +4921,64 @@
           },
           "409": {
             "description": "An open ticket has the same title",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/known-values": {
+      "get": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "project_known_values",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectKnownValues"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -11992,6 +12146,42 @@
           }
         }
       },
+      "BoardKnownValues": {
+        "type": "object",
+        "description": "Values the tickets and notes of a board hold, each list sorted and without repeats.",
+        "required": [
+          "labels",
+          "assignees",
+          "targetBranches",
+          "noteLabels"
+        ],
+        "properties": {
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "noteLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetBranches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "BoardList": {
         "type": "object",
         "required": [
@@ -14805,6 +14995,51 @@
           "same-spec"
         ]
       },
+      "KnownValues": {
+        "type": "object",
+        "description": "Labels of every board and the values Claude Code knows for model, effort and permission mode.",
+        "required": [
+          "labels",
+          "labelKeywords",
+          "models",
+          "efforts",
+          "permissionModes"
+        ],
+        "properties": {
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labelKeywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels the dispatcher reads, such as `profile:large` or `model:opus`."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Aliases; full names `claude-...` are taken as well."
+          },
+          "permissionModes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "LineKindDto": {
         "type": "string",
         "description": "What a log line is about.",
@@ -16031,6 +16266,21 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ProjectKnownValues": {
+        "type": "object",
+        "description": "Values the questions of a project hold, sorted and without repeats.",
+        "required": [
+          "questionTags"
+        ],
+        "properties": {
+          "questionTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

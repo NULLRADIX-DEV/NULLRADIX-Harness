@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT l.label\n             FROM tickets t JOIN ticket_labels l ON l.ticket_id = t.id\n             WHERE t.board_id = ?\n             ORDER BY l.label",
+  "describe": {
+    "columns": [
+      {
+        "name": "label",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_labels",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6670ea5f6520bd7230657178e43d01b1af1a30a05df665d78d7e9dd46bb21553"
+}

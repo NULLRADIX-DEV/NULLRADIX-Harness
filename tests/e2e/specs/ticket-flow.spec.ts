@@ -18,7 +18,7 @@ test('a ticket is created, dispatched, reviewed and merged', async ({ page, daem
   await page.getByRole('button', { name: 'New ticket' }).click();
   const dialog = page.getByRole('dialog', { name: /New ticket/ });
   await dialog.getByLabel('Title').fill(TITLE);
-  await dialog.getByLabel('Labels').fill('auto');
+  await dialog.getByRole('combobox', { name: 'Labels' }).fill('auto');
   await dialog.getByLabel('Acceptance').fill(ACCEPTANCE);
   await dialog.getByLabel('Needs planning').uncheck();
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();

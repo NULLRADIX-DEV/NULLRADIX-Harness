@@ -646,6 +646,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/known-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["known_values"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/inbox": {
         parameters: {
             query?: never;
@@ -838,6 +854,22 @@ export interface paths {
         patch: operations["rename_board"];
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board_known_values"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/notes": {
         parameters: {
             query?: never;
@@ -896,6 +928,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["create_ticket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/known-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["project_known_values"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2259,6 +2307,13 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        /** @description Values the tickets and notes of a board hold, each list sorted and without repeats. */
+        BoardKnownValues: {
+            assignees: string[];
+            labels: string[];
+            noteLabels: string[];
+            targetBranches: string[];
+        };
         BoardList: {
             items: components["schemas"]["BoardDto"][];
         };
@@ -3127,6 +3182,16 @@ export interface components {
         };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
+        /** @description Labels of every board and the values Claude Code knows for model, effort and permission mode. */
+        KnownValues: {
+            efforts: string[];
+            /** @description Labels the dispatcher reads, such as `profile:large` or `model:opus`. */
+            labelKeywords: string[];
+            labels: string[];
+            /** @description Aliases; full names `claude-...` are taken as well. */
+            models: string[];
+            permissionModes: string[];
+        };
         /**
          * @description What a log line is about.
          * @enum {string}
@@ -3529,6 +3594,10 @@ export interface components {
             updatedAt: number;
             /** Format: int64 */
             version: number;
+        };
+        /** @description Values the questions of a project hold, sorted and without repeats. */
+        ProjectKnownValues: {
+            questionTags: string[];
         };
         ProjectList: {
             items: components["schemas"]["ProjectDto"][];
@@ -7367,6 +7436,33 @@ export interface operations {
             };
         };
     };
+    known_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnownValues"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_inbox: {
         parameters: {
             query?: {
@@ -8349,6 +8445,54 @@ export interface operations {
             };
         };
     };
+    board_known_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardKnownValues"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_notes: {
         parameters: {
             query?: {
@@ -8698,6 +8842,52 @@ export interface operations {
             };
             /** @description An open ticket has the same title */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    project_known_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectKnownValues"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

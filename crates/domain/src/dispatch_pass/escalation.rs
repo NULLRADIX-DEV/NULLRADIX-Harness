@@ -1,8 +1,8 @@
 use super::profile_choice::ProfileChoice;
 use crate::{DispatcherConfig, effort_problem, model_problem};
 
-const MODEL_LABEL: &str = "model:";
-const EFFORT_LABEL: &str = "effort:";
+pub(super) const MODEL_LABEL: &str = "model:";
+pub(super) const EFFORT_LABEL: &str = "effort:";
 
 /// Model and effort a ticket asks for with its labels; they override the profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

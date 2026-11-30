@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { configView, defaultConfig } from '../../test/dispatcherFixture';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
+import { EVERYWHERE, knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
 import { CONFLICT_MESSAGE, INVALID_MESSAGE } from './DispatcherSection';
 import { DISPATCHER_PAGES } from './pages';
@@ -96,11 +97,63 @@ function textbox(form: HTMLElement, name: string): HTMLInputElement {
   return within(form).getByRole<HTMLInputElement>('textbox', { name });
 }
 
+function combobox(form: HTMLElement, name: string): HTMLInputElement {
+  return within(form).getByRole<HTMLInputElement>('combobox', { name });
+}
+
 async function save(form: HTMLElement) {
   await userEvent.click(within(form).getByRole('button', { name: 'Save dispatcher settings' }));
 }
 
+// Opens the list of the field and gives the values it offers.
+async function offered(form: HTMLElement, name: string) {
+  await userEvent.clear(combobox(form, name));
+  await userEvent.click(combobox(form, name));
+  const list = within(form).getByRole('listbox', { name });
+  await waitFor(() => {
+    expect(optionNames(list).length).toBeGreaterThan(0);
+  });
+  return optionNames(list);
+}
+
 describe('DispatcherSection', () => {
+  it('offers the labels in use, the models, the permission modes and the priorities', async () => {
+    const { api } = dispatcherServer();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    const operation = await open();
+    for (const name of [
+      'Only tickets with label',
+      'Never tickets with label',
+      'Autopilot exception label',
+    ]) {
+      expect(await offered(operation, name)).toEqual(EVERYWHERE.labels);
+    }
+    await userEvent.click(within(operation).getByRole('option', { name: 'docs' }));
+    expect(combobox(operation, 'Autopilot exception label').value).toBe('docs');
+
+    const profiles = await screen.findByRole('form', { name: 'Dispatcher configuration' });
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Profiles and rules',
+      }),
+    );
+    expect(await offered(profiles, 'Profile 1 model')).toEqual(EVERYWHERE.models);
+    expect(await offered(profiles, 'Rule 1 labels')).toEqual(EVERYWHERE.labels);
+    expect(await offered(profiles, 'Rule 3 priorities')).toEqual([
+      'urgent',
+      'high',
+      'normal',
+      'low',
+    ]);
+
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
+        name: 'Claude call',
+      }),
+    );
+    expect(await offered(profiles, 'Permission mode')).toEqual(EVERYWHERE.permissionModes);
+  });
+
   it('shows the configuration in force, grouped in sub-pages', async () => {
     dispatcherServer();
     const form = await open();
@@ -115,7 +168,7 @@ describe('DispatcherSection', () => {
     expect(within(form).queryByRole('heading', { name: 'Merging' })).not.toBeInTheDocument();
     expect(within(form).getByLabelText('Dispatcher on')).not.toBeChecked();
     expect(textbox(form, 'Parallel tickets (WIP)').value).toBe('1');
-    expect(textbox(form, 'Never tickets with label').value).toBe('manual');
+    expect(combobox(form, 'Never tickets with label').value).toBe('manual');
     expect(within(form).getByRole('button', { name: 'Save dispatcher settings' })).toBeDisabled();
 
     await go('Merge and worktrees');
@@ -664,7 +717,7 @@ describe('DispatcherSection', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Remove ladder step 1' }));
 
     await userEvent.click(within(form).getByRole('button', { name: 'Add rule' }));
-    await userEvent.type(textbox(form, 'Rule 5 labels'), 'quick, easy');
+    await userEvent.type(combobox(form, 'Rule 5 labels'), 'quick, easy');
     await userEvent.click(within(form).getByRole('button', { name: 'Move rule 5 up' }));
     await userEvent.click(within(form).getByRole('button', { name: 'Remove rule 1' }));
     await save(form);

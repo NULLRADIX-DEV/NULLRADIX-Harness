@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT target_branch AS \"target_branch!\"\n               FROM tickets\n               WHERE board_id = ? AND target_branch IS NOT NULL\n               ORDER BY target_branch",
+  "describe": {
+    "columns": [
+      {
+        "name": "target_branch!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "target_branch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "d1c2f18a5e00c31649e87167171aa45e8e46ffa3b7bd7e8f9d65895a265d3b30"
+}

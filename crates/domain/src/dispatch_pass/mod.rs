@@ -3,6 +3,7 @@
 mod account_choice;
 mod attempts;
 mod escalation;
+mod label_keywords;
 mod profile_choice;
 mod readiness;
 mod state;
@@ -15,6 +16,7 @@ pub use account_choice::{
 };
 pub use attempts::{ABORT_PREFIX, failed_attempts, is_abort, is_abort_of};
 pub use escalation::{LabelOverrides, escalate, label_overrides, label_problem};
+pub use label_keywords::label_keywords;
 pub use profile_choice::{
     PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, choose_profile, plan_estimate,
     plan_file_count,

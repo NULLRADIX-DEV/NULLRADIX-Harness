@@ -1,7 +1,9 @@
-import { useState, type SubmitEvent } from 'react';
+import { useId, useState, type SubmitEvent } from 'react';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
+import { Combobox } from '../../shared/ui/Combobox';
+import { useQuestionTagChoices } from '../knownValues/queries';
 import { splitList } from '../tickets/labels';
 import { ConflictChoice } from './ConflictChoice';
 import { isConflict, problemField, questionProblem } from './messages';
@@ -45,6 +47,8 @@ export function QuestionEditForm({
   onDone: () => void;
 }) {
   const question = detail.question;
+  const tagsId = useId();
+  const knownTags = useQuestionTagChoices(question.projectId);
   const [opened, setOpened] = useState(() => ({
     version: question.version,
     fields: fieldsOf(question),
@@ -124,11 +128,15 @@ export function QuestionEditForm({
       </label>
       {at('occasion')}
       <label className="field">
-        <span>Tags</span>
-        <Input
+        <span id={tagsId}>Tags</span>
+        <Combobox
+          aria-labelledby={tagsId}
           value={fields.tags}
+          options={knownTags.options}
+          problem={knownTags.problem}
+          separator=","
           placeholder="comma separated"
-          aria-invalid={field === 'tags'}
+          aria-invalid={field === 'tags' ? true : undefined}
           onChange={(tags) => {
             edit({ tags });
           }}

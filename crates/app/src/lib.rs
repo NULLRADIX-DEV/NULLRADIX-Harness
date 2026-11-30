@@ -19,6 +19,7 @@ mod flights;
 pub mod hooks;
 mod ids;
 pub mod inbox;
+pub mod known_values;
 pub mod login;
 pub mod notes;
 pub mod notifier;

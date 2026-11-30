@@ -29,6 +29,7 @@ use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::inbox::InboxService;
+use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::notes::NoteService;
 use nullradix_app::notifier::{NoNotifier, Notifier};
@@ -265,6 +266,12 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         merges: deciding.merges,
         retries: deciding.retries,
         notes: board.notes,
+        known_values: Arc::new(KnownValueService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+        )),
         inbox: board.inbox,
         runners,
         person: board.person,

@@ -52,6 +52,16 @@ pub const MODEL_ALIASES: [&str; 11] = [
     "fable[1m]",
 ];
 
+/// Values of `--permission-mode` Claude Code knows; the setting takes others as well.
+pub const PERMISSION_MODES: [&str; 6] = [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "dontAsk",
+    "bypassPermissions",
+];
+
 pub const PROFILE_NAME_MAX: usize = 60;
 pub const MAX_PARALLEL_AUTO_RUNS: i64 = 5;
 

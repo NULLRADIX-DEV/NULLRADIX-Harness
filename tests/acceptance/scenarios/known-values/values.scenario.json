@@ -1,0 +1,140 @@
+{
+  "title": "Known values list what boards, notes and questions hold and what Claude Code knows",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "board": "json.id" }
+    },
+    {
+      "name": "other board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Side" }
+      },
+      "save": { "side": "json.id" }
+    },
+    {
+      "name": "nothing is known yet",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/known-values"
+      }
+    },
+    {
+      "name": "labelled ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": { "title": "Login page", "labels": ["ui, api"], "targetBranch": "release/2" }
+      }
+    },
+    {
+      "name": "second ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": { "title": "Login api", "labels": ["api", "model:opus"], "targetBranch": "main" }
+      }
+    },
+    {
+      "name": "assigned",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets/ARC-1",
+        "body": { "assignee": "zoe", "version": 1 }
+      }
+    },
+    {
+      "name": "ticket on the other board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": { "title": "Side work", "labels": ["side"] }
+      }
+    },
+    {
+      "name": "note",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/notes",
+        "body": { "title": "Login page is slow", "labels": ["perf, web"] }
+      }
+    },
+    {
+      "name": "question",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/questions",
+        "body": { "title": "Which cache?", "tags": ["storage", "arch"] }
+      }
+    },
+    {
+      "name": "account",
+      "http": { "method": "POST", "path": "/api/v1/accounts", "body": { "name": "Max" } }
+    },
+    {
+      "name": "board values",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/known-values"
+      }
+    },
+    {
+      "name": "project values",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/known-values" }
+    },
+    {
+      "name": "values of every board",
+      "http": { "method": "GET", "path": "/api/v1/known-values" }
+    },
+    {
+      "name": "other project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "WEB", "name": "Web" }
+      },
+      "save": { "other": "json.id" }
+    },
+    {
+      "name": "a board of another project is not found",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{other}}/boards/{{board}}/known-values"
+      }
+    },
+    {
+      "name": "a missing board is not found",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/00000000-0000-0000-0000-000000000000/known-values"
+      }
+    },
+    {
+      "name": "a missing project is not found",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/00000000-0000-0000-0000-000000000000/known-values"
+      }
+    },
+    {
+      "name": "a project id is a uuid",
+      "http": { "method": "GET", "path": "/api/v1/projects/arc/known-values" }
+    }
+  ]
+}

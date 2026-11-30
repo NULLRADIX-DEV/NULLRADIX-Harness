@@ -1,0 +1,77 @@
+.combobox {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.combobox-field {
+  position: relative;
+  display: flex;
+}
+
+.combobox-field > input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+
+.combobox-field:has(.combobox-new) > input {
+  padding-right: 48px;
+}
+
+.combobox-list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 3;
+  max-height: 240px;
+  margin: 4px 0 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: 0 4px 16px var(--shadow-faint);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.combobox-list[hidden] {
+  display: none;
+}
+
+.combobox-option {
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.combobox-option:hover,
+.combobox-option[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+
+.combobox-new {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  padding: 0 6px;
+  pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.combobox-problem {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}

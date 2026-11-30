@@ -17,6 +17,9 @@ import {
 import { AccountPicker, type AccountChoice } from './controls';
 import type { DispatcherConfig } from './queries';
 import { Button } from '../../shared/ui/Button';
+import { Combobox } from '../../shared/ui/Combobox';
+import { useKnownChoices } from '../knownValues/queries';
+import { PRIORITIES } from '../tickets/labels';
 
 export type Edit = (update: (form: DispatcherForm) => DispatcherForm) => void;
 
@@ -136,6 +139,7 @@ export function ProfilesEditor({
   edit,
   defaults,
 }: EditorProps & { defaults: DispatcherConfig }) {
+  const models = useKnownChoices('models');
   return (
     <div className="dispatcher-table">
       <div className="dispatcher-row profile head" aria-hidden="true">
@@ -165,13 +169,14 @@ export function ProfilesEditor({
                     set({ name: event.target.value });
                   }}
                 />
-                <input
+                <Combobox
                   aria-label={`Profile ${String(at + 1)} model`}
                   value={profile.model}
+                  options={models.options}
+                  problem={models.problem}
                   placeholder="sonnet, opus ..."
-                  autoComplete="off"
-                  onChange={(event) => {
-                    set({ model: event.target.value });
+                  onChange={(model) => {
+                    set({ model });
                   }}
                 />
                 <select
@@ -322,6 +327,7 @@ export function LadderEditor({ form, errors, edit }: Omit<EditorProps, 'accounts
 
 export function RulesEditor({ form, errors, accounts, edit }: EditorProps) {
   const names = profileNames(form);
+  const labels = useKnownChoices('labels');
   return (
     <div className="dispatcher-table">
       <div className="dispatcher-row rule head" aria-hidden="true">
@@ -364,12 +370,27 @@ export function RulesEditor({ form, errors, accounts, edit }: EditorProps) {
           return (
             <li key={rule.key} className="dispatcher-item">
               <div className="dispatcher-row rule">
-                {field('labels', rule.labels, (labels) => ({ labels }), {
-                  placeholder: 'docs, typo',
-                })}
-                {field('priorities', rule.priorities, (priorities) => ({ priorities }), {
-                  placeholder: 'urgent',
-                })}
+                <Combobox
+                  aria-label={`Rule ${n} labels`}
+                  value={rule.labels}
+                  options={labels.options}
+                  problem={labels.problem}
+                  separator=","
+                  placeholder="docs, typo"
+                  onChange={(text) => {
+                    set({ labels: text });
+                  }}
+                />
+                <Combobox
+                  aria-label={`Rule ${n} priorities`}
+                  value={rule.priorities}
+                  options={PRIORITIES}
+                  separator=","
+                  placeholder="urgent"
+                  onChange={(priorities) => {
+                    set({ priorities });
+                  }}
+                />
                 {field('files', rule.filesMin, (filesMin) => ({ filesMin }), { numeric: true })}
                 {field('plan characters', rule.planMinChars, (planMinChars) => ({ planMinChars }), {
                   numeric: true,

@@ -3,6 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { BOARD_ID, PROJECT_ID, USER_ID, boardServer } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
+import { BOARD_VALUES, knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
 import { noteTitle } from './NotesDialog';
 import type { Note } from './queries';
@@ -121,12 +122,26 @@ describe('NotesDialog', () => {
     expect(list.queryByRole('button', { name: 'Make a ticket' })).not.toBeInTheDocument();
   });
 
+  it('offers the labels the notes of the board already carry', async () => {
+    const api = noteServer([]);
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    const dialog = await openNotes();
+    const labels = dialog.getByRole('combobox', { name: 'Labels of the note' });
+    await userEvent.click(labels);
+    const list = dialog.getByRole('listbox', { name: 'Labels of the note' });
+    await waitFor(() => {
+      expect(optionNames(list)).toEqual(BOARD_VALUES.noteLabels);
+    });
+    await userEvent.click(within(list).getByRole('option', { name: 'ux' }));
+    expect(labels).toHaveValue('ux, ');
+  });
+
   it('offers to count a similar note or to add it anyway', async () => {
     const api = noteServer([note(1, { title: 'Cache never expires' })]);
     const dialog = await openNotes();
     await dialog.findByText('Cache never expires');
     await userEvent.type(dialog.getByRole('textbox', { name: 'New note' }), 'cache never expires');
-    await userEvent.type(dialog.getByRole('textbox', { name: 'Labels of the note' }), 'ui, web');
+    await userEvent.type(dialog.getByRole('combobox', { name: 'Labels of the note' }), 'ui, web');
     await userEvent.click(dialog.getByRole('button', { name: 'Add note' }));
 
     const similar = within(await dialog.findByRole('alert'));

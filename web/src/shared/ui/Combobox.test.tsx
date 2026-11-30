@@ -1,0 +1,251 @@
+import { render, screen, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { useState, type KeyboardEvent } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { Combobox, suggest } from './Combobox';
+
+const LABELS = ['ui', 'api', 'Apple', 'docs', 'rapid'];
+
+function Field({
+  initial = '',
+  options = LABELS,
+  separator,
+  readOnly,
+  problem,
+  onKeyDown,
+}: {
+  initial?: string;
+  options?: readonly string[];
+  separator?: string;
+  readOnly?: boolean;
+  problem?: string;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
+    <Combobox
+      aria-label="Labels"
+      value={value}
+      onChange={setValue}
+      options={options}
+      {...(separator === undefined ? {} : { separator })}
+      {...(readOnly === undefined ? {} : { readOnly })}
+      {...(problem === undefined ? {} : { problem })}
+      {...(onKeyDown === undefined ? {} : { onKeyDown })}
+    />
+  );
+}
+
+function field() {
+  return screen.getByRole('combobox', { name: 'Labels' });
+}
+
+function shown() {
+  return screen.queryAllByRole('option').map((option) => option.textContent);
+}
+
+describe('Combobox', () => {
+  it('follows the combobox pattern with a hidden list until it opens', async () => {
+    render(<Field />);
+    const input = field();
+    expect(input).toHaveAttribute('aria-autocomplete', 'list');
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+    const listId = input.getAttribute('aria-controls') ?? '';
+    expect(document.getElementById(listId)).toHaveAttribute('role', 'listbox');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    await userEvent.click(input);
+    await userEvent.keyboard('{ArrowDown}');
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    const list = screen.getByRole('listbox', { name: 'Labels' });
+    expect(list).toHaveAttribute('id', listId);
+    const first = within(list).getAllByRole('option')[0];
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', first?.id);
+  });
+
+  it('filters while typing, ignoring case, those starting with the text first', async () => {
+    render(<Field />);
+    await userEvent.type(field(), 'AP');
+    expect(shown()).toEqual(['api', 'Apple', 'rapid']);
+    await userEvent.clear(field());
+    await userEvent.type(field(), 'docs');
+    expect(shown()).toEqual(['docs']);
+  });
+
+  it('moves through the list with the arrow keys, wrapping at both ends', async () => {
+    render(<Field options={['one', 'two', 'three']} />);
+    const input = field();
+    await userEvent.click(input);
+    await userEvent.keyboard('{ArrowUp}');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('three');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('one');
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('three');
+    await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument();
+  });
+
+  it('takes the chosen value on Enter and keeps Enter for the form otherwise', async () => {
+    const keys = vi.fn();
+    render(
+      <Field
+        onKeyDown={(event) => {
+          keys(event.key);
+        }}
+      />,
+    );
+    const input = field();
+    await userEvent.type(input, 'doc');
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(input).toHaveValue('docs');
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(keys).not.toHaveBeenCalledWith('Enter');
+    await userEvent.keyboard('{Enter}');
+    expect(keys).toHaveBeenCalledWith('Enter');
+  });
+
+  it('closes on the first Escape and lets the second one through', async () => {
+    const outer = vi.fn();
+    render(
+      <div
+        onKeyDown={(event) => {
+          outer(event.key);
+        }}
+      >
+        <Field />
+      </div>,
+    );
+    await userEvent.type(field(), 'a');
+    await userEvent.keyboard('{Escape}');
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    expect(outer).not.toHaveBeenCalledWith('Escape');
+    await userEvent.keyboard('{Escape}');
+    expect(outer).toHaveBeenCalledWith('Escape');
+    expect(field()).toHaveValue('a');
+  });
+
+  it('accepts a value it does not know and marks it as new without covering the form', async () => {
+    const outer = vi.fn();
+    render(
+      <div
+        onKeyDown={(event) => {
+          outer(event.key);
+        }}
+      >
+        <Field />
+      </div>,
+    );
+    const input = field();
+    await userEvent.type(input, 'release-blocker');
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(input).toHaveAccessibleDescription('new');
+    expect(screen.getByText('new')).toHaveAttribute('title', 'release-blocker is not in use yet');
+    await userEvent.keyboard('{Escape}');
+    expect(outer).toHaveBeenCalledWith('Escape');
+    expect(input).toHaveValue('release-blocker');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'api');
+    expect(shown()).toEqual(['api', 'rapid']);
+    expect(input).not.toHaveAccessibleDescription();
+    expect(screen.queryByText('new')).not.toBeInTheDocument();
+  });
+
+  it('marks nothing as new while the known values are still loading', () => {
+    render(<Combobox aria-label="Labels" value="ui" onChange={vi.fn()} options={undefined} />);
+    expect(field()).not.toHaveAccessibleDescription();
+    expect(screen.queryByText('new')).not.toBeInTheDocument();
+  });
+
+  it('keeps a description of its own next to the new badge', () => {
+    render(
+      <>
+        <p id="hint">One word</p>
+        <Combobox
+          aria-label="Labels"
+          aria-describedby="hint"
+          value="fresh"
+          onChange={vi.fn()}
+          options={LABELS}
+        />
+      </>,
+    );
+    expect(field()).toHaveAccessibleDescription('One word new');
+  });
+
+  it('completes the last entry of a list and leaves out entries already in it', async () => {
+    render(<Field initial="ui, " separator="," />);
+    const input = field();
+    await userEvent.click(input);
+    await userEvent.keyboard('{ArrowDown}');
+    expect(shown()).toEqual(['api', 'Apple', 'docs', 'rapid']);
+    await userEvent.type(input, 'ra');
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(input).toHaveValue('ui, rapid, ');
+    await userEvent.type(input, 'ui');
+    expect(shown()).toEqual([]);
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('picks a value with the mouse and keeps the focus in the field', async () => {
+    render(<Field />);
+    const input = field();
+    await userEvent.type(input, 'p');
+    await userEvent.click(screen.getByRole('option', { name: 'Apple' }));
+    expect(input).toHaveValue('Apple');
+    expect(input).toHaveFocus();
+  });
+
+  it('stays closed after a mouse choice inside the label of the field', async () => {
+    render(
+      <label>
+        <span id="labels-name">Labels</span>
+        <Combobox aria-labelledby="labels-name" value="p" onChange={vi.fn()} options={LABELS} />
+      </label>,
+    );
+    await userEvent.click(field());
+    await userEvent.click(screen.getByRole('option', { name: 'Apple' }));
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('offers nothing while read only', async () => {
+    const keys = vi.fn();
+    render(
+      <Field
+        readOnly
+        initial="ui"
+        onKeyDown={(event) => {
+          keys(event.key);
+        }}
+      />,
+    );
+    await userEvent.click(field());
+    await userEvent.keyboard('{ArrowDown}');
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    expect(keys).toHaveBeenCalledWith('ArrowDown');
+  });
+
+  it('says why there are no suggestions while the list is open', async () => {
+    render(<Field options={[]} problem="Known values could not be loaded." />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    await userEvent.type(field(), 'x');
+    expect(screen.getByRole('status')).toHaveTextContent('Known values could not be loaded.');
+    expect(screen.queryByText('new')).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});
+
+describe('suggest', () => {
+  it('drops repeated options and marks only an unknown entry as new', () => {
+    expect(suggest(['ui', 'ui', 'api'], '')).toEqual({ matches: ['ui', 'api'], fresh: null });
+    expect(suggest(['ui'], ' UI ')).toEqual({ matches: ['ui'], fresh: 'UI' });
+    expect(suggest(['ui', 'api'], 'ui,api', ',')).toEqual({ matches: ['api'], fresh: null });
+    expect(suggest(['ui'], 'ui, ui', ',')).toEqual({ matches: [], fresh: null });
+  });
+});

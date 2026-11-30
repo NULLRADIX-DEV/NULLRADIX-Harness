@@ -1,0 +1,130 @@
+use crate::{AccountSlug, DispatcherConfig, EFFORT_LEVELS, MODEL_ALIASES, model_problem};
+
+use super::account_choice::ACCOUNT_LABEL_PREFIX;
+use super::escalation::{EFFORT_LABEL, MODEL_LABEL};
+use super::profile_choice::PROFILE_LABEL_PREFIX;
+
+/// Labels the dispatcher reads under `config`, each once; refused models are left out.
+#[must_use]
+pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Vec<String> {
+    let plain = [
+        config.opt_in_label.as_deref(),
+        config.opt_out_label.as_deref(),
+        config.autopilot.except_label.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::to_owned);
+    let profiles = config
+        .profiles
+        .iter()
+        .map(|profile| format!("{PROFILE_LABEL_PREFIX}{}", profile.name));
+    let models = MODEL_ALIASES
+        .iter()
+        .filter(|model| model_problem(model, config.allow_fable).is_none())
+        .map(|model| format!("{MODEL_LABEL}{model}"));
+    let efforts = EFFORT_LEVELS
+        .iter()
+        .map(|effort| format!("{EFFORT_LABEL}{effort}"));
+    let accounts = accounts
+        .iter()
+        .map(|slug| format!("{ACCOUNT_LABEL_PREFIX}{slug}"));
+    let mut keywords: Vec<String> = Vec::new();
+    for keyword in plain
+        .chain(profiles)
+        .chain(models)
+        .chain(efforts)
+        .chain(accounts)
+    {
+        if !keywords.contains(&keyword) {
+            keywords.push(keyword);
+        }
+    }
+    keywords
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatch_pass::{account_label, label_overrides};
+
+    fn slugs(names: &[&str]) -> Vec<AccountSlug> {
+        names
+            .iter()
+            .map(|name| AccountSlug::parse(name).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn keywords_name_the_switch_labels_profiles_models_efforts_and_accounts() {
+        let config = DispatcherConfig::default();
+        let keywords = label_keywords(&config, &slugs(&["max", "work"]));
+        let switches = [
+            config.opt_in_label.clone().unwrap(),
+            config.opt_out_label.clone().unwrap(),
+            config.autopilot.except_label.clone().unwrap(),
+        ];
+        assert_eq!(keywords[..3], switches);
+        for profile in &config.profiles {
+            assert!(keywords.contains(&format!("profile:{}", profile.name)));
+        }
+        assert!(keywords.contains(&String::from("model:opus[1m]")));
+        assert!(keywords.contains(&String::from("effort:xhigh")));
+        assert_eq!(
+            keywords[keywords.len() - 2..],
+            ["account:max", "account:work"]
+        );
+    }
+
+    #[test]
+    fn fable_is_offered_only_once_it_is_allowed() {
+        let mut config = DispatcherConfig::default();
+        let refused = label_keywords(&config, &[]);
+        assert!(
+            !refused
+                .iter()
+                .any(|keyword| keyword.contains("fable") || keyword == "model:best")
+        );
+        config.allow_fable = true;
+        let allowed = label_keywords(&config, &[]);
+        assert!(allowed.contains(&String::from("model:fable")));
+        assert!(allowed.contains(&String::from("model:best")));
+    }
+
+    #[test]
+    fn a_label_set_twice_is_offered_once() {
+        let mut config = DispatcherConfig::default();
+        config.opt_out_label.clone_from(&config.opt_in_label);
+        let keywords = label_keywords(&config, &[]);
+        let opt_in = config.opt_in_label.clone().unwrap();
+        assert_eq!(
+            keywords
+                .iter()
+                .filter(|keyword| **keyword == opt_in)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn every_keyword_reads_back_as_what_it_names() {
+        let config = DispatcherConfig::default();
+        for keyword in label_keywords(&config, &slugs(&["max"])) {
+            let labels = vec![keyword.clone()];
+            let read = label_overrides(&config, &labels);
+            let named = keyword
+                .strip_prefix(MODEL_LABEL)
+                .is_none_or(|model| read.model.as_deref() == Some(model))
+                && keyword
+                    .strip_prefix(EFFORT_LABEL)
+                    .is_none_or(|effort| read.effort.as_deref() == Some(effort))
+                && keyword
+                    .strip_prefix(PROFILE_LABEL_PREFIX)
+                    .is_none_or(|name| config.profile(name).is_some())
+                && keyword
+                    .strip_prefix(ACCOUNT_LABEL_PREFIX)
+                    .is_none_or(|slug| account_label(&labels) == Some(slug));
+            assert!(named, "{keyword}");
+        }
+    }
+}

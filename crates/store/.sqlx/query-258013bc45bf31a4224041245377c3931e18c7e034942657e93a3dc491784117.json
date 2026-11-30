@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT l.label\n             FROM notes n JOIN note_labels l ON l.note_id = n.id\n             WHERE n.board_id = ?\n             ORDER BY l.label",
+  "describe": {
+    "columns": [
+      {
+        "name": "label",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "note_labels",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "258013bc45bf31a4224041245377c3931e18c7e034942657e93a3dc491784117"
+}

@@ -5,6 +5,7 @@ import { BOARD_ID, board, boardServer, entry, ticket } from '../../test/boardSer
 import { FakeEventSource } from '../../test/eventSource';
 import { statusDto } from '../../test/dispatcherFixture';
 import { json } from '../../test/fakeApi';
+import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
 import { boardKeys, type Board } from '../boards/queries';
 import { ticketKeys } from '../tickets/queries';
@@ -245,7 +246,7 @@ describe('BoardPage', () => {
     await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
     await userEvent.type(form.getByRole('textbox', { name: 'Description' }), 'From the board');
     await userEvent.selectOptions(form.getByRole('combobox', { name: 'Priority' }), 'Urgent');
-    await userEvent.type(form.getByRole('textbox', { name: 'Labels' }), 'web, ui');
+    await userEvent.type(form.getByRole('combobox', { name: 'Labels' }), 'web, ui');
     await userEvent.type(form.getByRole('textbox', { name: 'Depends on' }), 'ARC-0001');
     await userEvent.type(form.getByRole('textbox', { name: 'Acceptance' }), 'It shows up');
     await userEvent.click(form.getByRole('checkbox', { name: 'Needs planning' }));
@@ -266,6 +267,32 @@ describe('BoardPage', () => {
       acceptance: 'It shows up',
       needsPlanning: false,
     });
+  });
+
+  it('offers the labels of the board and the dispatcher keywords for a new ticket', async () => {
+    const { api } = boardServer();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    renderApp('/board');
+    await screen.findByText('Show the board');
+    await userEvent.click(screen.getByRole('button', { name: 'New ticket' }));
+
+    const form = dialog();
+    await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
+    const labels = form.getByRole('combobox', { name: 'Labels' });
+    await userEvent.type(labels, 'web, a');
+    const list = form.getByRole('listbox', { name: 'Labels' });
+    await waitFor(() => {
+      expect(optionNames(list)).toEqual(['api', 'auto', 'account:max', 'profile:large']);
+    });
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(labels).toHaveValue('web, auto, ');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
+
+    expect(await screen.findByText('ARC-0002 created.')).toBeInTheDocument();
+    const [request] = api.requests(
+      `POST /api/v1/projects/${board().projectId}/boards/${BOARD_ID}/tickets`,
+    );
+    expect(await request?.clone().json()).toMatchObject({ labels: ['web', 'auto'] });
   });
 
   it('names the existing ticket of a duplicate and creates it anyway on request', async () => {

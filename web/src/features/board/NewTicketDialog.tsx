@@ -13,6 +13,8 @@ import { Modal } from './Modal';
 import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
+import { Combobox } from '../../shared/ui/Combobox';
+import { useTicketLabelChoices } from '../knownValues/queries';
 
 interface Draft {
   title: string;
@@ -63,6 +65,8 @@ export function NewTicketDialog({
   const [asking, setAsking] = useState(false);
   const create = useCreateTicket();
   const titleId = useId();
+  const labelsId = useId();
+  const labels = useTicketLabelChoices(board.projectId, board.id);
   const dirty = [draft.title, draft.description, draft.labels, draft.acceptance, draft.dependsOn]
     .map((text) => text.trim())
     .some((text) => text !== '');
@@ -139,13 +143,16 @@ export function NewTicketDialog({
           </select>
         </label>
         <label className="field">
-          <span>Labels</span>
-          <input
+          <span id={labelsId}>Labels</span>
+          <Combobox
+            aria-labelledby={labelsId}
             value={draft.labels}
+            options={labels.options}
+            problem={labels.problem}
+            separator=","
             placeholder="comma separated"
-            autoComplete="off"
-            onChange={(event) => {
-              edit({ labels: event.target.value });
+            onChange={(text) => {
+              edit({ labels: text });
             }}
           />
         </label>

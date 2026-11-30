@@ -1,0 +1,705 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "other board",
+    "request": {
+      "body": {
+        "name": "Side"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-4>",
+        "name": "Side",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "nothing is known yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/known-values"
+    },
+    "response": {
+      "json": {
+        "assignees": [],
+        "labels": [],
+        "noteLabels": [],
+        "targetBranches": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "labelled ticket",
+    "request": {
+      "body": {
+        "labels": [
+          "ui, api"
+        ],
+        "targetBranch": "release/2",
+        "title": "Login page"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-5>",
+        "key": "ARC-0001",
+        "labels": [
+          "ui",
+          "api"
+        ],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": "release/2",
+        "title": "Login page",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "second ticket",
+    "request": {
+      "body": {
+        "labels": [
+          "api",
+          "model:opus"
+        ],
+        "targetBranch": "main",
+        "title": "Login api"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-6>",
+        "key": "ARC-0002",
+        "labels": [
+          "api",
+          "model:opus"
+        ],
+        "needsPlanning": true,
+        "number": 2,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": "main",
+        "title": "Login api",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0002",
+      "status": 201
+    }
+  },
+  {
+    "name": "assigned",
+    "request": {
+      "body": {
+        "assignee": "zoe",
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/tickets/ARC-1"
+    },
+    "response": {
+      "json": {
+        "comments": [],
+        "history": [
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "status",
+            "from": null,
+            "note": "created",
+            "to": "backlog"
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "assignee",
+            "from": null,
+            "note": null,
+            "to": "zoe"
+          }
+        ],
+        "steps": [],
+        "ticket": {
+          "acceptance": "",
+          "assignee": "zoe",
+          "blockedReason": null,
+          "boardId": "<ID-2>",
+          "branch": null,
+          "column": "backlog",
+          "consumes": [],
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "createdByName": "tester",
+          "dependents": [],
+          "dependsOn": [],
+          "dependsOpen": [],
+          "description": "",
+          "diagram": "",
+          "handbook": "",
+          "id": "<ID-5>",
+          "key": "ARC-0001",
+          "labels": [
+            "ui",
+            "api"
+          ],
+          "needsPlanning": true,
+          "number": 1,
+          "openQuestions": [],
+          "plan": "",
+          "plannedAt": null,
+          "plannedBy": null,
+          "planningClaimAt": null,
+          "planningClaimBy": null,
+          "priority": "normal",
+          "produces": [],
+          "projectId": "<ID-1>",
+          "spec": null,
+          "specTask": null,
+          "status": "backlog",
+          "stepsDone": 0,
+          "stepsTotal": 0,
+          "targetBranch": "release/2",
+          "title": "Login page",
+          "touches": [],
+          "unlocks": [],
+          "updatedAt": "<TIME>",
+          "version": 2,
+          "waiting": false,
+          "worktree": null
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "ticket on the other board",
+    "request": {
+      "body": {
+        "labels": [
+          "side"
+        ],
+        "title": "Side work"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-7>",
+        "key": "ARC-0003",
+        "labels": [
+          "side"
+        ],
+        "needsPlanning": true,
+        "number": 3,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Side work",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0003",
+      "status": 201
+    }
+  },
+  {
+    "name": "note",
+    "request": {
+      "body": {
+        "labels": [
+          "perf, web"
+        ],
+        "title": "Login page is slow"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/notes"
+    },
+    "response": {
+      "json": {
+        "authorId": "<ID-3>",
+        "authorName": "tester",
+        "boardId": "<ID-2>",
+        "body": "",
+        "createdAt": "<TIME>",
+        "id": "<ID-8>",
+        "labels": [
+          "perf",
+          "web"
+        ],
+        "number": 1,
+        "reason": null,
+        "seenCount": 1,
+        "seenIn": [],
+        "source": null,
+        "state": "open",
+        "ticketKey": null,
+        "title": "Login page is slow",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/notes/1",
+      "status": 201
+    }
+  },
+  {
+    "name": "question",
+    "request": {
+      "body": {
+        "tags": [
+          "storage",
+          "arch"
+        ],
+        "title": "Which cache?"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/questions"
+    },
+    "response": {
+      "json": {
+        "comments": [],
+        "question": {
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "decision": null,
+          "dependsOn": [],
+          "description": "",
+          "id": "<ID-9>",
+          "key": "ARC-Q0001",
+          "number": 1,
+          "occasion": null,
+          "optionCount": 0,
+          "originKind": "human",
+          "originName": "tester",
+          "originSession": null,
+          "projectId": "<ID-1>",
+          "ready": true,
+          "researched": false,
+          "state": "open",
+          "tags": [
+            "storage",
+            "arch"
+          ],
+          "tickets": [],
+          "title": "Which cache?",
+          "updatedAt": "<TIME>",
+          "version": 1,
+          "waitingOn": []
+        },
+        "research": []
+      },
+      "location": "/api/v1/questions/ARC-Q0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "account",
+    "request": {
+      "body": {
+        "name": "Max"
+      },
+      "method": "POST",
+      "path": "/api/v1/accounts"
+    },
+    "response": {
+      "json": {
+        "configDir": "<HOME>/data/accounts/max",
+        "createdAt": "<TIME>",
+        "enabled": true,
+        "fallback": false,
+        "hasRunToken": false,
+        "id": "<ID-10>",
+        "limitFiveHour": null,
+        "limitWeek": null,
+        "name": "Max",
+        "pauseReason": null,
+        "pausedUntil": null,
+        "slug": "max",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/accounts/<ID-10>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board values",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/known-values"
+    },
+    "response": {
+      "json": {
+        "assignees": [
+          "zoe"
+        ],
+        "labels": [
+          "api",
+          "model:opus",
+          "ui"
+        ],
+        "noteLabels": [
+          "perf",
+          "web"
+        ],
+        "targetBranches": [
+          "main",
+          "release/2"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "project values",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/known-values"
+    },
+    "response": {
+      "json": {
+        "questionTags": [
+          "arch",
+          "storage"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "values of every board",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/known-values"
+    },
+    "response": {
+      "json": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "labelKeywords": [
+          "auto",
+          "manual",
+          "interactive",
+          "profile:small",
+          "profile:medium",
+          "profile:large",
+          "model:default",
+          "model:sonnet",
+          "model:opus",
+          "model:haiku",
+          "model:opusplan",
+          "model:sonnet[1m]",
+          "model:opus[1m]",
+          "model:opusplan[1m]",
+          "effort:low",
+          "effort:medium",
+          "effort:high",
+          "effort:xhigh",
+          "effort:max",
+          "account:default",
+          "account:max"
+        ],
+        "labels": [
+          "api",
+          "model:opus",
+          "side",
+          "ui"
+        ],
+        "models": [
+          "default",
+          "sonnet",
+          "opus",
+          "haiku",
+          "fable",
+          "best",
+          "opusplan",
+          "sonnet[1m]",
+          "opus[1m]",
+          "opusplan[1m]",
+          "fable[1m]"
+        ],
+        "permissionModes": [
+          "default",
+          "acceptEdits",
+          "plan",
+          "auto",
+          "dontAsk",
+          "bypassPermissions"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "other project",
+    "request": {
+      "body": {
+        "key": "WEB",
+        "name": "Web"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-11>",
+        "key": "WEB",
+        "name": "Web",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-11>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a board of another project is not found",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-11>/boards/<ID-2>/known-values"
+    },
+    "response": {
+      "json": {
+        "code": "board-not-found",
+        "detail": "board <ID-2> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:board-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a missing board is not found",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-12>/known-values"
+    },
+    "response": {
+      "json": {
+        "code": "board-not-found",
+        "detail": "board <ID-12> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:board-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a missing project is not found",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-12>/known-values"
+    },
+    "response": {
+      "json": {
+        "code": "project-not-found",
+        "detail": "project <ID-12> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:project-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a project id is a uuid",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/arc/known-values"
+    },
+    "response": {
+      "json": {
+        "code": "path-invalid",
+        "detail": "Invalid URL: Cannot parse `projectId` with value `arc`: UUID parsing failed: invalid character: found `r` at 1",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:path-invalid"
+      },
+      "status": 422
+    }
+  }
+]

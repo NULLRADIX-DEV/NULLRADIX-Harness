@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { USER_ID, boardServer, entry, step, stepId, ticket } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
 import { json, problem } from '../../test/fakeApi';
+import { knownValueRoutes, optionNames } from '../../test/knownValues';
+import { KNOWN_VALUES_PROBLEM } from '../knownValues/queries';
 import { renderApp } from '../../test/renderApp';
 import type { HistoryLine, Step, Ticket } from '../tickets/queries';
 import { CONFLICT_MESSAGE, STEP_CONFLICT_MESSAGE } from './messages';
@@ -87,7 +89,7 @@ describe('TicketPanel', () => {
     expect(panel.getByRole('textbox', { name: 'Title' })).toHaveValue('Show the board');
     expect(panel.getByText(/Version 1/)).toBeInTheDocument();
     expect(panel.getByRole('combobox', { name: 'Status' })).toHaveValue('backlog');
-    expect(panel.getByRole('textbox', { name: 'Labels' })).toHaveValue('web');
+    expect(panel.getByRole('combobox', { name: 'Labels' })).toHaveValue('web');
     expect(panel.getByRole('tab', { name: 'Description' })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -126,7 +128,7 @@ describe('TicketPanel', () => {
     const { api } = server();
     renderApp('/board');
     const panel = await openTicket();
-    const labels = panel.getByRole('textbox', { name: 'Labels' });
+    const labels = panel.getByRole('combobox', { name: 'Labels' });
     await userEvent.type(labels, ', ui ,');
     await userEvent.tab();
 
@@ -138,12 +140,83 @@ describe('TicketPanel', () => {
     expect(labels).toHaveValue('web, ui');
   });
 
+  it('offers the labels of the board and the dispatcher keywords, and saves the choice', async () => {
+    const { api } = server();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    renderApp('/board');
+    const panel = await openTicket();
+    const labels = panel.getByRole('combobox', { name: 'Labels' });
+    await userEvent.type(labels, ', ');
+    const list = await panel.findByRole('listbox', { name: 'Labels' });
+    await waitFor(() => {
+      expect(optionNames(list)).toEqual([
+        'api',
+        'docs',
+        'auto',
+        'profile:large',
+        'model:opus',
+        'effort:high',
+        'account:max',
+      ]);
+    });
+    await userEvent.type(labels, 'opu');
+    expect(optionNames(list)).toEqual(['model:opus']);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(labels).toHaveValue('web, model:opus, ');
+    await userEvent.keyboard('{Enter}');
+
+    await panel.findByText(/Version 2/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      labels: ['web', 'model:opus'],
+      version: 1,
+    });
+  });
+
+  it('offers the assignees and target branches the board already holds', async () => {
+    const { api } = server();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.click(panel.getByRole('combobox', { name: 'Assignee' }));
+    const assignees = await panel.findByRole('listbox', { name: 'Assignee' });
+    await waitFor(() => {
+      expect(optionNames(assignees)).toEqual(['Ann', 'Ben']);
+    });
+    await userEvent.click(panel.getByRole('combobox', { name: 'Target branch' }));
+    const branches = await panel.findByRole('listbox', { name: 'Target branch' });
+    expect(optionNames(branches)).toEqual(['main', 'release/2']);
+    await userEvent.click(within(branches).getByRole('option', { name: 'release/2' }));
+    await userEvent.tab();
+
+    await panel.findByText(/Version 2/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      targetBranch: 'release/2',
+      version: 1,
+    });
+  });
+
+  it('says so when the known values cannot be loaded and still takes typed text', async () => {
+    const { api } = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    const assignee = panel.getByRole('combobox', { name: 'Assignee' });
+    await userEvent.type(assignee, 'Ann');
+    expect(await panel.findByRole('status')).toHaveTextContent(KNOWN_VALUES_PROBLEM);
+    await userEvent.tab();
+
+    await panel.findByText(/Version 2/);
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      assignee: 'Ann',
+      version: 1,
+    });
+  });
+
   it('saves a target branch and shows where the work happens', async () => {
     const { api } = server();
     renderApp('/board');
     const panel = await openTicket();
     expect(panel.queryByRole('region', { name: 'Work' })).not.toBeInTheDocument();
-    await userEvent.type(panel.getByRole('textbox', { name: 'Target branch' }), ' release/2 ');
+    await userEvent.type(panel.getByRole('combobox', { name: 'Target branch' }), ' release/2 ');
     await userEvent.tab();
 
     await panel.findByText(/Version 2/);
@@ -293,7 +366,7 @@ describe('TicketPanel', () => {
     const work = await panel.findByRole('region', { name: 'Work' });
     expect(within(work).getByText('ticket/ARC-0001-show-the-board')).toBeInTheDocument();
     expect(within(work).getByText('C:/work/arches-worktrees/ARC-0001')).toBeInTheDocument();
-    const target = panel.getByRole('textbox', { name: 'Target branch' });
+    const target = panel.getByRole('combobox', { name: 'Target branch' });
     expect(target).toHaveAttribute('readonly');
     expect(target).toHaveAttribute('title', 'Fixed once the ticket has started');
   });
@@ -303,7 +376,7 @@ describe('TicketPanel', () => {
     renderApp('/board');
     const panel = await openTicket();
     api.set(`PATCH ${BASE}`, () => problem(422, 'target-branch-locked', 'locked'));
-    await userEvent.type(panel.getByRole('textbox', { name: 'Target branch' }), 'main');
+    await userEvent.type(panel.getByRole('combobox', { name: 'Target branch' }), 'main');
     await userEvent.tab();
 
     expect(await panel.findByRole('alert')).toHaveTextContent(
@@ -490,7 +563,7 @@ describe('TicketPanel', () => {
     const fake = server();
     renderApp('/board');
     const panel = await openTicket();
-    await userEvent.type(panel.getByRole('textbox', { name: 'Assignee' }), 'Ann');
+    await userEvent.type(panel.getByRole('combobox', { name: 'Assignee' }), 'Ann');
     await changeElsewhere(fake, { labels: ['other'] });
     await userEvent.tab();
 

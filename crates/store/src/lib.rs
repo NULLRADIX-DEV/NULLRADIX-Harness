@@ -18,6 +18,7 @@ mod error;
 mod favorites;
 mod hooks;
 mod inbox;
+mod known_values;
 mod merge_jobs;
 mod notes;
 mod projects;
