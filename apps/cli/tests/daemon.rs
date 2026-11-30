@@ -359,6 +359,27 @@ fn no_restart_when_an_update_begins_while_the_daemon_stops() {
 }
 
 #[test]
+fn stop_with_a_pid_ends_only_that_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let ended = Daemon::start(home.path()).reaped();
+    let pid = discovered(home.path())["pid"].as_u64().unwrap();
+    let other = run(home.path(), &["stop", "--pid", &(pid + 1).to_string()]);
+    assert!(!other.status.success());
+    assert!(
+        stderr(&other).contains(&format!("is process {pid}")),
+        "{}",
+        stderr(&other)
+    );
+    assert!(
+        status(home.path()).status.success(),
+        "another daemon must keep running"
+    );
+    let stopped = run(home.path(), &["stop", "--pid", &pid.to_string()]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
+    assert!(ended.recv().unwrap().unwrap().success());
+}
+
+#[test]
 fn an_agent_cannot_stop_the_daemon() {
     let home = tempfile::tempdir().unwrap();
     let _daemon = Daemon::start(home.path());

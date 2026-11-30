@@ -36,10 +36,10 @@ mod windows {
                 thread::sleep(Duration::from_secs(120));
                 return ExitCode::SUCCESS;
             }
-            // the polite stop the script tries before it ends a daemon
+            // the polite stop the script tries before it ends a daemon; it notes the arguments
             Some("stop") => {
                 let beside = env::current_exe().unwrap().with_file_name(STOP_ASKED);
-                fs::write(beside, "").unwrap();
+                fs::write(beside, args.join(" ")).unwrap();
                 return ExitCode::SUCCESS;
             }
             _ => {}
@@ -50,8 +50,8 @@ mod windows {
                 runs_are_counted_moved_aside_and_ended_on_uninstall,
             ),
             (
-                "an_update_asks_the_daemon_to_stop_and_keeps_runs",
-                an_update_asks_the_daemon_to_stop_and_keeps_runs,
+                "an_update_asks_its_daemon_to_stop_and_keeps_a_run",
+                an_update_asks_its_daemon_to_stop_and_keeps_a_run,
             ),
             (
                 "programs_that_are_not_ours_are_left_alone",
@@ -99,10 +99,11 @@ mod windows {
         }
 
         fn script(&self, mode: &str) -> i32 {
-            self.script_with(mode, &[("NULLRADIX_BIN_DIR", self.install().as_os_str())])
+            self.script_with(mode, Some(&self.install()), &[])
         }
 
-        fn script_with(&self, mode: &str, vars: &[(&str, &std::ffi::OsStr)]) -> i32 {
+        /// Runs the script with this folder, or none, and further arguments.
+        fn script_with(&self, mode: &str, dir: Option<&Path>, extra: &[&str]) -> i32 {
             let file = self.root.path().join("installer.ps1");
             fs::write(&file, SCRIPT).unwrap();
             let mut command = Command::new("powershell.exe");
@@ -116,10 +117,10 @@ mod windows {
                 ])
                 .arg(&file)
                 .args(["-Mode", mode])
-                .env_remove("NULLRADIX_BIN_DIR")
-                .env_remove("NULLRADIX_PATH_KEY");
-            for (name, value) in vars {
-                command.env(name, value);
+                .args(extra)
+                .env_remove("NULLRADIX_BIN_DIR");
+            if let Some(dir) = dir {
+                command.env("NULLRADIX_BIN_DIR", dir);
             }
             command.status().unwrap().code().unwrap()
         }
@@ -131,7 +132,12 @@ mod windows {
                 fs::create_dir_all(dir).unwrap();
             }
             fs::copy(env::current_exe().unwrap(), &program).unwrap();
-            Command::new(&program)
+            self.again(name, role)
+        }
+
+        /// One more process of a stand-in already in place.
+        fn again(&self, name: &str, role: &str) -> Child {
+            Command::new(self.install().join(name))
                 .args(["--stand-in", role])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -178,21 +184,23 @@ mod windows {
         assert_eq!(folder.names(), Vec::<String>::new());
     }
 
-    fn an_update_asks_the_daemon_to_stop_and_keeps_runs() {
+    fn an_update_asks_its_daemon_to_stop_and_keeps_a_run() {
         let folder = Folder::new();
         let mut daemon = folder.stand_in("nullradix.exe", "serve");
+        let mut run = folder.again("nullradix.exe", "run-supervisor");
         let mut app = folder.stand_in("nullradix-desktop.exe", "--hidden");
         assert_eq!(folder.script("servers"), 2);
-        assert_eq!(folder.script("runs"), 0);
+        assert_eq!(folder.script("runs"), 1);
         assert_eq!(folder.script("update"), 0);
-        assert!(
-            folder.install().join(STOP_ASKED).is_file(),
-            "nullradix stop came first"
-        );
+        // the stop names the daemon of this folder; one of another install is never asked
+        let asked = fs::read_to_string(folder.install().join(STOP_ASKED)).unwrap();
+        assert_eq!(asked, format!("stop --pid {}", daemon.id()));
         assert!(daemon.wait().is_ok());
         assert!(app.wait().is_ok());
-        assert!(!still_runs(&mut daemon));
+        assert!(still_runs(&mut run), "an update keeps runs going");
         assert_eq!(folder.script("servers"), 0);
+        assert_eq!(folder.script("runs"), 1);
+        end(run);
     }
 
     fn programs_that_are_not_ours_are_left_alone() {
@@ -257,24 +265,23 @@ mod windows {
             ))
         };
         let install = folder.install();
-        let vars = [
-            ("NULLRADIX_BIN_DIR", install.as_os_str()),
-            ("NULLRADIX_PATH_KEY", std::ffi::OsStr::new(&key)),
-        ];
+        let on_key = ["-PathKey", key.as_str()];
         let added = format!("{start};{}\r\nExpandString", install.display());
-        assert_eq!(folder.script_with("path-add", &vars), 0);
+        assert_eq!(folder.script_with("path-add", Some(&install), &on_key), 0);
         assert_eq!(read(), added);
         // a second install adds nothing, also when the folder is spelled with a trailing slash
         let slashed = PathBuf::from(format!("{}\\", install.display()));
-        let vars_slashed = [
-            ("NULLRADIX_BIN_DIR", slashed.as_os_str()),
-            ("NULLRADIX_PATH_KEY", std::ffi::OsStr::new(&key)),
-        ];
-        assert_eq!(folder.script_with("path-add", &vars_slashed), 0);
+        assert_eq!(folder.script_with("path-add", Some(&slashed), &on_key), 0);
         assert_eq!(read(), added);
-        assert_eq!(folder.script_with("path-remove", &vars), 0);
+        assert_eq!(
+            folder.script_with("path-remove", Some(&install), &on_key),
+            0
+        );
         assert_eq!(read(), format!("{start}\r\nExpandString"));
-        assert_eq!(folder.script_with("path-remove", &vars), 0);
+        assert_eq!(
+            folder.script_with("path-remove", Some(&install), &on_key),
+            0
+        );
         registry(&format!(
             r"[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('{key}')"
         ));
@@ -283,7 +290,8 @@ mod windows {
 
     fn a_missing_folder_is_reported() {
         let folder = Folder::new();
-        assert_eq!(folder.script_with("update", &[]), 1);
-        assert_eq!(folder.script_with("runs", &[]), 1);
+        // below zero: a count of 1 would read as one running session
+        assert_eq!(folder.script_with("update", None, &[]), -1);
+        assert_eq!(folder.script_with("runs", None, &[]), -1);
     }
 }

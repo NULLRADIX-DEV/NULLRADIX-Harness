@@ -1,11 +1,16 @@
 # The installer's work on NULLRADIX_BIN_DIR: its own programs, their processes and the user PATH.
-param([Parameter(Mandatory = $true)][ValidateSet('install', 'update', 'runs', 'servers', 'uninstall', 'path-add', 'path-remove')][string]$Mode)
+# The hooks pass only the mode; tests point PathKey at a registry key of their own.
+param(
+    [Parameter(Mandatory = $true)][ValidateSet('install', 'update', 'runs', 'servers', 'uninstall', 'path-add', 'path-remove')][string]$Mode,
+    [string]$PathKey = 'Environment'
+)
 
 $ErrorActionPreference = 'Stop'
 $dir = $env:NULLRADIX_BIN_DIR
 if (-not $dir) {
     [Console]::Error.WriteLine('NULLRADIX_BIN_DIR is not set')
-    exit 1
+    # below zero like any failed step: a count of 1 would read as one running session
+    exit -1
 }
 $dir = $dir.TrimEnd([char]92)
 # marks renamed program files; the next update deletes the ones no process holds
@@ -31,13 +36,13 @@ function Test-Server($process) {
 }
 
 function Stop-Daemon {
-    $program = Join-Path $dir 'nullradix.exe'
-    if (-not (Test-Path -LiteralPath $program)) { return }
-    if (@(Get-OwnProcesses | Where-Object { $_.CommandLine -match '\sserve(\s|$)' }).Count -eq 0) { return }
-    # the daemon ends its requests and keeps its runs; a force-stop comes only after
-    & $program stop | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        [Console]::Error.WriteLine("nullradix stop failed with $LASTEXITCODE; the daemon is ended instead")
+    # only a daemon of this folder, named by its process; one of another install stays
+    foreach ($daemon in @(Get-OwnProcesses | Where-Object { $_.CommandLine -match '\sserve(\s|$)' })) {
+        # the daemon ends its requests and keeps its runs; a force-stop comes only after
+        & $daemon.ExecutablePath stop --pid $daemon.ProcessId | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            [Console]::Error.WriteLine("nullradix stop --pid $($daemon.ProcessId) failed with $LASTEXITCODE; the daemon is ended instead")
+        }
     }
 }
 
@@ -47,7 +52,7 @@ function Stop-Matching([scriptblock]$filter) {
         $running = @(Get-OwnProcesses | Where-Object $filter)
         if ($running.Count -eq 0) { return }
         foreach ($process in $running) {
-            # one that ended meanwhile is no failure
+            # one ended meanwhile is no failure
             $live = Get-Process -Id $process.ProcessId -ErrorAction Ignore
             if ($live) { Stop-Process -InputObject $live -Force }
         }
@@ -95,8 +100,7 @@ function Remove-OldWeb {
 }
 
 function Set-UserPath([bool]$add) {
-    $name = if ($env:NULLRADIX_PATH_KEY) { $env:NULLRADIX_PATH_KEY } else { 'Environment' }
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($name, $true)
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($PathKey, $true)
     try {
         $path = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         $items = @($path -split ';' | Where-Object { $_ -ne '' })
@@ -109,7 +113,7 @@ function Set-UserPath([bool]$add) {
     } finally {
         $key.Close()
     }
-    if ($name -eq 'Environment') {
+    if ($PathKey -eq 'Environment') {
         # clearing a missing variable tells new terminals the environment changed
         [Environment]::SetEnvironmentVariable('NULLRADIX_PATH_REFRESH', $null, 'User')
     }
@@ -153,7 +157,7 @@ try {
     exit 0
 } catch {
     [Console]::Error.WriteLine("NULLRADIX installer step $Mode failed: $_")
-    # counts use their exit code, so a failure there reads as below zero
+    # counts use their exit code; a failure there reads as below zero
     if ($Mode -eq 'runs' -or $Mode -eq 'servers') { exit -1 }
     exit 1
 }

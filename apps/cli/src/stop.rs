@@ -28,6 +28,9 @@ pub(crate) struct StopArgs {
     /// Start the daemon again on the same port and with the same flags when it was running
     #[arg(long)]
     restart: bool,
+    /// Stop only when the running daemon is this process; the installer names its own
+    #[arg(long, value_name = "PID", conflicts_with = "restart")]
+    pid: Option<u32>,
 }
 
 pub(crate) fn run(
@@ -41,6 +44,11 @@ pub(crate) fn run(
         println!("daemon is not running");
         return Ok(ExitCode::SUCCESS);
     };
+    if let Some(pid) = args.pid
+        && pid != old.pid
+    {
+        bail!("the running daemon is process {}, not {pid}", old.pid);
+    }
     let hold = StartHold::in_dir(&paths.data);
     if args.restart
         && let Some(holder) = hold.holder()?
