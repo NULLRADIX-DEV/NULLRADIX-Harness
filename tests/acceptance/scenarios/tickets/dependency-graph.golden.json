@@ -487,7 +487,7 @@
     "name": "the board with its outside neighbour and the critical path",
     "request": {
       "method": "GET",
-      "path": "/api/v1/projects/<ID-1>/dependency-graph?boardId=<ID-2>"
+      "path": "/api/v1/projects/<ID-1>/dependency-graph?boardId=<ID-2>&includeDone=true"
     },
     "response": {
       "json": {
@@ -580,10 +580,10 @@
     }
   },
   {
-    "name": "the board without finished tickets",
+    "name": "the board leaves finished tickets out by default",
     "request": {
       "method": "GET",
-      "path": "/api/v1/projects/<ID-1>/dependency-graph?boardId=<ID-2>&includeDone=false"
+      "path": "/api/v1/projects/<ID-1>/dependency-graph?boardId=<ID-2>"
     },
     "response": {
       "json": {
@@ -923,6 +923,183 @@
         "type": "urn:nullradix:problem:project-not-found"
       },
       "status": 404
+    }
+  },
+  {
+    "name": "a board of the other project",
+    "request": {
+      "body": {
+        "name": "Web"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-5>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-13>",
+        "name": "Web",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-5>",
+        "projectKey": "WEB",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-5>/boards/<ID-13>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket of the other project needs the base",
+    "request": {
+      "body": {
+        "dependsOn": [
+          "ARC-1"
+        ],
+        "title": "Web login"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-5>/boards/<ID-13>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-13>",
+        "branch": null,
+        "column": "waiting",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [
+          "ARC-0001"
+        ],
+        "dependsOpen": [
+          "ARC-0001"
+        ],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-14>",
+        "key": "WEB-0001",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-5>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Web login",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": true,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/WEB-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "the ticket graph reaches across projects",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/dependency-graph?ticketKey=ARC-1"
+    },
+    "response": {
+      "json": {
+        "criticalPath": [
+          "ARC-0001"
+        ],
+        "cycleEdges": [],
+        "edges": [
+          {
+            "from": "ARC-0001",
+            "to": "ARC-0002"
+          },
+          {
+            "from": "ARC-0002",
+            "to": "ARC-0003"
+          },
+          {
+            "from": "ARC-0001",
+            "to": "WEB-0001"
+          }
+        ],
+        "hiddenDone": 0,
+        "hiddenWithoutEdges": 0,
+        "nodes": [
+          {
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "column": "backlog",
+            "external": false,
+            "key": "ARC-0001",
+            "spec": "001-login",
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 1,
+            "title": "Base"
+          },
+          {
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "column": "waiting",
+            "external": false,
+            "key": "ARC-0002",
+            "spec": "001-login",
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "title": "Form"
+          },
+          {
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "column": "waiting",
+            "external": false,
+            "key": "ARC-0003",
+            "spec": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "title": "Elsewhere"
+          },
+          {
+            "boardId": "<ID-13>",
+            "boardName": "Web",
+            "column": "waiting",
+            "external": false,
+            "key": "WEB-0001",
+            "spec": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "title": "Web login"
+          }
+        ]
+      },
+      "status": 200
     }
   }
 ]

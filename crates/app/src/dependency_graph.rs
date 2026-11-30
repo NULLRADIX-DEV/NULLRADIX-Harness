@@ -35,7 +35,8 @@ pub struct GraphRequest {
     pub board: Option<Id<Board>>,
     pub spec: Option<String>,
     pub ticket: Option<String>,
-    pub include_done: bool,
+    /// Whether finished tickets show; by default only outside the board scope, as in legacy.
+    pub include_done: Option<bool>,
 }
 
 pub struct DependencyGraphService {
@@ -86,8 +87,9 @@ impl DependencyGraphService {
         project: Id<Project>,
         request: GraphRequest,
     ) -> Result<DependencyGraph, AppError> {
-        let include_done = request.include_done;
+        let requested = request.include_done;
         let scope = scope(project, request)?;
+        let include_done = requested.unwrap_or(!matches!(scope, GraphScope::Board(_)));
         match self.repository.graph_tickets(project, &scope).await? {
             GraphSource::Tickets(tickets) => Ok(dependency_graph(tickets, &scope, include_done)),
             GraphSource::NoProject => Err(crate::projects::not_found(project)),
@@ -233,6 +235,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn finished_tickets_show_by_default_except_on_the_board() {
+        let key = |text: &str| TicketKey::parse(text).unwrap();
+        let ticket = |text: &str, status, deps: Vec<(TicketKey, TicketStatus)>| GraphTicket {
+            key: key(text),
+            title: text.into(),
+            status,
+            project: project(),
+            board: board(),
+            board_name: "Main".into(),
+            spec: Some("001".into()),
+            steps_done: 0,
+            steps_total: 0,
+            depends_on: deps,
+        };
+        let tickets = vec![
+            ticket("ARC-1", TicketStatus::Done, Vec::new()),
+            ticket(
+                "ARC-2",
+                TicketStatus::Planned,
+                vec![(key("ARC-1"), TicketStatus::Done)],
+            ),
+        ];
+        let nodes = |request: GraphRequest| {
+            let tickets = tickets.clone();
+            async move {
+                let (graphs, _) = service(Some(GraphSource::Tickets(tickets)));
+                graphs.graph(project(), request).await.unwrap().nodes.len()
+            }
+        };
+        let on_board = GraphRequest {
+            board: Some(board()),
+            ..GraphRequest::default()
+        };
+        let in_spec = GraphRequest {
+            spec: Some("001".into()),
+            ..GraphRequest::default()
+        };
+        let around = GraphRequest {
+            ticket: Some("ARC-2".into()),
+            ..GraphRequest::default()
+        };
+        assert_eq!(nodes(on_board.clone()).await, 0);
+        assert_eq!(nodes(in_spec).await, 2);
+        assert_eq!(nodes(around).await, 2);
+        let with_done = GraphRequest {
+            include_done: Some(true),
+            ..on_board
+        };
+        assert_eq!(nodes(with_done).await, 2);
+    }
+
+    #[tokio::test]
     async fn a_spec_without_tickets_is_an_empty_graph() {
         let (graphs, _) = service(Some(GraphSource::NoScope));
         let request = GraphRequest {
@@ -267,7 +321,7 @@ mod tests {
         ];
         let request = |include_done| GraphRequest {
             board: Some(board()),
-            include_done,
+            include_done: Some(include_done),
             ..GraphRequest::default()
         };
         let (graphs, _) = service(Some(GraphSource::Tickets(tickets.clone())));

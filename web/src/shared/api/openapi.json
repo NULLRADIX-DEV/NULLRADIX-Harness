@@ -5900,7 +5900,7 @@
           {
             "name": "includeDone",
             "in": "query",
-            "description": "Whether done and not needed tickets show; on by default.",
+            "description": "Whether done and not needed tickets show; by default off for a board, on otherwise.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -5937,7 +5937,7 @@
             }
           },
           "422": {
-            "description": "`graph-scope-invalid`: not exactly one scope, or a blank spec",
+            "description": "`graph-scope-invalid`: not exactly one scope or a blank spec; `ticket-id-invalid`: no ticket key; `value-too-long`: the spec is too long",
             "content": {
               "application/json": {
                 "schema": {

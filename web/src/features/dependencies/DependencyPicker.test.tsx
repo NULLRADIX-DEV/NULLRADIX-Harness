@@ -87,6 +87,20 @@ describe('the dependency picker', () => {
     expect(within(section).getByRole('button', { name: '+ Dependency' })).toHaveFocus();
   });
 
+  it('adds a ticket of another board or project by its full key', async () => {
+    const { changes } = server();
+    const section = await openPanel();
+    await userEvent.click(within(section).getByRole('button', { name: '+ Dependency' }));
+    const field = await within(section).findByRole('combobox', { name: 'Find a dependency' });
+    await userEvent.type(field, 'web-9');
+    const typed = await within(section).findByRole('group', { name: 'By key' });
+    expect(within(typed).getByRole('option')).toHaveTextContent('WEB-0009');
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(changes).toEqual([{ dependsOnAdd: ['WEB-0009'], version: 1 }]);
+    });
+  });
+
   it('never picks a locked ticket by click', async () => {
     const { changes } = server();
     const section = await openPanel();

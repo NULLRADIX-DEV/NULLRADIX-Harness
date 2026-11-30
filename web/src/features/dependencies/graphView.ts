@@ -6,7 +6,7 @@ import {
   type GraphLayout,
   type LayoutEdge,
 } from './graphLayout';
-import { matchesTicket } from './picker';
+import { keyMatches, matchesTicket, parseQuery } from './picker';
 
 // Screen point = graph point * scale + (x, y).
 export interface View {
@@ -29,7 +29,11 @@ export interface Rect {
 
 // Below this scale nodes draw as plain boxes without text.
 export const DETAIL_SCALE = 0.45;
+// More drawn nodes than this draw as plain boxes too; a full node is up to ten elements.
+export const DETAIL_NODES = 350;
 export const MAX_SCALE = 2;
+// Even a stage of a few pixels keeps a scale a later fit can work from.
+const MIN_SCALE = 0.001;
 export const ZOOM_STEP = 1.25;
 const FIT_MARGIN = 24;
 
@@ -48,7 +52,7 @@ export function fitView(graph: Size, stage: Size): View {
     (stage.w - 2 * FIT_MARGIN) / graph.w,
     (stage.h - 2 * FIT_MARGIN) / graph.h,
   );
-  const fitted = Math.max(scale, Number.MIN_VALUE);
+  const fitted = Math.max(scale, MIN_SCALE);
   return {
     x: (stage.w - graph.w * fitted) / 2,
     y: (stage.h - graph.h * fitted) / 2,
@@ -77,13 +81,13 @@ export function centerOn(point: { x: number; y: number }, stage: Size, scale: nu
   return { x: stage.w / 2 - point.x * scale, y: stage.h / 2 - point.y * scale, scale };
 }
 
-// The visible part of the graph, grown by half a screen on each side.
+// The visible part of the graph, grown by a quarter screen on each side.
 export function cullRect(view: View, stage: Size): Rect {
   const w = stage.w / view.scale;
   const h = stage.h / view.scale;
   const left = -view.x / view.scale;
   const top = -view.y / view.scale;
-  return { left: left - w / 2, top: top - h / 2, right: left + 1.5 * w, bottom: top + 1.5 * h };
+  return { left: left - w / 4, top: top - h / 4, right: left + 1.25 * w, bottom: top + 1.25 * h };
 }
 
 // Whether the screen of `view` lies inside `rect`.
@@ -206,13 +210,16 @@ export function dependentsOf(key: string, edges: readonly LayoutEdge[]): Set<str
   return found;
 }
 
-// The first node matching `query`, an exact key before a partial match.
+// The first node matching `query`: an exact key, then a key by number, then any text.
 export function findNode(
   nodes: readonly { key: string; title: string }[],
   query: string,
 ): string | null {
-  const text = query.trim().toLowerCase();
-  if (text === '') return null;
-  const exact = nodes.find((node) => node.key.toLowerCase() === text);
-  return exact?.key ?? nodes.find((node) => matchesTicket(node, query))?.key ?? null;
+  const asked = parseQuery(query);
+  if (asked.text === '') return null;
+  const found =
+    nodes.find((node) => node.key.toLowerCase() === asked.text) ??
+    nodes.find((node) => keyMatches(node, asked)) ??
+    nodes.find((node) => matchesTicket(node, asked));
+  return found?.key ?? null;
 }

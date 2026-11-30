@@ -46,9 +46,11 @@ function graph(overrides: Partial<DependencyGraph> = {}): DependencyGraph {
   };
 }
 
-// Chains of 40 tickets, 2000 in all.
+// Chains of 40 tickets with steps, 2000 in all.
 function large(): DependencyGraph {
-  const nodes = Array.from({ length: 2000 }, (_, index) => node(index + 1));
+  const nodes = Array.from({ length: 2000 }, (_, index) =>
+    node(index + 1, { stepsDone: 1, stepsTotal: 3 }),
+  );
   const edges = nodes.flatMap((each, index) =>
     index % 40 === 0 ? [] : [{ from: nodes[index - 1]?.key ?? '', to: each.key }],
   );
@@ -68,17 +70,20 @@ async function openGraph() {
   return screen.findByRole('dialog', { name: 'Dependencies' });
 }
 
+// jsdom lays nothing out; the stage gets the size of a window
+let stageSize = { w: 1200, h: 700 };
+
 beforeEach(() => {
-  // jsdom lays nothing out; the stage gets the size of a window
+  stageSize = { w: 1200, h: 700 };
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.classList.contains('dep-graph-stage') ? 1200 : 0;
+    return this.classList.contains('dep-graph-stage') ? stageSize.w : 0;
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.classList.contains('dep-graph-stage') ? 700 : 0;
+    return this.classList.contains('dep-graph-stage') ? stageSize.h : 0;
   });
 });
 
@@ -137,17 +142,40 @@ describe('DependencyGraphDialog', () => {
     expect(within(dialog).getByText('4 without dependencies hidden')).toBeInTheDocument();
   });
 
+  it('draws too many close nodes as plain boxes on a large screen', async () => {
+    stageSize = { w: 1920, h: 1080 };
+    serve(large());
+    const dialog = await openGraph();
+    await within(dialog).findByText('2000 tickets');
+    for (let step = 0; step < 5; step++) {
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Zoom in' }));
+    }
+    expect(within(dialog).getByRole('button', { name: 'Zoom to 100 %' })).toHaveTextContent('50 %');
+    const svg = within(dialog).getByRole('group', { name: 'Dependency graph' });
+    // more than DETAIL_NODES are near the screen, so all of them are plain boxes
+    expect(svg.querySelectorAll('.dep-graph-dot').length).toBeGreaterThan(0);
+    expect(within(svg).queryAllByRole('button')).toHaveLength(0);
+    expect(document.querySelectorAll('*').length).toBeLessThan(DOM_LIMIT);
+  });
+
   it('keeps 2000 tickets within the DOM budget and finds one by keyboard', async () => {
     serve(large());
     const dialog = await openGraph();
     await within(dialog).findByText('2000 tickets');
     const svg = within(dialog).getByRole('group', { name: 'Dependency graph' });
     await waitFor(() => {
-      expect(svg.querySelectorAll('[data-key]').length).toBeGreaterThan(0);
+      expect(svg.querySelectorAll('.dep-graph-dot').length).toBeGreaterThan(0);
     });
     expect(document.querySelectorAll('*').length).toBeLessThan(DOM_LIMIT);
     // fitted, the nodes are plain boxes without text
     expect(within(svg).queryAllByRole('button')).toHaveLength(0);
+
+    // just past the scale where nodes get their text, the most full nodes fit on the screen
+    for (let step = 0; step < 7; step++) {
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Zoom in' }));
+    }
+    expect(within(dialog).getByRole('button', { name: 'Zoom to 100 %' })).toHaveTextContent('48 %');
+    expect(document.querySelectorAll('*').length).toBeLessThan(DOM_LIMIT);
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Zoom to 100 %' }));
     expect(within(dialog).getByRole('button', { name: 'Zoom to 100 %' })).toHaveTextContent(

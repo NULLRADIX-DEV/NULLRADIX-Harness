@@ -116,7 +116,7 @@ pub(crate) struct GraphQuery {
     spec: Option<String>,
     /// This ticket with everything it needs and everything needing it, across boards.
     ticket_key: Option<String>,
-    /// Whether done and not needed tickets show; on by default.
+    /// Whether done and not needed tickets show; by default off for a board, on otherwise.
     include_done: Option<bool>,
 }
 
@@ -129,7 +129,7 @@ pub(crate) struct GraphQuery {
         (status = 200, body = DependencyGraphDto),
         (status = 401, body = Problem),
         (status = 404, description = "The project, board or ticket does not exist", body = Problem),
-        (status = 422, description = "`graph-scope-invalid`: not exactly one scope, or a blank spec", body = Problem),
+        (status = 422, description = "`graph-scope-invalid`: not exactly one scope or a blank spec; `ticket-id-invalid`: no ticket key; `value-too-long`: the spec is too long", body = Problem),
     )
 )]
 pub(crate) async fn dependency_graph(
@@ -141,7 +141,7 @@ pub(crate) async fn dependency_graph(
         board: query.board_id.map(Id::from_uuid),
         spec: query.spec,
         ticket: query.ticket_key,
-        include_done: query.include_done.unwrap_or(true),
+        include_done: query.include_done,
     };
     let graph = state
         .dependency_graph

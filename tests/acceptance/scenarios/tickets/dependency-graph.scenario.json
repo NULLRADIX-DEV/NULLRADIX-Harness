@@ -6,43 +6,65 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/projects",
-        "body": { "key": "ARC", "name": "Arches" }
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
       },
-      "save": { "project": "json.id" }
+      "save": {
+        "project": "json.id"
+      }
     },
     {
       "name": "main board",
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards",
-        "body": { "name": "Main" }
+        "body": {
+          "name": "Main"
+        }
       },
-      "save": { "main": "json.id" }
+      "save": {
+        "main": "json.id"
+      }
     },
     {
       "name": "side board",
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards",
-        "body": { "name": "Side" }
+        "body": {
+          "name": "Side"
+        }
       },
-      "save": { "side": "json.id" }
+      "save": {
+        "side": "json.id"
+      }
     },
     {
       "name": "other project",
       "http": {
         "method": "POST",
         "path": "/api/v1/projects",
-        "body": { "key": "WEB", "name": "Web" }
+        "body": {
+          "key": "WEB",
+          "name": "Web"
+        }
       },
-      "save": { "other": "json.id" }
+      "save": {
+        "other": "json.id"
+      }
     },
     {
       "name": "base with a step",
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards/{{main}}/tickets",
-        "body": { "title": "Base", "spec": "001-login", "steps": ["Write it"] }
+        "body": {
+          "title": "Base",
+          "spec": "001-login",
+          "steps": ["Write it"]
+        }
       }
     },
     {
@@ -50,7 +72,11 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards/{{main}}/tickets",
-        "body": { "title": "Form", "spec": "001-login", "dependsOn": ["ARC-1"] }
+        "body": {
+          "title": "Form",
+          "spec": "001-login",
+          "dependsOn": ["ARC-1"]
+        }
       }
     },
     {
@@ -58,7 +84,10 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
-        "body": { "title": "Elsewhere", "dependsOn": ["ARC-2"] }
+        "body": {
+          "title": "Elsewhere",
+          "dependsOn": ["ARC-2"]
+        }
       }
     },
     {
@@ -66,7 +95,9 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards/{{main}}/tickets",
-        "body": { "title": "Alone" }
+        "body": {
+          "title": "Alone"
+        }
       }
     },
     {
@@ -74,7 +105,11 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards/{{main}}/tickets",
-        "body": { "title": "Shipped", "status": "done", "acceptance": "It works" }
+        "body": {
+          "title": "Shipped",
+          "status": "done",
+          "acceptance": "It works"
+        }
       }
     },
     {
@@ -82,21 +117,24 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards/{{main}}/tickets",
-        "body": { "title": "Follow-up", "dependsOn": ["ARC-5"] }
+        "body": {
+          "title": "Follow-up",
+          "dependsOn": ["ARC-5"]
+        }
       }
     },
     {
       "name": "the board with its outside neighbour and the critical path",
       "http": {
         "method": "GET",
-        "path": "/api/v1/projects/{{project}}/dependency-graph?boardId={{main}}"
+        "path": "/api/v1/projects/{{project}}/dependency-graph?boardId={{main}}&includeDone=true"
       }
     },
     {
-      "name": "the board without finished tickets",
+      "name": "the board leaves finished tickets out by default",
       "http": {
         "method": "GET",
-        "path": "/api/v1/projects/{{project}}/dependency-graph?boardId={{main}}&includeDone=false"
+        "path": "/api/v1/projects/{{project}}/dependency-graph?boardId={{main}}"
       }
     },
     {
@@ -118,12 +156,18 @@
       "http": {
         "method": "PATCH",
         "path": "/api/v1/tickets/ARC-1",
-        "body": { "dependsOnAdd": ["ARC-3"], "version": 1 }
+        "body": {
+          "dependsOnAdd": ["ARC-3"],
+          "version": 1
+        }
       }
     },
     {
       "name": "no scope",
-      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/dependency-graph" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/dependency-graph"
+      }
     },
     {
       "name": "two scopes",
@@ -134,7 +178,10 @@
     },
     {
       "name": "a blank spec",
-      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/dependency-graph?spec=%20" }
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/dependency-graph?spec=%20"
+      }
     },
     {
       "name": "an unknown ticket",
@@ -162,6 +209,37 @@
       "http": {
         "method": "GET",
         "path": "/api/v1/projects/00000000-0000-7000-8000-000000000000/dependency-graph?spec=001-login"
+      }
+    },
+    {
+      "name": "a board of the other project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{other}}/boards",
+        "body": {
+          "name": "Web"
+        }
+      },
+      "save": {
+        "web": "json.id"
+      }
+    },
+    {
+      "name": "a ticket of the other project needs the base",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{other}}/boards/{{web}}/tickets",
+        "body": {
+          "title": "Web login",
+          "dependsOn": ["ARC-1"]
+        }
+      }
+    },
+    {
+      "name": "the ticket graph reaches across projects",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/dependency-graph?ticketKey=ARC-1"
       }
     }
   ]

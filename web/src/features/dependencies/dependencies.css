@@ -23,6 +23,17 @@
   gap: 10px;
 }
 
+.dep-graph-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dep-graph-logo {
+  display: inline-flex;
+  color: var(--accent);
+}
+
 .dep-graph-heading h2 {
   margin: 0;
   font-size: 16px;
@@ -134,6 +145,11 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.dep-graph-legend-title {
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .dep-graph-legend li {
@@ -322,49 +338,49 @@
   opacity: 0.3;
 }
 
-.dep-graph-line {
+.dep-graph-edge {
   fill: none;
   stroke: var(--graph-edge);
   stroke-width: 1.5;
 }
 
-.dep-graph-head {
+.dep-graph-arrow {
   fill: var(--graph-edge);
 }
 
-.dep-graph-edge.is-critical .dep-graph-line {
+.dep-graph-edge.is-critical {
   stroke: var(--graph-critical);
   stroke-width: 3;
 }
 
-.dep-graph-edge.is-critical .dep-graph-head {
+.dep-graph-arrow.is-critical {
   fill: var(--graph-critical);
 }
 
-.dep-graph-edge.is-cycle .dep-graph-line {
+.dep-graph-edge.is-cycle {
   stroke: var(--danger);
   stroke-dasharray: 6 4;
 }
 
-.dep-graph-edge.is-cycle .dep-graph-head {
+.dep-graph-arrow.is-cycle {
   fill: var(--danger);
 }
 
-.dep-graph-edge.is-upstream .dep-graph-line {
+.dep-graph-edge.is-upstream {
   stroke: var(--graph-upstream);
   stroke-width: 2.5;
 }
 
-.dep-graph-edge.is-upstream .dep-graph-head {
+.dep-graph-arrow.is-upstream {
   fill: var(--graph-upstream);
 }
 
-.dep-graph-edge.is-downstream .dep-graph-line {
+.dep-graph-edge.is-downstream {
   stroke: var(--graph-downstream);
   stroke-width: 2.5;
 }
 
-.dep-graph-edge.is-downstream .dep-graph-head {
+.dep-graph-arrow.is-downstream {
   fill: var(--graph-downstream);
 }
 

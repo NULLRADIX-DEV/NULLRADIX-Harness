@@ -3,10 +3,10 @@ import { useState } from 'react';
 import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DependencyPicker } from '../dependencies/DependencyPicker';
 import { canEditDependencies } from '../dependencies/picker';
-import type { GraphScopeOption } from '../dependencies/queries';
+import { dependencyGraphQuery, type GraphScopeOption } from '../dependencies/queries';
 import { Button } from '../../shared/ui/Button';
 import { COLUMN_LABELS } from '../tickets/labels';
-import { ticketsQuery, type Ticket } from '../tickets/queries';
+import type { Ticket } from '../tickets/queries';
 import type { TicketActions } from './useTicketActions';
 import '../dependencies/dependencies.css';
 
@@ -101,11 +101,15 @@ export function TicketDependencies({
   onOpen: (key: string) => void;
 }) {
   const [graphOpen, setGraphOpen] = useState(false);
-  const board = useQuery(ticketsQuery(ticket.boardId));
-  const titles = new Map((board.data ?? []).map((each) => [each.key, each.title]));
   const open = new Set(ticket.dependsOpen);
   const editable = canEditDependencies(ticket);
   const linked = ticket.dependsOn.length > 0 || ticket.dependents.length > 0;
+  // the graph of the ticket names its neighbours without loading the whole board
+  const graph = useQuery({
+    ...dependencyGraphQuery(ticket.projectId, { kind: 'ticket', key: ticket.key }, true),
+    enabled: linked,
+  });
+  const titles = new Map((graph.data?.nodes ?? []).map((each) => [each.key, each.title]));
   const none = !linked && ticket.unlocks.length === 0;
   const hint = waitHint(ticket);
   return (

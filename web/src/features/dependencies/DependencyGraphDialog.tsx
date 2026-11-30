@@ -7,6 +7,7 @@ import type { Column } from '../tickets/queries';
 import { GraphCanvas } from './GraphCanvas';
 import { NODE_HEIGHT, NODE_WIDTH, layoutGraph } from './graphLayout';
 import { ZOOM_STEP, findNode } from './graphView';
+import { SEARCH_MAX } from './picker';
 import {
   dependencyGraphQuery,
   scopeKey,
@@ -82,6 +83,9 @@ function Legend() {
   return (
     <div className="dep-graph-legend" role="group" aria-label="Legend">
       <ul aria-label="Status">
+        <li className="dep-graph-legend-title" aria-hidden="true">
+          Status
+        </li>
         {LEGEND.map((column) => (
           <li key={column} data-status={column}>
             <span className="column-dot" aria-hidden="true" />
@@ -90,6 +94,9 @@ function Legend() {
         ))}
       </ul>
       <ul aria-label="Edges">
+        <li className="dep-graph-legend-title" aria-hidden="true">
+          Edges
+        </li>
         <li className="legend-critical">Critical path</li>
         <li className="legend-upstream" title="While pointing at a ticket">
           Dependency
@@ -186,11 +193,22 @@ export function DependencyGraphDialog({
         event.preventDefault();
         find();
       }}
-      className="panel db-modal dep-graph-dialog"
+      className="panel db-modal diagram-viewer dep-graph-dialog"
     >
       <header className="dep-graph-head">
         <div className="dep-graph-heading">
-          <h2 id={titleId}>Dependencies</h2>
+          <div className="dep-graph-name">
+            <span className="dep-graph-logo" aria-hidden="true">
+              <Icon size={18}>
+                <rect x="3" y="3" width="6" height="6" rx="1" />
+                <rect x="15" y="9" width="6" height="6" rx="1" />
+                <rect x="3" y="15" width="6" height="6" rx="1" />
+                <path d="M9 6h3a2 2 0 0 1 2 2v2" />
+                <path d="M9 18h3a2 2 0 0 0 2-2v-2" />
+              </Icon>
+            </span>
+            <h2 id={titleId}>Dependencies</h2>
+          </div>
           {graph && <Chips graph={graph} />}
         </div>
         <div className="dep-graph-tools">
@@ -220,10 +238,12 @@ export function DependencyGraphDialog({
                 setShowDone(event.target.checked);
               }}
             />
+            <span className="dep-graph-switch-track" aria-hidden="true" />
             Finished
           </label>
           <input
             className="dep-graph-search"
+            maxLength={SEARCH_MAX}
             type="search"
             aria-label="Find a ticket"
             placeholder="Find a ticket"
@@ -349,7 +369,7 @@ export function DependencyGraphDialog({
       <div
         ref={stage}
         tabIndex={0}
-        className="dep-graph-stage"
+        className="diagram-viewer-stage dep-graph-stage"
         aria-label="Move and zoom the graph"
         {...stageProps}
       >

@@ -9,6 +9,7 @@ import {
 import { COLUMN_LABELS } from '../tickets/labels';
 import { NODE_HEIGHT, NODE_WIDTH, type GraphLayout, type NodeBox } from './graphLayout';
 import {
+  DETAIL_NODES,
   DETAIL_SCALE,
   covers,
   criticalPairs,
@@ -24,6 +25,7 @@ import {
 import type { DependencyGraph, GraphNode } from './queries';
 
 const TITLE_CHARS = 26;
+const REDRAW_ZOOM = 1.5;
 const INSET = 16;
 const BAR = { y: NODE_HEIGHT - 10, width: NODE_WIDTH - 2 * INSET, height: 3 };
 
@@ -94,7 +96,7 @@ function nodeClass(node: GraphNode, marks: Marks, base: string): string {
 }
 
 function DetailNode({ node, box, marks }: { node: GraphNode; box: NodeBox; marks: Marks }) {
-  const where = node.external ? ` - board ${node.boardName}` : '';
+  const where = ` - board ${node.boardName}`;
   const steps = stepsLabel(node);
   return (
     <g
@@ -120,6 +122,42 @@ function DetailNode({ node, box, marks }: { node: GraphNode; box: NodeBox; marks
   );
 }
 
+// Far out the nodes of one look merge into one path: a few elements however large the graph.
+const BoxLayer = memo(function BoxLayer({
+  nodes,
+  layout,
+  marks,
+}: {
+  nodes: readonly GraphNode[];
+  layout: GraphLayout;
+  marks: Marks;
+}) {
+  const groups = new Map<string, { column: string; className: string; boxes: string[] }>();
+  for (const node of nodes) {
+    const box = layout.nodes.get(node.key);
+    if (!box) continue;
+    const className = nodeClass(node, marks, 'dep-graph-dot');
+    const id = `${node.column} ${className}`;
+    const group = groups.get(id) ?? { column: node.column, className, boxes: [] };
+    group.boxes.push(
+      `M ${String(box.x)} ${String(box.y)} h ${String(NODE_WIDTH)} v ${String(NODE_HEIGHT)} h ${String(-NODE_WIDTH)} Z`,
+    );
+    groups.set(id, group);
+  }
+  return (
+    <>
+      {[...groups.entries()].map(([id, group]) => (
+        <path
+          key={id}
+          className={group.className}
+          data-status={group.column}
+          d={group.boxes.join(' ')}
+        />
+      ))}
+    </>
+  );
+});
+
 const NodeLayer = memo(function NodeLayer({
   nodes,
   layout,
@@ -131,26 +169,14 @@ const NodeLayer = memo(function NodeLayer({
   detail: boolean;
   marks: Marks;
 }) {
+  // far out the boxes carry no text; zoom or the graph search reach a node
+  if (!detail)
+    return <BoxLayer nodes={nodes} layout={layout} marks={{ ...marks, hovered: null }} />;
   return (
     <>
       {nodes.map((node) => {
         const box = layout.nodes.get(node.key);
-        if (!box) return null;
-        if (detail) return <DetailNode key={node.key} node={node} box={box} marks={marks} />;
-        // far out a node is one plain box; the graph search reaches it by keyboard
-        return (
-          <rect
-            key={node.key}
-            className={nodeClass(node, marks, 'dep-graph-dot')}
-            data-status={node.column}
-            data-key={node.key}
-            x={box.x}
-            y={box.y}
-            width={NODE_WIDTH}
-            height={NODE_HEIGHT}
-            rx={8}
-          />
-        );
+        return box && <DetailNode key={node.key} node={node} box={box} marks={marks} />;
       })}
     </>
   );
@@ -179,14 +205,19 @@ export function GraphCanvas({
   onOpen: (key: string) => void;
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
-  const detail = view.scale >= DETAIL_SCALE;
-  const [drawn, setDrawn] = useState<{ rect: Rect; detail: boolean }>(() => ({
+  const close = view.scale >= DETAIL_SCALE;
+  const [drawn, setDrawn] = useState<{ rect: Rect; close: boolean; scale: number }>(() => ({
     rect: cullRect(view, stage),
-    detail,
+    close,
+    scale: view.scale,
   }));
-  // a pan inside the drawn area changes only the transform
-  if (drawn.detail !== detail || !covers(drawn.rect, view, stage)) {
-    setDrawn({ rect: cullRect(view, stage), detail });
+  // a pan inside the drawn area changes only the transform; zooming in far draws less again
+  if (
+    drawn.close !== close ||
+    view.scale > drawn.scale * REDRAW_ZOOM ||
+    !covers(drawn.rect, view, stage)
+  ) {
+    setDrawn({ rect: cullRect(view, stage), close, scale: view.scale });
   }
   const ids = useMemo(() => graph.nodes.map((node) => node.key), [graph.nodes]);
   const edges = useMemo<DrawnEdge[]>(
@@ -202,6 +233,7 @@ export function GraphCanvas({
     const keys = new Set(nodesIn(layout, ids, drawn.rect));
     return graph.nodes.filter((node) => keys.has(node.key));
   }, [layout, ids, drawn.rect, graph.nodes]);
+  const detail = close && visible.length <= DETAIL_NODES;
   const groups = useMemo(
     () => edgeGroups(edges, layout, drawn.rect, hovered, pairs),
     [edges, layout, drawn.rect, hovered, pairs],
@@ -249,9 +281,12 @@ export function GraphCanvas({
     >
       <g transform={`translate(${String(view.x)} ${String(view.y)}) scale(${String(view.scale)})`}>
         {groups.map((group) => (
-          <g key={group.className} className={group.className}>
-            <path className="dep-graph-line" d={group.lines} />
-            <path className="dep-graph-head" d={group.heads} />
+          <g key={group.className}>
+            <path className={group.className} d={group.lines} />
+            <path
+              className={group.className.replace('dep-graph-edge', 'dep-graph-arrow')}
+              d={group.heads}
+            />
           </g>
         ))}
         <NodeLayer nodes={visible} layout={layout} detail={detail} marks={marks} />

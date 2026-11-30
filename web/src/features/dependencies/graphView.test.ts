@@ -35,12 +35,12 @@ describe('the view', () => {
     expect(zoomAt(view, 0.01, { x: 0, y: 0 }, 0.2).scale).toBe(0.2);
   });
 
-  it('draws half a screen around the visible part and redraws once the screen leaves it', () => {
+  it('draws a quarter screen around the visible part and redraws once the screen leaves it', () => {
     const view = { x: -500, y: 0, scale: 1 };
     const rect = cullRect(view, STAGE);
-    expect(rect).toEqual({ left: 0, top: -300, right: 2000, bottom: 900 });
-    expect(covers(rect, { ...view, x: -900 }, STAGE)).toBe(true);
-    expect(covers(rect, { ...view, x: -1100 }, STAGE)).toBe(false);
+    expect(rect).toEqual({ left: 250, top: -150, right: 1750, bottom: 750 });
+    expect(covers(rect, { ...view, x: -700 }, STAGE)).toBe(true);
+    expect(covers(rect, { ...view, x: -800 }, STAGE)).toBe(false);
     expect(covers(rect, { ...view, scale: 0.5 }, STAGE)).toBe(false);
   });
 
@@ -123,5 +123,10 @@ describe('findNode', () => {
     expect(findNode(nodes, 'bill')).toBe('ARC-0010');
     expect(findNode(nodes, 'nothing')).toBeNull();
     expect(findNode(nodes, ' ')).toBeNull();
+    const ported = [
+      { key: 'ARC-0001', title: 'Port 7 screens' },
+      { key: 'ARC-0007', title: 'X' },
+    ];
+    expect(findNode(ported, '7')).toBe('ARC-0007');
   });
 });

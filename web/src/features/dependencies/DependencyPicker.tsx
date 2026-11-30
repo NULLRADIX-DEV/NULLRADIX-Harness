@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ticketsQuery } from '../tickets/queries';
 import { dependentsOf } from './graphView';
-import { pickerGroups, type PickerEntry, type PickerTarget } from './picker';
+import { SEARCH_MAX, pickerGroups, type PickerEntry, type PickerTarget } from './picker';
 import { dependencyGraphQuery } from './queries';
 
 export const NO_MATCH = 'No matching open ticket on this board.';
@@ -44,10 +44,19 @@ function PickerList({
   const ready = board.data !== undefined && known;
   const result = ready
     ? pickerGroups(target, board.data, dependents, query)
-    : { groups: [], more: 0 };
-  const choices: PickerEntry[] = result.groups.flatMap((group) =>
-    group.entries.filter((entry) => !entry.disabled),
-  );
+    : { groups: [], typed: null, more: 0 };
+  const choices: PickerEntry[] = [
+    ...(result.typed ? [result.typed] : []),
+    ...result.groups.flatMap((group) => group.entries.filter((entry) => !entry.disabled)),
+  ];
+  const sections = [
+    ...(result.typed ? [{ id: 'typed', title: 'By key', entries: [result.typed] }] : []),
+    ...result.groups.map((group) => ({
+      id: group.column,
+      title: group.title,
+      entries: group.entries,
+    })),
+  ];
   const current = choices.find((entry) => entry.key === active) ?? choices[0];
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -73,6 +82,7 @@ function PickerList({
     <div className="dep-picker">
       <input
         className="dep-picker-input"
+        maxLength={SEARCH_MAX}
         role="combobox"
         aria-label="Find a dependency"
         aria-expanded="true"
@@ -91,12 +101,17 @@ function PickerList({
           if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) onClose(false);
         }}
       />
-      <div id={listId} role="listbox" aria-label="Open tickets" className="dep-picker-list">
+      <div
+        id={listId}
+        role="listbox"
+        aria-label="Open tickets"
+        className="dep-picker-list dep-menu"
+      >
         {failed && <p className="form-error">Could not load the tickets.</p>}
         {!ready && !failed && <p className="muted">Loading tickets...</p>}
-        {ready && result.groups.length === 0 && <p className="muted">{NO_MATCH}</p>}
-        {result.groups.map((group) => (
-          <div key={group.column} role="group" aria-label={group.title}>
+        {ready && sections.length === 0 && <p className="muted">{NO_MATCH}</p>}
+        {sections.map((group) => (
+          <div key={group.id} role="group" aria-label={group.title}>
             <div className="dep-picker-group" aria-hidden="true">
               {group.title}
             </div>
@@ -109,7 +124,9 @@ function PickerList({
                 aria-disabled={entry.disabled || busy}
                 title={entry.reason ?? undefined}
                 className={
-                  entry.key === current?.key ? 'dep-picker-option is-active' : 'dep-picker-option'
+                  entry.key === current?.key
+                    ? 'dep-picker-option dep-option is-active'
+                    : 'dep-picker-option dep-option'
                 }
                 onMouseDown={(event) => {
                   // keeps the focus in the field

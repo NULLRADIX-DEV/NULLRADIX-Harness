@@ -9870,7 +9870,7 @@ export interface operations {
                 spec?: string;
                 /** @description This ticket with everything it needs and everything needing it, across boards. */
                 ticketKey?: string;
-                /** @description Whether done and not needed tickets show; on by default. */
+                /** @description Whether done and not needed tickets show; by default off for a board, on otherwise. */
                 includeDone?: boolean;
             };
             header?: never;
@@ -9907,7 +9907,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `graph-scope-invalid`: not exactly one scope, or a blank spec */
+            /** @description `graph-scope-invalid`: not exactly one scope or a blank spec; `ticket-id-invalid`: no ticket key; `value-too-long`: the spec is too long */
             422: {
                 headers: {
                     [name: string]: unknown;
