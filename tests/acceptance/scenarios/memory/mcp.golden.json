@@ -138,85 +138,6 @@
               },
               "name": "memory_get",
               "title": "Read a memory entry"
-            },
-            {
-              "annotations": {
-                "destructiveHint": false,
-                "idempotentHint": false,
-                "openWorldHint": false,
-                "readOnlyHint": false
-              },
-              "description": "Proposes an entry to the person. Rules, constraints, decisions, knowledge and docs wait for their confirmation; an experience counts at once unless it asks for always. Always entries go into every run prompt of their scope.",
-              "inputSchema": {
-                "additionalProperties": false,
-                "properties": {
-                  "always": {
-                    "description": "Ask for it in every run prompt",
-                    "type": "boolean"
-                  },
-                  "board": {
-                    "description": "Board id, for a board scope",
-                    "type": "string"
-                  },
-                  "body": {
-                    "description": "Markdown, at most 256 KiB",
-                    "type": "string"
-                  },
-                  "kind": {
-                    "description": "What the entry is",
-                    "enum": [
-                      "rule",
-                      "constraint",
-                      "decision",
-                      "knowledge",
-                      "doc",
-                      "experience"
-                    ],
-                    "type": "string"
-                  },
-                  "project": {
-                    "description": "Project key or id, for a project scope",
-                    "type": "string"
-                  },
-                  "scope": {
-                    "description": "Where it applies, global when left out",
-                    "enum": [
-                      "global",
-                      "project",
-                      "board"
-                    ],
-                    "type": "string"
-                  },
-                  "tags": {
-                    "description": "Tags of a-z, 0-9 and - _ . : /",
-                    "items": {
-                      "type": "string"
-                    },
-                    "maxItems": 20,
-                    "type": "array"
-                  },
-                  "title": {
-                    "description": "One line, at most 200 characters",
-                    "type": "string"
-                  },
-                  "validFrom": {
-                    "description": "Unix milliseconds",
-                    "type": "integer"
-                  },
-                  "validUntil": {
-                    "description": "Unix milliseconds",
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "title",
-                  "body"
-                ],
-                "type": "object"
-              },
-              "name": "memory_propose",
-              "title": "Propose a memory entry"
             }
           ]
         }
@@ -277,7 +198,7 @@
     "exitCode": 0,
     "name": "a run proposes a rule through the bridge and searches",
     "stderr": "",
-    "stdout": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":\"Memory of NULLRADIX: rules, constraints, decisions, knowledge, docs and experiences the person keeps. Search before you decide something the person may have settled, read hits with memory_get and propose what you learn with memory_propose. Rules, constraints, decisions, knowledge and docs wait for the person; a plain experience counts at once.\",\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"nullradix-memory\",\"version\":\"<VERSION>\"}}}\n{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"Proposed <ID-2>; it waits for the person to confirm it.\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"always\":false,\"body\":\"Commit with hooks on.\",\"id\":\"<ID-2>\",\"kind\":\"rule\",\"scope\":\"global\",\"state\":\"proposed\",\"tags\":[],\"title\":\"Never skip hooks\"}}}\n{\"id\":3,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"- <ID-1> [knowledge, global] Ports\\n  [Port]s\\n\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"items\":[{\"always\":false,\"excerpt\":\"The daemon picks a free loopback port.\",\"id\":\"<ID-1>\",\"kind\":\"knowledge\",\"scope\":\"global\",\"snippet\":\"[Port]s\",\"state\":\"active\",\"tags\":[\"daemon\"],\"title\":\"Ports\"}],\"more\":false}}}\n{\"error\":{\"code\":-32700,\"message\":\"the message is no JSON\"},\"id\":null,\"jsonrpc\":\"2.0\"}\n{\"id\":4,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"# Ports\\n\\nKind: knowledge. Scope: global. State: active. Tags: daemon.\\n\\nThe daemon picks a free loopback port.\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"always\":false,\"body\":\"The daemon picks a free loopback port.\",\"id\":\"<ID-1>\",\"kind\":\"knowledge\",\"scope\":\"global\",\"state\":\"active\",\"tags\":[\"daemon\"],\"title\":\"Ports\"}}}\n"
+    "stdout": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":\"Memory of NULLRADIX: rules, constraints, decisions, knowledge, docs and experiences the person keeps. Search before you decide something the person may have settled and read hits with memory_get. Propose what you learn with memory_propose. Rules, constraints, decisions, knowledge and docs wait for the person; a plain experience counts at once.\",\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"nullradix-memory\",\"version\":\"<VERSION>\"}}}\n{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"Proposed <ID-2>; it waits for the person to confirm it.\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"always\":false,\"id\":\"<ID-2>\",\"kind\":\"rule\",\"scope\":\"global\",\"state\":\"proposed\",\"tags\":[],\"title\":\"Never skip hooks\"}}}\n{\"id\":3,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"- <ID-1> [knowledge, global] Ports\\n  [Port]s\\n\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"items\":[{\"always\":false,\"excerpt\":\"The daemon picks a free loopback port.\",\"id\":\"<ID-1>\",\"kind\":\"knowledge\",\"scope\":\"global\",\"snippet\":\"[Port]s\",\"state\":\"active\",\"tags\":[\"daemon\"],\"title\":\"Ports\"}],\"more\":false}}}\n{\"error\":{\"code\":-32700,\"message\":\"the message is no JSON\"},\"id\":null,\"jsonrpc\":\"2.0\"}\n{\"id\":4,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"# Ports\\n\\nKind: knowledge. Scope: global. State: active. Tags: daemon.\\n\\nThe daemon picks a free loopback port.\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"always\":false,\"id\":\"<ID-1>\",\"kind\":\"knowledge\",\"scope\":\"global\",\"state\":\"active\",\"tags\":[\"daemon\"],\"title\":\"Ports\"}}}\n"
   },
   {
     "name": "the proposal names the run and waits",
