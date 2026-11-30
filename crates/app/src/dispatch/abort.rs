@@ -1,5 +1,6 @@
 //! Aborted attempts: the counting comment, then the ticket goes back or blocks.
 
+use std::fmt::Write;
 use std::sync::Arc;
 
 use nullradix_domain::{
@@ -94,7 +95,7 @@ fn body_of(
     let reason = reason.trim().trim_end_matches('.');
     let mut body = format!("{ABORT_PREFIX}: attempt {attempt}/{max}: {reason}.\n{closing}");
     if let Some(run) = run {
-        body.push_str(&format!("\nRun: {}", run.id()));
+        let _ = write!(body, "\nRun: {}", run.id());
     }
     if let Some(detail) = detail.map(str::trim).filter(|detail| !detail.is_empty()) {
         body.push_str("\n\n");
@@ -139,6 +140,42 @@ impl AbortAttempts {
         }
     }
 
+    /// The comment counting the attempt, and its line in the log.
+    async fn write_attempt(
+        &self,
+        request: &AbortRequest<'_>,
+        (attempt, max, last): (i64, i64, bool),
+        actor: &Actor,
+    ) -> Result<(), AppError> {
+        let body = body_of(
+            attempt,
+            max,
+            request.reason,
+            last,
+            request.run,
+            request.detail,
+        );
+        self.comments
+            .add_system(
+                request.key,
+                &body,
+                Some(SystemMarker::Abort),
+                request.run.map(Run::id),
+                actor,
+            )
+            .await?;
+        let text = request.key.to_string();
+        self.log
+            .write(
+                LogLevel::Info,
+                &format!("abort {text} ({attempt}/{max}): {}", request.reason),
+                Some(&text),
+                request.run.map(Run::id),
+            )
+            .await;
+        Ok(())
+    }
+
     /// Counts the attempt with its comment, then gives the ticket back or blocks it.
     pub async fn abort(
         &self,
@@ -175,31 +212,8 @@ impl AbortAttempts {
             if moved || !standing(detail.view.ticket.record(), request.agent, request.standing) {
                 return Ok(Aborted::Postponed);
             }
-            let body = body_of(
-                attempt,
-                max,
-                request.reason,
-                last,
-                request.run,
-                request.detail,
-            );
-            self.comments
-                .add_system(
-                    request.key,
-                    &body,
-                    Some(SystemMarker::Abort),
-                    request.run.map(Run::id),
-                    actor,
-                )
+            self.write_attempt(request, (attempt, max, last), actor)
                 .await?;
-            self.log
-                .write(
-                    LogLevel::Info,
-                    &format!("abort {text} ({attempt}/{max}): {}", request.reason),
-                    Some(&text),
-                    request.run.map(Run::id),
-                )
-                .await;
         }
         let counted = Aborted::Counted { attempt, last };
         if request.superseded {

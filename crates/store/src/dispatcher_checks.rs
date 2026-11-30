@@ -106,7 +106,7 @@ mod tests {
     fn steps_round_trip_through_their_json() {
         let steps = vec![step(true), step(false)];
         assert_eq!(steps_of(&json_of(&steps).unwrap()).unwrap(), steps);
-        assert!(steps_of("[]").unwrap().is_empty());
+        assert_eq!(steps_of("[]").unwrap(), Vec::new());
     }
 
     #[test]

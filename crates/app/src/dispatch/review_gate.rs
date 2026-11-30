@@ -135,8 +135,7 @@ impl ReviewGate {
             .dispatch
             .checks(run.id())
             .await?
-            .map(|report| format!(", checks: {}", report.summary()))
-            .unwrap_or_default();
+            .map_or_default(|report| format!(", checks: {}", report.summary()));
         let body = format!(
             "[dispatch] review: waiting for approval - {changes}, tests: {}{checks}.\nAccept it or return it to the agent in the review panel.",
             test_summary(tests)

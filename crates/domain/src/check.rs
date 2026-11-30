@@ -295,6 +295,9 @@ mod tests {
             (None, Some(id(4))),
         ];
         assert_eq!(runs_aborted_since_start(comments), [id(2)]);
-        assert!(runs_aborted_since_start([(Some(SystemMarker::Start), None)]).is_empty());
+        assert_eq!(
+            runs_aborted_since_start([(Some(SystemMarker::Start), None)]),
+            Vec::<Id<Run>>::new()
+        );
     }
 }

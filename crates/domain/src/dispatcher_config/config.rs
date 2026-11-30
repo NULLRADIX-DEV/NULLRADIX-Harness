@@ -329,12 +329,14 @@ mod tests {
 
     #[test]
     fn only_the_folder_and_command_of_a_check_need_the_step_up() {
-        let mut base = DispatcherConfig::default();
-        base.checks = vec![check(".", "cargo test", true)];
+        let base = DispatcherConfig {
+            checks: vec![check(".", "cargo test", true)],
+            ..DispatcherConfig::default()
+        };
         let mut relaxed = base.clone();
         relaxed.checks[0].required = false;
         relaxed.checks[0].timeout_minutes = 30;
-        assert!(base.command_fields_changed(&relaxed).is_empty());
+        assert_eq!(base.command_fields_changed(&relaxed), Vec::<&str>::new());
         for changed in [
             vec![check("web", "cargo test", true)],
             vec![check(".", "cargo build", true)],

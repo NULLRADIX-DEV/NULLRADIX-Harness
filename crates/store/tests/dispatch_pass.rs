@@ -695,12 +695,15 @@ impl WorktreeSetupPort for ScriptedSetup {
     }
 }
 
+/// Status, exit code and output a scripted check ends with.
+type CheckEnd = (CheckStatus, Option<i32>, String);
+
 /// Check double: each step ends as scripted, after the test lets it go when gated.
 #[derive(Default)]
 struct ScriptedChecks {
     runs: Mutex<Vec<CheckRequest>>,
     /// Per command: status, exit code and output; a missing command passes.
-    script: Mutex<HashMap<String, (CheckStatus, Option<i32>, String)>>,
+    script: Mutex<HashMap<String, CheckEnd>>,
     entered: Notify,
     release: Mutex<Option<Arc<Notify>>>,
 }
@@ -777,9 +780,11 @@ impl TicketRepository for Hooked {
         let snapshot = self.inner.list(scope).await?;
         let ending = self.finish_on_list.lock().unwrap().take();
         if let Some(id) = ending {
-            let run = nullradix_app::runs::RunRepository::get(self.inner.as_ref(), id)
-                .await?
-                .expect("the run to end exists");
+            let Some(run) =
+                nullradix_app::runs::RunRepository::get(self.inner.as_ref(), id).await?
+            else {
+                return Err(AppError::unavailable("run-gone", "the run to end is gone"));
+            };
             let end = RunEnd {
                 exit_code: Some(0),
                 error: None,
@@ -790,7 +795,7 @@ impl TicketRepository for Hooked {
                     end,
                     Timestamp::from_millis(START + 1),
                 )
-                .expect("an active run can end");
+                .map_err(AppError::internal)?;
             nullradix_app::runs::RunRepository::update(self.inner.as_ref(), &next, run.version())
                 .await?;
         }

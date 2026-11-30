@@ -344,6 +344,7 @@
           "Bash(git add:*)",
           "Bash(git commit:*)"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [],
@@ -544,6 +545,7 @@
           "Bash(git merge:*)",
           "Bash(git checkout:*)"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [],
@@ -703,6 +705,7 @@
           "Bash(git show:*)",
           "Bash(git diff:*)"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [],
@@ -898,6 +901,7 @@
           "Bash(git show:*)",
           "Bash(git diff:*)"
         ],
+        "checks": null,
         "createdAt": "<TIME>",
         "cwd": "<WORK>",
         "deniedTools": [
