@@ -14,6 +14,7 @@ mod desktop;
 mod dispatcher;
 mod dispatcher_prompt;
 mod hook;
+mod image_files;
 mod inbox;
 mod init;
 mod install;

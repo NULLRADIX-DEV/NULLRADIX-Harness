@@ -20,6 +20,7 @@ test('every sidebar item starts on one line', async ({ page }) => {
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   const icons = [
     ...(await nav.locator('a svg').all()),
+    page.getByRole('button', { name: 'Search' }).locator('svg'),
     page.getByRole('button', { name: 'Manage boards' }).locator('svg'),
     page.getByRole('button', { name: 'Collapse sidebar' }).locator('svg'),
   ];
@@ -60,6 +61,10 @@ test('the sidebar collapses to icons and remembers it', async ({ page }) => {
   expect((await box(nav.getByRole('link', { name: 'Inbox' }).locator('svg'))).x).toBe(iconBefore.x);
   await expect(sidebar(page).locator('.shell-brand svg')).toBeVisible();
   await expect(sidebar(page).getByRole('button', { name: /Daemon status/ })).toBeVisible();
+  // labels and key hints fade out and stay inside the narrow bar
+  for (const hidden of await sidebar(page).locator('.nav-label, kbd').all()) {
+    await expect(hidden).toHaveCSS('opacity', '0');
+  }
 
   await page.reload();
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();

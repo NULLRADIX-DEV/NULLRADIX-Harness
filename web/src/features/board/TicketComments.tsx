@@ -1,8 +1,10 @@
-import { useId, useState, type KeyboardEvent } from 'react';
-import type { Comment } from '../tickets/queries';
+import { useQuery } from '@tanstack/react-query';
+import { useState, type KeyboardEvent } from 'react';
+import { ticketsQuery, type Comment } from '../tickets/queries';
 import { dayLabel } from './TicketHistory';
 import type { TicketActions } from './useTicketActions';
 import { useNow } from '../../shared/lib/useNow';
+import { MarkdownEditor, MarkdownView } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -20,14 +22,18 @@ export function initials(name: string): string {
   return letters.toUpperCase();
 }
 
-// Text box with the send button below; Ctrl+Enter or Cmd+Enter sends, blank text never.
-function Composer({ actions }: { actions: TicketActions }) {
+// Markdown box with the send button below; Ctrl+Enter or Cmd+Enter sends, blank text never.
+function Composer({ actions, boardId }: { actions: TicketActions; boardId?: string | undefined }) {
   const [body, setBody] = useState('');
-  const id = useId();
+  const [uploads, setUploads] = useState(0);
+  const { data: tickets = [] } = useQuery({
+    ...ticketsQuery(boardId ?? ''),
+    enabled: boardId !== undefined && body !== '',
+  });
   const empty = body.trim() === '';
 
   function send() {
-    if (empty || actions.busy) return;
+    if (empty || actions.busy || uploads > 0) return;
     void actions.comment(body).then((saved) => {
       if (saved) setBody('');
     });
@@ -42,18 +48,16 @@ function Composer({ actions }: { actions: TicketActions }) {
   return (
     <div className="db-composer">
       <div className="db-composer-box">
-        <label className="visually-hidden" htmlFor={id}>
-          New comment
-        </label>
-        <textarea
-          id={id}
+        <MarkdownEditor
+          label="New comment"
           rows={3}
           placeholder="Write a comment"
           value={body}
-          onChange={(event) => {
-            setBody(event.target.value);
-          }}
+          tickets={tickets}
+          showPreview={body.trim() !== ''}
+          onChange={setBody}
           onKeyDown={onKeyDown}
+          onUploadsChange={setUploads}
         />
         <div className="db-composer-actions">
           <span className="muted">Ctrl+Enter</span>
@@ -61,7 +65,7 @@ function Composer({ actions }: { actions: TicketActions }) {
             type="button"
             variant="primary"
             className="small"
-            disabled={empty || actions.busy}
+            disabled={empty || actions.busy || uploads > 0}
             onClick={send}
           >
             Comment
@@ -76,14 +80,16 @@ function Composer({ actions }: { actions: TicketActions }) {
 export function TicketComments({
   comments,
   actions,
+  boardId,
 }: {
   comments: readonly Comment[];
   actions: TicketActions;
+  boardId?: string | undefined;
 }) {
   const now = useNow(false);
   return (
     <section className="db-comments" aria-label="Comments">
-      <Composer actions={actions} />
+      <Composer actions={actions} boardId={boardId} />
       {comments.length === 0 ? (
         <p className="muted">No comments yet.</p>
       ) : (
@@ -105,7 +111,9 @@ export function TicketComments({
                     {dayLabel(comment.createdAt, now)} {TIME.format(comment.createdAt)}
                   </time>
                 </div>
-                <p className="db-comment-body">{comment.body}</p>
+                <div className="db-comment-body">
+                  <MarkdownView source={comment.body} />
+                </div>
               </div>
             </li>
           ))}

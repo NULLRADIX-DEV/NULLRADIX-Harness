@@ -4,7 +4,8 @@ import { BrandMark } from '../../shared/ui/BrandMark';
 import { SidebarIcon } from '../../shared/ui/icons';
 import {
   SidebarCollapsedContext,
-  shortcutText,
+  sidebarShortcutKeys,
+  sidebarShortcutLabel,
   useSidebarCollapse,
   useSidebarShortcut,
 } from './sidebar';
@@ -34,7 +35,8 @@ export function DefaultShell({ nav, content, parts }: ShellProps) {
           {nav}
         </nav>
         <div className="shell-actions">
-          <ManageBoardsButton iconOnly={collapsed} />
+          {parts.search}
+          <ManageBoardsButton />
         </div>
         {canCollapse && (
           <footer className="shell-foot">
@@ -43,11 +45,11 @@ export function DefaultShell({ nav, content, parts }: ShellProps) {
               className="btn ghost sidebar-toggle"
               aria-label={action}
               aria-expanded={!collapsed}
-              aria-keyshortcuts="Control+B Meta+B"
-              title={`${action} (${shortcutText(navigator.userAgent)})`}
+              aria-keyshortcuts={sidebarShortcutKeys()}
+              title={`${action} (${sidebarShortcutLabel()})`}
               onClick={toggle}
             >
-              <SidebarIcon />
+              <SidebarIcon collapsed={collapsed} />
               <span className="nav-label">Collapse</span>
             </button>
           </footer>

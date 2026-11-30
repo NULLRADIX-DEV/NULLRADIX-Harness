@@ -1,4 +1,5 @@
 import { createContext, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { usesCommandKey } from '../../features/palette/shortcut';
 
 export const SIDEBAR_STORAGE_KEY = 'nullradix-sidebar';
 // laptop widths: wider than the top bar, narrower than a large monitor; the sidebar starts as icons
@@ -77,12 +78,13 @@ function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || target.matches(TEXT_FIELDS));
 }
 
-// Ctrl+B or Cmd+B outside of text fields, once per press; a key another handler took stays with it.
-export function isSidebarShortcut(event: KeyboardEvent): boolean {
+// Cmd+B on Apple systems, Ctrl+B elsewhere, like the palette; once per press, outside text fields.
+export function isSidebarShortcut(event: KeyboardEvent, command = usesCommandKey()): boolean {
+  const modifier = command ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   return (
     !event.defaultPrevented &&
     !event.repeat &&
-    (event.ctrlKey || event.metaKey) &&
+    modifier &&
     !event.altKey &&
     !event.shiftKey &&
     event.key.toLowerCase() === 'b' &&
@@ -90,8 +92,12 @@ export function isSidebarShortcut(event: KeyboardEvent): boolean {
   );
 }
 
-export function shortcutText(userAgent: string): string {
-  return /Mac|iPhone|iPad/.test(userAgent) ? 'Cmd+B' : 'Ctrl+B';
+export function sidebarShortcutLabel(command = usesCommandKey()): string {
+  return command ? 'Cmd+B' : 'Ctrl+B';
+}
+
+export function sidebarShortcutKeys(command = usesCommandKey()): string {
+  return command ? 'Meta+B' : 'Control+B';
 }
 
 export function useSidebarShortcut(toggle: () => void, enabled: boolean): void {

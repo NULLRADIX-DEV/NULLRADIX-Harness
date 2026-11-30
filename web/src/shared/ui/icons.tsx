@@ -81,11 +81,21 @@ export function SettingsIcon() {
   );
 }
 
-// The panel of the sidebar toggle; no navigation icon either.
-export function SidebarIcon() {
+// The panel of the sidebar toggle, its arrow pointing where the sidebar goes; no navigation icon.
+export function SidebarIcon({ collapsed }: { collapsed: boolean }) {
   return (
     <StrokeIcon>
-      <path d="M4 5h16v14H4zM9 5v14" />
+      <path
+        d={collapsed ? 'M4 5h16v14H4zM9 5v14M13 10l2 2-2 2' : 'M4 5h16v14H4zM9 5v14M16 10l-2 2 2 2'}
+      />
     </StrokeIcon>
+  );
+}
+
+export function SearchIcon() {
+  return (
+    <LineIcon>
+      <path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3" />
+    </LineIcon>
   );
 }

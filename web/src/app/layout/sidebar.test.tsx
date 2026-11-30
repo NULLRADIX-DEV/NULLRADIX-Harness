@@ -8,7 +8,8 @@ import {
   NARROW_QUERY,
   SIDEBAR_STORAGE_KEY,
   isSidebarShortcut,
-  shortcutText,
+  sidebarShortcutKeys,
+  sidebarShortcutLabel,
 } from './sidebar';
 
 function daemonOffline() {
@@ -99,12 +100,14 @@ describe('sidebar', () => {
     expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('collapsed');
   });
 
-  it('toggles on Ctrl+B and Cmd+B but not while typing', async () => {
+  it('toggles on Ctrl+B outside of Apple systems but not while typing', async () => {
     daemonOffline();
     renderApp('/board');
     await userEvent.keyboard('{Control>}b{/Control}');
     expect(sidebar()).toHaveClass('collapsed');
     await userEvent.keyboard('{Meta>}b{/Meta}');
+    expect(sidebar()).toHaveClass('collapsed');
+    await userEvent.keyboard('{Control>}b{/Control}');
     expect(sidebar()).not.toHaveClass('collapsed');
 
     const field = document.createElement('input');
@@ -124,24 +127,24 @@ describe('sidebar', () => {
 
 describe('isSidebarShortcut', () => {
   it('leaves keys alone that another handler took, repeat or carry more modifiers', () => {
+    const key = (init: KeyboardEventInit) => new KeyboardEvent('keydown', { key: 'b', ...init });
     const taken = new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, cancelable: true });
     taken.preventDefault();
-    expect(isSidebarShortcut(taken)).toBe(false);
-    expect(
-      isSidebarShortcut(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, repeat: true })),
-    ).toBe(false);
-    expect(
-      isSidebarShortcut(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, shiftKey: true })),
-    ).toBe(false);
-    expect(
-      isSidebarShortcut(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, altKey: true })),
-    ).toBe(false);
-    expect(isSidebarShortcut(new KeyboardEvent('keydown', { key: 'b' }))).toBe(false);
-    expect(isSidebarShortcut(new KeyboardEvent('keydown', { key: 'B', ctrlKey: true }))).toBe(true);
+    expect(isSidebarShortcut(taken, false)).toBe(false);
+    expect(isSidebarShortcut(key({ ctrlKey: true, repeat: true }), false)).toBe(false);
+    expect(isSidebarShortcut(key({ ctrlKey: true, shiftKey: true }), false)).toBe(false);
+    expect(isSidebarShortcut(key({ ctrlKey: true, altKey: true }), false)).toBe(false);
+    expect(isSidebarShortcut(key({}), false)).toBe(false);
+    expect(isSidebarShortcut(key({ key: 'B', ctrlKey: true }), false)).toBe(true);
+    expect(isSidebarShortcut(key({ metaKey: true }), false)).toBe(false);
+    expect(isSidebarShortcut(key({ metaKey: true }), true)).toBe(true);
+    expect(isSidebarShortcut(key({ ctrlKey: true }), true)).toBe(false);
   });
 
   it('names the key of the platform', () => {
-    expect(shortcutText('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)')).toBe('Cmd+B');
-    expect(shortcutText('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('Ctrl+B');
+    expect(sidebarShortcutLabel(true)).toBe('Cmd+B');
+    expect(sidebarShortcutKeys(true)).toBe('Meta+B');
+    expect(sidebarShortcutLabel(false)).toBe('Ctrl+B');
+    expect(sidebarShortcutKeys(false)).toBe('Control+B');
   });
 });

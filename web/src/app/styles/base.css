@@ -221,11 +221,12 @@ textarea:focus {
   white-space: nowrap;
 }
 
-.shell-sidebar .nav-label {
+.shell-sidebar :is(.nav-label, kbd) {
   transition: opacity 0.16s ease 0.08s;
 }
 
-.shell-sidebar.collapsed .nav-label {
+/* Labels and key hints fade; the names stay for screen readers */
+.shell-sidebar.collapsed :is(.nav-label, kbd) {
   opacity: 0;
   transition: opacity 0.1s ease;
 }
@@ -295,6 +296,8 @@ textarea:focus {
   display: flex;
   align-items: center;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   color: var(--text);
   font-size: 14px;
   font-weight: 600;
@@ -1077,7 +1080,7 @@ textarea:focus {
   .nav a,
   .nav a .nav-icon,
   .shell-sidebar,
-  .shell-sidebar .nav-label,
+  .shell-sidebar :is(.nav-label, kbd),
   .shell-sidebar .btn.ghost,
   .shell-sidebar .btn.ghost svg,
   .shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg,

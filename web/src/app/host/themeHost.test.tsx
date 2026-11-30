@@ -3,12 +3,14 @@ import {
   useColorScheme,
   useNav,
   useNavigate,
+  useOpenSearch,
   useSettings,
   useThemeSettings,
   useUsage,
   type ShellProps,
 } from '@nullradix/theme-sdk';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOARD_STORAGE_KEY } from '../../features/board/boardChoice';
@@ -350,6 +352,31 @@ describe('navigate', () => {
         '/dashboard?range=7',
       );
     });
+  });
+});
+
+describe('openSearch', () => {
+  // A shell with its own search button and the search part of the host.
+  function SearchShell({ content, parts }: ShellProps) {
+    const openSearch = useOpenSearch();
+    return (
+      <>
+        <button type="button" onClick={openSearch}>
+          Theme search
+        </button>
+        <div data-testid="search-part">{parts.search}</div>
+        {content}
+      </>
+    );
+  }
+
+  it('opens the command palette from a theme', async () => {
+    renderShell({ id: 'ocean', slots: { Shell: SearchShell } }, { path: '/sessions' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Theme search' }));
+    expect(screen.getByRole('dialog', { name: 'Search and commands' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(within(screen.getByTestId('search-part')).getByRole('button'));
+    expect(screen.getByRole('dialog', { name: 'Search and commands' })).toBeInTheDocument();
   });
 });
 
