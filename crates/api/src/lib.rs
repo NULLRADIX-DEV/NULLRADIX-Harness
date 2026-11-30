@@ -3,6 +3,7 @@
 mod accounts;
 mod auth;
 mod autostart;
+mod backups;
 mod boards;
 mod body_guard;
 mod claude_theme;
@@ -58,6 +59,7 @@ use axum::response::{IntoResponse, Response};
 use nullradix_app::accounts::AccountService;
 use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::AutostartService;
+use nullradix_app::backups::BackupService;
 use nullradix_app::boards::BoardService;
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::comments::CommentService;
@@ -107,6 +109,10 @@ pub use auth::{
     SESSION_HEADER, SetStepUp, StepUpCode, StepUpSetting, TurnOffCode,
 };
 pub use autostart::{AutostartDto, SetAutostart};
+pub use backups::{
+    BackupDto, BackupFailureDto, BackupReasonDto, BackupSettingsDto, BackupsDto, LastRestoreDto,
+    RestoreBackup, RestoreOutcomeDto, RestoreStarted, SetBackupSettings,
+};
 pub use boards::{BoardDeleted, BoardDto, BoardList, CreateBoard, RenameBoard, SetBoardRepository};
 pub use claude_theme::{ClaudeThemeDto, ClaudeThemeStateDto, ClaudeThemeTargetDto, SetClaudeTheme};
 pub use comments::{ActorKindDto, AddComment, CommentDto, CommentList, SystemMarkerDto};
@@ -153,6 +159,7 @@ pub use images::ImageDto;
 pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
 };
+pub use limits::BACKUP_TIMEOUT;
 pub use limits::Limits;
 pub use login::{
     AccountLoginDto, CreateAccountLogin, LoginCode, LoginDto, LoginStateDto, StartLogin,
@@ -301,6 +308,7 @@ pub struct ApiState {
     pub catalog: Arc<CatalogService>,
     pub claude_theme: Arc<ClaudeThemeService>,
     pub autostart: Arc<AutostartService>,
+    pub backups: Arc<BackupService>,
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
@@ -351,6 +359,11 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             claude_theme::set_claude_theme
         ))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
+        .routes(routes!(backups::list_backups, backups::create_backup))
+        .routes(routes!(backups::backup_file))
+        .routes(routes!(backups::delete_backup))
+        .routes(routes!(backups::set_backup_settings))
+        .routes(routes!(backups::restore_backup))
         .routes(routes!(
             theme_catalog::list_catalog_sources,
             theme_catalog::add_catalog_source
@@ -725,6 +738,8 @@ pub(crate) mod tests {
         pub(crate) assets: Arc<crate::theme_fetch::fake::Hosts>,
         pub(crate) store: Arc<Store>,
         pub(crate) slots: Arc<crate::claude_theme::fake::Slots>,
+        pub(crate) backups: Arc<BackupService>,
+        pub(crate) backups_dir: tempfile::TempDir,
         pub(crate) _accounts_dir: tempfile::TempDir,
     }
 
@@ -964,12 +979,50 @@ pub(crate) mod tests {
         (accounts, dir)
     }
 
+    /// Backups of the test database into folders of `dir`.
+    fn test_backups(
+        store: &Arc<Store>,
+        runs: Arc<RunService>,
+        signal: &ChangeSignal,
+        dir: tempfile::TempDir,
+    ) -> (Arc<BackupService>, tempfile::TempDir) {
+        let backups = Arc::new(BackupService::new(nullradix_app::backups::BackupParts {
+            files: store.clone(),
+            settings: store.clone(),
+            runs,
+            clock: Arc::new(SystemClock),
+            signal: signal.clone(),
+            default_folder: dir.path().join("backups"),
+            staging: dir.path().join("restore"),
+            shares: nullradix_domain::NetworkShares::default(),
+            owner: dir.path().display().to_string(),
+        }));
+        (backups, dir)
+    }
+
+    pub(crate) async fn test_api_with(web_dir: Option<PathBuf>, limits: Limits) -> TestApi {
+        let store = Store::in_memory().await.unwrap();
+        test_api_on(store, tempfile::tempdir().unwrap(), web_dir, limits).await
+    }
+
+    /// The test daemon on a database file; only such a database can be copied into a backup.
+    pub(crate) async fn test_api_on_disk() -> TestApi {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
+        test_api_on(store, dir, None, Limits::default()).await
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "wires every service of the test daemon"
     )]
-    pub(crate) async fn test_api_with(web_dir: Option<PathBuf>, limits: Limits) -> TestApi {
-        let store = Arc::new(Store::in_memory().await.unwrap());
+    async fn test_api_on(
+        store: Store,
+        dir: tempfile::TempDir,
+        web_dir: Option<PathBuf>,
+        limits: Limits,
+    ) -> TestApi {
+        let store = Arc::new(store);
         let auth = Arc::new(AuthService::new(
             store.clone(),
             Arc::new(SystemClock),
@@ -1145,6 +1198,7 @@ pub(crate) mod tests {
             },
         );
         let pauses = assembled.pauses.clone();
+        let (backups, backups_dir) = test_backups(&store, runs.clone(), &signal, dir);
         let router = router(ApiState {
             auth: auth.clone(),
             projects: projects.clone(),
@@ -1211,6 +1265,7 @@ pub(crate) mod tests {
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 crate::autostart::fake::Entry::default(),
             ))),
+            backups: backups.clone(),
             catalog,
             customizations,
             snippets,
@@ -1240,6 +1295,8 @@ pub(crate) mod tests {
             assets,
             store: store.clone(),
             slots,
+            backups,
+            backups_dir,
             _accounts_dir: accounts_dir,
         }
     }

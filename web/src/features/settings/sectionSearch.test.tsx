@@ -63,6 +63,18 @@ async function shown(section: SettingsSectionDef): Promise<HTMLElement> {
     renderApp('/settings#dispatcher');
     await screen.findByRole('form', { name: 'Dispatcher configuration' });
     await screen.findByRole('group', { name: 'Kind of run', hidden: true });
+  } else if (section.id === 'backups') {
+    fakeApi({
+      'GET /api/v1/backups': () =>
+        json(200, {
+          settings: { enabled: true, intervalHours: 24, keep: 7, folder: null, version: null },
+          folder: '/data/backups',
+          items: [],
+          restoring: false,
+        }),
+    });
+    renderApp('/settings#backups');
+    await screen.findByRole('switch', { name: 'Back up on a schedule' });
   } else {
     renderApp(`/settings#${section.id}`);
     await screen.findByRole('heading', { level: 2 });

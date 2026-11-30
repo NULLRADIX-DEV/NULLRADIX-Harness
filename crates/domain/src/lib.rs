@@ -1,6 +1,7 @@
 //! Entities and rules of NULLRADIX, free of IO.
 
 mod account;
+pub mod backup;
 mod board;
 mod board_rules;
 mod check;

@@ -145,7 +145,7 @@ pub fn create_data_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Creates `path` when missing and makes it readable by its owner only: mode 0600 on Unix.
+/// Creates `path` when missing and makes it readable by its owner only, also in a shared folder.
 pub fn ensure_private_file(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
     // no truncation, an existing file keeps its content
@@ -155,7 +155,16 @@ pub fn ensure_private_file(path: &Path) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.access_mode(crate::windows::RESTRICT_ACCESS);
+    }
+    let file = options.open(path)?;
+    // a file created in a folder inherits its access list; the owner-only one replaces it
+    #[cfg(windows)]
+    crate::windows::restrict_handle_to_current_user(&file)?;
+    drop(file);
     tighten_private_file(path)
 }
 
@@ -247,6 +256,27 @@ mod tests {
         assert_eq!(acl.entries, 1);
         assert_eq!(acl.allowed, [(user.text().to_owned(), 0x001F_01FF)]);
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_ensured_file_drops_the_access_list_of_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        // a folder anyone may read, such as one the person chose for backups
+        let shared = dir.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        let fresh = shared.join("copy.db.partial");
+        let existing = shared.join("staged.db");
+        fs::write(&existing, b"content").unwrap();
+        let user = crate::windows::UserSid::current().unwrap();
+        for path in [&fresh, &existing] {
+            ensure_private_file(path).unwrap();
+            let acl = crate::windows::acl_summary(path).unwrap();
+            assert_eq!(acl.owner, user.text());
+            assert!(acl.protected, "{} inherits", path.display());
+            assert_eq!(acl.allowed, [(user.text().to_owned(), 0x001F_01FF)]);
+        }
+        assert_eq!(fs::read(&existing).unwrap(), b"content");
     }
 
     #[cfg(unix)]

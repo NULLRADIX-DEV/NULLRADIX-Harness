@@ -4,25 +4,25 @@ use std::time::Duration;
 use nullradix_api::{
     API_PREFIX, API_VERSION, AcceptTicket, AccountDto, AccountList, AccountLoginDto,
     AccountStatusList, AddCatalogSource, AddComment, AddQuestionComment, AddStep, AnswerQuestion,
-    BoardDeleted, BoardDto, BoardList, CatalogDto, CatalogSourceDto, CatalogSourceListDto,
-    ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession, ClaimTicket, CommentDto, CommentList,
-    ConfirmationDto, CreateAccount, CreateAccountLogin, CreateBoard, CreateCustomization,
-    CreateNote, CreateProject, CreateQuestion, CreateTicket, CustomizationDto, CustomizationList,
-    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DropNote, EffectiveDto,
-    ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket,
-    Handoff, Health, HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode,
-    LoginDto, MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim,
-    NoteDto, NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto,
-    ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
-    PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
-    RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject, RepositoryList, RetryMerge,
-    ReturnReview, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings,
-    SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository,
-    SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun,
-    StartTicket, StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto,
-    ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode,
-    UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket,
-    WritePlan,
+    BACKUP_TIMEOUT, BackupDto, BackupsDto, BoardDeleted, BoardDto, BoardList, CatalogDto,
+    CatalogSourceDto, CatalogSourceListDto, ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession,
+    ClaimTicket, CommentDto, CommentList, ConfirmationDto, CreateAccount, CreateAccountLogin,
+    CreateBoard, CreateCustomization, CreateNote, CreateProject, CreateQuestion, CreateTicket,
+    CustomizationDto, CustomizationList, DecideQuestion, DispatcherConfigView, DispatcherStatusDto,
+    DropNote, EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto,
+    FinishTicket, FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto,
+    HookReplyDto, InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep,
+    MoveTicket, NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
+    PreviewPrompt, Problem, ProjectDto, ProjectList, PromoteNote, PromotedNote, PromptDetail,
+    PromptKindDto, PromptListDto, PromptPreviewDto, QuestionCommentDto, QuestionDetailDto,
+    QuestionList, RUN_HEADER, RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject,
+    RepositoryList, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
+    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SeenNote, SessionChangesDto,
+    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
+    SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
+    StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
+    TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
+    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket, WritePlan,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1544,6 +1544,40 @@ impl Client {
         decode(&mut response, 200)
     }
 
+    pub fn list_backups(&self) -> Result<BackupsDto, ClientError> {
+        self.get_json("/backups")
+    }
+
+    pub fn create_backup(&self) -> Result<BackupDto, ClientError> {
+        let mut response = self
+            .post_within("/backups", Some(BACKUP_TIMEOUT))?
+            .send_empty()
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 201)
+    }
+
+    /// Stages the restore; the daemon then restarts with the restored database.
+    pub fn restore_backup(&self, input: &RestoreBackup) -> Result<RestoreStarted, ClientError> {
+        let mut response = self
+            .post_within("/backups/restore", Some(BACKUP_TIMEOUT))?
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 202)
+    }
+
+    /// An authorized POST, with its own overall limit when given.
+    fn post_within(
+        &self,
+        route: &str,
+        limit: Option<Duration>,
+    ) -> Result<ureq::RequestBuilder<ureq::typestate::WithBody>, ClientError> {
+        let mut request = self.agent.post(&self.url(route));
+        if let Some(limit) = limit {
+            request = request.config().timeout_global(Some(limit)).build();
+        }
+        Ok(request.header("Authorization", &self.authorization()?))
+    }
+
     fn post_json<I: serde::Serialize, T: DeserializeOwned>(
         &self,
         route: &str,
@@ -1551,9 +1585,7 @@ impl Client {
         expected: u16,
     ) -> Result<T, ClientError> {
         let mut response = self
-            .agent
-            .post(&self.url(route))
-            .header("Authorization", &self.authorization()?)
+            .post_within(route, None)?
             .send_json(input)
             .map_err(|source| self.unreachable(source))?;
         decode(&mut response, expected)
@@ -1566,9 +1598,7 @@ impl Client {
         expected: u16,
     ) -> Result<T, ClientError> {
         let mut response = self
-            .agent
-            .post(&self.url(route))
-            .header("Authorization", &self.authorization()?)
+            .post_within(route, None)?
             .send_empty()
             .map_err(|source| self.unreachable(source))?;
         decode(&mut response, expected)
@@ -1891,7 +1921,10 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines, reason = "wires every service")]
-    async fn test_state(ready: std::sync::mpsc::Sender<Secret>) -> ApiState {
+    async fn test_state(
+        ready: std::sync::mpsc::Sender<Secret>,
+        scratch: &std::path::Path,
+    ) -> ApiState {
         let store = Arc::new(Store::in_memory().await.unwrap());
         let auth = Arc::new(AuthService::new(
             store.clone(),
@@ -2041,9 +2074,23 @@ mod tests {
         );
         let themes = theme_service(&store, &signal);
         let catalog = catalog_service(&store, &themes, &signal);
+
         ApiState {
             auth,
             projects,
+            backups: Arc::new(nullradix_app::backups::BackupService::new(
+                nullradix_app::backups::BackupParts {
+                    files: store.clone(),
+                    settings: store.clone(),
+                    runs: runs.clone(),
+                    clock: Arc::new(SystemClock),
+                    signal: signal.clone(),
+                    default_folder: scratch.join("backups"),
+                    staging: scratch.join("restore"),
+                    shares: nullradix_domain::NetworkShares::default(),
+                    owner: scratch.display().to_string(),
+                },
+            )),
             accounts: accounts.clone(),
             dispatcher_prompts: prompts,
             dispatcher: assembled.service,
@@ -2200,7 +2247,8 @@ mod tests {
                 .build()
                 .unwrap();
             runtime.block_on(async move {
-                let state = test_state(ready).await;
+                let scratch = tempfile::tempdir().unwrap();
+                let state = test_state(ready, scratch.path()).await;
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 let shutdown = async {
                     let _ = stopped.await;
@@ -2677,6 +2725,46 @@ mod tests {
         };
         let error = Client::new(address, FAST, FAST).health().unwrap_err();
         assert!(matches!(error, ClientError::Unreachable { .. }));
+    }
+
+    /// Answers every request with `body` and `status` once `delay` passed.
+    fn spawn_slow_daemon(delay: Duration, status: &'static str, body: &'static str) -> SocketAddr {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut head = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    head.push(byte[0]);
+                }
+                // a large database takes this long to copy and check
+                std::thread::sleep(delay);
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_backup_may_take_longer_than_the_limit_of_other_requests() {
+        let body = r#"{"name":"nullradix-20261129-101500-123-manual.db","reason":"manual","createdAt":1,"size":4096}"#;
+        let address = spawn_slow_daemon(Duration::from_millis(600), "201 Created", body);
+        let client = Client::new(address, PATIENT, Duration::from_millis(200))
+            .with_token(Secret::parse(&"c".repeat(64)).unwrap());
+        let made = client.create_backup().unwrap();
+        assert_eq!(made.size, 4096);
+        // the same answer is too late for a request on the usual limit
+        assert!(client.post_empty::<BackupDto>("/backups", 201).is_err());
     }
 
     #[test]

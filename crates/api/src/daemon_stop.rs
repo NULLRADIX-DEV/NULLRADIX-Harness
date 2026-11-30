@@ -23,6 +23,8 @@ pub(crate) async fn stop_daemon(
 ) -> Result<StatusCode, ApiError> {
     require_token(&principal, "stop the daemon")?;
     refuse_agent(context, stopping_needs_person)?;
+    // a stop ends the daemon even when a restore waits for the restart; the round records it
+    state.backups.stop_restores();
     state.shutdown.cancel();
     Ok(StatusCode::ACCEPTED)
 }

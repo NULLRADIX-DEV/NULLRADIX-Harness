@@ -1,0 +1,80 @@
+{
+  "title": "A backup brings the database back after a restore and a restart",
+  "steps": [
+    {
+      "name": "a project before the backup",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "name": "Before", "key": "BEF" },
+        "keep": ["key"]
+      }
+    },
+    {
+      "name": "back up now",
+      "http": { "method": "POST", "path": "/api/v1/backups", "keep": ["name", "reason"] },
+      "save": { "backup": "json.name" }
+    },
+    {
+      "name": "a project after the backup",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "name": "After", "key": "AFT" },
+        "keep": ["key"]
+      }
+    },
+    {
+      "name": "a run may not restore",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/backups/restore",
+        "headers": { "X-Nullradix-Run": "run-1" },
+        "body": { "file": "{{backup}}", "confirm": "{{backup}}" }
+      }
+    },
+    {
+      "name": "the name must be typed",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/backups/restore",
+        "body": { "file": "{{backup}}", "confirm": "yes" }
+      }
+    },
+    {
+      "name": "a file that is no backup name needs a path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/backups/restore",
+        "body": { "file": "nullradix.db", "confirm": "nullradix.db" }
+      }
+    },
+    {
+      "name": "restore from the terminal",
+      "cli": { "args": ["backup", "restore", "{{backup}}", "--yes"] }
+    },
+    {
+      "name": "only the project of the backup is back",
+      "http": { "method": "GET", "path": "/api/v1/projects", "keep": ["items"] }
+    },
+    {
+      "name": "the restore is recorded with its safety copy",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/backups",
+        "keep": [
+          "restoring",
+          "lastRestore.outcome",
+          "lastRestore.source",
+          "lastRestore.detail",
+          "lastRestore.safety"
+        ]
+      }
+    },
+    {
+      "name": "the dispatcher stays off",
+      "http": { "method": "GET", "path": "/api/v1/dispatcher", "keep": ["enabled"] }
+    },
+    { "name": "the daemon still runs", "cli": { "args": ["status"] } }
+  ]
+}

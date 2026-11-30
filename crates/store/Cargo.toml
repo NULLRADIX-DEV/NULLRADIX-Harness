@@ -11,11 +11,17 @@ publish.workspace = true
 async-trait.workspace = true
 nullradix-app.workspace = true
 nullradix-domain.workspace = true
+nullradix-os.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 uuid.workspace = true
+
+[features]
+# helpers for tests of the crates above the store
+test-support = []
 
 [dev-dependencies]
 uuid = { workspace = true, features = ["v7"] }

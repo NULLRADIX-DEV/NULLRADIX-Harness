@@ -31,7 +31,7 @@ const RULES: &[Rule] = &[
     },
     Rule {
         package: "nullradix-store",
-        internal: &[DOMAIN, APP],
+        internal: &[DOMAIN, APP, OS],
         forbidden: &["axum", "reqwest"],
     },
     Rule {
