@@ -8,6 +8,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::Author;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::{DispatcherPromptService, PreviewRequest};
+use nullradix_app::memory::{MemoryActor, MemoryInput, MemoryService, ScopeInput};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{Answer, NewQuestion, QuestionService};
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
@@ -24,6 +25,7 @@ struct Fixture {
     questions: Arc<QuestionService>,
     person: Actor,
     board: Board,
+    memory: Arc<MemoryService>,
 }
 
 async fn fixture() -> Fixture {
@@ -73,8 +75,22 @@ async fn fixture() -> Fixture {
         ids.clone(),
         signal.clone(),
     ));
+    let memory = Arc::new(MemoryService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        clock.clone(),
+        ids.clone(),
+        signal.clone(),
+    ));
     Fixture {
-        prompts: DispatcherPromptService::new(config.clone(), tickets.clone(), questions.clone()),
+        prompts: DispatcherPromptService::new(
+            config.clone(),
+            tickets.clone(),
+            questions.clone(),
+            memory.clone(),
+        ),
+        memory,
         config,
         tickets,
         questions,
@@ -557,4 +573,87 @@ async fn unknown_tickets_and_questions_are_not_found() {
         .await
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Invalid);
+}
+
+impl Fixture {
+    async fn remember(&self, title: &str, scope: &str, always: bool) {
+        let input = MemoryInput {
+            scope: ScopeInput {
+                scope: scope.to_owned(),
+                project: (scope == "project").then(|| String::from("ARC")),
+                board: (scope == "board").then(|| self.board.id().to_string()),
+            },
+            kind: String::from("rule"),
+            title: title.to_owned(),
+            body: format!("Body of {title}"),
+            always,
+            ..MemoryInput::default()
+        };
+        self.memory
+            .create(&MemoryActor::Person, &input)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn every_run_prompt_ends_with_the_always_entries_of_its_scope() {
+    let fx = fixture().await;
+    let key = fx.ticket("Port the store", &[], None).await;
+    let plain = fx.prompts.work_prompt(&key, "b").await.unwrap();
+    assert!(!plain.contains("## Memory"), "{plain}");
+    fx.remember("Global rule", "global", true).await;
+    fx.remember("Board rule", "board", true).await;
+    fx.remember("Project rule", "project", true).await;
+    fx.remember("Searched only", "global", false).await;
+    for prompt in [
+        fx.prompts.work_prompt(&key, "b").await.unwrap(),
+        fx.prompts.plan_prompt(&key).await.unwrap(),
+        fx.prompts
+            .merge_prompt(&key, "b", "main", None)
+            .await
+            .unwrap(),
+    ] {
+        let section = &prompt[prompt.find("## Memory").unwrap()..];
+        for title in ["Global rule", "Board rule", "Project rule"] {
+            assert!(section.contains(&format!("Title: {title}\n")), "{section}");
+        }
+        assert!(!section.contains("Searched only"), "{section}");
+    }
+    let preview = fx
+        .prompts
+        .preview(&PreviewRequest {
+            kind: PromptKind::Work,
+            key: Some(key),
+            template: None,
+        })
+        .await
+        .unwrap();
+    assert!(preview.prompt.contains("Title: Board rule\n"));
+    let sample = fx
+        .prompts
+        .preview(&PreviewRequest {
+            kind: PromptKind::Work,
+            key: None,
+            template: None,
+        })
+        .await
+        .unwrap();
+    assert!(sample.prompt.contains("Title: Global rule\n"));
+    assert!(!sample.prompt.contains("Board rule"));
+}
+
+#[tokio::test]
+async fn the_research_prompt_takes_global_and_project_entries_but_no_board_ones() {
+    let fx = fixture().await;
+    let key = fx.ticket("Port the store", &[], None).await;
+    let question = fx.decided_question(&key).await;
+    fx.remember("Global rule", "global", true).await;
+    fx.remember("Project rule", "project", true).await;
+    fx.remember("Board rule", "board", true).await;
+    let prompt = fx.prompts.research_prompt(&question).await.unwrap();
+    let section = &prompt[prompt.find("## Memory").unwrap()..];
+    assert!(section.contains("Title: Global rule\n"), "{section}");
+    assert!(section.contains("Title: Project rule\n"), "{section}");
+    assert!(!section.contains("Board rule"), "{section}");
 }

@@ -1967,11 +1967,20 @@ mod tests {
         .unwrap();
         let notes = note_service(&store, &tickets, &signal);
         let dispatcher_config = dispatcher_service(&store, &signal);
+        let memory = Arc::new(nullradix_app::memory::MemoryService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let prompts = Arc::new(
             nullradix_app::dispatcher_prompts::DispatcherPromptService::new(
                 dispatcher_config.clone(),
                 tickets.clone(),
                 questions.clone(),
+                memory.clone(),
             ),
         );
         let usage = usage_service();
@@ -2087,6 +2096,7 @@ mod tests {
                 Arc::new(UuidV7Generator),
                 signal.clone(),
             )),
+            memory,
             changes: store,
             signal,
             shutdown: tokio_util::sync::CancellationToken::new(),

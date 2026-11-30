@@ -1,0 +1,1440 @@
+//! Memory: entries agents read and propose and the person confirms.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use nullradix_domain::{
+    Board, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryOrigin,
+    MemoryQuery, MemoryScope, MemoryState, Project, SectionEntry, Timestamp, Validity, Version,
+    memory_body, memory_note, memory_section, memory_tags, memory_title,
+};
+use uuid::Uuid;
+
+use crate::auth::decision_needs_person;
+use crate::boards::BoardRepository;
+use crate::projects::ProjectRepository;
+use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
+
+/// Entries one page holds at most.
+pub const MEMORY_PAGE_MAX: u32 = 500;
+pub const MEMORY_PAGE_DEFAULT: u32 = 100;
+/// Open entries one run or session may have: proposals and experiences it put in itself.
+pub const MEMORY_PROPOSALS_MAX: u64 = 200;
+/// Bytes of the bodies of those open entries.
+pub const MEMORY_PROPOSAL_BYTES_MAX: u64 = 4 * 1024 * 1024;
+
+/// What one proposer has open: proposals and its own active entries no person decided on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProposalTotals {
+    pub count: u64,
+    pub bytes: u64,
+}
+
+/// One write; dropping it without commit rolls back.
+#[async_trait]
+pub trait MemoryWrite: Send {
+    async fn entry(&mut self, id: Id<MemoryEntry>) -> Result<Option<MemoryEntry>, AppError>;
+    /// The open entries of `proposer`; decided, archived and deleted ones no longer count.
+    async fn proposed_by(&mut self, proposer: &str) -> Result<ProposalTotals, AppError>;
+    async fn insert(&mut self, entry: &MemoryEntry) -> Result<Change, AppError>;
+    /// Fails with a version conflict when the stored entry is not at `previous`.
+    async fn update(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError>;
+    /// Removes the entry; `None` when there was none.
+    async fn delete(
+        &mut self,
+        id: Id<MemoryEntry>,
+        expected: Version,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError>;
+    async fn commit(self: Box<Self>) -> Result<(), AppError>;
+}
+
+/// Which scopes a list shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScopeFilter {
+    #[default]
+    Any,
+    Global,
+    /// Entries of the project, its boards included.
+    Project(Id<Project>),
+    Board(Id<Board>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryFilter {
+    pub query: MemoryQuery,
+    pub kind: Option<MemoryKind>,
+    pub state: Option<MemoryState>,
+    pub origin: Option<MemoryOrigin>,
+    pub tag: Option<String>,
+    pub always: Option<bool>,
+    pub scope: ScopeFilter,
+    /// Only active entries valid at this moment.
+    pub in_force_at: Option<Timestamp>,
+    pub limit: u32,
+    /// Where the page starts: after this entry of the list before.
+    pub before: Option<MemoryCursor>,
+}
+
+impl MemoryFilter {
+    /// Whether an entry read for a page still meets the filter, text aside.
+    #[must_use]
+    pub fn admits(&self, item: &MemorySummary) -> bool {
+        let scope = match self.scope {
+            ScopeFilter::Any => true,
+            ScopeFilter::Global => item.scope == MemoryScope::Global,
+            ScopeFilter::Project(project) => item.scope.project() == Some(project),
+            ScopeFilter::Board(board) => item.scope.board() == Some(board),
+        };
+        scope
+            && self.kind.is_none_or(|kind| item.kind == kind)
+            && self.state.is_none_or(|state| item.state == state)
+            && self.origin.is_none_or(|origin| item.origin == origin)
+            && self.always.is_none_or(|always| item.always == always)
+            && self.tag.as_ref().is_none_or(|tag| item.tags.contains(tag))
+            && self
+                .in_force_at
+                .is_none_or(|now| item.state == MemoryState::Active && item.validity.holds_at(now))
+    }
+}
+
+/// Where the next page starts: after this entry in the order of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryCursor {
+    /// A list without search goes newest change first.
+    Changed { updated_at: Timestamp, seq: i64 },
+    /// A search goes best rank first; the rank is kept as the bits of its float.
+    Ranked { rank: u64, seq: i64 },
+}
+
+fn cursor_invalid() -> AppError {
+    field(
+        "memory-cursor-invalid",
+        "before",
+        String::from("the page cursor is invalid; take it from the page before"),
+    )
+}
+
+impl MemoryCursor {
+    #[must_use]
+    pub fn encode(self) -> String {
+        match self {
+            Self::Changed { updated_at, seq } => format!("c{}-{seq}", updated_at.as_millis()),
+            Self::Ranked { rank, seq } => format!("r{rank:x}-{seq}"),
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self, AppError> {
+        let (head, seq) = text.rsplit_once('-').ok_or_else(cursor_invalid)?;
+        let seq = seq.parse::<i64>().map_err(|_| cursor_invalid())?;
+        if let Some(millis) = head.strip_prefix('c') {
+            let millis = millis.parse::<i64>().map_err(|_| cursor_invalid())?;
+            return Ok(Self::Changed {
+                updated_at: Timestamp::from_millis(millis),
+                seq,
+            });
+        }
+        let bits = head.strip_prefix('r').ok_or_else(cursor_invalid)?;
+        let rank = u64::from_str_radix(bits, 16).map_err(|_| cursor_invalid())?;
+        Ok(Self::Ranked { rank, seq })
+    }
+}
+
+/// Marks the start of a match in a snippet; no body holds control characters.
+pub const MATCH_START: char = '\u{2}';
+/// Marks the end of a match in a snippet.
+pub const MATCH_END: char = '\u{3}';
+
+/// An entry with the key of its project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryView {
+    pub entry: MemoryEntry,
+    pub project_key: Option<String>,
+}
+
+/// An entry as a list shows it: the start of its body instead of all of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemorySummary {
+    pub id: Id<MemoryEntry>,
+    pub scope: MemoryScope,
+    pub project_key: Option<String>,
+    pub kind: MemoryKind,
+    pub state: MemoryState,
+    pub title: String,
+    /// The first characters of the body.
+    pub excerpt: String,
+    pub tags: Vec<String>,
+    pub always: bool,
+    pub origin: MemoryOrigin,
+    pub proposed_by: Option<String>,
+    pub validity: Validity,
+    pub updated_at: Timestamp,
+    pub version: Version,
+    /// Text around a search hit, matches between [`MATCH_START`] and [`MATCH_END`].
+    pub snippet: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryPage {
+    pub items: Vec<MemorySummary>,
+    /// Where the next page starts; none when this is the last.
+    pub next: Option<MemoryCursor>,
+}
+
+#[async_trait]
+pub trait MemoryRepository: Send + Sync {
+    async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError>;
+    async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError>;
+    /// Best hits first for a search, else the newest change first.
+    async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError>;
+    /// Entries marked always and in force at `now` whose scope covers the project and board.
+    async fn always_for(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<Vec<MemoryView>, AppError>;
+}
+
+/// Who writes: the person, or an agent whose writes are proposals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryActor {
+    Person,
+    /// The run or session it names; none when its request names neither.
+    Agent {
+        proposer: Option<String>,
+    },
+}
+
+impl MemoryActor {
+    /// Refuses decisions of agents.
+    pub fn require_person(&self, action: &str) -> Result<(), AppError> {
+        match self {
+            Self::Person => Ok(()),
+            Self::Agent { .. } => Err(decision_needs_person(action)),
+        }
+    }
+}
+
+/// A scope as a request names it: the project by id or key, the board by id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScopeInput {
+    pub scope: String,
+    pub project: Option<String>,
+    pub board: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryInput {
+    pub scope: ScopeInput,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub tags: Vec<String>,
+    pub always: bool,
+    pub valid_from: Option<i64>,
+    pub valid_until: Option<i64>,
+}
+
+/// What an edit changes; `None` keeps a field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryPatch {
+    pub scope: Option<ScopeInput>,
+    pub kind: Option<String>,
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub always: Option<bool>,
+    /// Replaces both ends of the validity.
+    pub validity: Option<(Option<i64>, Option<i64>)>,
+}
+
+/// A scope or scope filter refused for the field it names.
+#[must_use]
+pub fn scope_refused(name: &str, message: &str) -> AppError {
+    field("memory-scope-invalid", name, message.to_owned())
+}
+
+/// A tag filter naming no valid tag.
+#[must_use]
+pub fn tag_filter_invalid(error: &MemoryError) -> AppError {
+    field("memory-tags-invalid", "tag", error.to_string())
+}
+
+fn field(code: &'static str, name: &str, message: String) -> AppError {
+    AppError::invalid(code, message.clone()).with_fields(vec![FieldProblem {
+        field: name.to_owned(),
+        message,
+    }])
+}
+
+#[must_use]
+pub fn memory_invalid(error: &MemoryError) -> AppError {
+    let message = error.to_string();
+    match error {
+        MemoryError::TitleEmpty
+        | MemoryError::TitleMultiline
+        | MemoryError::TitleControl
+        | MemoryError::TitleTooLong(_) => field("memory-title-invalid", "title", message),
+        MemoryError::BodyEmpty | MemoryError::BodyTooLong | MemoryError::BodyControl => {
+            field("memory-body-invalid", "body", message)
+        }
+        MemoryError::TooManyTags | MemoryError::InvalidTag(_) => {
+            field("memory-tags-invalid", "tags", message)
+        }
+        MemoryError::InvalidKind(_) => field("memory-kind-invalid", "kind", message),
+        MemoryError::InvalidState(_) => field("memory-state-invalid", "state", message),
+        MemoryError::InvalidOrigin(_) => field("memory-origin-invalid", "origin", message),
+        MemoryError::InvalidScope(_) => field("memory-scope-invalid", "scope", message),
+        MemoryError::ValidityReversed => field("memory-validity-invalid", "validUntil", message),
+        MemoryError::NoteTooLong => field("memory-note-invalid", "note", message),
+        MemoryError::QueryTooLong
+        | MemoryError::QueryTooManyTerms
+        | MemoryError::QueryTooManyShortTerms => field("memory-query-invalid", "q", message),
+        MemoryError::ProposerUnknown => AppError::forbidden("memory-proposer-unknown", message),
+        MemoryError::NotProposed(_)
+        | MemoryError::NotActive(_)
+        | MemoryError::NotArchived(_)
+        | MemoryError::Rejected => AppError::conflict("memory-state-conflict", message),
+    }
+}
+
+#[must_use]
+pub fn missing(id: impl std::fmt::Display) -> AppError {
+    AppError::not_found("memory-not-found", format!("there is no memory entry {id}"))
+}
+
+fn proposal_limit(message: String) -> AppError {
+    AppError::conflict("memory-proposal-limit", message)
+}
+
+/// Refuses a proposal past what one run or session may propose.
+fn check_totals(totals: ProposalTotals, body: &str) -> Result<(), AppError> {
+    if totals.count >= MEMORY_PROPOSALS_MAX {
+        return Err(proposal_limit(format!(
+            "this run or session has {MEMORY_PROPOSALS_MAX} entries open; the person must \
+             confirm, reject or archive some first"
+        )));
+    }
+    let bytes = totals.bytes + body.len() as u64;
+    if bytes > MEMORY_PROPOSAL_BYTES_MAX {
+        return Err(proposal_limit(format!(
+            "the open entries of this run or session would pass {MEMORY_PROPOSAL_BYTES_MAX} \
+             bytes of text; keep entries short"
+        )));
+    }
+    Ok(())
+}
+
+/// How a run reads where an entry applies, such as `project ARC`.
+fn scope_label(view: &MemoryView) -> Result<String, AppError> {
+    let scope = view.entry.record().scope;
+    if scope == MemoryScope::Global {
+        return Ok(String::from("global"));
+    }
+    let key = view.project_key.as_deref().ok_or_else(|| {
+        AppError::internal(std::io::Error::other(format!(
+            "memory entry {} names a project without a key",
+            view.entry.id()
+        )))
+    })?;
+    Ok(match scope {
+        MemoryScope::Board { board, .. } => format!("board {board} of project {key}"),
+        _ => format!("project {key}"),
+    })
+}
+
+fn invalid<T>(result: Result<T, MemoryError>) -> Result<T, AppError> {
+    result.map_err(|error| memory_invalid(&error))
+}
+
+pub fn parse_id(text: &str) -> Result<Id<MemoryEntry>, AppError> {
+    text.trim()
+        .parse::<Uuid>()
+        .map(Id::from_uuid)
+        .map_err(|_| missing(text))
+}
+
+fn validity(from: Option<i64>, until: Option<i64>) -> Result<Validity, AppError> {
+    invalid(Validity::new(
+        from.map(Timestamp::from_millis),
+        until.map(Timestamp::from_millis),
+    ))
+}
+
+pub struct MemoryService {
+    repository: Arc<dyn MemoryRepository>,
+    projects: Arc<dyn ProjectRepository>,
+    boards: Arc<dyn BoardRepository>,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdGenerator>,
+    signal: ChangeSignal,
+}
+
+impl std::fmt::Debug for MemoryService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoryService").finish_non_exhaustive()
+    }
+}
+
+impl MemoryService {
+    #[must_use]
+    pub fn new(
+        repository: Arc<dyn MemoryRepository>,
+        projects: Arc<dyn ProjectRepository>,
+        boards: Arc<dyn BoardRepository>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGenerator>,
+        signal: ChangeSignal,
+    ) -> Self {
+        Self {
+            repository,
+            projects,
+            boards,
+            clock,
+            ids,
+            signal,
+        }
+    }
+
+    /// A project by its id or key.
+    pub async fn project(&self, text: &str) -> Result<Id<Project>, AppError> {
+        let text = text.trim();
+        let unknown = || {
+            field(
+                "memory-scope-invalid",
+                "project",
+                format!("there is no project {text}"),
+            )
+        };
+        if let Ok(uuid) = text.parse::<Uuid>() {
+            return match self.projects.get(Id::from_uuid(uuid)).await? {
+                Some(project) => Ok(project.id()),
+                None => Err(unknown()),
+            };
+        }
+        let projects = self.projects.list().await?;
+        projects
+            .iter()
+            .find(|project| project.key().as_str().eq_ignore_ascii_case(text))
+            .map(nullradix_domain::Project::id)
+            .ok_or_else(unknown)
+    }
+
+    pub async fn board(&self, text: &str) -> Result<(Id<Project>, Id<Board>), AppError> {
+        let text = text.trim();
+        let unknown = || {
+            field(
+                "memory-scope-invalid",
+                "board",
+                format!("there is no board {text}"),
+            )
+        };
+        let uuid = text.parse::<Uuid>().map_err(|_| unknown())?;
+        let summary = self
+            .boards
+            .get(Id::from_uuid(uuid))
+            .await?
+            .ok_or_else(unknown)?;
+        Ok((summary.board.project(), summary.board.id()))
+    }
+
+    pub async fn scope(&self, input: &ScopeInput) -> Result<MemoryScope, AppError> {
+        let project = input
+            .project
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
+        let board = input
+            .board
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
+        let refused = |name: &str, message: &str| Err(scope_refused(name, message));
+        match (input.scope.as_str(), project, board) {
+            ("global", None, None) => Ok(MemoryScope::Global),
+            ("global", _, _) => refused("scope", "a global scope names no project or board"),
+            ("project", Some(project), None) => {
+                Ok(MemoryScope::Project(self.project(project).await?))
+            }
+            ("project", None, _) => refused("project", "a project scope needs a project"),
+            ("project", Some(_), Some(_)) => refused("scope", "a project scope names no board"),
+            ("board", project, Some(board)) => {
+                let (owner, board) = self.board(board).await?;
+                if let Some(project) = project
+                    && self.project(project).await? != owner
+                {
+                    return refused("board", "the board belongs to another project");
+                }
+                Ok(MemoryScope::Board {
+                    project: owner,
+                    board,
+                })
+            }
+            ("board", _, None) => refused("board", "a board scope needs a board"),
+            (other, _, _) => Err(memory_invalid(&MemoryError::InvalidScope(other.to_owned()))),
+        }
+    }
+
+    /// Agents see only entries in force, whatever the filter asks for.
+    pub async fn list(
+        &self,
+        actor: &MemoryActor,
+        filter: &MemoryFilter,
+    ) -> Result<MemoryPage, AppError> {
+        let ranked = filter.query.fts_match().is_some();
+        if let Some(cursor) = filter.before
+            && matches!(cursor, MemoryCursor::Ranked { .. }) != ranked
+        {
+            return Err(cursor_invalid());
+        }
+        let mut filter = filter.clone();
+        filter.limit = filter.limit.clamp(1, MEMORY_PAGE_MAX);
+        if let MemoryActor::Agent { .. } = actor {
+            filter.state = Some(MemoryState::Active);
+            filter.in_force_at = Some(self.clock.now());
+        }
+        self.repository.list(&filter).await
+    }
+
+    /// Agents read entries in force and their own proposals; the person reads every entry.
+    pub async fn get(&self, actor: &MemoryActor, id: &str) -> Result<MemoryView, AppError> {
+        let id = parse_id(id)?;
+        let view = self.repository.get(id).await?.ok_or_else(|| missing(id))?;
+        let record = view.entry.record();
+        let visible = match actor {
+            MemoryActor::Person => true,
+            MemoryActor::Agent { proposer } => {
+                view.entry.in_force(self.clock.now())
+                    || (record.state == MemoryState::Proposed
+                        && proposer.is_some()
+                        && record.proposed_by == *proposer)
+            }
+        };
+        if visible { Ok(view) } else { Err(missing(id)) }
+    }
+
+    async fn stored(&self, id: Id<MemoryEntry>) -> Result<MemoryView, AppError> {
+        self.repository.get(id).await?.ok_or_else(|| missing(id))
+    }
+
+    async fn draft(&self, input: &MemoryInput) -> Result<MemoryDraft, AppError> {
+        let scope = self.scope(&input.scope).await?;
+        let kind = invalid(MemoryKind::parse(&input.kind))?;
+        invalid(MemoryDraft::new(
+            scope,
+            kind,
+            &input.title,
+            &input.body,
+            &input.tags,
+            input.always,
+            validity(input.valid_from, input.valid_until)?,
+        ))
+    }
+
+    /// The person's entries are active; an agent's land as `proposal_state` decides.
+    pub async fn create(
+        &self,
+        actor: &MemoryActor,
+        input: &MemoryInput,
+    ) -> Result<MemoryView, AppError> {
+        let draft = self.draft(input).await?;
+        let now = self.clock.now();
+        let id = self.ids.next();
+        let mut write = self.repository.begin().await?;
+        let entry = match actor {
+            MemoryActor::Person => MemoryEntry::by_person(id, draft, now),
+            MemoryActor::Agent { proposer } => {
+                let proposer = proposer
+                    .clone()
+                    .ok_or_else(|| memory_invalid(&MemoryError::ProposerUnknown))?;
+                // counted in the write: parallel proposals cannot pass the limit together
+                check_totals(write.proposed_by(&proposer).await?, &draft.body)?;
+                MemoryEntry::proposed(id, draft, proposer, now)
+            }
+        };
+        let change = write.insert(&entry).await?;
+        write.commit().await?;
+        self.signal.notify(&change);
+        self.stored(id).await
+    }
+
+    /// Applies `next` to the stored entry at `expected`; callers check the person first.
+    async fn change(
+        &self,
+        id: &str,
+        expected: Version,
+        next: impl FnOnce(&MemoryEntry, Timestamp) -> Result<MemoryEntry, AppError> + Send,
+    ) -> Result<MemoryView, AppError> {
+        let id = parse_id(id)?;
+        let mut write = self.repository.begin().await?;
+        let current = write.entry(id).await?.ok_or_else(|| missing(id))?;
+        if current.record().version != expected {
+            return Err(AppError::version_conflict("memory entry", id));
+        }
+        let updated = next(&current, self.clock.now())?;
+        if updated != current {
+            let change = write.update(&updated, expected).await?;
+            write.commit().await?;
+            self.signal.notify(&change);
+        }
+        self.stored(id).await
+    }
+
+    pub async fn update(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        patch: &MemoryPatch,
+        expected: Version,
+    ) -> Result<MemoryView, AppError> {
+        actor.require_person("editing a memory entry")?;
+        let changes = MemoryChanges {
+            scope: match &patch.scope {
+                Some(scope) => Some(self.scope(scope).await?),
+                None => None,
+            },
+            kind: patch
+                .kind
+                .as_deref()
+                .map(|kind| invalid(MemoryKind::parse(kind)))
+                .transpose()?,
+            title: patch
+                .title
+                .as_deref()
+                .map(|title| invalid(memory_title(title)))
+                .transpose()?,
+            body: patch
+                .body
+                .as_deref()
+                .map(|body| invalid(memory_body(body)))
+                .transpose()?,
+            tags: patch
+                .tags
+                .as_deref()
+                .map(|tags| invalid(memory_tags(tags)))
+                .transpose()?,
+            always: patch.always,
+            validity: patch
+                .validity
+                .map(|(from, until)| validity(from, until))
+                .transpose()?,
+        };
+        self.change(id, expected, |entry, now| {
+            invalid(entry.edited(changes, now))
+        })
+        .await
+    }
+
+    pub async fn confirm(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        note: Option<&str>,
+        expected: Version,
+    ) -> Result<MemoryView, AppError> {
+        let note = invalid(memory_note(note))?;
+        actor.require_person("confirming a memory entry")?;
+        self.change(id, expected, |entry, now| {
+            invalid(entry.confirmed(note, now))
+        })
+        .await
+    }
+
+    pub async fn reject(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        note: Option<&str>,
+        expected: Version,
+    ) -> Result<MemoryView, AppError> {
+        let note = invalid(memory_note(note))?;
+        actor.require_person("rejecting a memory entry")?;
+        self.change(id, expected, |entry, now| {
+            invalid(entry.rejected(note, now))
+        })
+        .await
+    }
+
+    pub async fn archive(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        expected: Version,
+    ) -> Result<MemoryView, AppError> {
+        actor.require_person("archiving a memory entry")?;
+        self.change(id, expected, |entry, now| invalid(entry.archived(now)))
+            .await
+    }
+
+    pub async fn restore(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        expected: Version,
+    ) -> Result<MemoryView, AppError> {
+        actor.require_person("restoring a memory entry")?;
+        self.change(id, expected, |entry, now| invalid(entry.restored(now)))
+            .await
+    }
+
+    pub async fn delete(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        expected: Version,
+    ) -> Result<(), AppError> {
+        actor.require_person("deleting a memory entry")?;
+        let id = parse_id(id)?;
+        let mut write = self.repository.begin().await?;
+        let change = write
+            .delete(id, expected, self.clock.now())
+            .await?
+            .ok_or_else(|| missing(id))?;
+        write.commit().await?;
+        self.signal.notify(&change);
+        Ok(())
+    }
+
+    /// The memory section of a run prompt for work in the project, on the board when known.
+    pub async fn prompt_section(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+    ) -> Result<Option<String>, AppError> {
+        let now = self.clock.now();
+        let views = self.repository.always_for(project, board, now).await?;
+        let labels = views
+            .iter()
+            .map(scope_label)
+            .collect::<Result<Vec<String>, AppError>>()?;
+        let entries: Vec<SectionEntry<'_>> = views
+            .iter()
+            .zip(&labels)
+            .map(|(view, scope)| SectionEntry {
+                entry: &view.entry,
+                scope,
+            })
+            .collect();
+        Ok(memory_section(&entries, now))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use nullradix_domain::{
+        Board, BoardName, CheckoutPath, Project, ProjectKey, ProjectName, Runner, Timestamp,
+    };
+    use parking_lot::Mutex;
+
+    use super::*;
+    use crate::boards::BoardSummary;
+    use crate::{ChangeOp, Entity, ErrorKind};
+
+    #[test]
+    fn cursors_of_both_orders_read_back_as_written() {
+        let cursors = [
+            MemoryCursor::Changed {
+                updated_at: Timestamp::from_millis(1_764_000_000_123),
+                seq: 42,
+            },
+            MemoryCursor::Changed {
+                updated_at: Timestamp::from_millis(-5),
+                seq: 1,
+            },
+            MemoryCursor::Ranked {
+                rank: (-1.5_f64).to_bits(),
+                seq: 7,
+            },
+            MemoryCursor::Ranked {
+                rank: 0.25_f64.to_bits(),
+                seq: i64::MAX,
+            },
+        ];
+        for cursor in cursors {
+            assert_eq!(MemoryCursor::parse(&cursor.encode()).unwrap(), cursor);
+        }
+        assert_eq!(
+            MemoryCursor::Ranked {
+                rank: (-1.5_f64).to_bits(),
+                seq: 7
+            }
+            .encode(),
+            "rbff8000000000000-7"
+        );
+        for bad in ["", "c12", "x1-2", "c-2", "rzz-1", "r1-", "c1-2.5"] {
+            assert_eq!(
+                MemoryCursor::parse(bad).unwrap_err().code(),
+                "memory-cursor-invalid",
+                "{bad:?}"
+            );
+        }
+    }
+
+    struct FixedClock;
+
+    impl Clock for FixedClock {
+        fn now(&self) -> Timestamp {
+            Timestamp::from_millis(1_000)
+        }
+    }
+
+    struct Counter(Mutex<u128>);
+
+    impl IdGenerator for Counter {
+        fn next_uuid(&self) -> Uuid {
+            let mut next = self.0.lock();
+            *next += 1;
+            Uuid::from_u128(*next)
+        }
+    }
+
+    #[derive(Default)]
+    struct Rows {
+        entries: Mutex<BTreeMap<Id<MemoryEntry>, MemoryEntry>>,
+        seq: Mutex<i64>,
+    }
+
+    impl Rows {
+        fn change(&self, id: Id<MemoryEntry>, op: ChangeOp) -> Change {
+            let mut seq = self.seq.lock();
+            *seq += 1;
+            Change {
+                seq: *seq,
+                entity: Entity::Memory,
+                entity_id: id.as_uuid(),
+                op,
+                at: Timestamp::from_millis(1_000),
+            }
+        }
+    }
+
+    struct Write(Arc<Rows>, Vec<MemoryEntry>, Vec<Id<MemoryEntry>>);
+
+    #[async_trait]
+    impl MemoryWrite for Write {
+        async fn entry(&mut self, id: Id<MemoryEntry>) -> Result<Option<MemoryEntry>, AppError> {
+            Ok(self.0.entries.lock().get(&id).cloned())
+        }
+
+        async fn proposed_by(&mut self, proposer: &str) -> Result<ProposalTotals, AppError> {
+            let entries = self.0.entries.lock();
+            let mine = entries.values().filter(|entry| {
+                let record = entry.record();
+                record.proposed_by.as_deref() == Some(proposer)
+                    && record.decided_at.is_none()
+                    && matches!(record.state, MemoryState::Proposed | MemoryState::Active)
+            });
+            Ok(
+                mine.fold(ProposalTotals::default(), |totals, entry| ProposalTotals {
+                    count: totals.count + 1,
+                    bytes: totals.bytes + entry.record().body.len() as u64,
+                }),
+            )
+        }
+
+        async fn insert(&mut self, entry: &MemoryEntry) -> Result<Change, AppError> {
+            self.1.push(entry.clone());
+            Ok(self.0.change(entry.id(), ChangeOp::Insert))
+        }
+
+        async fn update(
+            &mut self,
+            entry: &MemoryEntry,
+            previous: Version,
+        ) -> Result<Change, AppError> {
+            let stored = self.0.entries.lock().get(&entry.id()).cloned();
+            if stored.map(|stored| stored.record().version) != Some(previous) {
+                return Err(AppError::version_conflict("memory entry", entry.id()));
+            }
+            self.1.push(entry.clone());
+            Ok(self.0.change(entry.id(), ChangeOp::Update))
+        }
+
+        async fn delete(
+            &mut self,
+            id: Id<MemoryEntry>,
+            _expected: Version,
+            _at: Timestamp,
+        ) -> Result<Option<Change>, AppError> {
+            if !self.0.entries.lock().contains_key(&id) {
+                return Ok(None);
+            }
+            self.2.push(id);
+            Ok(Some(self.0.change(id, ChangeOp::Delete)))
+        }
+
+        async fn commit(self: Box<Self>) -> Result<(), AppError> {
+            let mut entries = self.0.entries.lock();
+            for entry in self.1 {
+                entries.insert(entry.id(), entry);
+            }
+            for id in self.2 {
+                entries.remove(&id);
+            }
+            Ok(())
+        }
+    }
+
+    struct Repo(Arc<Rows>);
+
+    #[async_trait]
+    impl MemoryRepository for Repo {
+        async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError> {
+            Ok(Box::new(Write(self.0.clone(), Vec::new(), Vec::new())))
+        }
+
+        async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError> {
+            Ok(self
+                .0
+                .entries
+                .lock()
+                .get(&id)
+                .cloned()
+                .map(|entry| MemoryView {
+                    entry,
+                    project_key: None,
+                }))
+        }
+
+        async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError> {
+            let items: Vec<MemorySummary> = self
+                .0
+                .entries
+                .lock()
+                .values()
+                .filter(|entry| {
+                    filter
+                        .state
+                        .is_none_or(|state| entry.record().state == state)
+                        && filter.in_force_at.is_none_or(|now| entry.in_force(now))
+                })
+                .take(filter.limit as usize)
+                .map(|entry| {
+                    let record = entry.record();
+                    MemorySummary {
+                        id: record.id,
+                        scope: record.scope,
+                        project_key: None,
+                        kind: record.kind,
+                        state: record.state,
+                        title: record.title.clone(),
+                        excerpt: record.body.clone(),
+                        tags: record.tags.clone(),
+                        always: record.always,
+                        origin: record.origin,
+                        proposed_by: record.proposed_by.clone(),
+                        validity: record.validity,
+                        updated_at: record.updated_at,
+                        version: record.version,
+                        snippet: None,
+                    }
+                })
+                .collect();
+            Ok(MemoryPage { items, next: None })
+        }
+
+        async fn always_for(
+            &self,
+            project: Option<Id<Project>>,
+            board: Option<Id<Board>>,
+            _now: Timestamp,
+        ) -> Result<Vec<MemoryView>, AppError> {
+            Ok(self
+                .0
+                .entries
+                .lock()
+                .values()
+                .filter(|entry| match entry.record().scope {
+                    MemoryScope::Global => true,
+                    MemoryScope::Project(own) => project == Some(own),
+                    MemoryScope::Board { board: own, .. } => board == Some(own),
+                })
+                .map(|entry| MemoryView {
+                    entry: entry.clone(),
+                    project_key: Some(String::from("ARC")),
+                })
+                .collect())
+        }
+    }
+
+    struct Projects(Project);
+
+    #[async_trait]
+    impl ProjectRepository for Projects {
+        async fn insert(&self, _project: &Project) -> Result<Change, AppError> {
+            unreachable!()
+        }
+        async fn list(&self) -> Result<Vec<Project>, AppError> {
+            Ok(vec![self.0.clone()])
+        }
+        async fn get(&self, id: Id<Project>) -> Result<Option<Project>, AppError> {
+            Ok((id == self.0.id()).then(|| self.0.clone()))
+        }
+        async fn update(&self, _project: &Project, _expected: Version) -> Result<Change, AppError> {
+            unreachable!()
+        }
+        async fn delete(
+            &self,
+            _id: Id<Project>,
+            _expected: Version,
+            _at: Timestamp,
+        ) -> Result<Change, AppError> {
+            unreachable!()
+        }
+    }
+
+    struct Boards(Board);
+
+    #[async_trait]
+    impl BoardRepository for Boards {
+        async fn insert(&self, _board: &Board) -> Result<Change, AppError> {
+            unreachable!()
+        }
+        async fn list(&self, _project: Option<Id<Project>>) -> Result<Vec<BoardSummary>, AppError> {
+            unreachable!()
+        }
+        async fn get(&self, id: Id<Board>) -> Result<Option<BoardSummary>, AppError> {
+            Ok((id == self.0.id()).then(|| BoardSummary {
+                board: self.0.clone(),
+                project_key: String::from("ARC"),
+                owner_name: String::from("me"),
+                repository_name: None,
+                open_tickets: 0,
+            }))
+        }
+        async fn update(&self, _board: &Board, _expected: Version) -> Result<Change, AppError> {
+            unreachable!()
+        }
+        async fn list_by_checkout(
+            &self,
+            _runner: Id<Runner>,
+            _key: &CheckoutPath,
+        ) -> Result<Vec<BoardSummary>, AppError> {
+            unreachable!()
+        }
+    }
+
+    const PROJECT: u128 = 0x100;
+    const BOARD: u128 = 0x200;
+
+    fn service() -> MemoryService {
+        let now = Timestamp::from_millis(1);
+        let project = Project::new(
+            Id::from_uuid(Uuid::from_u128(PROJECT)),
+            ProjectKey::parse("ARC").unwrap(),
+            ProjectName::parse("Arc").unwrap(),
+            now,
+        );
+        let board = Board::new(
+            Id::from_uuid(Uuid::from_u128(BOARD)),
+            project.id(),
+            BoardName::parse("Main").unwrap(),
+            Id::from_uuid(Uuid::from_u128(0x300)),
+            now,
+        );
+        MemoryService::new(
+            Arc::new(Repo(Arc::new(Rows::default()))),
+            Arc::new(Projects(project)),
+            Arc::new(Boards(board)),
+            Arc::new(FixedClock),
+            Arc::new(Counter(Mutex::new(0))),
+            ChangeSignal::new(),
+        )
+    }
+
+    fn input(kind: &str, always: bool) -> MemoryInput {
+        MemoryInput {
+            scope: ScopeInput {
+                scope: String::from("global"),
+                ..ScopeInput::default()
+            },
+            kind: kind.to_owned(),
+            title: String::from("Use WAL"),
+            body: String::from("Always WAL mode."),
+            tags: vec![String::from("Store")],
+            always,
+            ..MemoryInput::default()
+        }
+    }
+
+    fn agent() -> MemoryActor {
+        MemoryActor::Agent {
+            proposer: Some(String::from("run:r1")),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_person_writes_active_entries() {
+        let memory = service();
+        let view = memory
+            .create(&MemoryActor::Person, &input("rule", true))
+            .await
+            .unwrap();
+        let record = view.entry.record();
+        assert_eq!(record.state, MemoryState::Active);
+        assert_eq!(record.origin, MemoryOrigin::Person);
+        assert_eq!(record.tags, ["store"]);
+    }
+
+    #[tokio::test]
+    async fn agents_propose_and_only_plain_experiences_go_in_at_once() {
+        let memory = service();
+        for (kind, always, state) in [
+            ("rule", false, MemoryState::Proposed),
+            ("constraint", false, MemoryState::Proposed),
+            ("decision", false, MemoryState::Proposed),
+            ("experience", false, MemoryState::Active),
+            ("experience", true, MemoryState::Proposed),
+        ] {
+            let view = memory.create(&agent(), &input(kind, always)).await.unwrap();
+            assert_eq!(view.entry.record().state, state, "{kind} {always}");
+            assert_eq!(view.entry.record().proposed_by.as_deref(), Some("run:r1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn agents_cannot_decide_edit_or_delete() {
+        let memory = service();
+        let view = memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap();
+        let id = view.entry.id().to_string();
+        let version = view.entry.record().version;
+        let refusals = [
+            memory.confirm(&agent(), &id, None, version).await.err(),
+            memory.reject(&agent(), &id, None, version).await.err(),
+            memory
+                .update(&agent(), &id, &MemoryPatch::default(), version)
+                .await
+                .err(),
+            memory.archive(&agent(), &id, version).await.err(),
+            memory.restore(&agent(), &id, version).await.err(),
+            memory.delete(&agent(), &id, version).await.err(),
+        ];
+        for refusal in refusals {
+            assert_eq!(refusal.unwrap().code(), "decision-needs-person");
+        }
+        let confirmed = memory
+            .confirm(&MemoryActor::Person, &id, Some("ok"), version)
+            .await
+            .unwrap();
+        assert_eq!(confirmed.entry.record().state, MemoryState::Active);
+        assert_eq!(
+            confirmed.entry.record().decision_note.as_deref(),
+            Some("ok")
+        );
+    }
+
+    #[tokio::test]
+    async fn decisions_check_version_and_state() {
+        let memory = service();
+        let view = memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap();
+        let id = view.entry.id().to_string();
+        let stale = memory
+            .confirm(&MemoryActor::Person, &id, None, Version::INITIAL.next())
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code(), "version-conflict");
+        let rejected = memory
+            .reject(&MemoryActor::Person, &id, None, Version::INITIAL)
+            .await
+            .unwrap();
+        let again = memory
+            .confirm(
+                &MemoryActor::Person,
+                &id,
+                None,
+                rejected.entry.record().version,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(again.code(), "memory-state-conflict");
+        assert_eq!(again.kind(), ErrorKind::Conflict);
+    }
+
+    #[tokio::test]
+    async fn scopes_resolve_projects_by_key_or_id_and_boards_by_id() {
+        let memory = service();
+        let project = Id::<Project>::from_uuid(Uuid::from_u128(PROJECT));
+        let board = Id::<Board>::from_uuid(Uuid::from_u128(BOARD));
+        let scope = |scope: &str, project: Option<&str>, board: Option<&str>| ScopeInput {
+            scope: scope.to_owned(),
+            project: project.map(str::to_owned),
+            board: board.map(str::to_owned),
+        };
+        assert_eq!(
+            memory
+                .scope(&scope("project", Some("arc"), None))
+                .await
+                .unwrap(),
+            MemoryScope::Project(project)
+        );
+        assert_eq!(
+            memory
+                .scope(&scope("project", Some(&project.to_string()), None))
+                .await
+                .unwrap(),
+            MemoryScope::Project(project)
+        );
+        assert_eq!(
+            memory
+                .scope(&scope("board", None, Some(&board.to_string())))
+                .await
+                .unwrap(),
+            MemoryScope::Board { project, board }
+        );
+        for (input, field_name) in [
+            (scope("project", None, None), "project"),
+            (scope("project", Some("NOPE"), None), "project"),
+            (scope("board", None, Some("x")), "board"),
+            (scope("global", Some("ARC"), None), "scope"),
+            (scope("team", None, None), "scope"),
+        ] {
+            let error = memory.scope(&input).await.unwrap_err();
+            assert_eq!(error.code(), "memory-scope-invalid", "{input:?}");
+            assert_eq!(error.fields()[0].field, field_name, "{input:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn bad_fields_name_the_field() {
+        let memory = service();
+        let mut bad = input("rule", false);
+        bad.title = String::from(" ");
+        let error = memory.create(&MemoryActor::Person, &bad).await.unwrap_err();
+        assert_eq!(error.code(), "memory-title-invalid");
+        assert_eq!(error.fields()[0].field, "title");
+        let mut bad = input("idea", false);
+        bad.kind = String::from("idea");
+        assert_eq!(
+            memory
+                .create(&MemoryActor::Person, &bad)
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-kind-invalid"
+        );
+        let mut bad = input("rule", false);
+        bad.valid_from = Some(5);
+        bad.valid_until = Some(5);
+        assert_eq!(
+            memory
+                .create(&MemoryActor::Person, &bad)
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-validity-invalid"
+        );
+    }
+
+    #[tokio::test]
+    async fn agents_read_entries_in_force_and_their_own_proposals() {
+        let memory = service();
+        let own = memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap();
+        let own_id = own.entry.id().to_string();
+        assert!(memory.get(&agent(), &own_id).await.is_ok());
+        let other = MemoryActor::Agent {
+            proposer: Some(String::from("run:r2")),
+        };
+        assert_eq!(
+            memory.get(&other, &own_id).await.unwrap_err().code(),
+            "memory-not-found"
+        );
+        let active = memory
+            .create(&MemoryActor::Person, &input("doc", false))
+            .await
+            .unwrap();
+        let active_id = active.entry.id().to_string();
+        assert!(memory.get(&other, &active_id).await.is_ok());
+        memory
+            .archive(
+                &MemoryActor::Person,
+                &active_id,
+                active.entry.record().version,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            memory.get(&other, &active_id).await.unwrap_err().code(),
+            "memory-not-found"
+        );
+        assert!(memory.get(&MemoryActor::Person, &active_id).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn agents_list_only_entries_in_force() {
+        let memory = service();
+        memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap();
+        memory
+            .create(&MemoryActor::Person, &input("doc", false))
+            .await
+            .unwrap();
+        let everything = MemoryFilter {
+            limit: 50,
+            ..MemoryFilter::default()
+        };
+        let person = memory
+            .list(&MemoryActor::Person, &everything)
+            .await
+            .unwrap();
+        assert_eq!(person.items.len(), 2);
+        let asking = MemoryFilter {
+            state: Some(MemoryState::Proposed),
+            ..everything
+        };
+        let seen = memory.list(&agent(), &asking).await.unwrap();
+        let states: Vec<MemoryState> = seen.items.iter().map(|item| item.state).collect();
+        assert_eq!(states, [MemoryState::Active]);
+    }
+
+    #[tokio::test]
+    async fn an_agent_without_a_run_or_session_reads_but_cannot_propose() {
+        let memory = service();
+        let nobody = MemoryActor::Agent { proposer: None };
+        let refused = memory
+            .create(&nobody, &input("experience", false))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "memory-proposer-unknown");
+        assert_eq!(refused.kind(), ErrorKind::Forbidden);
+        let active = memory
+            .create(&MemoryActor::Person, &input("doc", false))
+            .await
+            .unwrap();
+        let id = active.entry.id().to_string();
+        assert!(memory.get(&nobody, &id).await.is_ok());
+        let own = memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap();
+        assert_eq!(
+            memory
+                .get(&nobody, &own.entry.id().to_string())
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-not-found"
+        );
+    }
+
+    #[tokio::test]
+    async fn decided_entries_free_their_place_under_the_cap() {
+        let memory = service();
+        let mut first = None;
+        for n in 0..MEMORY_PROPOSALS_MAX {
+            let view = memory
+                .create(&agent(), &input("rule", false))
+                .await
+                .unwrap();
+            if n == 0 {
+                first = Some(view);
+            }
+        }
+        assert_eq!(
+            memory
+                .create(&agent(), &input("rule", false))
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-proposal-limit"
+        );
+        let first = first.unwrap();
+        memory
+            .reject(
+                &MemoryActor::Person,
+                &first.entry.id().to_string(),
+                None,
+                first.entry.record().version,
+            )
+            .await
+            .unwrap();
+        let again = memory
+            .create(&agent(), &input("experience", false))
+            .await
+            .unwrap();
+        assert_eq!(again.entry.record().state, MemoryState::Active);
+        assert_eq!(
+            memory
+                .create(&agent(), &input("rule", false))
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-proposal-limit",
+            "an experience put in on its own stays open until the person archives it"
+        );
+        memory
+            .archive(
+                &MemoryActor::Person,
+                &again.entry.id().to_string(),
+                again.entry.record().version,
+            )
+            .await
+            .unwrap();
+        assert!(memory.create(&agent(), &input("rule", false)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn proposals_stop_at_the_count_and_size_of_a_run() {
+        let memory = service();
+        for _ in 0..MEMORY_PROPOSALS_MAX {
+            memory
+                .create(&agent(), &input("rule", false))
+                .await
+                .unwrap();
+        }
+        let refused = memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "memory-proposal-limit");
+        assert_eq!(refused.kind(), ErrorKind::Conflict);
+        let other = MemoryActor::Agent {
+            proposer: Some(String::from("run:r2")),
+        };
+        assert!(memory.create(&other, &input("rule", false)).await.is_ok());
+        assert!(
+            memory
+                .create(&MemoryActor::Person, &input("rule", false))
+                .await
+                .is_ok()
+        );
+
+        let big = MemoryActor::Agent {
+            proposer: Some(String::from("run:big")),
+        };
+        let mut large = input("doc", false);
+        large.body = "x".repeat(nullradix_domain::MEMORY_BODY_MAX);
+        let fit = usize::try_from(MEMORY_PROPOSAL_BYTES_MAX).unwrap() / large.body.len();
+        for _ in 0..fit {
+            memory.create(&big, &large).await.unwrap();
+        }
+        let over = memory.create(&big, &large).await.unwrap_err();
+        assert_eq!(over.code(), "memory-proposal-limit");
+    }
+
+    #[tokio::test]
+    async fn the_prompt_section_takes_always_entries_of_the_scope() {
+        let memory = service();
+        assert_eq!(memory.prompt_section(None, None).await.unwrap(), None);
+        memory
+            .create(&MemoryActor::Person, &input("rule", true))
+            .await
+            .unwrap();
+        let section = memory.prompt_section(None, None).await.unwrap().unwrap();
+        assert!(
+            section.contains("kind=\"rule\" scope=\"global\">\nTitle: Use WAL"),
+            "{section}"
+        );
+    }
+}

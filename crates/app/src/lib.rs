@@ -20,6 +20,7 @@ pub mod hooks;
 mod ids;
 pub mod inbox;
 pub mod login;
+pub mod memory;
 pub mod notes;
 pub mod notifier;
 pub mod projects;
