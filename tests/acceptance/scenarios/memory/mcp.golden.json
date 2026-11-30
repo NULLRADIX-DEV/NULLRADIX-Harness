@@ -322,6 +322,12 @@
     }
   },
   {
+    "field": "status",
+    "name": "the run is working",
+    "reached": "running",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
     "cli": [
       "mcp"
     ],
@@ -452,5 +458,60 @@
       },
       "status": 401
     }
+  },
+  {
+    "name": "cancel the run",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/runs/<ID-6>/cancel"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": {
+          "accountId": null,
+          "configHash": "99addd3c3d25a566",
+          "kind": "work",
+          "profile": {
+            "effort": "high",
+            "id": "<ID-8>",
+            "maxTurns": 80,
+            "model": "opus",
+            "name": "medium",
+            "timeoutMinutes": 90
+          },
+          "subjectKey": "ARC-0001",
+          "trigger": "manual"
+        },
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "work ARC-0001",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "status": 202
+    }
+  },
+  {
+    "field": "status",
+    "name": "the run is over",
+    "reached": "cancelled",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "cli": [
+      "mcp"
+    ],
+    "env": {
+      "NULLRADIX_RUN": "<ID-6>"
+    },
+    "exitCode": 0,
+    "name": "a finished run only reads",
+    "stderr": "",
+    "stdout": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"tools\":[{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Finds active memory entries whose title, body or tags contain every word of the query. Narrow by kind, tag, project or board; global entries are always included. Returns ids, titles and the text around each hit.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"board\":{\"description\":\"Board id\",\"type\":\"string\"},\"kind\":{\"description\":\"Only entries of this kind\",\"enum\":[\"rule\",\"constraint\",\"decision\",\"knowledge\",\"doc\",\"experience\"],\"type\":\"string\"},\"limit\":{\"description\":\"Hits to return, 10 when left out\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"project\":{\"description\":\"Project key such as ARC, or project id\",\"type\":\"string\"},\"query\":{\"description\":\"Words every hit contains; empty lists the newest entries\",\"type\":\"string\"},\"tag\":{\"description\":\"Only entries with this tag\",\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"memory_search\",\"title\":\"Search memory\"},{\"annotations\":{\"openWorldHint\":false,\"readOnlyHint\":true},\"description\":\"Returns one memory entry in full: an active one or a proposal of your own.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"id\":{\"description\":\"Id of the entry\",\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"},\"name\":\"memory_get\",\"title\":\"Read a memory entry\"}]}}\n"
   }
 ]

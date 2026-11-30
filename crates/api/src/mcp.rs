@@ -547,8 +547,32 @@ mod tests {
 
     async fn mcp_api() -> McpApi {
         let api = test_api().await;
-        let run = dispatched_run(&api, "work").await;
+        let run = running_run(&api, "work").await;
         McpApi { api, run }
+    }
+
+    /// A running run of `kind`, stored with the settings of a recorded one.
+    async fn running_run(api: &TestApi, kind: &str) -> String {
+        use nullradix_app::runs::RunRepository as _;
+        use nullradix_domain::{Id, Run, RunLabel, Timestamp};
+        let recorded = dispatched_run(api, kind).await;
+        let recorded = api
+            .store
+            .get(recorded.parse().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let now = Timestamp::from_millis(1_764_000_000_000);
+        let run = Run::new(
+            Id::from_uuid(uuid::Uuid::now_v7()),
+            RunLabel::parse(&format!("{kind} RUN-0001")).unwrap(),
+            now,
+        )
+        .with_dispatch(recorded.dispatch().unwrap().clone())
+        .started(4242, now)
+        .unwrap();
+        api.store.insert(&run).await.unwrap();
+        run.id().to_string()
     }
 
     /// A run of `kind` on a ticket of project RUN; the test runner records it as failed at once.
@@ -700,12 +724,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_known_work_and_merge_runs_propose() {
+    async fn only_running_work_and_merge_runs_propose() {
         let api = mcp_api().await;
-        let plan = dispatched_run(&api, "plan").await;
+        let plan = running_run(&api, "plan").await;
+        let finished = dispatched_run(&api, "work").await;
         let missing = String::from("0190a000-0000-7000-8000-000000000000");
         for run in [
             Some(plan.as_str()),
+            Some(finished.as_str()),
             Some("run-1"),
             Some(missing.as_str()),
             None,

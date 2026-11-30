@@ -341,15 +341,17 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-/// Whether the run a header names exists as a work or merge run, the kinds allowed to propose.
+/// Whether the run a header names is a running work or merge run; only those may propose.
 async fn proposing_run(state: &ApiState, text: &str) -> Result<bool, AppError> {
     let Ok(id) = text.trim().parse::<Id<Run>>() else {
         return Ok(false);
     };
     match state.runs.get(id).await {
-        Ok(run) => Ok(run
-            .dispatch()
-            .is_some_and(|dispatch| matches!(dispatch.kind, RunKind::Work | RunKind::Merge))),
+        // the bridge is a child of the run's Claude: a finished run cannot ask
+        Ok(run) => Ok(run.status().is_active()
+            && run
+                .dispatch()
+                .is_some_and(|dispatch| matches!(dispatch.kind, RunKind::Work | RunKind::Merge))),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }

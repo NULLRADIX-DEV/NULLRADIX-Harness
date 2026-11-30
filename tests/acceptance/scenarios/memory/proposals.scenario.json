@@ -1,4 +1,5 @@
 {
+  "env": { "FAKE_CLAUDE_MODE": "sleep" },
   "title": "Agents propose, the person confirms or rejects, and always entries reach run prompts",
   "steps": [
     {
@@ -51,9 +52,11 @@
         },
         "keep": ["dispatch.kind"]
       },
-      "save": {
-        "run": "json.id"
-      }
+      "save": { "run": "json.id" }
+    },
+    {
+      "name": "the run is working",
+      "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "running" }
     },
     {
       "name": "an agent rule is a proposal",
@@ -336,6 +339,14 @@
           "key": "ARC-1"
         }
       }
+    },
+    {
+      "name": "cancel the run",
+      "http": { "method": "POST", "path": "/api/v1/runs/{{run}}/cancel" }
+    },
+    {
+      "name": "the run is over",
+      "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "cancelled" }
     }
   ]
 }

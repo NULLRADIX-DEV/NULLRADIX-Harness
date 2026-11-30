@@ -133,6 +133,12 @@
     }
   },
   {
+    "field": "status",
+    "name": "the run is working",
+    "reached": "running",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
     "name": "an agent rule is a proposal",
     "request": {
       "body": {
@@ -820,5 +826,48 @@
       },
       "status": 200
     }
+  },
+  {
+    "name": "cancel the run",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/runs/<ID-5>/cancel"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": {
+          "accountId": null,
+          "configHash": "99addd3c3d25a566",
+          "kind": "work",
+          "profile": {
+            "effort": "high",
+            "id": "<ID-10>",
+            "maxTurns": 80,
+            "model": "opus",
+            "name": "medium",
+            "timeoutMinutes": 90
+          },
+          "subjectKey": "ARC-0001",
+          "trigger": "manual"
+        },
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "work ARC-0001",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "status": 202
+    }
+  },
+  {
+    "field": "status",
+    "name": "the run is over",
+    "reached": "cancelled",
+    "wait": "/api/v1/runs/<ID-5>"
   }
 ]
