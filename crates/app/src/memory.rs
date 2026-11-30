@@ -287,7 +287,9 @@ pub fn memory_invalid(error: &MemoryError) -> AppError {
         MemoryError::InvalidOrigin(_) => field("memory-origin-invalid", "origin", message),
         MemoryError::InvalidScope(_) => field("memory-scope-invalid", "scope", message),
         MemoryError::ValidityReversed => field("memory-validity-invalid", "validUntil", message),
-        MemoryError::NoteTooLong => field("memory-note-invalid", "note", message),
+        MemoryError::NoteTooLong | MemoryError::NoteControl => {
+            field("memory-note-invalid", "note", message)
+        }
         MemoryError::QueryTooLong
         | MemoryError::QueryTooManyTerms
         | MemoryError::QueryTooManyShortTerms => field("memory-query-invalid", "q", message),
