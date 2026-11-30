@@ -190,6 +190,7 @@ async fn serve(config: &Config, discovery: DiscoveryFile) -> anyhow::Result<()> 
         &dispatcher_config,
         &account_services.accounts,
         &signal,
+        config.profile,
     )
     .await?;
     let (themes, catalog, customizations, snippets) = start_extensions(config, &store, &signal);
@@ -1022,6 +1023,7 @@ async fn start_runs(
     dispatcher_config: &Arc<DispatcherConfigService>,
     accounts: &Arc<AccountService>,
     signal: &ChangeSignal,
+    profile: Profile,
 ) -> anyhow::Result<(Arc<RunService>, Arc<DispatchRuns>)> {
     let runs = RunService::new(
         Arc::new(store.clone()),
@@ -1043,6 +1045,7 @@ async fn start_runs(
         Arc::new(store.clone()),
         Arc::new(store.clone()),
         files,
+        profile.plugin_name(),
     ));
     Ok((runs, dispatch))
 }

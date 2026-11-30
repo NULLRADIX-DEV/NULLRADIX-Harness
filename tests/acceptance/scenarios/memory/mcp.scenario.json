@@ -1,0 +1,172 @@
+{
+  "title": "Agents use the memory tools over MCP, directly and through the stdio bridge",
+  "env": { "FAKE_CLAUDE_MODE": "sleep" },
+  "steps": [
+    {
+      "name": "initialize",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "scenario", "version": "1" }
+          }
+        },
+        "keep": [
+          "jsonrpc",
+          "id",
+          "result.protocolVersion",
+          "result.capabilities",
+          "result.serverInfo.name"
+        ]
+      }
+    },
+    {
+      "name": "the initialized notification gets no answer",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": { "jsonrpc": "2.0", "method": "notifications/initialized" }
+      }
+    },
+    {
+      "name": "the tools",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": { "jsonrpc": "2.0", "id": 2, "method": "tools/list" }
+      }
+    },
+    {
+      "name": "the person writes an entry",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Ports",
+          "body": "The daemon picks a free loopback port.",
+          "tags": ["daemon"]
+        }
+      },
+      "save": { "ports": "json.id" }
+    },
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "board": "json.id" }
+    },
+    {
+      "name": "ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": { "title": "Port the store" }
+      }
+    },
+    {
+      "name": "a work run whose agent may propose",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/runs",
+        "body": {
+          "kind": "work",
+          "subjectKey": "arc-1",
+          "prompt": "Port the store.",
+          "cwd": "{{WORK}}"
+        },
+        "keep": ["dispatch.kind"]
+      },
+      "save": { "run": "json.id" }
+    },
+    {
+      "name": "the run is working",
+      "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "running" }
+    },
+    {
+      "name": "a work run lists the tools, proposes a rule and searches through the bridge",
+      "cli": {
+        "args": ["mcp"],
+        "env": { "NULLRADIX_RUN": "{{run}}" },
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"claude-code\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/list\"}\n\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"memory_propose\",\"arguments\":{\"kind\":\"rule\",\"title\":\"Never skip hooks\",\"body\":\"Commit with hooks on.\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"memory_search\",\"arguments\":{\"query\":\"port\",\"tag\":\"daemon\"}}}\nnot json\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"memory_get\",\"arguments\":{\"id\":\"{{ports}}\"}}}\n"
+      }
+    },
+    {
+      "name": "a made-up run only reads",
+      "cli": {
+        "args": ["mcp"],
+        "env": { "NULLRADIX_RUN": "run-9" },
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n"
+      }
+    },
+    {
+      "name": "the proposal names the run and waits",
+      "http": { "method": "GET", "path": "/api/v1/memory?state=proposed" }
+    },
+    {
+      "name": "no tool confirms",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "tools/call",
+          "params": { "name": "memory_confirm", "arguments": {} }
+        }
+      }
+    },
+    {
+      "name": "a browser session cannot use the tools",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "auth": "session",
+        "body": { "jsonrpc": "2.0", "id": 6, "method": "ping" }
+      }
+    },
+    {
+      "name": "no token, no tools",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "auth": "none",
+        "body": { "jsonrpc": "2.0", "id": 7, "method": "ping" }
+      }
+    },
+    {
+      "name": "cancel the run",
+      "http": { "method": "POST", "path": "/api/v1/runs/{{run}}/cancel" }
+    },
+    {
+      "name": "the run is over",
+      "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "cancelled" }
+    },
+    {
+      "name": "a finished run only reads",
+      "cli": {
+        "args": ["mcp"],
+        "env": { "NULLRADIX_RUN": "{{run}}" },
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n"
+      }
+    }
+  ]
+}

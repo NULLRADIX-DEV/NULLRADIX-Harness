@@ -111,7 +111,8 @@ pub use inbox::{
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
     MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, Validity,
-    memory_body, memory_note, memory_proposer, memory_section, memory_tags, memory_title,
+    memory_body, memory_denied_tools, memory_note, memory_proposer, memory_section, memory_tags,
+    memory_title, memory_tools,
 };
 pub use merge::{
     HOLD_FILES_MAX, HOLD_NOTICE_MINUTES, HoldKind, MERGE_PROBLEM_MAX, MERGE_REASON_MAX, MergeJob,

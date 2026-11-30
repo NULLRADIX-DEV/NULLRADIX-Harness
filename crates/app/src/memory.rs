@@ -58,6 +58,11 @@ pub enum ScopeFilter {
     /// Entries of the project, its boards included.
     Project(Id<Project>),
     Board(Id<Board>),
+    /// What applies to work in the project, on the board when known: global ones included.
+    AppliesTo {
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -85,6 +90,11 @@ impl MemoryFilter {
             ScopeFilter::Global => item.scope == MemoryScope::Global,
             ScopeFilter::Project(project) => item.scope.project() == Some(project),
             ScopeFilter::Board(board) => item.scope.board() == Some(board),
+            ScopeFilter::AppliesTo { project, board } => match item.scope {
+                MemoryScope::Global => true,
+                MemoryScope::Project(own) => project == Some(own),
+                MemoryScope::Board { board: own, .. } => board == Some(own),
+            },
         };
         scope
             && self.kind.is_none_or(|kind| item.kind == kind)
@@ -328,16 +338,18 @@ fn check_totals(totals: ProposalTotals, body: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// How a run reads where an entry applies, such as `project ARC`.
-fn scope_label(view: &MemoryView) -> Result<String, AppError> {
-    let scope = view.entry.record().scope;
+/// How an agent reads where an entry applies, such as `project ARC`.
+pub fn scope_label(
+    id: Id<MemoryEntry>,
+    scope: MemoryScope,
+    project_key: Option<&str>,
+) -> Result<String, AppError> {
     if scope == MemoryScope::Global {
         return Ok(String::from("global"));
     }
-    let key = view.project_key.as_deref().ok_or_else(|| {
+    let key = project_key.ok_or_else(|| {
         AppError::internal(std::io::Error::other(format!(
-            "memory entry {} names a project without a key",
-            view.entry.id()
+            "memory entry {id} names a project without a key"
         )))
     })?;
     Ok(match scope {
@@ -706,7 +718,10 @@ impl MemoryService {
         let views = self.repository.always_for(project, board, now).await?;
         let labels = views
             .iter()
-            .map(scope_label)
+            .map(|view| {
+                let record = view.entry.record();
+                scope_label(record.id, record.scope, view.project_key.as_deref())
+            })
             .collect::<Result<Vec<String>, AppError>>()?;
         let entries: Vec<SectionEntry<'_>> = views
             .iter()

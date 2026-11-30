@@ -31,3 +31,14 @@ pub(crate) fn init(logs: &Path, filter: &str) -> anyhow::Result<WorkerGuard> {
         .context("logging is already initialised")?;
     Ok(guard)
 }
+
+/// Logs compact lines to stderr only; stdout of the caller carries a protocol.
+pub(crate) fn init_stderr(filter: &str) -> anyhow::Result<()> {
+    let filter =
+        EnvFilter::try_new(filter).with_context(|| format!("invalid log filter `{filter}`"))?;
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(fmt::layer().compact().with_writer(std::io::stderr))
+        .try_init()
+        .context("logging is already initialised")
+}
