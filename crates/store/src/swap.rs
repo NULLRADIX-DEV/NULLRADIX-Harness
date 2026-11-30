@@ -14,10 +14,12 @@ const REPLACED: &str = "replaced";
 const KEEP: &str = "keep";
 /// First line of a marker whose old database goes when the swap ends.
 const DROP: &str = "drop";
+/// First line of a marker of a swap into a place without a database.
+const NEW: &str = "new";
 /// Starts the first line of a marker whose old database is being kept at the path after it.
 const KEPT: &str = "kept ";
 
-fn beside(database: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn beside(database: &Path, suffix: &str) -> PathBuf {
     let mut name = database.file_name().unwrap_or_default().to_owned();
     name.push(".");
     name.push(suffix);
@@ -65,7 +67,7 @@ fn present(path: &Path) -> io::Result<bool> {
 
 /// Makes the renames in the folder of `path` durable; Windows journals them by itself.
 #[cfg(unix)]
-fn sync_folder(path: &Path) -> io::Result<()> {
+pub(crate) fn sync_folder(path: &Path) -> io::Result<()> {
     match path.parent() {
         Some(folder) => fs::File::open(folder)?.sync_all(),
         None => Ok(()),
@@ -77,7 +79,7 @@ fn sync_folder(path: &Path) -> io::Result<()> {
     clippy::unnecessary_wraps,
     reason = "the same signature as the unix variant"
 )]
-const fn sync_folder(_path: &Path) -> io::Result<()> {
+pub(crate) const fn sync_folder(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -91,7 +93,7 @@ fn move_with_log(from: &Path, to: &Path) -> io::Result<()> {
     sync_folder(to)
 }
 
-fn remove_with_sidecars(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_with_sidecars(path: &Path) -> io::Result<()> {
     remove_if_present(&shm_of(path))?;
     remove_if_present(&wal_of(path))?;
     remove_if_present(path)
@@ -114,6 +116,15 @@ fn put_back(database: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The first line of the marker of `database`; `None` without a marker.
+fn mode_of(database: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(marker_of(database)) {
+        Ok(text) => Ok(Some(text.lines().next().unwrap_or_default().to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Puts `staged` in place of `database` under a marker holding `note`; refused over an earlier one.
 pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io::Result<()> {
     let marker = marker_of(database);
@@ -129,10 +140,15 @@ pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io
     let aside = aside_of(database);
     // without a marker a file aside is a leftover of a finished swap
     remove_with_sidecars(&aside)?;
-    let mode = if keep_old { KEEP } else { DROP };
+    let existed = present(database)?;
+    let mode = match (existed, keep_old) {
+        (false, _) => NEW,
+        (true, true) => KEEP,
+        (true, false) => DROP,
+    };
     nullradix_os::write_private(&marker, format!("{mode}\n{note}").as_bytes())?;
     sync_folder(&marker)?;
-    let moved = if present(database)? {
+    let moved = if existed {
         move_with_log(database, &aside)
     } else {
         Ok(())
@@ -142,16 +158,20 @@ pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io
         sync_folder(database)
     });
     if let Err(error) = swapped {
-        put_back(database)?;
-        remove_if_present(&marker)?;
+        swap_back(database)?;
         return Err(error);
     }
     Ok(())
 }
 
-/// Brings the old database back after the swapped one failed to open.
+/// Brings back what was there before: the old database, or no database at all.
 pub fn swap_back(database: &Path) -> io::Result<()> {
-    put_back(database)?;
+    if mode_of(database)?.as_deref() == Some(NEW) {
+        remove_with_sidecars(database)?;
+        sync_folder(database)?;
+    } else {
+        put_back(database)?;
+    }
     remove_if_present(&marker_of(database))
 }
 
@@ -174,15 +194,7 @@ fn free_replaced(database: &Path) -> io::Result<PathBuf> {
 /// Ends the swap once the new database opened; returns where a kept old database now lies.
 pub fn finish_swap(database: &Path) -> io::Result<Option<PathBuf>> {
     let marker = marker_of(database);
-    let keep = fs::read_to_string(&marker)
-        .map(|text| text.lines().next() == Some(KEEP))
-        .or_else(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                Ok(false)
-            } else {
-                Err(error)
-            }
-        })?;
+    let keep = mode_of(database)?.as_deref() == Some(KEEP);
     let aside = aside_of(database);
     if keep {
         let kept = free_replaced(database)?;
@@ -254,7 +266,9 @@ pub fn settle_interrupted_swap(database: &Path) -> io::Result<Interrupted> {
         });
     }
     let note = note_of(&text);
-    if present(&aside)? && present(database)? {
+    // without an old database the new one in place is all a swap leaves
+    let fresh = text.lines().next() == Some(NEW);
+    if present(database)? && (fresh || present(&aside)?) {
         return Ok(Interrupted::Swapped { note });
     }
     swap_back(database)?;
@@ -269,6 +283,37 @@ pub fn swap_marked(database: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swap_into_a_place_without_a_database_settles_as_swapped_and_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        let staged = dir.path().join("restore.db");
+        write(&staged, "new");
+        swap_in(&database, &staged, "note", true).unwrap();
+        // the process died right after the rename
+        assert_eq!(
+            settle_interrupted_swap(&database).unwrap(),
+            Interrupted::Swapped {
+                note: String::from("note")
+            }
+        );
+        assert_eq!(read(&database), "new");
+        assert_eq!(finish_swap(&database).unwrap(), None);
+        assert_eq!(files(dir.path()), ["nullradix.db"]);
+    }
+
+    #[test]
+    fn a_failed_open_after_a_swap_into_an_empty_place_leaves_it_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        let staged = dir.path().join("restore.db");
+        write(&staged, "new");
+        swap_in(&database, &staged, "note", false).unwrap();
+        write(&wal_of(&database), "new log");
+        swap_back(&database).unwrap();
+        assert_eq!(files(dir.path()), Vec::<String>::new());
+    }
 
     fn write(path: &Path, text: &str) {
         fs::write(path, text).unwrap();

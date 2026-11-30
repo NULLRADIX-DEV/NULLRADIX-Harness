@@ -35,6 +35,7 @@ mod selection;
 mod session;
 mod status;
 mod step;
+mod stop_signal;
 mod theme;
 mod theme_assets;
 mod theme_catalog;

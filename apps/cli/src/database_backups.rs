@@ -7,13 +7,13 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use async_trait::async_trait;
 use nullradix_app::backups::{
-    ActiveRuns, BackupParts, BackupService, BackupSettingsRepository, LastRestore, RestoreAsker,
-    RestoreOutcome, RestoreRequest, StoredBackupSettings,
+    ActiveRuns, BackupFolder, BackupParts, BackupService, BackupSettingsRepository, LastRestore,
+    RestoreAsker, RestoreOutcome, RestoreRequest,
 };
 use nullradix_app::dispatch::state::DispatcherStateService;
-use nullradix_app::{AppError, Change, ChangeSignal, Clock, SystemClock};
-use nullradix_domain::backup::{BackupReason, BackupSettings};
-use nullradix_domain::{NetworkShares, Timestamp, Version};
+use nullradix_app::{AppError, ChangeSignal, Clock, SystemClock};
+use nullradix_domain::NetworkShares;
+use nullradix_domain::backup::BackupReason;
 use nullradix_store::Store;
 use nullradix_store::swap::{
     Interrupted, finish_swap, settle_interrupted_swap, swap_back, swap_in, swap_marked,
@@ -27,6 +27,8 @@ use crate::config::Config;
 pub(crate) const BACKUPS_DIR: &str = "backups";
 /// Folder holding the checked copy of a restore until the swap.
 pub(crate) const RESTORE_DIR: &str = "restore";
+/// What a restore dropped by a stop of the daemon says.
+const STOPPED: &str = "the daemon stopped before the swap; nothing was changed";
 /// What the outcome of a restore says when it worked.
 const RESTORED: &str = "the dispatcher stays off until you turn it on";
 
@@ -77,69 +79,32 @@ impl ActiveRuns for NoRuns {
     }
 }
 
-/// The stored settings with the default folder, for when the chosen folder fails.
-struct DefaultFolder(Store);
-
-#[async_trait]
-impl BackupSettingsRepository for DefaultFolder {
-    async fn backup_settings(&self) -> Result<Option<StoredBackupSettings>, AppError> {
-        Ok(self
-            .0
-            .backup_settings()
-            .await?
-            .map(|stored| StoredBackupSettings {
-                settings: stored.settings.in_default_folder(),
-                version: stored.version,
-            }))
-    }
-
-    async fn put_backup_settings(
-        &self,
-        settings: &BackupSettings,
-        expected: Option<Version>,
-        at: Timestamp,
-    ) -> Result<(Version, Change), AppError> {
-        self.0.put_backup_settings(settings, expected, at).await
-    }
-
-    async fn last_restore(&self) -> Result<Option<LastRestore>, AppError> {
-        self.0.last_restore().await
-    }
-
-    async fn put_last_restore(
-        &self,
-        restore: &LastRestore,
-        at: Timestamp,
-    ) -> Result<Change, AppError> {
-        self.0.put_last_restore(restore, at).await
-    }
+/// What the marker of a swap remembers for the outcome after a crash; `kept` keeps the old file.
+fn note(source: &str, safety: Option<&str>, kept: bool) -> String {
+    json!({ "source": source, "safety": safety, "kept": kept }).to_string()
 }
 
-/// What the marker of a swap remembers for the outcome after a crash.
-fn note(source: &str, safety: Option<&str>) -> String {
-    json!({ "source": source, "safety": safety }).to_string()
-}
-
-/// What a restore that worked says; without a safety copy the replaced file stays beside.
-fn restored_detail(safety: Option<&str>) -> String {
-    match safety {
-        Some(_) => String::from(RESTORED),
-        None => format!(
+/// What a restore that worked says, naming a replaced file kept beside.
+fn restored_detail(kept: bool) -> String {
+    if kept {
+        format!(
             "{RESTORED}; the replaced database did not open for a backup and is kept next to it with a .replaced name"
-        ),
+        )
+    } else {
+        String::from(RESTORED)
     }
 }
 
 fn outcome_of(note: &str, outcome: RestoreOutcome, detail: Option<String>) -> LastRestore {
     let value: Value = serde_json::from_str(note).unwrap_or(Value::Null);
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    let safety = text("safety");
+    let kept = value.get("kept").and_then(Value::as_bool).unwrap_or(false);
     LastRestore {
         at: SystemClock.now(),
         source: text("source").unwrap_or_else(|| String::from("an unknown file")),
         outcome,
-        detail: detail.unwrap_or_else(|| restored_detail(safety.as_deref())),
-        safety,
+        detail: detail.unwrap_or_else(|| restored_detail(kept)),
+        safety: text("safety"),
     }
 }
 
@@ -288,14 +253,8 @@ async fn back_up(config: &Config, store: &Store, reason: BackupReason) -> anyhow
         return Err(error.into());
     }
     tracing::warn!(%error, "cannot back up into the chosen folder, using the default one");
-    let default = service_with(
-        config,
-        store,
-        Arc::new(DefaultFolder(store.clone())),
-        Arc::new(NoRuns),
-        &signal,
-    );
-    Ok(default.create(reason).await?.name.to_string())
+    let made = chosen.create_in(reason, BackupFolder::Default).await?;
+    Ok(made.name.to_string())
 }
 
 /// What the stopped daemon found before swapping: the request with its safety copy, or a refusal.
@@ -313,6 +272,7 @@ pub(crate) async fn prepare(
     runs: &dyn ActiveRuns,
     store: &Store,
     request: RestoreRequest,
+    stopping: &(dyn Fn() -> bool + Sync),
 ) -> Prepared {
     let refuse = |detail: String| {
         Prepared::Refused(LastRestore {
@@ -324,8 +284,11 @@ pub(crate) async fn prepare(
         })
     };
     let prepared = match runs.active_runs().await {
+        Ok(_) if stopping() => refuse(String::from(STOPPED)),
         Ok(0) => match backups.create(BackupReason::PreRestore).await {
             Ok(safety) => match store.checkpoint().await {
+                // a stop that came during the backup ends the daemon before the swap
+                Ok(()) if stopping() => refuse(String::from(STOPPED)),
                 Ok(()) => Prepared::Swap {
                     safety: safety.name.to_string(),
                     request: request.clone(),
@@ -345,23 +308,47 @@ pub(crate) async fn prepare(
         Err(error) => refuse(format!("cannot count the active runs: {}", error.message())),
     };
     if let Prepared::Refused(_) = &prepared {
-        let staged = request.staged.clone();
-        // the next restore copies over it; a leftover only costs disk space
-        if let Err(error) = on_files("cannot remove the staged restore", move || {
-            std::fs::remove_file(staged)
-        })
-        .await
-        {
-            tracing::warn!(error = %format!("{error:#}"), "the staged copy stays until the next restore");
-        }
+        drop_staged(&request.staged).await;
     }
     prepared
+}
+
+/// Removes the staged copy of a restore that does not happen.
+async fn drop_staged(staged: &Path) {
+    let staged = staged.to_path_buf();
+    // the next restore copies over it; a leftover only costs disk space
+    if let Err(error) = on_files("cannot remove the staged restore", move || {
+        std::fs::remove_file(staged)
+    })
+    .await
+    {
+        tracing::warn!(error = %format!("{error:#}"), "the staged copy stays until the next restore");
+    }
+}
+
+/// Drops a restore prepared before a stop; the database stays as it was and says so.
+pub(crate) async fn refuse_stopped(config: &Config, request: RestoreRequest) -> anyhow::Result<()> {
+    drop_staged(&request.staged).await;
+    let refusal = LastRestore {
+        at: SystemClock.now(),
+        source: request.source,
+        outcome: RestoreOutcome::Refused,
+        detail: String::from(STOPPED),
+        safety: None,
+    };
+    let store = Store::open(&database_path(config))
+        .await
+        .context("cannot open the database to record the dropped restore")?;
+    let recorded = store.put_last_restore(&refusal, refusal.at).await;
+    store.close().await;
+    recorded.context("cannot record the dropped restore")?;
+    Ok(())
 }
 
 /// Puts the staged database in place of the closed one and opens it, migrating an older schema.
 pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: String) -> Report {
     let database = database_path(config);
-    let marked = note(&request.source, Some(&safety));
+    let marked = note(&request.source, Some(&safety), false);
     let (path, staged) = (database.clone(), request.staged.clone());
     let swapped = on_files("cannot swap the files", move || {
         swap_in(&path, &staged, &marked, false)
@@ -371,7 +358,7 @@ pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: Strin
         at: SystemClock.now(),
         source: request.source,
         outcome: RestoreOutcome::Restored,
-        detail: restored_detail(Some(&safety)),
+        detail: restored_detail(false),
         safety: Some(safety),
     };
     let result = match swapped {
@@ -468,6 +455,16 @@ pub(crate) async fn restore_offline(
         }
     }
     refuse_while_marked(&database).await?;
+    let probe = database.clone();
+    let existed = on_files(
+        "cannot look for the database",
+        move || match std::fs::symlink_metadata(probe) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        },
+    )
+    .await?;
     let current = match Store::open_unmigrated(&database).await {
         Ok(current) => current,
         Err(error) => {
@@ -497,8 +494,8 @@ pub(crate) async fn restore_offline(
         (None, _) => None,
     };
     let request = requested?;
-    let marked = note(&request.source, safety.as_deref());
-    let keep_old = safety.is_none();
+    let keep_old = existed && safety.is_none();
+    let marked = note(&request.source, safety.as_deref(), keep_old);
     let (path, staged) = (database.clone(), request.staged.clone());
     on_files("cannot swap the files", move || {
         swap_in(&path, &staged, &marked, keep_old)
@@ -509,7 +506,7 @@ pub(crate) async fn restore_offline(
         at: SystemClock.now(),
         source: request.source,
         outcome: RestoreOutcome::Restored,
-        detail: restored_detail(safety.as_deref()),
+        detail: restored_detail(keep_old),
         safety,
     };
     open_swapped(&database, &restored).await?;
@@ -535,7 +532,9 @@ async fn safety_copy(config: &Config, current: &Store) -> anyhow::Result<Option<
 #[cfg(test)]
 mod tests {
     use nullradix_app::dispatch::state::DispatcherStateRepository;
+    use nullradix_domain::Timestamp;
     use nullradix_domain::backup::BackupName;
+    use nullradix_domain::backup::BackupSettings;
 
     use super::*;
     use crate::config::{Overrides, Profile};
@@ -693,7 +692,9 @@ mod tests {
         let request = staged_request(&home, &store).await;
         let staged = request.staged.clone();
         let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
-        let Prepared::Refused(refusal) = prepare(&backups, &Runs(1), &store, request).await else {
+        let Prepared::Refused(refusal) =
+            prepare(&backups, &Runs(1), &store, request, &|| false).await
+        else {
             panic!("a run is active");
         };
         assert_eq!(refusal.outcome, RestoreOutcome::Refused);
@@ -716,7 +717,9 @@ mod tests {
             .await
             .unwrap();
         let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
-        let Prepared::Refused(refusal) = prepare(&backups, &NoRuns, &store, request).await else {
+        let Prepared::Refused(refusal) =
+            prepare(&backups, &NoRuns, &store, request, &|| false).await
+        else {
             panic!("the safety copy cannot be written");
         };
         assert!(
@@ -724,6 +727,109 @@ mod tests {
                 .detail
                 .contains("cannot back up the current database first")
         );
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_during_the_preparation_drops_the_restore() {
+        let home = home();
+        let store = Store::open(&database_path(&home.config)).await.unwrap();
+        let request = staged_request(&home, &store).await;
+        let staged = request.staged.clone();
+        let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
+        let Prepared::Refused(refusal) =
+            prepare(&backups, &NoRuns, &store, request, &|| true).await
+        else {
+            panic!("the daemon stops");
+        };
+        assert_eq!(refusal.outcome, RestoreOutcome::Refused);
+        assert_eq!(refusal.detail, STOPPED);
+        assert!(!staged.exists());
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_reader_in_the_log_refuses_the_restore() {
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "KEEP").await;
+        let store = Store::open(&database).await.unwrap();
+        let request = staged_request(&home, &store).await;
+        // a reader of the log keeps the checkpoint from emptying it
+        let mut reader = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&database)
+                .read_only(true),
+        )
+        .await
+        .unwrap();
+        sqlx::query("BEGIN").execute(&mut reader).await.unwrap();
+        sqlx::query("SELECT count(*) FROM projects")
+            .execute(&mut reader)
+            .await
+            .unwrap();
+        with_more(&store).await;
+        let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
+        let prepared = prepare(&backups, &NoRuns, &store, request, &|| false).await;
+        sqlx::query("ROLLBACK").execute(&mut reader).await.unwrap();
+        sqlx::Connection::close(reader).await.unwrap();
+        let Prepared::Refused(refusal) = prepared else {
+            panic!("the log is in use");
+        };
+        assert!(
+            refusal.detail.contains("cannot move the database log"),
+            "{}",
+            refusal.detail
+        );
+        store.close().await;
+    }
+
+    async fn with_more(store: &Store) {
+        let project = nullradix_domain::Project::new(
+            nullradix_domain::Id::from_uuid(uuid::Uuid::now_v7()),
+            nullradix_domain::ProjectKey::parse("MORE").unwrap(),
+            nullradix_domain::ProjectName::parse("Project MORE").unwrap(),
+            Timestamp::from_millis(2),
+        );
+        nullradix_app::projects::ProjectRepository::insert(store, &project)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_restore_dropped_by_a_stop_is_recorded_and_changes_nothing() {
+        let home = home();
+        let database = database_path(&home.config);
+        with_project(&database, "KEEP").await;
+        let store = Store::open(&database).await.unwrap();
+        let request = staged_request(&home, &store).await;
+        store.close().await;
+        let staged = request.staged.clone();
+        refuse_stopped(&home.config, request).await.unwrap();
+        assert!(!staged.exists());
+        assert_eq!(project_keys(&database).await, ["KEEP"]);
+        let store = Store::open(&database).await.unwrap();
+        let recorded = store.last_restore().await.unwrap().unwrap();
+        store.close().await;
+        assert_eq!(recorded.outcome, RestoreOutcome::Refused);
+        assert_eq!(recorded.detail, STOPPED);
+    }
+
+    #[tokio::test]
+    async fn a_signal_drops_a_waiting_restore_and_stops_the_round() {
+        let home = home();
+        let store = Store::open(&database_path(&home.config)).await.unwrap();
+        let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
+        let made = backups.create(BackupReason::Manual).await.unwrap();
+        let name = made.name.to_string();
+        let source = BackupService::source(&name, RestoreAsker::Person).unwrap();
+        backups.request_restore(source, &name).await.unwrap();
+        let (asked, stop) = crate::stop_signal::Stop::channel();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        asked.send_replace(true);
+        crate::stop_signal::stop_round(stop, &backups, &shutdown).await;
+        assert!(shutdown.is_cancelled());
+        assert_eq!(backups.take_restore(), None);
         store.close().await;
     }
 
@@ -771,7 +877,7 @@ mod tests {
         swap_in(
             &database,
             &staged,
-            &note("bad.db", Some("safety.db")),
+            &note("bad.db", Some("safety.db"), false),
             false,
         )
         .unwrap();
@@ -793,7 +899,7 @@ mod tests {
         swap_in(
             &database,
             &staged,
-            &note("restore.db", Some("safety.db")),
+            &note("restore.db", Some("safety.db"), false),
             false,
         )
         .unwrap();
@@ -859,6 +965,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_offline_restore_into_a_profile_without_a_database_keeps_nothing() {
+        let home = home();
+        let database = database_path(&home.config);
+        let good = home.config.paths.data.join("good.db");
+        with_project(&good, "OLD").await;
+        let file = good.to_string_lossy().into_owned();
+        let outcome = restore_offline(&home.config, &file, "good.db")
+            .await
+            .unwrap();
+        assert_eq!(outcome.detail, RESTORED);
+        assert_eq!(project_keys(&database).await, ["OLD"]);
+        assert!(
+            !home
+                .config
+                .paths
+                .data
+                .join("nullradix.db.replaced")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_crash_after_a_swap_into_a_profile_without_a_database_opens_the_restored_one() {
+        let home = home();
+        let database = database_path(&home.config);
+        let staged = home.config.paths.data.join("good.db");
+        with_project(&staged, "OLD").await;
+        swap_in(&database, &staged, &note("good.db", None, false), false).unwrap();
+        let report = before_open(&home.config).await.unwrap().unwrap();
+        assert!(report.recorded);
+        assert_eq!(report.outcome.outcome, RestoreOutcome::Restored);
+        assert_eq!(report.outcome.detail, RESTORED);
+        let store = Store::open(&database).await.unwrap();
+        let state = store.load().await.unwrap();
+        assert_eq!(state.record().enabled_override, Some(false));
+        store.close().await;
+        assert_eq!(project_keys(&database).await, ["OLD"]);
+    }
+
+    #[tokio::test]
     async fn a_crash_in_an_offline_restore_without_a_backup_keeps_the_old_database() {
         let home = home();
         let database = database_path(&home.config);
@@ -867,7 +1013,7 @@ mod tests {
         std::fs::copy(&database, &staged).unwrap();
         std::fs::write(&database, b"broken beyond repair").unwrap();
         // the swap of the offline restore went through, then the process died
-        swap_in(&database, &staged, &note("good.db", None), true).unwrap();
+        swap_in(&database, &staged, &note("good.db", None, true), true).unwrap();
         let report = before_open(&home.config).await.unwrap().unwrap();
         assert!(report.recorded);
         assert_eq!(report.outcome.outcome, RestoreOutcome::Restored);
@@ -884,13 +1030,13 @@ mod tests {
         with_project(&database, "OLD").await;
         let good = home.config.paths.data.join("good.db");
         std::fs::copy(&database, &good).unwrap();
-        // a folder in place of the database neither opens nor goes, so the marker stays
+        // the marker stays: a folder in place of the database neither opens nor goes
         let blocker = home.config.paths.data.join("blocker");
         std::fs::create_dir_all(blocker.join("inside")).unwrap();
         swap_in(
             &database,
             &blocker,
-            &note("blocker", Some("safety.db")),
+            &note("blocker", Some("safety.db"), false),
             false,
         )
         .unwrap();

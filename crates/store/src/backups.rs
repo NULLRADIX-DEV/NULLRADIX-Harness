@@ -16,7 +16,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Connection, Row, SqliteConnection};
 
 use crate::error::database;
-use crate::swap::{remove_if_present, shm_of, wal_of};
+use crate::swap::{beside, remove_if_present, remove_with_sidecars, sync_folder, wal_of};
 use crate::{BUSY_TIMEOUT, MIGRATOR, Store, StoreError, change_feed};
 
 /// Key of the backup settings in the settings table.
@@ -28,8 +28,8 @@ const BEFORE_MIGRATING_KEY: &str = "backup-before-migrating";
 /// Finds the migrations table of a database file.
 const TRACKED: &str =
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'";
-/// Ends the name of a copy still being written.
-const PARTIAL: &str = ".partial";
+/// Ends the name of a copy still being written, after a dot.
+const PARTIAL: &str = "partial";
 /// Names the data folder whose backups a folder holds.
 const OWNER: &str = ".nullradix-owner";
 
@@ -129,9 +129,7 @@ fn judge(applied: &[sqlx::sqlite::SqliteRow]) -> Verdict {
 }
 
 fn partial_of(target: &Path) -> PathBuf {
-    let mut name = target.file_name().unwrap_or_default().to_owned();
-    name.push(PARTIAL);
-    target.with_file_name(name)
+    beside(target, PARTIAL)
 }
 
 /// Removes copies a backup cut short left in `folder`; only the writing lock holder calls it.
@@ -147,6 +145,7 @@ fn remove_partials(folder: &Path) -> io::Result<()> {
                     .unwrap_or(name)
             })
             .and_then(|name| name.strip_suffix(PARTIAL))
+            .and_then(|name| name.strip_suffix('.'))
             .and_then(BackupName::parse);
         if left.is_some() && entry.file_type()?.is_file() {
             remove_if_present(&entry.path())?;
@@ -195,11 +194,15 @@ async fn keep_if_usable(partial: PathBuf, target: PathBuf) -> Result<Verdict, Ap
     let usable = matches!(verdict, Verdict::Usable { .. });
     blocking(move || {
         if usable {
-            fs::rename(&partial, &target)
+            // a restore may rely on this copy: its content first, then its name
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&partial)?
+                .sync_all()?;
+            fs::rename(&partial, &target)?;
+            sync_folder(&target)
         } else {
-            remove_if_present(&shm_of(&partial))?;
-            remove_if_present(&wal_of(&partial))?;
-            remove_if_present(&partial)
+            remove_with_sidecars(&partial)
         }
     })
     .await?;
@@ -342,7 +345,12 @@ impl BackupFiles for Store {
             nullradix_os::ensure_private_file(&to)?;
             copy_into(&from, &to)?;
             // a log beside the file holds writes not in it yet; the settle step merges them
-            if fs::symlink_metadata(wal_of(&from)).is_ok_and(|log| log.len() > 0) {
+            let logged = match fs::symlink_metadata(wal_of(&from)) {
+                Ok(log) => log.len() > 0,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error),
+            };
+            if logged {
                 nullradix_os::ensure_private_file(&wal_of(&to))?;
                 copy_into(&wal_of(&from), &wal_of(&to))?;
             }
@@ -720,6 +728,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_log_that_cannot_be_looked_at_fails_the_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, path) = file_store(dir.path()).await;
+        store.checkpoint().await.unwrap();
+        // the longest name a folder takes: the name of its log is one too long to look at
+        let source = dir.path().join("a".repeat(252));
+        fs::copy(&path, &source).unwrap();
+        let staged = dir.path().join("restore").join("restore.db");
+        assert!(store.stage(&source, &staged).await.is_err());
+        assert!(!staged.exists());
+        store.close().await;
+    }
+
+    #[tokio::test]
     async fn lists_only_backup_names_and_a_missing_folder_is_empty() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::in_memory().await.unwrap();
@@ -985,7 +1007,7 @@ mod tests {
         let (store, _) = file_store(dir.path()).await;
         let folder = dir.path().join("backups");
         fs::create_dir_all(&folder).unwrap();
-        let left = folder.join(format!("{}{PARTIAL}", name(BackupReason::Scheduled)));
+        let left = folder.join(format!("{}.{PARTIAL}", name(BackupReason::Scheduled)));
         let left_log = wal_of(&left);
         fs::write(&left_log, b"half log").unwrap();
         let foreign = folder.join("notes.partial");

@@ -2703,6 +2703,46 @@ mod tests {
         assert!(matches!(error, ClientError::Unreachable { .. }));
     }
 
+    /// Answers every request with `body` and `status` once `delay` passed.
+    fn spawn_slow_daemon(delay: Duration, status: &'static str, body: &'static str) -> SocketAddr {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut head = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    head.push(byte[0]);
+                }
+                // a large database takes this long to copy and check
+                std::thread::sleep(delay);
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_backup_may_take_longer_than_the_limit_of_other_requests() {
+        let body = r#"{"name":"nullradix-20261129-101500-123-manual.db","reason":"manual","createdAt":1,"size":4096}"#;
+        let address = spawn_slow_daemon(Duration::from_millis(600), "201 Created", body);
+        let client = Client::new(address, PATIENT, Duration::from_millis(200))
+            .with_token(Secret::parse(&"c".repeat(64)).unwrap());
+        let made = client.create_backup().unwrap();
+        assert_eq!(made.size, 4096);
+        // the same answer is too late for a request on the usual limit
+        assert!(client.post_empty::<BackupDto>("/backups", 201).is_err());
+    }
+
     #[test]
     fn another_timeout_keeps_the_address_and_the_token() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

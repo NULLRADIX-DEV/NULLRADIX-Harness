@@ -69,6 +69,7 @@ use crate::desktop::{LoginEntry, ToastNotifier};
 use crate::intake;
 use crate::logging;
 use crate::secrets::OsSecretStore;
+use crate::stop_signal::{self, Stop};
 use crate::themes::FolderThemes;
 use crate::token;
 
@@ -78,7 +79,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 const RUN_POLL: Duration = Duration::from_millis(500);
 
 /// Creates the daemon folders for the owner only.
-fn private_roots(paths: &Paths) -> anyhow::Result<()> {
+pub(crate) fn private_roots(paths: &Paths) -> anyhow::Result<()> {
     let runs = paths.data.join("runs");
     let accounts = paths.data.join("accounts");
     let backups = paths.data.join(database_backups::BACKUPS_DIR);
@@ -118,6 +119,7 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
     let discovery = DiscoveryFile::in_dir(data);
     // whatever is left belongs to a dead daemon, we hold the lock now
     discovery.remove()?;
+    let stop = stop_signal::listen()?;
     let mut held = None;
     let mut restored = None;
     let served = loop {
@@ -127,13 +129,20 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
             .build()
             .context("cannot start the async runtime")?;
         let served = runtime.block_on(async {
+            // a stop between rounds ends the daemon before a waiting swap
+            if stop.asked() {
+                if let Some(Swap { request, .. }) = restored.take() {
+                    database_backups::refuse_stopped(config, request).await?;
+                }
+                return Ok(Served::Stopped);
+            }
             let restored = match restored.take() {
                 Some(Swap { request, safety }) => {
                     Some(database_backups::swap(config, request, safety).await)
                 }
                 None => None,
             };
-            serve(config, &discovery, &mut held, restored).await
+            serve(config, &discovery, &mut held, restored, &stop).await
         });
         // ends every task of this round: the next one starts on a clean slate
         runtime.shutdown_timeout(SHUTDOWN_GRACE);
@@ -214,6 +223,7 @@ async fn serve(
     discovery: &DiscoveryFile,
     held: &mut Option<std::net::TcpListener>,
     restored: Option<Report>,
+    stop: &Stop,
 ) -> anyhow::Result<Served> {
     let database = database_backups::database_path(config);
     // never past here while a swap is marked: no empty database may replace the one aside
@@ -366,11 +376,9 @@ async fn serve(
         secure_cookies: false,
         web_dir: config.web_dir.clone(),
     };
-    let (trigger, stopping) = (shutdown.clone(), backups.clone());
+    let (trigger, stopping, asked) = (shutdown.clone(), backups.clone(), stop.clone());
     tokio::spawn(async move {
-        shutdown_signal().await;
-        stopping.stop_restores();
-        trigger.cancel();
+        stop_signal::stop_round(asked, &stopping, &trigger).await;
     });
     let http = nullradix_api::serve(
         listener,
@@ -395,14 +403,21 @@ async fn serve(
     let next = match backups.take_restore() {
         None => Served::Stopped,
         Some(request) => {
-            match database_backups::prepare(&backups, runs.as_ref(), &store, request).await {
+            let stopping = || stop.asked();
+            match database_backups::prepare(&backups, runs.as_ref(), &store, request, &stopping)
+                .await
+            {
                 Prepared::Swap { request, safety } => Served::Restore(Swap { request, safety }),
                 Prepared::Refused(refusal) => {
                     tracing::warn!(detail = %refusal.detail, "restore refused");
                     if let Err(error) = backups.record_restore(&refusal).await {
                         tracing::warn!(%error, "cannot record the refused restore");
                     }
-                    Served::Again
+                    if stop.asked() {
+                        Served::Stopped
+                    } else {
+                        Served::Again
+                    }
                 }
             }
         }
@@ -1185,54 +1200,6 @@ pub(crate) fn lock_profile(data: &Path) -> anyhow::Result<File> {
             Err(error).with_context(|| format!("cannot lock {}", path.display()))
         }
     }
-}
-
-async fn shutdown_signal() {
-    let interrupt = async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::error!(%error, "cannot listen for ctrl-c");
-            std::future::pending::<()>().await;
-        }
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        use tokio::signal::unix::{SignalKind, signal};
-        match signal(SignalKind::terminate()) {
-            Ok(mut stream) => {
-                stream.recv().await;
-            }
-            Err(error) => {
-                tracing::error!(%error, "cannot listen for SIGTERM");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-
-    #[cfg(windows)]
-    let terminate = async {
-        use tokio::signal::windows::{ctrl_close, ctrl_logoff, ctrl_shutdown};
-        // the daemon's hidden console gets logoff at sign-out and restart, not shutdown
-        match (ctrl_close(), ctrl_shutdown(), ctrl_logoff()) {
-            (Ok(mut close), Ok(mut shutdown), Ok(mut logoff)) => {
-                tokio::select! {
-                    _ = close.recv() => {},
-                    _ = shutdown.recv() => {},
-                    _ = logoff.recv() => {},
-                }
-            }
-            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-                tracing::error!(%error, "cannot listen for console close events");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-
-    tokio::select! {
-        () = interrupt => {},
-        () = terminate => {},
-    }
-    tracing::info!("shutdown requested");
 }
 
 #[cfg(test)]

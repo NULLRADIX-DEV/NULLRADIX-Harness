@@ -268,6 +268,8 @@ fn restore_offline(
     confirm: &str,
 ) -> anyhow::Result<ExitCode> {
     let config = Config::load(profile, home, Overrides::default())?;
+    // a profile that never ran has no folders yet, and the lock lives in the data folder
+    crate::daemon::private_roots(&config.paths)?;
     let _lock = crate::daemon::lock_profile(&config.paths.data)?;
     println!("the daemon is not running; restoring directly into the data folder");
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -291,6 +293,30 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn a_profile_that_never_ran_is_restored_offline() {
+        let home = tempfile::tempdir().unwrap();
+        let config =
+            Config::load(Profile::Release, Some(home.path()), Overrides::default()).unwrap();
+        assert!(!config.paths.data.exists());
+        let good = home.path().join("good.db");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            nullradix_store::Store::open(&good)
+                .await
+                .unwrap()
+                .close()
+                .await;
+        });
+        let file = good.to_string_lossy().into_owned();
+        let code = restore_offline(Profile::Release, Some(home.path()), &file, "good.db").unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(database_backups::database_path(&config).is_file());
+    }
 
     #[test]
     fn sizes_read_like_a_file_manager() {

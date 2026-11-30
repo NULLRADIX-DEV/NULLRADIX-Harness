@@ -221,6 +221,15 @@ pub struct BackupEntry {
     pub size: u64,
 }
 
+/// Where [`BackupService::create_in`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupFolder {
+    /// The folder the settings name.
+    Settings,
+    /// The folder below the data folder, whatever the settings name.
+    Default,
+}
+
 /// Everything the backup panel shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupOverview {
@@ -562,8 +571,21 @@ impl BackupService {
 
     /// Writes a backup now, then removes the oldest beyond the number to keep.
     pub async fn create(&self, reason: BackupReason) -> Result<BackupEntry, AppError> {
+        self.create_in(reason, BackupFolder::Settings).await
+    }
+
+    /// Backs up into `folder`, pruning there by the stored counts.
+    pub async fn create_in(
+        &self,
+        reason: BackupReason,
+        folder: BackupFolder,
+    ) -> Result<BackupEntry, AppError> {
         let _writing = self.writing.lock().await;
-        let settings = self.stored().await?.0;
+        let stored = self.stored().await?.0;
+        let settings = match folder {
+            BackupFolder::Settings => stored,
+            BackupFolder::Default => stored.in_default_folder(),
+        };
         let folder = self.folder_of(&settings);
         self.checked(&folder)?;
         self.owned(&folder, true).await?;
@@ -1614,6 +1636,21 @@ mod tests {
             fixture.files.owners.lock().get(&chosen).cloned(),
             Some(String::from("/data/one"))
         );
+    }
+
+    #[tokio::test]
+    async fn a_backup_may_go_to_the_default_folder_whatever_the_settings_name() {
+        let fixture = fixture();
+        let chosen = fixture.folder.with_file_name("chosen");
+        let settings = BackupSettings::new(true, 24, 7, Some(&chosen.to_string_lossy())).unwrap();
+        fixture.service.set_settings(settings, None).await.unwrap();
+        fixture
+            .service
+            .create_in(BackupReason::PreMigration, BackupFolder::Default)
+            .await
+            .unwrap();
+        assert_eq!(fixture.files.names(&fixture.folder).len(), 1);
+        assert_eq!(fixture.files.names(&chosen), Vec::<String>::new());
     }
 
     #[tokio::test]

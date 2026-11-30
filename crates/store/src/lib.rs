@@ -82,23 +82,26 @@ impl Store {
             .max_connections(1)
             .connect_with(writer_options)
             .await?;
-        // a pool left open holds the file, and Windows then refuses to move or remove it
-        if let Err(error) = MIGRATOR.run(&writer).await {
-            writer.close().await;
-            return Err(error.into());
+        match Self::readers_after_migrating(&writer, base).await {
+            Ok(reader) => Ok(Self { writer, reader }),
+            Err(error) => {
+                // a pool left open holds the file, and Windows then refuses to move or remove it
+                writer.close().await;
+                Err(error)
+            }
         }
-        let reader = match SqlitePoolOptions::new()
+    }
+
+    /// Migrates through `writer`, then opens the read pool; any failure lets the caller close.
+    async fn readers_after_migrating(
+        writer: &SqlitePool,
+        base: SqliteConnectOptions,
+    ) -> Result<SqlitePool, StoreError> {
+        MIGRATOR.run(writer).await?;
+        Ok(SqlitePoolOptions::new()
             .max_connections(READERS)
             .connect_with(base.read_only(true))
-            .await
-        {
-            Ok(reader) => reader,
-            Err(error) => {
-                writer.close().await;
-                return Err(error.into());
-            }
-        };
-        Ok(Self { writer, reader })
+            .await?)
     }
 
     /// Private in-memory database for tests.
