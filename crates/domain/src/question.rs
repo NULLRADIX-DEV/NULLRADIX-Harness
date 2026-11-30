@@ -1,15 +1,20 @@
 //! Questions to a person: asked on a project, answered or discarded by a person only.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::BuildHasher;
 
 use strum::{EnumIter, EnumString, IntoStaticStr};
 
+use crate::board_rules::path_back;
 use crate::{
     Actor, ActorKind, Id, Project, ProjectKey, TextError, TicketKey, Timestamp, Version,
     optional_text, required_text, utf16_len, utf16_prefix,
 };
 
 pub const QUESTION_TITLE_MAX: usize = 400;
+/// Longest description of a question, in UTF-16 units; legacy set no limit.
+pub const QUESTION_DESCRIPTION_MAX: usize = 20_000;
 pub const OCCASION_MAX: usize = 400;
 pub const OPTION_TITLE_MAX: usize = 400;
 /// Options one round may propose, as legacy `MAX_OPTIONS`.
@@ -21,6 +26,10 @@ pub const OPTION_TEXT_MAX: usize = 4_000;
 pub const OPTION_POINTS_MAX: usize = 10;
 pub const OPTION_POINT_MAX: usize = 400;
 pub const SESSION_MAX: usize = 100;
+/// Tickets one question may be about; legacy set no limit.
+pub const QUESTION_TICKETS_MAX: usize = 100;
+/// Questions and tickets one question may wait for; legacy set no limit.
+pub const QUESTION_DEPENDS_MAX: usize = 100;
 /// The only answer no person gives: the dispatcher's autopilot takes a recommended option.
 pub const AUTOPILOT_PREFIX: &str = "Autopilot:";
 /// Room of a note in a ticket's history, as legacy `History.Note`.
@@ -36,10 +45,27 @@ pub enum QuestionError {
     InvalidState(String),
     #[error("the title {0}")]
     Title(TextError),
+    #[error("the description {0}")]
+    Description(TextError),
     #[error("the occasion {0}")]
     Occasion(TextError),
     #[error("the session id {0}")]
     Session(TextError),
+    #[error("a question is about at most {QUESTION_TICKETS_MAX} tickets")]
+    TooManyTickets,
+    #[error("a question waits for at most {QUESTION_DEPENDS_MAX} questions or tickets")]
+    TooManyDependencies,
+    #[error("{0} cannot depend on itself")]
+    SelfDependency(QuestionKey),
+    #[error("dependencies would run in a circle: {}", path(.0))]
+    DependencyCycle(Vec<QuestionKey>),
+}
+
+fn path(keys: &[QuestionKey]) -> String {
+    keys.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" -> ")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -186,6 +212,41 @@ impl QuestionTitle {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The tickets of a question: sorted, without repeats and capped.
+pub fn question_tickets(mut keys: Vec<TicketKey>) -> Result<Vec<TicketKey>, QuestionError> {
+    keys.sort();
+    keys.dedup();
+    if keys.len() > QUESTION_TICKETS_MAX {
+        return Err(QuestionError::TooManyTickets);
+    }
+    Ok(keys)
+}
+
+/// What a question waits for: in the order given, the first of repeats kept, capped.
+pub fn question_dependencies(
+    targets: impl IntoIterator<Item = QuestionRef>,
+) -> Result<Vec<QuestionRef>, QuestionError> {
+    let mut seen = HashSet::new();
+    let kept: Vec<QuestionRef> = targets
+        .into_iter()
+        .filter(|target| seen.insert(target.clone()))
+        .collect();
+    if kept.len() > QUESTION_DEPENDS_MAX {
+        return Err(QuestionError::TooManyDependencies);
+    }
+    Ok(kept)
+}
+
+/// The description as typed, kept as it is and capped.
+pub fn question_description(text: &str) -> Result<String, QuestionError> {
+    if utf16_len(text) > QUESTION_DESCRIPTION_MAX {
+        return Err(QuestionError::Description(TextError::TooLong(
+            QUESTION_DESCRIPTION_MAX,
+        )));
+    }
+    Ok(text.to_owned())
 }
 
 /// Why the question came up, such as `planning ARC-0007`; blank is none.
@@ -405,6 +466,25 @@ pub struct QuestionDraft {
     pub origin_session: Option<String>,
 }
 
+/// The checked fields an edit sets; left out fields stay and a null occasion clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionEdit {
+    pub title: Option<QuestionTitle>,
+    pub description: Option<String>,
+    pub occasion: Option<Option<String>>,
+    pub tags: Option<Vec<String>>,
+}
+
+impl QuestionEdit {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.description.is_none()
+            && self.occasion.is_none()
+            && self.tags.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question(QuestionRecord);
 
@@ -468,6 +548,83 @@ impl Question {
     #[must_use]
     pub fn touched(&self, now: Timestamp) -> Self {
         self.with(self.0.state, self.0.decision.clone(), now)
+    }
+
+    /// The question with the edit applied; `None` when every given field stays as it is.
+    #[must_use]
+    pub fn edited(&self, edit: QuestionEdit, now: Timestamp) -> Option<Self> {
+        let mut next = self.0.clone();
+        if let Some(title) = edit.title {
+            next.title = title;
+        }
+        if let Some(description) = edit.description {
+            next.description = description;
+        }
+        if let Some(occasion) = edit.occasion {
+            next.occasion = occasion;
+        }
+        if let Some(tags) = edit.tags {
+            next.tags = tags;
+        }
+        self.changed(next, now)
+    }
+
+    /// The question about these tickets; `None` when they are the ones it has.
+    pub fn linked(
+        &self,
+        tickets: Vec<TicketKey>,
+        now: Timestamp,
+    ) -> Result<Option<Self>, QuestionError> {
+        let tickets = question_tickets(tickets)?;
+        Ok(self.changed(
+            QuestionRecord {
+                tickets,
+                ..self.0.clone()
+            },
+            now,
+        ))
+    }
+
+    /// Tickets this open question holds back and `tickets` leaves out; a decided one holds none.
+    #[must_use]
+    pub fn released(&self, tickets: &[TicketKey]) -> Vec<TicketKey> {
+        if self.0.state != QuestionState::Open {
+            return Vec::new();
+        }
+        let kept: HashSet<&TicketKey> = tickets.iter().collect();
+        self.0
+            .tickets
+            .iter()
+            .filter(|key| !kept.contains(key))
+            .cloned()
+            .collect()
+    }
+
+    /// The question waiting for these, in the order given; `None` when nothing changes.
+    pub fn depending(
+        &self,
+        depends_on: Vec<QuestionRef>,
+        now: Timestamp,
+    ) -> Result<Option<Self>, QuestionError> {
+        let depends_on = question_dependencies(depends_on)?;
+        Ok(self.changed(
+            QuestionRecord {
+                depends_on,
+                ..self.0.clone()
+            },
+            now,
+        ))
+    }
+
+    fn changed(&self, next: QuestionRecord, now: Timestamp) -> Option<Self> {
+        if next == self.0 {
+            return None;
+        }
+        Some(Self(QuestionRecord {
+            updated_at: now,
+            version: self.0.version.next(),
+            ..next
+        }))
     }
 
     fn with(&self, state: QuestionState, decision: Option<Decision>, now: Timestamp) -> Self {
@@ -553,6 +710,34 @@ impl Question {
         }
         Ok(self.with(QuestionState::Open, None, now))
     }
+}
+
+/// Checks new dependencies of `question`; `edges` maps each question to the questions it waits for.
+pub fn validate_question_dependencies<S: BuildHasher>(
+    question: &QuestionKey,
+    depends_on: &[QuestionRef],
+    edges: &HashMap<QuestionKey, Vec<QuestionKey>, S>,
+) -> Result<(), QuestionError> {
+    let targets: Vec<&QuestionKey> = depends_on
+        .iter()
+        .filter_map(|target| match target {
+            QuestionRef::Question(key) => Some(key),
+            QuestionRef::Ticket(_) => None,
+        })
+        .collect();
+    if targets.contains(&question) {
+        return Err(QuestionError::SelfDependency(question.clone()));
+    }
+    // a person may decide a waiting question; only question edges count as a circle
+    let mut visited = HashSet::new();
+    for target in targets {
+        if let Some(path) = path_back(target, question, edges, &mut visited) {
+            let mut trail = vec![question.clone()];
+            trail.extend(path);
+            return Err(QuestionError::DependencyCycle(trail));
+        }
+    }
+    Ok(())
 }
 
 fn require_person(by: &Actor) -> Result<(), DecisionError> {
@@ -1013,5 +1198,181 @@ mod tests {
         let note = ticket_note("question answered", &key, &long, None);
         assert_eq!(utf16_len(&note), 200);
         assert!(note.ends_with("..."));
+    }
+
+    #[test]
+    fn an_edit_bumps_the_version_only_when_a_field_changes() {
+        let now = Timestamp::from_millis(9);
+        let base = question();
+        assert!(QuestionEdit::default().is_empty());
+        let same = QuestionEdit {
+            title: Some(QuestionTitle::parse("Which store?").unwrap()),
+            description: Some(String::new()),
+            occasion: Some(None),
+            tags: Some(Vec::new()),
+        };
+        assert!(!same.is_empty());
+        assert_eq!(base.edited(same, now), None);
+        let edit = QuestionEdit {
+            title: Some(QuestionTitle::parse("Which database?").unwrap()),
+            occasion: Some(Some(String::from("planning"))),
+            tags: Some(vec![String::from("storage")]),
+            ..QuestionEdit::default()
+        };
+        let edited = base.edited(edit, now).unwrap();
+        let record = edited.record();
+        assert_eq!(record.title.as_str(), "Which database?");
+        assert_eq!(record.occasion.as_deref(), Some("planning"));
+        assert_eq!(record.tags, ["storage"]);
+        assert_eq!(record.description, "");
+        assert_eq!((record.version.value(), record.updated_at), (2, now));
+        let cleared = QuestionEdit {
+            occasion: Some(None),
+            ..QuestionEdit::default()
+        };
+        assert_eq!(edited.edited(cleared, now).unwrap().record().occasion, None);
+    }
+
+    #[test]
+    fn links_are_sorted_and_unchanged_lists_are_no_change() {
+        let now = Timestamp::from_millis(9);
+        let key = |text| TicketKey::parse(text).unwrap();
+        let linked = question()
+            .linked(vec![key("ARC-2"), key("ARC-1"), key("ARC-2")], now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(linked.record().tickets, [key("ARC-1"), key("ARC-2")]);
+        assert_eq!(linked.record().version.value(), 2);
+        assert_eq!(
+            linked.linked(vec![key("ARC-2"), key("ARC-1")], now),
+            Ok(None)
+        );
+        let depends = vec![
+            QuestionRef::parse("ARC-Q2").unwrap(),
+            QuestionRef::parse("ARC-1").unwrap(),
+        ];
+        let mut repeated = depends.clone();
+        repeated.push(QuestionRef::parse("arc-q0002").unwrap());
+        let depending = question().depending(repeated, now).unwrap().unwrap();
+        assert_eq!(depending.record().depends_on, depends);
+        assert_eq!(depending.depending(depends, now), Ok(None));
+        assert_eq!(question().depending(Vec::new(), now), Ok(None));
+    }
+
+    #[test]
+    fn descriptions_are_kept_as_typed_up_to_the_cap() {
+        assert_eq!(question_description(" a \n").unwrap(), " a \n");
+        let longest = "\u{e9}".repeat(QUESTION_DESCRIPTION_MAX);
+        assert_eq!(question_description(&longest).unwrap(), longest);
+        assert_eq!(
+            question_description(&format!("{longest}x")),
+            Err(QuestionError::Description(TextError::TooLong(
+                QUESTION_DESCRIPTION_MAX
+            )))
+        );
+        // a character outside the basic plane counts twice, as legacy counted
+        let wide = "\u{1f600}".repeat(QUESTION_DESCRIPTION_MAX / 2 + 1);
+        assert!(question_description(&wide).is_err());
+    }
+
+    #[test]
+    fn tickets_and_dependencies_are_capped_after_repeats_are_dropped() {
+        let now = Timestamp::from_millis(9);
+        let project = ProjectKey::parse("ARC").unwrap();
+        let tickets = |count: u32| -> Vec<TicketKey> {
+            (1..=count)
+                .map(|number| TicketKey::new(project.clone(), number))
+                .collect()
+        };
+        let cap = u32::try_from(QUESTION_TICKETS_MAX).unwrap();
+        assert!(question().linked(tickets(cap), now).is_ok());
+        let mut repeats = tickets(cap);
+        repeats.extend(tickets(cap));
+        assert!(question().linked(repeats, now).is_ok());
+        assert_eq!(
+            question().linked(tickets(cap + 1), now),
+            Err(QuestionError::TooManyTickets)
+        );
+        let targets = |count: u32| -> Vec<QuestionRef> {
+            (2..count + 2)
+                .map(|number| QuestionRef::Question(QuestionKey::new(project.clone(), number)))
+                .collect()
+        };
+        let cap = u32::try_from(QUESTION_DEPENDS_MAX).unwrap();
+        assert!(question().depending(targets(cap), now).is_ok());
+        assert_eq!(
+            question().depending(targets(cap + 1), now),
+            Err(QuestionError::TooManyDependencies)
+        );
+    }
+
+    #[test]
+    fn only_an_open_question_releases_the_tickets_it_drops() {
+        let now = Timestamp::from_millis(9);
+        let key = |text| TicketKey::parse(text).unwrap();
+        let open = question()
+            .linked(vec![key("ARC-1"), key("ARC-2")], now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(open.released(&[key("ARC-2"), key("ARC-3")]), [key("ARC-1")]);
+        assert_eq!(open.released(&[key("ARC-1"), key("ARC-2")]), Vec::new());
+        let person = actor(ActorKind::Human);
+        let discarded = open.discarded(Some("moot"), &person, now).unwrap();
+        assert_eq!(discarded.released(&[]), Vec::new());
+    }
+
+    #[test]
+    fn dependencies_refuse_the_question_itself_and_circles() {
+        let key = |text| QuestionKey::parse(text).unwrap();
+        let target = |text| QuestionRef::parse(text).unwrap();
+        let mut edges = HashMap::new();
+        edges.insert(key("ARC-Q2"), vec![key("ARC-Q3")]);
+        edges.insert(key("ARC-Q3"), vec![key("ARC-Q1")]);
+        assert_eq!(
+            validate_question_dependencies(&key("ARC-Q1"), &[target("ARC-Q1")], &edges),
+            Err(QuestionError::SelfDependency(key("ARC-Q1")))
+        );
+        let circle = validate_question_dependencies(
+            &key("ARC-Q1"),
+            &[target("ARC-1"), target("ARC-Q2")],
+            &edges,
+        )
+        .unwrap_err();
+        assert_eq!(
+            circle,
+            QuestionError::DependencyCycle(vec![
+                key("ARC-Q1"),
+                key("ARC-Q2"),
+                key("ARC-Q3"),
+                key("ARC-Q1")
+            ])
+        );
+        assert_eq!(
+            circle.to_string(),
+            "dependencies would run in a circle: ARC-Q0001 -> ARC-Q0002 -> ARC-Q0003 -> ARC-Q0001"
+        );
+        assert_eq!(
+            validate_question_dependencies(
+                &key("ARC-Q4"),
+                &[target("ARC-Q2"), target("ARC-1")],
+                &edges
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_long_chain_of_questions_is_walked_without_recursion() {
+        let key = |number| QuestionKey::new(ProjectKey::parse("ARC").unwrap(), number);
+        let edges: HashMap<QuestionKey, Vec<QuestionKey>> = (2..100_000)
+            .map(|number| (key(number), vec![key(number + 1)]))
+            .collect();
+        let mut edges = edges;
+        edges.insert(key(100_000), vec![key(1)]);
+        let result =
+            validate_question_dependencies(&key(1), &[QuestionRef::Question(key(2))], &edges);
+        assert!(
+            matches!(&result, Err(QuestionError::DependencyCycle(path)) if path.len() == 100_001)
+        );
     }
 }

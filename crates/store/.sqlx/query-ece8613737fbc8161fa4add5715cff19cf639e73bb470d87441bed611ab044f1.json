@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE questions SET title = ?, description = ?, occasion = ?, state = ?,\n                                  decision_option = ?, decision_text = ?, decision_reason = ?,\n                                  decided_by = ?, decided_at = ?, updated_at = ?, version = ?\n             WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "ece8613737fbc8161fa4add5715cff19cf639e73bb470d87441bed611ab044f1"
+}

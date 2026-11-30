@@ -12,6 +12,7 @@ import { ACCEPTANCE_QUESTION, createProblem, duplicateOf } from './messages';
 import { Modal } from './Modal';
 import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
+import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 
 interface Draft {
   title: string;
@@ -186,21 +187,12 @@ export function NewTicketDialog({
       </label>
       <FormError message={createProblem(create.error)} />
       {asking ? (
-        <div role="alertdialog" aria-label="Discard input" className="actions">
-          <span>Discard the input?</span>
-          <Button type="button" variant="danger" onClick={onClose}>
-            Discard
-          </Button>
-          <Button
-            type="button"
-            autoFocus
-            onClick={() => {
-              setAsking(false);
-            }}
-          >
-            Keep editing
-          </Button>
-        </div>
+        <DiscardPrompt
+          onDiscard={onClose}
+          onKeep={() => {
+            setAsking(false);
+          }}
+        />
       ) : (
         <div className="actions">
           <Button

@@ -588,10 +588,13 @@ impl QuestionWrite for Write {
         let version = record.version.value();
         let expected = expected.value();
         let updated = sqlx::query!(
-            "UPDATE questions SET state = ?, decision_option = ?, decision_text = ?,
-                                  decision_reason = ?, decided_by = ?, decided_at = ?,
-                                  updated_at = ?, version = ?
+            "UPDATE questions SET title = ?, description = ?, occasion = ?, state = ?,
+                                  decision_option = ?, decision_text = ?, decision_reason = ?,
+                                  decided_by = ?, decided_at = ?, updated_at = ?, version = ?
              WHERE id = ? AND version = ?",
+            record.title.as_str(),
+            record.description,
+            record.occasion,
             state,
             columns.option,
             columns.text,
@@ -624,6 +627,46 @@ impl QuestionWrite for Write {
             record.updated_at,
         )
         .await?)
+    }
+
+    async fn update_question_lists(&mut self, question: &Question) -> Result<(), AppError> {
+        let record = question.record();
+        let id = record.id.as_uuid();
+        sqlx::query!("DELETE FROM question_tags WHERE question_id = ?", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
+        sqlx::query!("DELETE FROM question_tickets WHERE question_id = ?", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
+        // each delete names its column to search the partial index of its target
+        sqlx::query_file!("queries/delete_question_on_questions.sql", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
+        sqlx::query_file!("queries/delete_question_on_tickets.sql", id)
+            .execute(&mut *self.0)
+            .await
+            .map_err(database)?;
+        insert_lists(&mut self.0, record).await
+    }
+
+    async fn question_edges(&mut self) -> Result<HashMap<QuestionKey, Vec<QuestionKey>>, AppError> {
+        let rows = sqlx::query_file!("queries/question_edges.sql")
+            .fetch_all(&mut *self.0)
+            .await
+            .map_err(database)?;
+        let mut edges: HashMap<QuestionKey, Vec<QuestionKey>> = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let targets = edges
+                .entry(question_key(&row.project_key, row.number)?)
+                .or_default();
+            if let (Some(project), Some(number)) = (row.target_project, row.target_number) {
+                targets.push(question_key(&project, number)?);
+            }
+        }
+        Ok(edges)
     }
 
     async fn insert_research(&mut self, research: &Research) -> Result<(), AppError> {
@@ -786,5 +829,82 @@ impl QuestionRepository for Store {
         .await
         .map_err(database)?;
         Ok(found.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use crate::Store;
+
+    /// The plan lines of `sql`, each `= ?` parameter bound to a nil id.
+    async fn plan(sql: &str) -> Vec<String> {
+        let store = Store::in_memory().await.unwrap();
+        let explain = format!("EXPLAIN QUERY PLAN {sql}");
+        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(explain));
+        for _ in 0..sql.matches("= ?").count() {
+            query = query.bind(Uuid::nil());
+        }
+        query
+            .fetch_all(&store.writer)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, _, _, detail)| detail)
+            .collect()
+    }
+
+    /// A search through one of the indexes the migrations declare, never one built per query.
+    fn searches_a_declared_index(line: &str) -> bool {
+        line.starts_with("SEARCH")
+            && !line.contains("AUTOMATIC")
+            && (line.contains("USING INDEX ux_question_dependencies_")
+                || line.contains("USING COVERING INDEX ux_question_dependencies_"))
+    }
+
+    fn reads_dependencies_by_index(lines: &[String]) {
+        let touching: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains(" d ") || line.contains("question_dependencies"))
+            .collect();
+        assert!(!touching.is_empty(), "{lines:?}");
+        for line in touching {
+            assert!(searches_a_declared_index(line), "{line} in {lines:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_declared_index_counts_as_a_search() {
+        for line in [
+            "SEARCH d USING INDEX ux_question_dependencies_question (question_id=?) LEFT-JOIN",
+            "SEARCH question_dependencies USING COVERING INDEX ux_question_dependencies_ticket (question_id=? AND depends_on_ticket_id>?)",
+        ] {
+            assert!(searches_a_declared_index(line), "{line}");
+        }
+        for line in [
+            "SCAN d LEFT-JOIN",
+            "SCAN question_dependencies",
+            "SEARCH d USING AUTOMATIC COVERING INDEX (question_id=?) LEFT-JOIN",
+            "SEARCH d USING AUTOMATIC PARTIAL COVERING INDEX (question_id=?) LEFT-JOIN",
+            "SEARCH d USING INDEX ix_question_dependencies_ticket (depends_on_ticket_id=?)",
+        ] {
+            assert!(!searches_a_declared_index(line), "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_circle_check_searches_the_dependencies_of_each_question_by_index() {
+        reads_dependencies_by_index(&plan(include_str!("../queries/question_edges.sql")).await);
+    }
+
+    #[tokio::test]
+    async fn replacing_the_dependencies_searches_both_partial_indexes() {
+        for sql in [
+            include_str!("../queries/delete_question_on_questions.sql"),
+            include_str!("../queries/delete_question_on_tickets.sql"),
+        ] {
+            reads_dependencies_by_index(&plan(sql).await);
+        }
     }
 }

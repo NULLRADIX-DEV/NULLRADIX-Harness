@@ -5068,6 +5068,92 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "questions"
+        ],
+        "operationId": "update_question",
+        "parameters": [
+          {
+            "name": "questionKey",
+            "in": "path",
+            "description": "Question key such as `ARC-Q0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateQuestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No field, an empty title or a value too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/questions/{questionKey}/answer": {
@@ -5270,6 +5356,84 @@
           },
           "422": {
             "description": "Empty body or an invalid author name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/questions/{questionKey}/depends": {
+      "put": {
+        "tags": [
+          "questions"
+        ],
+        "operationId": "set_question_dependencies",
+        "parameters": [
+          {
+            "name": "questionKey",
+            "in": "path",
+            "description": "Question key such as `ARC-Q0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetQuestionDependencies"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An unknown target, the question itself or a circle",
             "content": {
               "application/json": {
                 "schema": {
@@ -5616,6 +5780,94 @@
           },
           "503": {
             "description": "The runner could not start it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/questions/{questionKey}/tickets": {
+      "put": {
+        "tags": [
+          "questions"
+        ],
+        "operationId": "set_question_tickets",
+        "parameters": [
+          {
+            "name": "questionKey",
+            "in": "path",
+            "description": "Question key such as `ARC-Q0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetQuestionTickets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: a run or session of an agent would let a ticket go that the open question holds back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A ticket unknown or of another project",
             "content": {
               "application/json": {
                 "schema": {
@@ -12673,7 +12925,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Markdown, at most 20 000 characters."
           },
           "occasion": {
             "type": [
@@ -17861,6 +18114,50 @@
         },
         "additionalProperties": false
       },
+      "SetQuestionDependencies": {
+        "type": "object",
+        "description": "What the answer waits for; the list replaces the earlier one and may be empty.",
+        "required": [
+          "version",
+          "dependsOn"
+        ],
+        "properties": {
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Question or ticket keys, in the order to keep."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetQuestionTickets": {
+        "type": "object",
+        "description": "The tickets a question is about; the list replaces the earlier one and may be empty.",
+        "required": [
+          "version",
+          "tickets"
+        ],
+        "properties": {
+          "tickets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ticket keys of the question's project, such as `ARC-0007`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "SetRunToken": {
         "type": "object",
         "description": "The long-lived token of `claude setup-token`; it is only ever sent, never returned.",
@@ -19867,6 +20164,50 @@
             "type": "integer",
             "format": "int64",
             "description": "Version the change is based on; a newer stored version fails with `version-conflict`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateQuestion": {
+        "type": "object",
+        "description": "A change of fields; left out fields stay, `null` clears the occasion.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown, at most 20 000 characters."
+          },
+          "occasion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the tags."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the change is based on."
           }
         },
         "additionalProperties": false

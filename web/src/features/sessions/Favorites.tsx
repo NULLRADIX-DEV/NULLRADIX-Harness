@@ -10,6 +10,7 @@ import {
 } from './favoriteQueries';
 import { SessionStateBadge } from './SessionStateBadge';
 import { Button } from '../../shared/ui/Button';
+import { CopyCommand } from '../../shared/ui/CopyCommand';
 import { Panel } from '../../shared/ui/Panel';
 
 const SHORT_ID = 8;
@@ -37,26 +38,6 @@ export function FavoriteStar({ sessionId }: { sessionId: string }) {
         <path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z" />
       </svg>
     </button>
-  );
-}
-
-function CopyCommand({ command }: { command: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="fav-command">
-      <code className="mono">{command}</code>
-      <Button
-        type="button"
-        className="small"
-        onClick={() => {
-          void navigator.clipboard.writeText(command).then(() => {
-            setCopied(true);
-          });
-        }}
-      >
-        {copied ? 'Copied' : 'Copy'}
-      </Button>
-    </div>
   );
 }
 

@@ -19,6 +19,15 @@ nullradix question comment ARC-Q1 "New finding: ..." --author claude
 
 Repeat `--ticket` for more tickets. `--depends ARC-Q1` makes the later of related questions wait for the earlier. `--option "title: text"` (up to five) and `--recommend O2` add options right away.
 
+Change the links of an existing question:
+
+```bash
+nullradix question link ARC-Q1 --add ARC-8 --remove ARC-7
+nullradix question depends ARC-Q2 --add ARC-Q1
+```
+
+Adding is open to you; letting a ticket go from an open question stays with the user, and so does editing the text of a question. Circles of questions are refused.
+
 ## Writing rules
 
 The reader is an outsider who knows neither ticket nor code and must decide in two minutes.

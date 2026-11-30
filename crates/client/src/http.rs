@@ -18,10 +18,11 @@ use nullradix_api::{
     RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject, RepositoryList, RetryMerge,
     ReturnReview, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings,
     SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository,
-    SetPrompt, SetRunToken, StartLogin, StartRun, StartTicket, StartedTicket, StepUpCode,
-    SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto,
-    TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount, UpdateCustomization,
-    UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket, WritePlan,
+    SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun,
+    StartTicket, StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto,
+    ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode,
+    UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket,
+    WritePlan,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1157,6 +1158,36 @@ impl Client {
         decode(&mut response, 200)
     }
 
+    /// Replaces the tickets the question is about.
+    pub fn set_question_tickets(
+        &self,
+        key: &str,
+        input: &SetQuestionTickets,
+    ) -> Result<QuestionDetailDto, ClientError> {
+        let mut response = self
+            .agent
+            .put(&self.url(&format!("/questions/{key}/tickets")))
+            .header("Authorization", &self.authorization()?)
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 200)
+    }
+
+    /// Replaces what the answer to the question waits for.
+    pub fn set_question_dependencies(
+        &self,
+        key: &str,
+        input: &SetQuestionDependencies,
+    ) -> Result<QuestionDetailDto, ClientError> {
+        let mut response = self
+            .agent
+            .put(&self.url(&format!("/questions/{key}/depends")))
+            .header("Authorization", &self.authorization()?)
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 200)
+    }
+
     /// Appends a round of context and options to the question.
     pub fn submit_research(
         &self,
@@ -1643,14 +1674,15 @@ fn refusal(status: u16, problem: Problem) -> ClientError {
     }
 }
 
-/// The detail, followed by the refused fields when there are some.
+/// The detail, followed by the refused fields whose message adds to it.
 fn describe(problem: &Problem) -> String {
-    if problem.errors.is_empty() {
-        return problem.detail.clone();
-    }
+    let adding = problem
+        .errors
+        .iter()
+        .filter(|error| error.message != problem.detail);
     // fields with the same message are listed once
     let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
-    for error in &problem.errors {
+    for error in adding {
         match groups
             .iter_mut()
             .find(|(message, _)| *message == error.message)
@@ -1658,6 +1690,9 @@ fn describe(problem: &Problem) -> String {
             Some((_, fields)) => fields.push(&error.field),
             None => groups.push((&error.message, vec![&error.field])),
         }
+    }
+    if groups.is_empty() {
+        return problem.detail.clone();
     }
     let fields: Vec<String> = groups
         .iter()
@@ -2203,6 +2238,16 @@ mod tests {
             confirmation: None,
         };
         assert_eq!(describe(&problem), "no: a, c: m; b: n");
+        let repeated = Problem {
+            errors: vec![field("title", "no"), field("b", "n")],
+            ..problem.clone()
+        };
+        assert_eq!(describe(&repeated), "no: b: n");
+        let only = Problem {
+            errors: vec![field("title", "no")],
+            ..problem
+        };
+        assert_eq!(describe(&only), "no");
     }
 
     #[test]

@@ -127,10 +127,12 @@ pub use project::{Project, ProjectError, ProjectKey, ProjectName};
 pub use question::{
     AUTOPILOT_PREFIX, AnswerInput, Choice, Decision, DecisionError, OCCASION_MAX, OPTION_POINT_MAX,
     OPTION_POINTS_MAX, OPTION_TEXT_MAX, OPTION_TITLE_MAX, OPTIONS_MAX, OptionDraft,
-    QUESTION_TITLE_MAX, Question, QuestionDraft, QuestionError, QuestionKey, QuestionOption,
+    QUESTION_DEPENDS_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_TICKETS_MAX, QUESTION_TITLE_MAX,
+    Question, QuestionDraft, QuestionEdit, QuestionError, QuestionKey, QuestionOption,
     QuestionRecord, QuestionRef, QuestionState, QuestionTitle, RESEARCH_CONTEXT_MAX, Research,
-    ResearchError, SESSION_MAX, describe, number_options, occasion, reopen_note, research_context,
-    session, ticket_note,
+    ResearchError, SESSION_MAX, describe, number_options, occasion, question_dependencies,
+    question_description, question_tickets, reopen_note, research_context, session, ticket_note,
+    validate_question_dependencies,
 };
 pub use repository::{
     CHECKOUT_PATH_MAX, Checkout, CheckoutPath, CheckoutRecord, REPOSITORY_NAME_MAX,

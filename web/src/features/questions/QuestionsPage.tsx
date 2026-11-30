@@ -1,16 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import { Button } from '../../shared/ui/Button';
 import { projectsQuery } from '../projects/queries';
 import { boardsQuery } from '../boards/queries';
 import { pickBoard } from '../board/boardChoice';
 import { useBoardChoice } from '../board/useBoardChoice';
 import '../board/board.css';
+import { AskQuestionDialog } from './AskQuestionDialog';
+import { NO_FILTER, filterQuestions, isFiltering, type QuestionFilter } from './filter';
 import { QuestionDetail, STATE_LABELS } from './QuestionDetail';
+import { QuestionFilters } from './QuestionFilters';
 import { questionsQuery, type Question, type QuestionCounts, type StateFilter } from './queries';
+import { QUESTION_PARAM, QUESTION_TICKET_PARAM } from './params';
+import { useStoredOpen } from './useStoredOpen';
 import './questions.css';
 
-export const QUESTION_PARAM = 'question';
+export { QUESTION_PARAM } from './params';
+const LIST_KEY = 'nullradix-questions-list';
+const RAIL_KEY = 'nullradix-questions-rail';
 
 const FILTERS: readonly StateFilter[] = ['open', 'answered', 'discarded', 'all'];
 
@@ -68,7 +76,7 @@ function QuestionRow({
   );
 }
 
-// Questions of one project: state filter with counts, the list, and the open question beside it.
+// Questions of one project: states with counts, search and filters, the list beside the question.
 export function QuestionsPage() {
   const projects = useQuery(projectsQuery());
   const boards = useQuery(boardsQuery());
@@ -76,13 +84,26 @@ export function QuestionsPage() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [filter, setFilter] = useState<StateFilter>('open');
   const [searchParams, setSearchParams] = useSearchParams();
+  const [criteria, setCriteria] = useState<QuestionFilter>(() => ({
+    ...NO_FILTER,
+    link: searchParams.get(QUESTION_TICKET_PARAM) ?? '',
+  }));
+  const [filtersOpen, setFiltersOpen] = useState(() => criteria.link !== '');
+  const [asking, setAsking] = useState(false);
+  const [listOpen, toggleList] = useStoredOpen(LIST_KEY);
+  const [railOpen, toggleRail] = useStoredOpen(RAIL_KEY);
+  const filterId = useId();
   const fallback = boards.data ? pickBoard(boards.data, boardChoice)?.projectId : undefined;
   const projectId = chosen ?? fallback ?? projects.data?.[0]?.id;
+  const project = projects.data?.find((entry) => entry.id === projectId);
   const list = useQuery({
     ...questionsQuery(projectId ?? '', filter),
     enabled: projectId !== undefined,
   });
   const openKey = searchParams.get(QUESTION_PARAM);
+  const items = list.data?.items ?? [];
+  const shown = filterQuestions(items, criteria);
+  const filtering = isFiltering(criteria);
 
   function open(key: string) {
     setSearchParams({ [QUESTION_PARAM]: key });
@@ -92,6 +113,41 @@ export function QuestionsPage() {
     <div className="page qx-page">
       <div className="db-board-head">
         <h1 className="page-title">Questions</h1>
+        <div className="qx-tools">
+          <label className="field qx-search">
+            <span className="visually-hidden">Search questions</span>
+            <input
+              type="search"
+              placeholder="Search questions"
+              value={criteria.text}
+              onChange={(event) => {
+                setCriteria({ ...criteria, text: event.target.value });
+              }}
+            />
+          </label>
+          <Button
+            type="button"
+            className={filtersOpen ? 'small on' : 'small'}
+            aria-expanded={filtersOpen}
+            aria-controls={filterId}
+            onClick={() => {
+              setFiltersOpen(!filtersOpen);
+            }}
+          >
+            {isFiltering(criteria, false) ? 'Filters (on)' : 'Filters'}
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            className="small"
+            disabled={project === undefined}
+            onClick={() => {
+              setAsking(true);
+            }}
+          >
+            New question
+          </Button>
+        </div>
         {projects.data && projectId !== undefined && (
           <label className="field db-board-picker">
             <span className="visually-hidden">Project</span>
@@ -117,9 +173,47 @@ export function QuestionsPage() {
           <p>Create a project under Settings first.</p>
         </div>
       )}
+      {filtersOpen && (
+        <div id={filterId} className="qx-filter-row">
+          <QuestionFilters questions={items} value={criteria} onChange={setCriteria} />
+          {filtering && (
+            <Button
+              type="button"
+              className="small"
+              onClick={() => {
+                setCriteria(NO_FILTER);
+              }}
+            >
+              Reset filters
+            </Button>
+          )}
+        </div>
+      )}
       {projectId !== undefined && (
-        <div className="qx-layout">
-          <section className="qx-list" aria-label="Question list">
+        <div className={listOpen ? 'qx-layout' : 'qx-layout list-closed'}>
+          {!listOpen && (
+            <button
+              type="button"
+              className="qx-list-toggle closed"
+              aria-expanded="false"
+              aria-label={`Show the question list, ${shown.length === 1 ? '1 question' : `${String(shown.length)} questions`}`}
+              title="Show the question list"
+              onClick={toggleList}
+            >
+              <span aria-hidden="true">&rsaquo;</span>
+              <span className="qx-vertical">Questions</span>
+              <span className="badge">{shown.length}</span>
+            </button>
+          )}
+          <section className="qx-list" aria-label="Question list" hidden={!listOpen}>
+            <button
+              type="button"
+              className="qx-list-toggle"
+              aria-expanded="true"
+              onClick={toggleList}
+            >
+              <span aria-hidden="true">&lsaquo;</span> Hide the list
+            </button>
             <div role="tablist" aria-label="State" className="qx-filters">
               {FILTERS.map((state) => {
                 const number = count(list.data?.counts, state);
@@ -142,10 +236,14 @@ export function QuestionsPage() {
             </div>
             {list.status === 'pending' && <p className="muted">Loading questions...</p>}
             {list.status === 'error' && <p className="form-error">Could not load the questions.</p>}
-            {list.data?.items.length === 0 && <p className="muted">No questions here.</p>}
-            {list.data && list.data.items.length > 0 && (
+            {list.data && shown.length === 0 && (
+              <p className="muted">
+                {filtering ? 'No questions match these filters.' : 'No questions here.'}
+              </p>
+            )}
+            {shown.length > 0 && (
               <ul className="qx-rows">
-                {list.data.items.map((question) => (
+                {shown.map((question) => (
                   <QuestionRow
                     key={question.key}
                     question={question}
@@ -156,8 +254,28 @@ export function QuestionsPage() {
               </ul>
             )}
           </section>
-          {openKey !== null && <QuestionDetail key={openKey} questionKey={openKey} />}
+          {openKey !== null && (
+            <QuestionDetail
+              key={openKey}
+              questionKey={openKey}
+              railOpen={railOpen}
+              onToggleRail={toggleRail}
+            />
+          )}
         </div>
+      )}
+      {asking && project !== undefined && (
+        <AskQuestionDialog
+          projectId={project.id}
+          projectKey={project.key}
+          onClose={() => {
+            setAsking(false);
+          }}
+          onCreated={(detail) => {
+            setAsking(false);
+            open(detail.question.key);
+          }}
+        />
       )}
     </div>
   );

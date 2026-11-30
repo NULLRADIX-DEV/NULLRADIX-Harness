@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.key AS \"project_key!\", q.number AS \"number!\",\n       dp.key AS \"target_project?\", dq.number AS \"target_number?\"\nFROM questions q\nJOIN projects p ON p.id = q.project_id\nLEFT JOIN question_dependencies d\n  ON d.question_id = q.id AND d.depends_on_question_id IS NOT NULL\nLEFT JOIN questions dq ON dq.id = d.depends_on_question_id\nLEFT JOIN projects dp ON dp.id = dq.project_id\nORDER BY q.rid, d.position\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_key!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "questions",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "target_project?",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "target_number?",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "questions",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "2812724de8845b55086426e8323ac6df9c8e8523a5315d533f85749f0b97926c"
+}

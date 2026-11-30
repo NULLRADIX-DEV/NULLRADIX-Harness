@@ -10,8 +10,20 @@ export function json(status: number, body: unknown): Response {
   });
 }
 
-export function problem(status: number, code: string, detail: string): Response {
-  const body = { type: 'about:blank', title: 'Error', status, code, detail };
+export function problem(
+  status: number,
+  code: string,
+  detail: string,
+  errors: readonly { field: string; message: string }[] = [],
+): Response {
+  const body = {
+    type: 'about:blank',
+    title: 'Error',
+    status,
+    code,
+    detail,
+    ...(errors.length === 0 ? {} : { errors }),
+  };
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/problem+json' },

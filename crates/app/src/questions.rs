@@ -1,14 +1,17 @@
 //! Questions on a project: asked with options, answered by a person, holding tickets back.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
     Actor, ActorKind, AnswerInput, Comment, CommentBody, CommentOn, DecisionError, HistoryEntry,
-    Id, OptionDraft, Project, Question, QuestionDraft, QuestionError, QuestionKey, QuestionOption,
-    QuestionRef, QuestionState, QuestionTitle, Research, ResearchError, RuleError, Run,
-    SystemMarker, Ticket, TicketKey, TicketStatus, Timestamp, Version, describe, normalize_labels,
-    number_options, occasion, reopen_note, research_context, session, ticket_note,
+    Id, OptionDraft, Project, Question, QuestionDraft, QuestionEdit, QuestionError, QuestionKey,
+    QuestionOption, QuestionRef, QuestionState, QuestionTitle, Research, ResearchError, RuleError,
+    Run, SystemMarker, Ticket, TicketKey, TicketStatus, Timestamp, Version, describe,
+    normalize_labels, number_options, occasion, question_dependencies, question_description,
+    question_tickets, reopen_note, research_context, session, ticket_note,
+    validate_question_dependencies,
 };
 
 use crate::authors::{self, Author};
@@ -16,7 +19,7 @@ use crate::boards::ActorRepository;
 use crate::comments;
 use crate::projects::{self, ProjectRepository};
 use crate::tickets::{self, TicketRepository, TicketWrite};
-use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
+use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 /// An open question as the tickets it holds back show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,12 +165,16 @@ pub trait QuestionWrite: Send {
     async fn question(&mut self, key: &QuestionKey) -> Result<Option<Question>, AppError>;
     /// Stores the question with its tags, tickets and dependencies.
     async fn insert_question(&mut self, question: &Question) -> Result<Change, AppError>;
-    /// Stores state, decision and version if still at `expected`; the lists stay.
+    /// Stores the fields, state, decision and version if still at `expected`; the lists stay.
     async fn update_question(
         &mut self,
         question: &Question,
         expected: Version,
     ) -> Result<Change, AppError>;
+    /// Replaces tags, tickets and dependencies with those of the question.
+    async fn update_question_lists(&mut self, question: &Question) -> Result<(), AppError>;
+    /// The questions every question waits for, across all projects.
+    async fn question_edges(&mut self) -> Result<HashMap<QuestionKey, Vec<QuestionKey>>, AppError>;
     async fn insert_research(&mut self, research: &Research) -> Result<(), AppError>;
     /// Rounds of the question, oldest first.
     async fn research(&mut self, question: Id<Question>) -> Result<Vec<Research>, AppError>;
@@ -214,6 +221,56 @@ pub struct NewQuestion {
     pub depends_on: Vec<String>,
     /// The first round of options; none leaves the question without one.
     pub options: Vec<OptionDraft>,
+}
+
+/// A change of fields as typed; left out fields stay and a null occasion clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionChanges {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub occasion: Option<Option<String>>,
+    pub tags: Option<Vec<String>>,
+}
+
+impl QuestionChanges {
+    fn checked(&self) -> Result<QuestionEdit, AppError> {
+        let title = self
+            .title
+            .as_deref()
+            .map(QuestionTitle::parse)
+            .transpose()
+            .map_err(|error| invalid(&error))?;
+        let occasion = match &self.occasion {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(text)) => Some(occasion(text).map_err(|error| invalid(&error))?),
+        };
+        let tags = self
+            .tags
+            .as_deref()
+            .map(normalize_labels)
+            .transpose()
+            .map_err(|error| tags_invalid(&error))?;
+        let description = self
+            .description
+            .as_deref()
+            .map(question_description)
+            .transpose()
+            .map_err(|error| invalid(&error))?;
+        let edit = QuestionEdit {
+            title,
+            description,
+            occasion,
+            tags,
+        };
+        if edit.is_empty() {
+            return Err(AppError::invalid(
+                "nothing-changed",
+                "the change names no field",
+            ));
+        }
+        Ok(edit)
+    }
 }
 
 /// Which questions a list keeps; every given criterion must hold.
@@ -318,15 +375,53 @@ impl Step<'_> {
 
 #[must_use]
 pub fn invalid(error: &QuestionError) -> AppError {
+    let refusal = refusal(error);
+    match field_of(error) {
+        Some(field) => at(field, refusal),
+        None => refusal,
+    }
+}
+
+/// The input field of a question a refusal is about, named as the API body names it.
+const fn field_of(error: &QuestionError) -> Option<&'static str> {
+    match error {
+        QuestionError::Title(_) => Some("title"),
+        QuestionError::Description(_) => Some("description"),
+        QuestionError::Occasion(_) => Some("occasion"),
+        QuestionError::Session(_) => Some("session"),
+        QuestionError::TooManyTickets => Some("tickets"),
+        QuestionError::InvalidReference(_)
+        | QuestionError::TooManyDependencies
+        | QuestionError::SelfDependency(_)
+        | QuestionError::DependencyCycle(_) => Some("dependsOn"),
+        QuestionError::InvalidKey(_) | QuestionError::InvalidState(_) => None,
+    }
+}
+
+/// The refusal with the field it is about; a form shows it at the field.
+fn at(field: &str, error: AppError) -> AppError {
+    let message = error.message().to_owned();
+    error.with_fields(vec![FieldProblem {
+        field: field.to_owned(),
+        message,
+    }])
+}
+
+fn refusal(error: &QuestionError) -> AppError {
     let message = error.to_string();
     match error {
         QuestionError::InvalidKey(_) => AppError::invalid("question-id-invalid", message),
         QuestionError::InvalidReference(_) => AppError::invalid("reference-invalid", message),
         QuestionError::InvalidState(_) => AppError::invalid("question-state-invalid", message),
         QuestionError::Title(text) => AppError::text(*text, "title-empty", message),
-        QuestionError::Occasion(text) | QuestionError::Session(text) => {
-            AppError::text(*text, "value-too-long", message)
+        QuestionError::Description(text)
+        | QuestionError::Occasion(text)
+        | QuestionError::Session(text) => AppError::text(*text, "value-too-long", message),
+        QuestionError::TooManyTickets | QuestionError::TooManyDependencies => {
+            AppError::invalid("value-too-long", message)
         }
+        QuestionError::SelfDependency(_) => AppError::invalid("dependency-self", message),
+        QuestionError::DependencyCycle(_) => AppError::invalid("dependency-cycle", message),
     }
 }
 
@@ -366,52 +461,61 @@ pub fn not_found(key: &QuestionKey) -> AppError {
 }
 
 fn ticket_unknown(key: &TicketKey) -> AppError {
-    AppError::invalid(
-        "question-ticket-unknown",
-        format!("ticket {key} does not exist"),
+    at(
+        "tickets",
+        AppError::invalid(
+            "question-ticket-unknown",
+            format!("ticket {key} does not exist"),
+        ),
     )
 }
 
 fn ticket_other_project(key: &TicketKey) -> AppError {
-    AppError::invalid(
-        "question-ticket-other-project",
-        format!("ticket {key} belongs to another project; a question is about its own tickets"),
+    at(
+        "tickets",
+        AppError::invalid(
+            "question-ticket-other-project",
+            format!("ticket {key} belongs to another project; a question is about its own tickets"),
+        ),
     )
 }
 
 fn dependency_unknown(reference: &QuestionRef) -> AppError {
-    AppError::invalid(
-        "dependency-unknown",
-        format!("dependency {reference} does not exist"),
+    at(
+        "dependsOn",
+        AppError::invalid(
+            "dependency-unknown",
+            format!("dependency {reference} does not exist"),
+        ),
     )
 }
 
 fn tags_invalid(error: &RuleError) -> AppError {
-    AppError::invalid("value-too-long", error.to_string())
+    at(
+        "tags",
+        AppError::invalid("value-too-long", error.to_string()),
+    )
 }
 
 /// Keys as typed without blanks and repeats; ticket keys sorted, references in the order given.
 fn ticket_keys(texts: &[String]) -> Result<Vec<TicketKey>, AppError> {
-    let mut keys = texts
+    let keys = texts
         .iter()
         .filter(|text| !text.trim().is_empty())
         .map(|text| TicketKey::parse(text))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| tickets::invalid(&error))?;
-    keys.sort();
-    keys.dedup();
-    Ok(keys)
+        .map_err(|error| at("tickets", tickets::invalid(&error)))?;
+    question_tickets(keys).map_err(|error| invalid(&error))
 }
 
 fn references(texts: &[String]) -> Result<Vec<QuestionRef>, AppError> {
-    let mut found: Vec<QuestionRef> = Vec::new();
-    for text in texts.iter().filter(|text| !text.trim().is_empty()) {
-        let reference = QuestionRef::parse(text).map_err(|error| invalid(&error))?;
-        if !found.contains(&reference) {
-            found.push(reference);
-        }
-    }
-    Ok(found)
+    let parsed = texts
+        .iter()
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| QuestionRef::parse(text))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| invalid(&error))?;
+    question_dependencies(parsed).map_err(|error| invalid(&error))
 }
 
 pub struct QuestionService {
@@ -470,6 +574,8 @@ impl QuestionService {
             .await?
             .ok_or_else(|| projects::not_found(project))?;
         let title = QuestionTitle::parse(&input.title).map_err(|error| invalid(&error))?;
+        let description = question_description(input.description.as_deref().unwrap_or_default())
+            .map_err(|error| invalid(&error))?;
         let tags = normalize_labels(&input.tags).map_err(|error| tags_invalid(&error))?;
         let occasion = match input.occasion.as_deref() {
             Some(text) => occasion(text).map_err(|error| invalid(&error))?,
@@ -488,7 +594,7 @@ impl QuestionService {
         let now = self.clock.now();
         let draft = QuestionDraft {
             title,
-            description: input.description.clone().unwrap_or_default(),
+            description,
             occasion,
             tags,
             tickets: ticket_keys,
@@ -519,6 +625,101 @@ impl QuestionService {
         write.commit().await?;
         self.signal.notify(&change);
         self.read(&key).await
+    }
+
+    /// Changes title, description, occasion or tags; an edit without a change writes nothing.
+    pub async fn update(
+        &self,
+        key: &str,
+        changes: &QuestionChanges,
+        expected: Version,
+    ) -> Result<QuestionDetail, AppError> {
+        let key = QuestionKey::parse(key).map_err(|error| invalid(&error))?;
+        let edit = changes.checked()?;
+        let tags = edit.tags.is_some();
+        let mut write = self.tickets.begin().await?;
+        let before = load(write.as_mut(), &key, Some(expected)).await?;
+        let after = before.edited(edit, self.clock.now());
+        self.store(write, &before, after, tags).await?;
+        self.read(&key).await
+    }
+
+    /// Sets the tickets the question is about; an agent may not let a held ticket go.
+    pub async fn set_tickets(
+        &self,
+        key: &str,
+        tickets: &[String],
+        expected: Version,
+        from_agent: bool,
+    ) -> Result<QuestionDetail, AppError> {
+        let key = QuestionKey::parse(key).map_err(|error| invalid(&error))?;
+        let keys = ticket_keys(tickets)?;
+        let mut write = self.tickets.begin().await?;
+        let before = load(write.as_mut(), &key, Some(expected)).await?;
+        let released = before.released(&keys);
+        if from_agent && !released.is_empty() {
+            let names: Vec<String> = released.iter().map(ToString::to_string).collect();
+            return Err(crate::auth::decision_needs_person(&format!(
+                "letting {} go from the open question {key}",
+                names.join(", ")
+            )));
+        }
+        check_tickets(write.as_mut(), before.record().project, &keys).await?;
+        let after = before
+            .linked(keys, self.clock.now())
+            .map_err(|error| invalid(&error))?;
+        self.store(write, &before, after, true).await?;
+        self.read(&key).await
+    }
+
+    /// Sets what the answer waits for; refuses unknown targets, the question itself and circles.
+    pub async fn set_dependencies(
+        &self,
+        key: &str,
+        depends_on: &[String],
+        expected: Version,
+    ) -> Result<QuestionDetail, AppError> {
+        let key = QuestionKey::parse(key).map_err(|error| invalid(&error))?;
+        let targets = references(depends_on)?;
+        let mut write = self.tickets.begin().await?;
+        let before = load(write.as_mut(), &key, Some(expected)).await?;
+        check_dependencies(write.as_mut(), &targets).await?;
+        // only a question target can close a circle; tickets alone need no graph
+        if targets
+            .iter()
+            .any(|target| matches!(target, QuestionRef::Question(_)))
+        {
+            let edges = write.question_edges().await?;
+            validate_question_dependencies(&key, &targets, &edges)
+                .map_err(|error| invalid(&error))?;
+        }
+        let after = before
+            .depending(targets, self.clock.now())
+            .map_err(|error| invalid(&error))?;
+        self.store(write, &before, after, true).await?;
+        self.read(&key).await
+    }
+
+    /// Writes the next state of an edit; with none the write rolls back untouched.
+    async fn store(
+        &self,
+        mut write: Box<dyn TicketWrite>,
+        before: &Question,
+        after: Option<Question>,
+        lists: bool,
+    ) -> Result<(), AppError> {
+        let Some(after) = after else {
+            return Ok(());
+        };
+        let change = write
+            .update_question(&after, before.record().version)
+            .await?;
+        if lists {
+            write.update_question_lists(&after).await?;
+        }
+        write.commit().await?;
+        self.signal.notify(&change);
+        Ok(())
     }
 
     /// Questions of the project: ready ones first, oldest first within, with counts per state.
@@ -876,7 +1077,7 @@ async fn check_tickets(
     Ok(())
 }
 
-/// A new question cannot be a dependency yet; only unknown targets are refused.
+/// Every target must exist; circles are checked by the caller where they can arise.
 async fn check_dependencies(
     write: &mut dyn TicketWrite,
     references: &[QuestionRef],
@@ -971,6 +1172,18 @@ mod tests {
                 refused(&DecisionError::AutopilotReasonReserved),
                 "autopilot-reason-reserved",
             ),
+            (
+                invalid(&QuestionError::SelfDependency(key.clone())),
+                "dependency-self",
+            ),
+            (
+                invalid(&QuestionError::DependencyCycle(vec![key.clone()])),
+                "dependency-cycle",
+            ),
+            (
+                QuestionChanges::default().checked().unwrap_err(),
+                "nothing-changed",
+            ),
             (not_found(&key), "question-not-found"),
             (
                 ticket_unknown(&TicketKey::parse("ARC-1").unwrap()),
@@ -984,6 +1197,45 @@ mod tests {
         for (error, code) in cases {
             assert_eq!(error.code(), code);
         }
+    }
+
+    #[test]
+    fn refusals_of_an_input_name_its_field() {
+        let field = |error: &AppError| error.fields().first().map(|issue| issue.field.clone());
+        let title = invalid(&QuestionError::Title(TextError::Empty));
+        assert_eq!(field(&title).as_deref(), Some("title"));
+        assert_eq!(title.fields()[0].message, title.message());
+        let cases = [
+            (
+                invalid(&QuestionError::Occasion(TextError::TooLong(400))),
+                "occasion",
+            ),
+            (
+                invalid(&QuestionError::Description(TextError::TooLong(20_000))),
+                "description",
+            ),
+            (invalid(&QuestionError::TooManyTickets), "tickets"),
+            (invalid(&QuestionError::TooManyDependencies), "dependsOn"),
+            (ticket_keys(&[String::from("nope")]).unwrap_err(), "tickets"),
+            (
+                references(&[String::from("nope")]).unwrap_err(),
+                "dependsOn",
+            ),
+            (
+                tags_invalid(&RuleError::LabelTooLong {
+                    label: String::from("x"),
+                    length: 101,
+                }),
+                "tags",
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(field(&error).as_deref(), Some(expected), "{error:?}");
+        }
+        assert_eq!(
+            invalid(&QuestionError::InvalidKey(String::new())).fields(),
+            []
+        );
     }
 
     #[test]

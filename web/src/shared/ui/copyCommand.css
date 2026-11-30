@@ -1,0 +1,13 @@
+.copy-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.copy-command code {
+  padding: 4px 8px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-alt);
+  font-size: 12px;
+}

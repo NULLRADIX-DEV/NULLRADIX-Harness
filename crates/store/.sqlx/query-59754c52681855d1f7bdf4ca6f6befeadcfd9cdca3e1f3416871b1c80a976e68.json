@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM question_tags WHERE question_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "59754c52681855d1f7bdf4ca6f6befeadcfd9cdca3e1f3416871b1c80a976e68"
+}

@@ -23,9 +23,10 @@ export const questionKeys = {
   detail: (key: string) => [...questionKeys.all, 'detail', key] as const,
 };
 
-// A decision frees or holds tickets; their cards and panels refetch with the question.
+// A decision frees or holds tickets, and a ticket's state makes a question ready or waiting.
 export const questionsLive: ChangeRegistry = {
   question: [questionKeys.all, ticketKeys.all],
+  ticket: [questionKeys.all],
   comment: [questionKeys.all],
 };
 
@@ -61,7 +62,7 @@ function useQuestionsChanged() {
   }, [questions, tickets]);
 }
 
-// Stores the answer so the next decision starts from its version before the refetch lands.
+// Stores the result so the next write starts from its version before the refetch lands.
 function useDecision<Vars>(mutationFn: (vars: Vars) => Promise<QuestionDetail>) {
   const queryClient = useQueryClient();
   const changed = useQuestionsChanged();
@@ -116,6 +117,68 @@ export function useReopenQuestion() {
       await api.POST('/api/v1/questions/{questionKey}/reopen', {
         params: { path: { questionKey: key } },
         body,
+      }),
+    ),
+  );
+}
+
+type CreateQuestionInput = components['schemas']['CreateQuestion'];
+
+export function useCreateQuestion() {
+  const queryClient = useQueryClient();
+  const changed = useQuestionsChanged();
+  return useMutation({
+    mutationFn: async ({ projectId, input }: { projectId: string; input: CreateQuestionInput }) =>
+      unwrap(
+        await api.POST('/api/v1/projects/{projectId}/questions', {
+          params: { path: { projectId } },
+          body: input,
+        }),
+      ),
+    onSuccess: (detail) => {
+      queryClient.setQueryData(questionKeys.detail(detail.question.key), detail);
+    },
+    onSettled: changed,
+  });
+}
+
+type QuestionPatch = Omit<components['schemas']['UpdateQuestion'], 'version'>;
+
+export function useUpdateQuestion() {
+  return useDecision(
+    async ({ key, version, patch }: { key: string; version: number; patch: QuestionPatch }) =>
+      unwrap(
+        await api.PATCH('/api/v1/questions/{questionKey}', {
+          params: { path: { questionKey: key } },
+          body: { version, ...patch },
+        }),
+      ),
+  );
+}
+
+interface ListVars {
+  key: string;
+  version: number;
+  keys: string[];
+}
+
+export function useSetQuestionTickets() {
+  return useDecision(async ({ key, version, keys }: ListVars) =>
+    unwrap(
+      await api.PUT('/api/v1/questions/{questionKey}/tickets', {
+        params: { path: { questionKey: key } },
+        body: { version, tickets: keys },
+      }),
+    ),
+  );
+}
+
+export function useSetQuestionDependencies() {
+  return useDecision(async ({ key, version, keys }: ListVars) =>
+    unwrap(
+      await api.PUT('/api/v1/questions/{questionKey}/depends', {
+        params: { path: { questionKey: key } },
+        body: { version, dependsOn: keys },
       }),
     ),
   );

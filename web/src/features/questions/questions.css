@@ -175,3 +175,159 @@
   align-items: flex-end;
   gap: 4px;
 }
+
+.qx-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.qx-search input {
+  min-width: 220px;
+}
+
+.qx-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.qx-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.qx-filterbar .field {
+  margin: 0;
+}
+
+.qx-layout.list-closed {
+  grid-template-columns: 40px 1fr;
+}
+
+.qx-list-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 0;
+  margin-bottom: 8px;
+}
+
+.qx-list-toggle.closed,
+.qx-rail.closed .qx-rail-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 0;
+  margin: 0;
+}
+
+.qx-vertical {
+  writing-mode: vertical-rl;
+}
+
+.qx-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  align-items: start;
+}
+
+.qx-main:has(.qx-rail.closed) {
+  grid-template-columns: minmax(0, 1fr) 40px;
+}
+
+@media (max-width: 1100px) {
+  .qx-main,
+  .qx-main:has(.qx-rail.closed) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.qx-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.qx-rail-toggle {
+  align-self: flex-end;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.qx-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qx-rail-section h3 {
+  margin: 0;
+  font-size: 0.95em;
+}
+
+.qx-rel {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qx-rel li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qx-rel li a {
+  flex: 1;
+  min-width: 0;
+}
+
+.qx-add {
+  display: flex;
+  gap: 6px;
+}
+
+.qx-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.qx-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.db-ticket-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qx-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qx-conflict p {
+  margin: 0;
+}

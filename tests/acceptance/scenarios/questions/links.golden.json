@@ -1,0 +1,461 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "board",
+      "use",
+      "<ID-2>"
+    ],
+    "exitCode": 0,
+    "name": "the board to work on",
+    "stderr": "",
+    "stdout": "active board: <ID-2> Main\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Login page",
+      "--acceptance",
+      "Users can log in"
+    ],
+    "exitCode": 0,
+    "name": "first ticket",
+    "stderr": "",
+    "stdout": "ARC-0001 created: Login page\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Logout",
+      "--acceptance",
+      "Users can log out"
+    ],
+    "exitCode": 0,
+    "name": "second ticket",
+    "stderr": "",
+    "stdout": "ARC-0002 created: Logout\n"
+  },
+  {
+    "cli": [
+      "question",
+      "add",
+      "Which store?",
+      "--occasion",
+      "planning ARC-0001",
+      "--author",
+      "claude"
+    ],
+    "exitCode": 0,
+    "name": "ask a question",
+    "stderr": "",
+    "stdout": "Question ARC-Q0001 created: Which store?\n"
+  },
+  {
+    "cli": [
+      "question",
+      "add",
+      "Which host?",
+      "--author",
+      "claude"
+    ],
+    "exitCode": 0,
+    "name": "ask a second question",
+    "stderr": "",
+    "stdout": "Question ARC-Q0002 created: Which host?\n"
+  },
+  {
+    "name": "edit the question in the app",
+    "request": {
+      "auth": "session",
+      "body": {
+        "description": "SQLite or files",
+        "occasion": null,
+        "tags": [
+          "storage",
+          "Storage",
+          "data"
+        ],
+        "title": "Which database?",
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/questions/ARC-Q1"
+    },
+    "response": {
+      "json": {
+        "question": {
+          "description": "SQLite or files",
+          "occasion": null,
+          "tags": [
+            "storage",
+            "data"
+          ],
+          "title": "Which database?",
+          "version": 2
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an edit from an old version is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "title": "Which host?",
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/questions/ARC-Q1"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "question ARC-Q0001 was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "an edit without a field is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "version": 2
+      },
+      "method": "PATCH",
+      "path": "/api/v1/questions/ARC-Q1"
+    },
+    "response": {
+      "json": {
+        "code": "nothing-changed",
+        "detail": "the change names no field",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:nothing-changed"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "link the first ticket in the app",
+    "request": {
+      "auth": "session",
+      "body": {
+        "tickets": [
+          "arc-1"
+        ],
+        "version": 2
+      },
+      "method": "PUT",
+      "path": "/api/v1/questions/ARC-Q1/tickets"
+    },
+    "response": {
+      "json": {
+        "question": {
+          "tickets": [
+            {
+              "key": "ARC-0001",
+              "status": "backlog",
+              "title": "Login page"
+            }
+          ],
+          "version": 3
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "question",
+      "link",
+      "ARC-Q1",
+      "--add",
+      "ARC-2"
+    ],
+    "env": {
+      "NULLRADIX_SESSION": "session-1"
+    },
+    "exitCode": 0,
+    "name": "an agent links the second ticket",
+    "stderr": "",
+    "stdout": "Tickets of ARC-Q0001: ARC-0001, ARC-0002\n"
+  },
+  {
+    "name": "the second ticket waits for the question",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-2"
+    },
+    "response": {
+      "json": {
+        "ticket": {
+          "key": "ARC-0002",
+          "openQuestions": [
+            {
+              "key": "ARC-Q0001",
+              "title": "Which database?"
+            }
+          ]
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "question",
+      "link",
+      "ARC-Q1",
+      "--remove",
+      "arc-2"
+    ],
+    "env": {
+      "NULLRADIX_RUN": "run-1"
+    },
+    "exitCode": 1,
+    "name": "an agent cannot let a ticket go",
+    "stderr": "error: the daemon refused the request: letting ARC-0002 go from the open question ARC-Q0001 stays with the person: do it in the app or in a terminal outside the run (decision-needs-person)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "question",
+      "link",
+      "ARC-Q1",
+      "--remove",
+      "arc-2"
+    ],
+    "exitCode": 0,
+    "name": "the person lets the second ticket go at a terminal",
+    "stderr": "",
+    "stdout": "Tickets of ARC-Q0001: ARC-0001\n"
+  },
+  {
+    "name": "an unknown ticket is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "tickets": [
+          "ARC-9"
+        ],
+        "version": 5
+      },
+      "method": "PUT",
+      "path": "/api/v1/questions/ARC-Q1/tickets"
+    },
+    "response": {
+      "json": {
+        "code": "question-ticket-unknown",
+        "detail": "ticket ARC-0009 does not exist",
+        "errors": [
+          {
+            "field": "tickets",
+            "message": "ticket ARC-0009 does not exist"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:question-ticket-unknown"
+      },
+      "status": 422
+    }
+  },
+  {
+    "cli": [
+      "question",
+      "depends",
+      "ARC-Q2",
+      "--add",
+      "ARC-Q1",
+      "--add",
+      "ARC-2"
+    ],
+    "exitCode": 0,
+    "name": "the second question waits for the first",
+    "stderr": "",
+    "stdout": "Dependencies of ARC-Q0002: ARC-Q0001, ARC-0002\n"
+  },
+  {
+    "cli": [
+      "question",
+      "depends",
+      "ARC-Q1",
+      "--add",
+      "ARC-Q2"
+    ],
+    "exitCode": 1,
+    "name": "the first cannot wait for the second",
+    "stderr": "error: the daemon refused the request: dependencies would run in a circle: ARC-Q0001 -> ARC-Q0002 -> ARC-Q0001 (dependency-cycle)\n",
+    "stdout": ""
+  },
+  {
+    "name": "a question cannot wait for itself",
+    "request": {
+      "auth": "session",
+      "body": {
+        "dependsOn": [
+          "ARC-Q1"
+        ],
+        "version": 5
+      },
+      "method": "PUT",
+      "path": "/api/v1/questions/ARC-Q1/depends"
+    },
+    "response": {
+      "json": {
+        "code": "dependency-self",
+        "detail": "ARC-Q0001 cannot depend on itself",
+        "errors": [
+          {
+            "field": "dependsOn",
+            "message": "ARC-Q0001 cannot depend on itself"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:dependency-self"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown dependency is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "dependsOn": [
+          "ARC-Q9"
+        ],
+        "version": 5
+      },
+      "method": "PUT",
+      "path": "/api/v1/questions/ARC-Q1/depends"
+    },
+    "response": {
+      "json": {
+        "code": "dependency-unknown",
+        "detail": "dependency ARC-Q0009 does not exist",
+        "errors": [
+          {
+            "field": "dependsOn",
+            "message": "dependency ARC-Q0009 does not exist"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:dependency-unknown"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the second question is not ready",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/questions/ARC-Q2"
+    },
+    "response": {
+      "json": {
+        "question": {
+          "dependsOn": [
+            "ARC-Q0001",
+            "ARC-0002"
+          ],
+          "ready": false,
+          "waitingOn": [
+            {
+              "key": "ARC-Q0001",
+              "state": "open"
+            },
+            {
+              "key": "ARC-0002",
+              "state": "backlog"
+            }
+          ]
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "question",
+      "depends",
+      "ARC-Q2",
+      "--remove",
+      "arc-q1"
+    ],
+    "exitCode": 0,
+    "name": "drop the dependency on the first question",
+    "stderr": "",
+    "stdout": "Dependencies of ARC-Q0002: ARC-0002\n"
+  },
+  {
+    "cli": [
+      "question",
+      "list"
+    ],
+    "exitCode": 0,
+    "name": "the list shows the edited question with its ticket and tags",
+    "stderr": "",
+    "stdout": "  ARC-Q0001  Which database?  [ready] -> ARC-0001\n  ARC-Q0002  Which host?  [waits on ARC-0002]\n"
+  }
+]
