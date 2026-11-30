@@ -1,6 +1,7 @@
 import { useRunDetail } from './dispatchQueries';
 import { runChips, shortModel, usageLine } from './format';
 import { isActive, type Run } from './queries';
+import { RunChecks } from './RunChecks';
 import { RunShots } from './RunShots';
 import { RunTranscript } from './RunTranscript';
 
@@ -25,7 +26,7 @@ function Usage({ run }: { run: Run }) {
   );
 }
 
-// What a run did: settings, prompt, transcript, refused tools, screenshots and usage.
+// What a run did: settings, prompt, checks, transcript, refused tools, screenshots and usage.
 export function RunBody({ run }: { run: Run }) {
   const { data: detail, isError } = useRunDetail(run.id);
   const chips = runChips(run.dispatch);
@@ -48,6 +49,7 @@ export function RunBody({ run }: { run: Run }) {
           <pre>{detail.prompt}</pre>
         </details>
       )}
+      {detail?.checks && <RunChecks report={detail.checks} />}
       <RunTranscript runId={run.id} active={isActive(run.status)} />
       {detail && detail.deniedTools.length > 0 && (
         <section className="run-denied" aria-label="Denied tools">

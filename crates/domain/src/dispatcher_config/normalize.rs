@@ -6,6 +6,7 @@ use crate::{AccountSlug, TextError, required_text};
 use super::config::{DispatcherConfig, FALLBACK_PROFILE};
 use super::prompt_check::{missing_parts, size_problem, unknown_placeholders};
 use super::values::{
+    CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep,
     ClaudeSettings, EFFORT_LEVELS, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, PROFILE_NAME_MAX,
     Profile, PromptKind, Rule, TimeWindow, WorktreeSetupStep,
 };
@@ -330,6 +331,41 @@ fn setup_steps(steps: &mut [WorktreeSetupStep], check: &mut Checker) {
     }
 }
 
+fn check_steps(steps: &mut [CheckStep], check: &mut Checker) {
+    if steps.len() > CHECK_STEPS_MAX {
+        check.add("checks", format!("holds at most {CHECK_STEPS_MAX} steps"));
+        return;
+    }
+    for (at, step) in steps.iter_mut().enumerate() {
+        tidy(&mut step.run);
+        if step.run.is_empty() {
+            check.add(&format!("checks[{at}].run"), "is empty");
+        } else if step.run.chars().count() > CHECK_COMMAND_MAX {
+            check.add(
+                &format!("checks[{at}].run"),
+                format!("is longer than {CHECK_COMMAND_MAX} characters"),
+            );
+        }
+        if step.cwd.chars().count() > CHECK_FOLDER_MAX {
+            check.add(
+                &format!("checks[{at}].cwd"),
+                format!("is longer than {CHECK_FOLDER_MAX} characters"),
+            );
+        } else {
+            match relative_dir(&step.cwd) {
+                Ok(cwd) => step.cwd = cwd,
+                Err(problem) => check.add(&format!("checks[{at}].cwd"), problem),
+            }
+        }
+        check.int(
+            &format!("checks[{at}].timeoutMinutes"),
+            step.timeout_minutes,
+            1,
+            Some(CHECK_TIMEOUT_MAX_MINUTES),
+        );
+    }
+}
+
 /// An own prompt template may only use known placeholders and must keep the required parts.
 fn template(kind: PromptKind, text: &str, check: &mut Checker) {
     let field = format!("prompts.{}", kind.as_str());
@@ -427,6 +463,7 @@ impl DispatcherConfig {
         self.auto_runs(&names, &mut check);
         self.stale(&mut check);
         setup_steps(&mut self.worktree_setup, &mut check);
+        check_steps(&mut self.checks, &mut check);
         for kind in PromptKind::ALL {
             let tidy = self
                 .prompts
@@ -877,6 +914,66 @@ mod tests {
             fields(config),
             ["worktreeSetup[0].cwd", "worktreeSetup[1].run"]
         );
+    }
+
+    fn check_step(cwd: &str, run: &str, timeout_minutes: i64) -> CheckStep {
+        CheckStep {
+            cwd: cwd.to_owned(),
+            run: run.to_owned(),
+            required: true,
+            timeout_minutes,
+        }
+    }
+
+    #[test]
+    fn check_steps_stay_inside_the_worktree_with_a_command_and_a_limit() {
+        let config = changed(|config| {
+            config.checks = vec![
+                check_step("../up", "cargo test", 10),
+                check_step("web", " ", 10),
+                check_step("web", &"x".repeat(CHECK_COMMAND_MAX + 1), 10),
+                check_step(".", "npm test", 0),
+                check_step(".", "npm test", CHECK_TIMEOUT_MAX_MINUTES + 1),
+                check_step(&"w".repeat(CHECK_FOLDER_MAX + 1), "npm test", 5),
+            ];
+        });
+        assert_eq!(
+            fields(config),
+            [
+                "checks[0].cwd",
+                "checks[1].run",
+                "checks[2].run",
+                "checks[3].timeoutMinutes",
+                "checks[4].timeoutMinutes",
+                "checks[5].cwd",
+            ]
+        );
+        let tidied = DispatcherConfig {
+            checks: vec![
+                check_step(" ./web/ ", "  npm test  ", CHECK_TIMEOUT_MAX_MINUTES),
+                check_step("", &"x".repeat(CHECK_COMMAND_MAX), 1),
+                check_step(&"w".repeat(CHECK_FOLDER_MAX), "x", 1),
+            ],
+            ..DispatcherConfig::default()
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(
+            (tidied.checks[0].cwd.as_str(), tidied.checks[0].run.as_str()),
+            ("web", "npm test")
+        );
+        assert_eq!(tidied.checks[1].cwd, ".");
+    }
+
+    #[test]
+    fn a_configuration_holds_a_bounded_number_of_checks() {
+        let many = |count: usize| {
+            changed(|config| {
+                config.checks = vec![check_step(".", "npm test", 5); count];
+            })
+        };
+        assert!(many(CHECK_STEPS_MAX).normalized().is_ok());
+        assert_eq!(fields(many(CHECK_STEPS_MAX + 1)), ["checks"]);
     }
 
     #[test]

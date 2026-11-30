@@ -17,6 +17,7 @@ describe('the sub-pages of the dispatcher', () => {
     ['autopilot.maxMergeSessions', 'operation'],
     ['worktreeSetup', 'merging'],
     ['worktreeSetupTimeoutMinutes', 'merging'],
+    ['checks[1].timeoutMinutes', 'merging'],
     ['mergeStrategy', 'merging'],
     ['profiles[1].maxTurns', 'profiles'],
     ['ladder[0]', 'profiles'],
