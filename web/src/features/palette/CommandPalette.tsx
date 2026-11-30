@@ -63,12 +63,12 @@ function useTicketSearch(boards: readonly Board[], enabled: boolean): TicketSear
 
 const NO_BOARDS: readonly Board[] = [];
 
-// Search over boards, tickets, settings and actions; Up and Down choose, Enter runs, Escape closes.
+// Search over boards, tickets, settings and actions; arrows choose, Enter runs, Escape closes.
 export function CommandPalette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const id = useId();
   const [query, setQuery] = useState('');
-  // the highlighted entry; rows arriving or changing later do not move it to another one
+  // the highlighted entry, null until the first row of a query is shown
   const [chosen, setChosen] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const boards = useQuery(boardsQuery());
@@ -91,12 +91,12 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     [entries, tickets.entries, words],
   );
   const hits = groups.flatMap((group) => group.entries);
-  const found = hits.findIndex((entry) => entry.id === chosen);
-  const current = Math.max(found, 0);
+  // a highlighted row going away leaves none; Enter must not run a row nobody picked
+  const current = hits.findIndex((entry) => entry.id === chosen);
   const first = hits[0];
-  if (found < 0 && first) setChosen(first.id);
+  if (chosen === null && first) setChosen(first.id);
   const optionId = (index: number) => `${id}-option-${String(index)}`;
-  const activeId = hits.length > 0 ? optionId(current) : undefined;
+  const activeId = current >= 0 ? optionId(current) : undefined;
 
   useEffect(() => {
     if (activeId === undefined) return;
@@ -104,7 +104,6 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   }, [activeId]);
 
   function choose(entry: PaletteEntry) {
-    if (commands.busy) return;
     const { target } = entry;
     if (target.kind === 'go') {
       // closed first: a guard of the page left may ask before the address changes
@@ -112,11 +111,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       void navigate(target.to);
       return;
     }
-    commands.run(target.command, { onSuccess: onClose });
+    if (!commands.busy) commands.run(target.command, { onSuccess: onClose });
   }
 
   function move(step: number) {
-    const next = hits[(current + step + hits.length) % hits.length];
+    // with no row highlighted, Down starts at the top and Up at the bottom
+    const from = current >= 0 ? current : step > 0 ? -1 : 0;
+    const next = hits[(from + step + hits.length) % hits.length];
     if (next) setChosen(next.id);
   }
 

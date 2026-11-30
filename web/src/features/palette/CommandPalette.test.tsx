@@ -353,8 +353,7 @@ describe('CommandPalette', () => {
   });
 
   it('scrolls the highlighted row into view', async () => {
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     server();
     renderApp('/inbox');
     await openWithKeys();
@@ -404,5 +403,72 @@ describe('CommandPalette', () => {
         `${String(results().getAllByRole('option').length)} results`,
       );
     });
+  });
+
+  it('still opens pages while a dispatcher command of another view runs', async () => {
+    const { api } = server();
+    const held = gate();
+    api.set('POST /api/v1/dispatcher/passes', async () => {
+      await held.opened;
+      return json(200, { started: [], skipped: [] });
+    });
+    const { router } = renderApp('/board');
+    await userEvent.click(await screen.findByRole('button', { name: /^Dispatcher:/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Run pass now' }));
+    await openWithKeys();
+    await userEvent.type(field(), 'inbox');
+    await userEvent.keyboard('{Enter}');
+    expect(palette()).toBeNull();
+    expect(router.state.location.pathname).toBe('/inbox');
+    held.open();
+  });
+
+  it('highlights nothing when the highlighted action goes away', async () => {
+    const { api } = server();
+    const { queryClient } = renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.type(field(), 'dispatcher');
+    const pause = await results().findByRole('option', { name: /Pause the dispatcher/ });
+    fireEvent.mouseMove(pause);
+    expect(selected()).toBe(pause);
+    api.set('GET /api/v1/dispatcher', () => json(200, statusDto({ state: 'paused' })));
+    await act(() => queryClient.invalidateQueries({ queryKey: ['dispatcher', 'status'] }));
+    await results().findByRole('option', { name: /Resume the dispatcher/ });
+    expect(results().queryByRole('option', { selected: true })).toBeNull();
+    expect(field()).not.toHaveAttribute('aria-activedescendant');
+    await userEvent.keyboard('{Enter}');
+    expect(api.requests('POST /api/v1/dispatcher/resume')).toHaveLength(0);
+    expect(palette()).toBeInTheDocument();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(selected()).toBe(results().getAllByRole('option')[0]);
+  });
+
+  it('does not show the failure of a command another view sent', async () => {
+    const { api } = server();
+    api.set('POST /api/v1/dispatcher/pause', () =>
+      problem(409, 'pause-refused', 'The dispatcher is off.'),
+    );
+    renderApp('/board');
+    await userEvent.click(await screen.findByRole('button', { name: /^Dispatcher:/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Pause 1 h' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The dispatcher is off.');
+    await openWithKeys();
+    expect(within(palette() ?? document.body).queryByRole('alert')).toBeNull();
+  });
+
+  it('shows its own failure once, not in the indicator too', async () => {
+    const { api } = server();
+    api.set('POST /api/v1/dispatcher/pause', () =>
+      problem(409, 'pause-refused', 'The dispatcher is off.'),
+    );
+    renderApp('/board');
+    await screen.findByRole('button', { name: /^Dispatcher:/ });
+    await openWithKeys();
+    await userEvent.type(field(), 'pause');
+    await results().findByRole('option', { name: /Pause the dispatcher/ });
+    await userEvent.keyboard('{Enter}');
+    const shown = await within(palette() ?? document.body).findByRole('alert');
+    expect(shown).toHaveTextContent('The dispatcher is off.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 });

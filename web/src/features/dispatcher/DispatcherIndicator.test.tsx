@@ -6,6 +6,7 @@ import { createQueryClient } from '../../app/queryClient';
 import { liveRegistry } from '../../app/liveRegistry';
 import { statusDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
+import { gate } from '../../test/gate';
 import { DispatcherIndicator } from './DispatcherIndicator';
 import { dispatcherKeys } from './queries';
 import type { DispatcherPhase } from './statusQueries';
@@ -60,6 +61,26 @@ describe('DispatcherIndicator', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Resume' }));
     await waitFor(() => {
       expect(api.requests('POST /api/v1/dispatcher/resume')).toHaveLength(1);
+    });
+  });
+
+  it('sends no second command while one is on its way', async () => {
+    const held = gate();
+    renderIndicator({
+      'GET /api/v1/dispatcher': () => json(200, statusDto()),
+      'POST /api/v1/dispatcher/pause': async () => {
+        await held.opened;
+        return json(200, statusDto({ state: 'paused' }));
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: /Dispatcher:/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Pause 1 h' }));
+    await userEvent.click(screen.getByRole('button', { name: /Dispatcher:/ }));
+    expect(screen.getByRole('menuitem', { name: 'Run pass now' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Overview' })).toBeEnabled();
+    held.open();
+    await waitFor(() => {
+      expect(screen.getByRole('menuitem', { name: 'Run pass now' })).toBeEnabled();
     });
   });
 

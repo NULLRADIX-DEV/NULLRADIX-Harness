@@ -1,4 +1,5 @@
-import { queryOptions, useMutation, useMutationState } from '@tanstack/react-query';
+import { queryOptions, useIsMutating, useMutation } from '@tanstack/react-query';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
 import { useInvalidate } from '../../shared/query/useInvalidate';
@@ -59,24 +60,59 @@ export interface CommandCallbacks {
   onError?: (error: Error) => void;
 }
 
-// The dispatcher buttons of the indicator, the overview and the palette; a failure outlives its view.
+// A failure of a command from a view closed meanwhile; the indicator reports it once.
+let unseen: Error | null = null;
+const unseenListeners = new Set<() => void>();
+
+function setUnseen(error: Error | null): void {
+  if (unseen === error) return;
+  unseen = error;
+  for (const listener of unseenListeners) listener();
+}
+
+function subscribeUnseen(listener: () => void): () => void {
+  unseenListeners.add(listener);
+  return () => {
+    unseenListeners.delete(listener);
+  };
+}
+
+// Tests call it between cases; the failure lives for the whole visit otherwise.
+export function forgetUnseenCommandFailure(): void {
+  setUnseen(null);
+}
+
+export function useUnseenCommandFailure(): Error | null {
+  return useSyncExternalStore(subscribeUnseen, () => unseen);
+}
+
+// The dispatcher buttons of the indicator, the overview and the palette.
 export function useDispatcherCommands() {
   const invalidate = useInvalidate(dispatcherKeys.status());
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const mutation = useMutation({
     mutationKey: COMMAND_KEY,
     mutationFn: sendCommand,
+    onError: (error) => {
+      if (!mounted.current) setUnseen(error);
+    },
     onSettled: invalidate,
   });
-  const sent = useMutationState({
-    filters: { mutationKey: COMMAND_KEY },
-    select: (each) => each.state,
-  });
-  const last = sent.at(-1);
+  const running = useIsMutating({ mutationKey: COMMAND_KEY });
   return {
     run: (command: DispatcherCommand, callbacks: CommandCallbacks = {}) => {
+      setUnseen(null);
       mutation.mutate(command, callbacks);
     },
-    busy: sent.some((state) => state.status === 'pending'),
-    error: last?.status === 'error' ? last.error : null,
+    // a command of any view is still on its way
+    busy: running > 0,
+    // only the failure of a command this view sent
+    error: mutation.error,
   };
 }

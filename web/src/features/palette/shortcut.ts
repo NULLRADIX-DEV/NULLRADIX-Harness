@@ -16,7 +16,7 @@ export function shortcutKeys(command = usesCommandKey()): string {
   return command ? 'Meta+K' : 'Control+K';
 }
 
-// Cmd+K on Apple systems, Ctrl+K elsewhere; a field that already handled the keys keeps them.
+// Cmd+K on Apple systems, Ctrl+K elsewhere; a field handling the keys itself keeps them.
 export function isPaletteShortcut(event: KeyboardEvent, command = usesCommandKey()): boolean {
   const modifier = command ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   return (

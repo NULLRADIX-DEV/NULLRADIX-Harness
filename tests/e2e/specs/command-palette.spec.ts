@@ -73,6 +73,7 @@ test('the palette enables and pauses the dispatcher and opens a settings page', 
   field = await openPalette(page);
   await field.fill('resume');
   await page.keyboard.press('Enter');
+  await expect(palette(page)).toBeHidden();
   await expect(page.getByRole('button', { name: 'Dispatcher: Paused' })).toBeHidden();
 
   await page.getByRole('button', { name: /^Search/ }).click();
