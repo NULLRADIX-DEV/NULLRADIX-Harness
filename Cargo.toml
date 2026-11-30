@@ -57,6 +57,8 @@ sqlx = { version = "0.9.1", default-features = false, features = ["macros", "mig
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = "1.54.1"
+unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 tokio-util = "0.7.20"
 toml = "1.2.3"
 tower = "0.5.3"

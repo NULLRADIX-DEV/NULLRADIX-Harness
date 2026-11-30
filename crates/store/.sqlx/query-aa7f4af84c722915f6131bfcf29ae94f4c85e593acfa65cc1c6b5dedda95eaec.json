@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE memory_entries\n             SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,\n                 body = ?, tags = ?, always = ?, valid_from = ?, valid_until = ?,\n                 decided_at = ?, decision_note = ?, updated_at = ?, version = ?\n             WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 17
+    },
+    "nullable": []
+  },
+  "hash": "aa7f4af84c722915f6131bfcf29ae94f4c85e593acfa65cc1c6b5dedda95eaec"
+}

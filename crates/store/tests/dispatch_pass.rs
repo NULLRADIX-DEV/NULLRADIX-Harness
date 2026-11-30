@@ -1035,10 +1035,19 @@ async fn fixture() -> Fixture {
         store.clone(),
         machine.clone(),
     ));
+    let memory = Arc::new(nullradix_app::memory::MemoryService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        clock.clone(),
+        ids.clone(),
+        signal.clone(),
+    ));
     let prompts = Arc::new(DispatcherPromptService::new(
         config.clone(),
         tickets.clone(),
         questions.clone(),
+        memory,
         dispatch.files(),
     ));
     let limits = Arc::new(FakeLimits::default());

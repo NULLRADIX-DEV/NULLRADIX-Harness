@@ -1,0 +1,324 @@
+{
+  "title": "Agents propose, the person confirms or rejects, and always entries reach run prompts",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": {
+          "title": "Port the store"
+        }
+      }
+    },
+    {
+      "name": "an agent rule is a proposal",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Never skip hooks",
+          "body": "Commit with hooks on.",
+          "always": true
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      },
+      "save": {
+        "rule": "json.id"
+      }
+    },
+    {
+      "name": "an agent constraint is a proposal",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "constraint",
+          "title": "Loopback only",
+          "body": "The daemon listens on loopback."
+        },
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      },
+      "save": {
+        "constraint": "json.id"
+      }
+    },
+    {
+      "name": "a plain agent experience goes in at once",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "experience",
+          "title": "Windows needs zig",
+          "body": "Put zig on PATH for clippy."
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "an always experience still needs a confirmation",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "experience",
+          "title": "Snooze Norton",
+          "body": "Gates stall otherwise.",
+          "always": true
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "proposals wait for the person",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?state=proposed"
+      }
+    },
+    {
+      "name": "an agent cannot confirm",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/confirm",
+        "body": {
+          "version": 1
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "an agent cannot reject",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/reject",
+        "body": {
+          "version": 1
+        },
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "an agent cannot edit",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{rule}}",
+        "body": {
+          "always": false,
+          "version": 1
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "an agent cannot delete",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{rule}}?version=1",
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "an agent cannot archive",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/archive",
+        "body": {
+          "version": 1
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "an agent cannot restore",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/restore",
+        "body": {
+          "version": 1
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "an agent reads its own proposal",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}",
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "another run cannot read it",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}",
+        "headers": {
+          "X-Nullradix-Run": "run-8"
+        }
+      }
+    },
+    {
+      "name": "an agent lists only entries in force, whatever it asks for",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?state=proposed",
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "a browser session naming an agent cannot confirm either",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/confirm",
+        "body": {
+          "version": 1
+        },
+        "auth": "session",
+        "headers": {
+          "X-Nullradix-Run": "run-7"
+        }
+      }
+    },
+    {
+      "name": "the preview has no memory section before the confirmation",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/prompt-previews",
+        "body": {
+          "kind": "work",
+          "key": "ARC-1"
+        }
+      }
+    },
+    {
+      "name": "the person confirms with a note in the app",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/confirm",
+        "body": {
+          "note": "Agreed",
+          "version": 1
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a confirmed entry cannot be confirmed again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/confirm",
+        "body": {
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "the person rejects at the terminal",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{constraint}}/reject",
+        "body": {
+          "note": "Server mode comes later",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "a rejected entry cannot be edited",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{constraint}}",
+        "body": {
+          "title": "Again",
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "an agent cannot read a rejected entry",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{constraint}}",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "the work prompt ends with the confirmed rule",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/prompt-previews",
+        "body": {
+          "kind": "work",
+          "key": "ARC-1"
+        }
+      }
+    },
+    {
+      "name": "the plan prompt too",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/prompt-previews",
+        "body": {
+          "kind": "plan",
+          "key": "ARC-1"
+        }
+      }
+    }
+  ]
+}
