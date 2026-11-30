@@ -51,10 +51,12 @@ pub(crate) fn listen() -> anyhow::Result<Stop> {
     Ok(stop)
 }
 
-/// Ends a round once a stop is asked: a waiting restore is dropped, then the server stops.
+/// Ends a round once a stop is asked: a waiting restore is dropped and recorded first.
 pub(crate) async fn stop_round(stop: Stop, backups: &BackupService, shutdown: &CancellationToken) {
     stop.wait().await;
-    backups.stop_restores();
+    if let Err(error) = backups.stop_restores().await {
+        tracing::warn!(%error, "cannot record the restore the stop dropped");
+    }
     shutdown.cancel();
 }
 

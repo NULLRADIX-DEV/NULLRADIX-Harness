@@ -787,13 +787,17 @@ impl BackupService {
         }
     }
 
-    /// The daemon stops for good: a restore waiting or still staging is dropped.
-    pub fn stop_restores(&self) {
-        let mut restore = self.restore.lock();
-        if matches!(*restore, Restore::Ready(_) | Restore::Staging) {
-            tracing::warn!("the daemon stops, the waiting restore is dropped");
-        }
-        *restore = Restore::Stopping;
+    /// The daemon stops for good: a waiting restore is dropped, its copy removed and that recorded.
+    pub async fn stop_restores(&self) -> Result<(), AppError> {
+        let dropped = match std::mem::replace(&mut *self.restore.lock(), Restore::Stopping) {
+            Restore::Ready(request) => request,
+            // a request still staging ends with `daemon-stopping` for its caller
+            Restore::Staging | Restore::Idle | Restore::Stopping => return Ok(()),
+        };
+        tracing::warn!("the daemon stops, the waiting restore is dropped");
+        self.parts.files.remove(&dropped.staged).await?;
+        self.record_restore(&stopped_refusal(dropped.source, self.parts.clock.now()))
+            .await
     }
 
     pub async fn record_restore(&self, restore: &LastRestore) -> Result<(), AppError> {
@@ -804,6 +808,21 @@ impl BackupService {
             .await?;
         self.parts.signal.notify(&change);
         Ok(())
+    }
+}
+
+/// What a restore dropped by a stop of the daemon says.
+pub const RESTORE_STOPPED: &str = "the daemon stopped before the swap; nothing was changed";
+
+/// The outcome of a restore of `source` the daemon dropped because it stopped.
+#[must_use]
+pub fn stopped_refusal(source: String, at: Timestamp) -> LastRestore {
+    LastRestore {
+        at,
+        source,
+        outcome: RestoreOutcome::Refused,
+        detail: String::from(RESTORE_STOPPED),
+        safety: None,
     }
 }
 
@@ -1570,13 +1589,24 @@ mod tests {
         let fixture = fixture();
         let name = made(&fixture).await;
         let text = name.to_string();
-        fixture
+        let staged = fixture
             .service
             .request_restore(RestoreSource::Name(name.clone()), &text)
             .await
             .unwrap();
-        fixture.service.stop_restores();
+        fixture.service.stop_restores().await.unwrap();
         assert_eq!(fixture.service.take_restore(), None);
+        // the dropped restore is recorded and its copy is gone
+        let last = fixture
+            .service
+            .overview()
+            .await
+            .unwrap()
+            .last_restore
+            .unwrap();
+        assert_eq!(last.outcome, RestoreOutcome::Refused);
+        assert_eq!(last.detail, RESTORE_STOPPED);
+        assert!(fixture.files.calls.lock().contains(&staged.staged));
         let refused = fixture
             .service
             .request_restore(RestoreSource::Name(name), &text)
@@ -1596,7 +1626,7 @@ mod tests {
             .request_restore(RestoreSource::Name(name), &text);
         let stop = async {
             fixture.files.staging.notified().await;
-            fixture.service.stop_restores();
+            fixture.service.stop_restores().await.unwrap();
             fixture.files.release.notify_one();
         };
         let (staged, ()) = tokio::join!(request, stop);

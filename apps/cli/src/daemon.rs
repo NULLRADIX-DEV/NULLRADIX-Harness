@@ -129,19 +129,28 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
             .build()
             .context("cannot start the async runtime")?;
         let served = runtime.block_on(async {
-            // a stop between rounds ends the daemon before a waiting swap
-            if stop.asked() {
-                if let Some(Swap { request, .. }) = restored.take() {
-                    database_backups::refuse_stopped(config, request).await?;
+            let waiting = match opening(stop.asked(), restored.take()) {
+                Opening::Stop(dropped) => {
+                    if let Some(Swap { request, .. }) = dropped {
+                        database_backups::refuse_stopped(config, request).await?;
+                    }
+                    return Ok(Served::Stopped);
                 }
-                return Ok(Served::Stopped);
-            }
-            let restored = match restored.take() {
+                Opening::Serve(waiting) => waiting,
+            };
+            let restored = match waiting {
                 Some(Swap { request, safety }) => {
                     Some(database_backups::swap(config, request, safety).await)
                 }
                 None => None,
             };
+            // a stop during the swap ends the daemon before it serves again
+            if stop.asked() {
+                if let Some(outcome) = database_backups::to_record(None, restored) {
+                    database_backups::record(config, &outcome).await?;
+                }
+                return Ok(Served::Stopped);
+            }
             serve(config, &discovery, &mut held, restored, &stop).await
         });
         // ends every task of this round: the next one starts on a clean slate
@@ -164,6 +173,29 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
 struct Swap {
     request: RestoreRequest,
     safety: String,
+}
+
+/// How a round begins: a stop asked meanwhile drops a waiting swap, otherwise it goes on.
+enum Opening {
+    Stop(Option<Swap>),
+    Serve(Option<Swap>),
+}
+
+fn opening(stop_asked: bool, waiting: Option<Swap>) -> Opening {
+    if stop_asked {
+        Opening::Stop(waiting)
+    } else {
+        Opening::Serve(waiting)
+    }
+}
+
+/// How a round ends after a refused restore: a stop asked meanwhile ends the daemon.
+const fn after_refusal(stop_asked: bool) -> Served {
+    if stop_asked {
+        Served::Stopped
+    } else {
+        Served::Again
+    }
 }
 
 /// How a round of serving ended.
@@ -414,11 +446,7 @@ async fn serve(
                     if let Err(error) = backups.record_restore(&refusal).await {
                         tracing::warn!(%error, "cannot record the refused restore");
                     }
-                    if stop.asked() {
-                        Served::Stopped
-                    } else {
-                        Served::Again
-                    }
+                    after_refusal(stop.asked())
                 }
             }
         }
@@ -1216,6 +1244,37 @@ mod tests {
     use nullradix_app::worktrees::NewWorktree;
 
     use super::*;
+
+    fn waiting() -> Swap {
+        Swap {
+            request: RestoreRequest {
+                staged: PathBuf::from("restore.db"),
+                source: String::from("a.db"),
+                schema: 1,
+            },
+            safety: String::from("safety.db"),
+        }
+    }
+
+    #[test]
+    fn a_stop_between_rounds_drops_the_waiting_swap() {
+        assert!(matches!(
+            opening(true, Some(waiting())),
+            Opening::Stop(Some(_))
+        ));
+        assert!(matches!(opening(true, None), Opening::Stop(None)));
+        assert!(matches!(
+            opening(false, Some(waiting())),
+            Opening::Serve(Some(_))
+        ));
+        assert!(matches!(opening(false, None), Opening::Serve(None)));
+    }
+
+    #[test]
+    fn a_refused_restore_ends_the_daemon_when_a_stop_came_meanwhile() {
+        assert!(matches!(after_refusal(true), Served::Stopped));
+        assert!(matches!(after_refusal(false), Served::Again));
+    }
 
     async fn accounts(dir: &Path, signal: &ChangeSignal) -> Arc<AccountService> {
         let store = Store::in_memory().await.unwrap();

@@ -2743,7 +2743,7 @@ mod tests {
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                let _ = stream.write_all(reply.as_bytes());
+                stream.write_all(reply.as_bytes()).unwrap();
             }
         });
         address

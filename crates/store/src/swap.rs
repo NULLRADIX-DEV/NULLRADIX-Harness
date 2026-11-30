@@ -151,7 +151,8 @@ pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io
     let moved = if existed {
         move_with_log(database, &aside)
     } else {
-        Ok(())
+        // a log left without its database would be replayed over the restored one
+        remove_with_sidecars(database)
     };
     let swapped = moved.and_then(|()| {
         fs::rename(staged, database)?;
@@ -162,6 +163,11 @@ pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io
         return Err(error);
     }
     Ok(())
+}
+
+/// Whether the swap under way keeps the old database beside when it ends.
+pub fn keeps_old(database: &Path) -> io::Result<bool> {
+    Ok(mode_of(database)?.as_deref() == Some(KEEP))
 }
 
 /// Brings back what was there before: the old database, or no database at all.
@@ -301,6 +307,21 @@ mod tests {
         assert_eq!(read(&database), "new");
         assert_eq!(finish_swap(&database).unwrap(), None);
         assert_eq!(files(dir.path()), ["nullradix.db"]);
+    }
+
+    #[test]
+    fn a_stray_log_never_reaches_a_database_restored_into_an_empty_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        let staged = dir.path().join("restore.db");
+        write(&staged, "new");
+        write(&wal_of(&database), "a log of a database long gone");
+        write(&shm_of(&database), "index");
+        swap_in(&database, &staged, "note", false).unwrap();
+        assert!(!keeps_old(&database).unwrap());
+        assert_eq!(read(&database), "new");
+        assert!(!wal_of(&database).exists());
+        assert!(!shm_of(&database).exists());
     }
 
     #[test]

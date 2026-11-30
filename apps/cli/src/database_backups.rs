@@ -8,7 +8,7 @@ use anyhow::{Context, bail};
 use async_trait::async_trait;
 use nullradix_app::backups::{
     ActiveRuns, BackupFolder, BackupParts, BackupService, BackupSettingsRepository, LastRestore,
-    RestoreAsker, RestoreOutcome, RestoreRequest,
+    RESTORE_STOPPED, RestoreAsker, RestoreOutcome, RestoreRequest, stopped_refusal,
 };
 use nullradix_app::dispatch::state::DispatcherStateService;
 use nullradix_app::{AppError, ChangeSignal, Clock, SystemClock};
@@ -16,7 +16,7 @@ use nullradix_domain::NetworkShares;
 use nullradix_domain::backup::BackupReason;
 use nullradix_store::Store;
 use nullradix_store::swap::{
-    Interrupted, finish_swap, settle_interrupted_swap, swap_back, swap_in, swap_marked,
+    Interrupted, finish_swap, keeps_old, settle_interrupted_swap, swap_back, swap_in, swap_marked,
 };
 use serde_json::{Value, json};
 use tokio::task;
@@ -27,8 +27,6 @@ use crate::config::Config;
 pub(crate) const BACKUPS_DIR: &str = "backups";
 /// Folder holding the checked copy of a restore until the swap.
 pub(crate) const RESTORE_DIR: &str = "restore";
-/// What a restore dropped by a stop of the daemon says.
-const STOPPED: &str = "the daemon stopped before the swap; nothing was changed";
 /// What the outcome of a restore says when it worked.
 const RESTORED: &str = "the dispatcher stays off until you turn it on";
 
@@ -79,9 +77,19 @@ impl ActiveRuns for NoRuns {
     }
 }
 
-/// What the marker of a swap remembers for the outcome after a crash; `kept` keeps the old file.
-fn note(source: &str, safety: Option<&str>, kept: bool) -> String {
-    json!({ "source": source, "safety": safety, "kept": kept }).to_string()
+/// What the marker of a swap remembers for the outcome after a crash.
+fn note(source: &str, safety: Option<&str>) -> String {
+    json!({ "source": source, "safety": safety }).to_string()
+}
+
+/// The source and the safety backup a marker note names.
+fn named_in(note: &str) -> (String, Option<String>) {
+    let value: Value = serde_json::from_str(note).unwrap_or(Value::Null);
+    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    (
+        text("source").unwrap_or_else(|| String::from("an unknown file")),
+        text("safety"),
+    )
 }
 
 /// What a restore that worked says, naming a replaced file kept beside.
@@ -95,16 +103,15 @@ fn restored_detail(kept: bool) -> String {
     }
 }
 
-fn outcome_of(note: &str, outcome: RestoreOutcome, detail: Option<String>) -> LastRestore {
-    let value: Value = serde_json::from_str(note).unwrap_or(Value::Null);
-    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    let kept = value.get("kept").and_then(Value::as_bool).unwrap_or(false);
+/// A restore that did not happen, for the source and safety backup a marker note names.
+fn failed_from(note: &str, detail: String) -> LastRestore {
+    let (source, safety) = named_in(note);
     LastRestore {
         at: SystemClock.now(),
-        source: text("source").unwrap_or_else(|| String::from("an unknown file")),
-        outcome,
-        detail: detail.unwrap_or_else(|| restored_detail(kept)),
-        safety: text("safety"),
+        source,
+        outcome: RestoreOutcome::Failed,
+        detail,
+        safety,
     }
 }
 
@@ -154,26 +161,25 @@ async fn settle(database: &Path) -> anyhow::Result<Option<Report>> {
         Interrupted::PutBack { note } => {
             tracing::warn!("a restore was cut short, the previous database is back");
             Some(Report {
-                outcome: outcome_of(
+                outcome: failed_from(
                     &note,
-                    RestoreOutcome::Failed,
-                    Some(String::from(
+                    String::from(
                         "the daemon stopped during the swap; the previous database is back",
-                    )),
+                    ),
                 ),
                 recorded: false,
             })
         }
         Interrupted::Swapped { note } => {
             tracing::warn!("a restore was cut short after the swap, opening the restored database");
-            let restored = outcome_of(&note, RestoreOutcome::Restored, None);
-            Some(match open_swapped(database, &restored).await {
-                Ok(_) => Report {
+            let (source, safety) = named_in(&note);
+            Some(match open_swapped(database, source, safety).await {
+                Ok(restored) => Report {
                     outcome: restored,
                     recorded: true,
                 },
                 Err(error) => Report {
-                    outcome: outcome_of(&note, RestoreOutcome::Failed, Some(format!("{error:#}"))),
+                    outcome: failed_from(&note, format!("{error:#}")),
                     recorded: false,
                 },
             })
@@ -284,11 +290,11 @@ pub(crate) async fn prepare(
         })
     };
     let prepared = match runs.active_runs().await {
-        Ok(_) if stopping() => refuse(String::from(STOPPED)),
+        Ok(_) if stopping() => refuse(String::from(RESTORE_STOPPED)),
         Ok(0) => match backups.create(BackupReason::PreRestore).await {
             Ok(safety) => match store.checkpoint().await {
                 // a stop that came during the backup ends the daemon before the swap
-                Ok(()) if stopping() => refuse(String::from(STOPPED)),
+                Ok(()) if stopping() => refuse(String::from(RESTORE_STOPPED)),
                 Ok(()) => Prepared::Swap {
                     safety: safety.name.to_string(),
                     request: request.clone(),
@@ -329,44 +335,35 @@ async fn drop_staged(staged: &Path) {
 /// Drops a restore prepared before a stop; the database stays as it was and says so.
 pub(crate) async fn refuse_stopped(config: &Config, request: RestoreRequest) -> anyhow::Result<()> {
     drop_staged(&request.staged).await;
-    let refusal = LastRestore {
-        at: SystemClock.now(),
-        source: request.source,
-        outcome: RestoreOutcome::Refused,
-        detail: String::from(STOPPED),
-        safety: None,
-    };
+    record(config, &stopped_refusal(request.source, SystemClock.now())).await
+}
+
+/// Records `outcome` in the database while no round serves it.
+pub(crate) async fn record(config: &Config, outcome: &LastRestore) -> anyhow::Result<()> {
     let store = Store::open(&database_path(config))
         .await
-        .context("cannot open the database to record the dropped restore")?;
-    let recorded = store.put_last_restore(&refusal, refusal.at).await;
+        .context("cannot open the database to record the restore")?;
+    let recorded = store.put_last_restore(outcome, outcome.at).await;
     store.close().await;
-    recorded.context("cannot record the dropped restore")?;
+    recorded.context("cannot record the restore")?;
     Ok(())
 }
 
 /// Puts the staged database in place of the closed one and opens it, migrating an older schema.
 pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: String) -> Report {
     let database = database_path(config);
-    let marked = note(&request.source, Some(&safety), false);
+    let marked = note(&request.source, Some(&safety));
     let (path, staged) = (database.clone(), request.staged.clone());
     let swapped = on_files("cannot swap the files", move || {
         swap_in(&path, &staged, &marked, false)
     })
     .await;
-    let restored = LastRestore {
-        at: SystemClock.now(),
-        source: request.source,
-        outcome: RestoreOutcome::Restored,
-        detail: restored_detail(false),
-        safety: Some(safety),
-    };
     let result = match swapped {
-        Ok(()) => open_swapped(&database, &restored).await,
+        Ok(()) => open_swapped(&database, request.source.clone(), Some(safety.clone())).await,
         Err(error) => Err(error.context("the previous database is back")),
     };
     match result {
-        Ok(_) => {
+        Ok(restored) => {
             tracing::info!(source = %restored.source, "database restored");
             Report {
                 outcome: restored,
@@ -377,9 +374,11 @@ pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: Strin
             tracing::error!(error = %format!("{error:#}"), "restore failed");
             Report {
                 outcome: LastRestore {
+                    at: SystemClock.now(),
+                    source: request.source,
                     outcome: RestoreOutcome::Failed,
                     detail: format!("{error:#}"),
-                    ..restored
+                    safety: Some(safety),
                 },
                 recorded: false,
             }
@@ -388,8 +387,22 @@ pub(crate) async fn swap(config: &Config, request: RestoreRequest, safety: Strin
 }
 
 /// Opens and records the swapped database, then ends the swap; a failed open puts the old one back.
-async fn open_swapped(database: &Path, restored: &LastRestore) -> anyhow::Result<Option<PathBuf>> {
-    if let Err(error) = open_restored(database, restored).await {
+async fn open_swapped(
+    database: &Path,
+    source: String,
+    safety: Option<String>,
+) -> anyhow::Result<LastRestore> {
+    let path = database.to_path_buf();
+    // the marker says whether the old file stays beside; the outcome is recorded before the end
+    let kept = on_files("cannot read the restore marker", move || keeps_old(&path)).await?;
+    let restored = LastRestore {
+        at: SystemClock.now(),
+        source,
+        outcome: RestoreOutcome::Restored,
+        detail: restored_detail(kept),
+        safety,
+    };
+    if let Err(error) = open_restored(database, &restored).await {
         let path = database.to_path_buf();
         let failed = error.context("the restored database did not open");
         return Err(
@@ -405,18 +418,14 @@ async fn open_swapped(database: &Path, restored: &LastRestore) -> anyhow::Result
     }
     let path = database.to_path_buf();
     match on_files("cannot end the swap", move || finish_swap(&path)).await {
-        Ok(kept) => {
-            if let Some(kept) = &kept {
-                tracing::warn!(kept = %kept.display(), "kept the replaced database");
-            }
-            Ok(kept)
-        }
+        Ok(Some(kept)) => tracing::warn!(kept = %kept.display(), "kept the replaced database"),
+        Ok(None) => {}
         // the restored database is in place and holds its outcome; the next start ends the swap
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "restore done, the next start ends the swap");
-            Ok(None)
         }
     }
+    Ok(restored)
 }
 
 /// Migrates the swapped database, switches the dispatcher off in it and records the restore.
@@ -455,16 +464,6 @@ pub(crate) async fn restore_offline(
         }
     }
     refuse_while_marked(&database).await?;
-    let probe = database.clone();
-    let existed = on_files(
-        "cannot look for the database",
-        move || match std::fs::symlink_metadata(probe) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        },
-    )
-    .await?;
     let current = match Store::open_unmigrated(&database).await {
         Ok(current) => current,
         Err(error) => {
@@ -494,23 +493,15 @@ pub(crate) async fn restore_offline(
         (None, _) => None,
     };
     let request = requested?;
-    let keep_old = existed && safety.is_none();
-    let marked = note(&request.source, safety.as_deref(), keep_old);
+    let marked = note(&request.source, safety.as_deref());
+    let keep_old = safety.is_none();
     let (path, staged) = (database.clone(), request.staged.clone());
     on_files("cannot swap the files", move || {
         swap_in(&path, &staged, &marked, keep_old)
     })
     .await
     .context("the previous database is back")?;
-    let restored = LastRestore {
-        at: SystemClock.now(),
-        source: request.source,
-        outcome: RestoreOutcome::Restored,
-        detail: restored_detail(keep_old),
-        safety,
-    };
-    open_swapped(&database, &restored).await?;
-    Ok(restored)
+    open_swapped(&database, request.source, safety).await
 }
 
 /// Backs up the database an offline restore replaces; `None` keeps it beside instead.
@@ -743,7 +734,27 @@ mod tests {
             panic!("the daemon stops");
         };
         assert_eq!(refusal.outcome, RestoreOutcome::Refused);
-        assert_eq!(refusal.detail, STOPPED);
+        assert_eq!(refusal.detail, RESTORE_STOPPED);
+        assert!(!staged.exists());
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_during_the_safety_backup_drops_the_restore() {
+        let home = home();
+        let store = Store::open(&database_path(&home.config)).await.unwrap();
+        let request = staged_request(&home, &store).await;
+        let staged = request.staged.clone();
+        let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
+        // no stop yet when the runs are counted; one came while the backup was written
+        let looks = std::sync::atomic::AtomicU32::new(0);
+        let stopping = || looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
+        let Prepared::Refused(refusal) =
+            prepare(&backups, &NoRuns, &store, request, &stopping).await
+        else {
+            panic!("the daemon stops");
+        };
+        assert_eq!(refusal.detail, RESTORE_STOPPED);
         assert!(!staged.exists());
         store.close().await;
     }
@@ -756,23 +767,13 @@ mod tests {
         let store = Store::open(&database).await.unwrap();
         let request = staged_request(&home, &store).await;
         // a reader of the log keeps the checkpoint from emptying it
-        let mut reader = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
-            &sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&database)
-                .read_only(true),
-        )
-        .await
-        .unwrap();
-        sqlx::query("BEGIN").execute(&mut reader).await.unwrap();
-        sqlx::query("SELECT count(*) FROM projects")
-            .execute(&mut reader)
+        let reader = nullradix_store::testing::ReaderInLog::open(&database)
             .await
             .unwrap();
         with_more(&store).await;
         let backups = service(&home.config, &store, Arc::new(NoRuns), &ChangeSignal::new());
         let prepared = prepare(&backups, &NoRuns, &store, request, &|| false).await;
-        sqlx::query("ROLLBACK").execute(&mut reader).await.unwrap();
-        sqlx::Connection::close(reader).await.unwrap();
+        reader.release().await.unwrap();
         let Prepared::Refused(refusal) = prepared else {
             panic!("the log is in use");
         };
@@ -812,7 +813,7 @@ mod tests {
         let recorded = store.last_restore().await.unwrap().unwrap();
         store.close().await;
         assert_eq!(recorded.outcome, RestoreOutcome::Refused);
-        assert_eq!(recorded.detail, STOPPED);
+        assert_eq!(recorded.detail, RESTORE_STOPPED);
     }
 
     #[tokio::test]
@@ -823,13 +824,17 @@ mod tests {
         let made = backups.create(BackupReason::Manual).await.unwrap();
         let name = made.name.to_string();
         let source = BackupService::source(&name, RestoreAsker::Person).unwrap();
-        backups.request_restore(source, &name).await.unwrap();
+        let request = backups.request_restore(source, &name).await.unwrap();
         let (asked, stop) = crate::stop_signal::Stop::channel();
         let shutdown = tokio_util::sync::CancellationToken::new();
         asked.send_replace(true);
         crate::stop_signal::stop_round(stop, &backups, &shutdown).await;
         assert!(shutdown.is_cancelled());
         assert_eq!(backups.take_restore(), None);
+        // dropped like a restore a stop meets later: recorded, its copy gone
+        assert!(!request.staged.exists());
+        let last = store.last_restore().await.unwrap().unwrap();
+        assert_eq!(last.detail, RESTORE_STOPPED);
         store.close().await;
     }
 
@@ -877,7 +882,7 @@ mod tests {
         swap_in(
             &database,
             &staged,
-            &note("bad.db", Some("safety.db"), false),
+            &note("bad.db", Some("safety.db")),
             false,
         )
         .unwrap();
@@ -899,7 +904,7 @@ mod tests {
         swap_in(
             &database,
             &staged,
-            &note("restore.db", Some("safety.db"), false),
+            &note("restore.db", Some("safety.db")),
             false,
         )
         .unwrap();
@@ -992,7 +997,7 @@ mod tests {
         let database = database_path(&home.config);
         let staged = home.config.paths.data.join("good.db");
         with_project(&staged, "OLD").await;
-        swap_in(&database, &staged, &note("good.db", None, false), false).unwrap();
+        swap_in(&database, &staged, &note("good.db", None), false).unwrap();
         let report = before_open(&home.config).await.unwrap().unwrap();
         assert!(report.recorded);
         assert_eq!(report.outcome.outcome, RestoreOutcome::Restored);
@@ -1013,7 +1018,7 @@ mod tests {
         std::fs::copy(&database, &staged).unwrap();
         std::fs::write(&database, b"broken beyond repair").unwrap();
         // the swap of the offline restore went through, then the process died
-        swap_in(&database, &staged, &note("good.db", None, true), true).unwrap();
+        swap_in(&database, &staged, &note("good.db", None), true).unwrap();
         let report = before_open(&home.config).await.unwrap().unwrap();
         assert!(report.recorded);
         assert_eq!(report.outcome.outcome, RestoreOutcome::Restored);
@@ -1036,7 +1041,7 @@ mod tests {
         swap_in(
             &database,
             &blocker,
-            &note("blocker", Some("safety.db"), false),
+            &note("blocker", Some("safety.db")),
             false,
         )
         .unwrap();

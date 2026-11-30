@@ -24,7 +24,9 @@ pub(crate) async fn stop_daemon(
     require_token(&principal, "stop the daemon")?;
     refuse_agent(context, stopping_needs_person)?;
     // a stop ends the daemon even when a restore waits for the restart
-    state.backups.stop_restores();
+    if let Err(error) = state.backups.stop_restores().await {
+        tracing::warn!(%error, "cannot record the restore the stop dropped");
+    }
     state.shutdown.cancel();
     Ok(StatusCode::ACCEPTED)
 }

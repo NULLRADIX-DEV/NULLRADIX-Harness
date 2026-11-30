@@ -128,10 +128,6 @@ fn judge(applied: &[sqlx::sqlite::SqliteRow]) -> Verdict {
     }
 }
 
-fn partial_of(target: &Path) -> PathBuf {
-    beside(target, PARTIAL)
-}
-
 /// Removes copies a backup cut short left in `folder`; only the writing lock holder calls it.
 fn remove_partials(folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
@@ -310,7 +306,7 @@ impl Store {
 impl BackupFiles for Store {
     async fn snapshot(&self, folder: &Path, name: &str) -> Result<Verdict, AppError> {
         let target = folder.join(name);
-        let partial = partial_of(&target);
+        let partial = beside(&target, PARTIAL);
         let (dir, empty) = (folder.to_path_buf(), partial.clone());
         blocking(move || {
             nullradix_os::create_data_dir(&dir)?;
@@ -334,7 +330,7 @@ impl BackupFiles for Store {
     }
 
     async fn stage(&self, source: &Path, staged: &Path) -> Result<Verdict, AppError> {
-        let partial = partial_of(staged);
+        let partial = beside(staged, PARTIAL);
         let (from, to) = (source.to_path_buf(), partial.clone());
         blocking(move || {
             if let Some(dir) = to.parent() {
@@ -723,7 +719,7 @@ mod tests {
         fs::write(&junk, b"no database").unwrap();
         let verdict = store.stage(&junk, &staged).await.unwrap();
         assert!(matches!(verdict, Verdict::Unusable(Unusable::Damaged(_))));
-        assert!(!partial_of(&staged).exists());
+        assert!(!beside(&staged, PARTIAL).exists());
         store.close().await;
     }
 
