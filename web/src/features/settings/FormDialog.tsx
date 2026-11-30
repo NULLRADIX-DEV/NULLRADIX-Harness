@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { Button } from '../../shared/ui/Button';
+import { Button, PlainButton } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import '../board/board.css';
 import { Modal } from '../board/Modal';
@@ -46,6 +46,8 @@ export function FormDialog({
   const titleId = useId();
   const hintId = useId();
   const [asking, setAsking] = useState(false);
+  // a plain dialog stays usable whatever the theme does to the slot Button
+  const Action = plain ? PlainButton : Button;
   useUnsavedChanges(dirty);
 
   function cancel() {
@@ -81,6 +83,7 @@ export function FormDialog({
       {children}
       {asking ? (
         <DiscardPrompt
+          plain={plain}
           onDiscard={onClose}
           onKeep={() => {
             setAsking(false);
@@ -88,25 +91,25 @@ export function FormDialog({
         />
       ) : (
         <div className="actions form-dialog-actions">
-          <Button
+          <Action
             type="submit"
             variant={danger ? 'danger' : 'primary'}
             disabled={!ready || pending}
           >
             {submitLabel}
-          </Button>
+          </Action>
           {secondary && (
-            <Button
+            <Action
               type="button"
               disabled={!secondary.ready || pending}
               onClick={secondary.onClick}
             >
               {secondary.label}
-            </Button>
+            </Action>
           )}
-          <Button type="button" disabled={pending} autoFocus={danger} onClick={cancel}>
+          <Action type="button" disabled={pending} autoFocus={danger} onClick={cancel}>
             Cancel
-          </Button>
+          </Action>
         </div>
       )}
     </Modal>

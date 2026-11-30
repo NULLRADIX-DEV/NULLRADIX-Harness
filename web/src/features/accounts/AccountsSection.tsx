@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ACCOUNT_LABEL } from './labels';
 import { useSectionLabel } from '../settings/sectionContext';
 import { useUnsavedChanges } from '../settings/unsaved';
-import { useState, type SubmitEvent } from 'react';
+import { useId, useState, type SubmitEvent } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
@@ -376,6 +376,7 @@ function EditAccountDialog({ account, onClose }: { account: Account; onClose: ()
   const [five, setFive] = useState(limitText(account.limitFiveHour));
   const [week, setWeek] = useState(limitText(account.limitWeek));
   const update = useUpdateAccount();
+  const limitsId = useId();
   const fiveLimit = parseLimit(five);
   const weekLimit = parseLimit(week);
   const trimmed = name.trim();
@@ -418,8 +419,10 @@ function EditAccountDialog({ account, onClose }: { account: Account; onClose: ()
           }}
         />
       </label>
-      <fieldset className="account-limits">
-        <legend>Usage limits</legend>
+      <div className="account-limits" role="group" aria-labelledby={limitsId}>
+        <span id={limitsId} className="account-limits-title">
+          Usage limits
+        </span>
         <p className="field-hint muted">
           Runs stop using the account once it reached a limit. Empty fields set no limit.
         </p>
@@ -442,7 +445,7 @@ function EditAccountDialog({ account, onClose }: { account: Account; onClose: ()
             {LIMIT_MESSAGE}
           </p>
         )}
-      </fieldset>
+      </div>
       <FormError message={problemMessage(update.error, MESSAGES, 'Could not save the account.')} />
     </FormDialog>
   );
@@ -563,7 +566,11 @@ function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void 
       ) : (
         <>
           <span className="muted">not set</span>
-          <Button aria-label={`Set the run token of ${account.name}`} onClick={onSet}>
+          <Button
+            aria-haspopup="dialog"
+            aria-label={`Set the run token of ${account.name}`}
+            onClick={onSet}
+          >
             Set
           </Button>
         </>
@@ -627,6 +634,7 @@ function AccountRow({
             </Button>
           )}
           <Button
+            aria-haspopup="dialog"
             aria-label={`Edit ${account.name}`}
             onClick={() => {
               setMode('edit');
@@ -636,6 +644,7 @@ function AccountRow({
           </Button>
           {account.slug !== 'default' && (
             <Button
+              aria-haspopup="dialog"
               aria-label={`Remove ${account.name}`}
               onClick={() => {
                 setMode('remove');

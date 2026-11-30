@@ -53,14 +53,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 
-.account-limits legend {
-  padding: 0;
-  color: var(--text);
+.account-limits-title {
   font-weight: 500;
 }
 

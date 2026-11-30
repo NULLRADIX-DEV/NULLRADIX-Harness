@@ -166,6 +166,7 @@ function Row({ item }: { item: Snippet }) {
         </div>
         <span className="project-actions">
           <Button
+            aria-haspopup="dialog"
             aria-label={`Edit ${item.name}`}
             onClick={() => {
               setMode('edit');
@@ -183,6 +184,7 @@ function Row({ item }: { item: Snippet }) {
             {item.enabled ? 'Turn off' : 'Turn on'}
           </Button>
           <Button
+            aria-haspopup="dialog"
             aria-label={`Delete ${item.name}`}
             onClick={() => {
               setMode('delete');

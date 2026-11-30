@@ -193,6 +193,7 @@ function Row({ item }: { item: Customization }) {
         </div>
         <span className="project-actions">
           <Button
+            aria-haspopup="dialog"
             aria-label={`Edit ${item.name}`}
             onClick={() => {
               setMode('edit');
@@ -215,6 +216,7 @@ function Row({ item }: { item: Customization }) {
             {item.enabled ? 'Disable' : 'Enable'}
           </Button>
           <Button
+            aria-haspopup="dialog"
             aria-label={`Reset ${item.name}`}
             onClick={() => {
               setMode('delete');

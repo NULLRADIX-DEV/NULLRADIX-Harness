@@ -265,6 +265,15 @@
   border-top: 1px solid var(--line-soft);
 }
 
+/* The separator padding stays between rows, the panel pads its edges */
+.setting-row:first-child {
+  padding-top: 0;
+}
+
+.setting-row:last-child {
+  padding-bottom: 0;
+}
+
 .setting-text {
   display: flex;
   flex-direction: column;

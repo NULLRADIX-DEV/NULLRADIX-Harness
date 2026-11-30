@@ -310,7 +310,7 @@ export function ProfilesEditor({
     setOpen(null);
   };
   return (
-    <div className="dispatcher-table">
+    <div className="dispatcher-table summary">
       <div className="dispatcher-row profile head" aria-hidden="true">
         <span>{PROFILE_FIELD.name}</span>
         <span>{PROFILE_FIELD.model}</span>
@@ -561,7 +561,7 @@ export function RulesEditor({ form, errors, accounts, edit }: EditorProps) {
         ? addRule(form).rules.at(-1)
         : form.rules.find((rule) => rule.key === open.key);
   return (
-    <div className="dispatcher-table">
+    <div className="dispatcher-table summary">
       <div className="dispatcher-row rule head" aria-hidden="true">
         <span>{RULE_FIELD.labels}</span>
         <span>{RULE_FIELD.priorities}</span>

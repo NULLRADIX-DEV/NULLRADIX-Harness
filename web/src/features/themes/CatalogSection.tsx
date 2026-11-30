@@ -121,6 +121,7 @@ function ThemeRow({ theme, loadedAt }: { theme: CatalogTheme; loadedAt: number }
           type="button"
           className="btn"
           disabled={install.isPending}
+          aria-haspopup={elsewhere ? 'dialog' : undefined}
           aria-label={`${label} ${theme.name}`}
           onClick={() => {
             if (elsewhere) setConfirming(true);

@@ -1,6 +1,6 @@
 .theme-list {
   list-style: none;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   display: grid;
   gap: 8px;
@@ -43,10 +43,6 @@
   color: var(--muted);
   font-size: 18px;
   text-transform: uppercase;
-}
-
-.theme-install {
-  margin-top: 12px;
 }
 
 .theme-settings {

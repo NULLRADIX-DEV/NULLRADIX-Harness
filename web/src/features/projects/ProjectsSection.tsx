@@ -134,6 +134,7 @@ function ProjectRow({ project }: { project: Project }) {
         <span className="project-name">{project.name}</span>
         <span className="project-actions">
           <Button
+            aria-haspopup="dialog"
             aria-label={`Rename ${project.key}`}
             onClick={() => {
               setMode('rename');
@@ -142,6 +143,7 @@ function ProjectRow({ project }: { project: Project }) {
             Rename
           </Button>
           <Button
+            aria-haspopup="dialog"
             aria-label={`Delete ${project.key}`}
             onClick={() => {
               setMode('delete');
