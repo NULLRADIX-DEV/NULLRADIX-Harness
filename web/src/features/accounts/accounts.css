@@ -4,15 +4,6 @@
   font-size: 12px;
 }
 
-.account-name-field {
-  flex: 1;
-  min-width: 180px;
-}
-
-.account-add {
-  margin-bottom: 16px;
-}
-
 .account-more {
   margin-top: 8px;
   font-size: 13px;
@@ -48,40 +39,41 @@
   gap: 8px 20px;
 }
 
-.account-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
 .account-limit {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
 }
 
-.account-limit input.short {
-  width: 64px;
+.account-limit input {
+  width: 88px;
+}
+
+.account-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.account-limits legend {
+  padding: 0;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.account-limits .field-hint {
+  margin: 0;
 }
 
 .account-token {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: 10px;
   font-size: 13px;
-}
-
-.account-token-field {
-  flex: 1;
-  min-width: 220px;
-}
-
-.account-token .field-hint {
-  flex-basis: 100%;
-  margin: 0;
 }
 
 .account-badge {
@@ -141,4 +133,9 @@
   background: var(--idle-bg);
   font-size: 12px;
   white-space: pre-wrap;
+}
+
+.account-token-field {
+  flex: 1;
+  min-width: 220px;
 }

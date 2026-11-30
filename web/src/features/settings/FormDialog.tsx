@@ -1,0 +1,114 @@
+import { useId, useState, type ReactNode } from 'react';
+import { Button } from '../../shared/ui/Button';
+import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
+import '../board/board.css';
+import { Modal } from '../board/Modal';
+import { useUnsavedChanges } from './unsaved';
+import './settings.css';
+
+export interface FormDialogProps {
+  title: string;
+  hint?: ReactNode;
+  submitLabel: string;
+  // false keeps the submit button off, such as for an empty or unchanged form
+  ready: boolean;
+  pending: boolean;
+  // typed input not sent yet; closing then asks first
+  dirty?: boolean;
+  // a confirmation of something lost for good: Cancel takes the focus
+  danger?: boolean;
+  wide?: boolean;
+  // the inside never goes through the slot Dialog of a theme
+  plain?: boolean;
+  onSubmit: () => void;
+  onClose: () => void;
+  // another way to finish the form, shown next to the submit button
+  secondary?: { label: string; ready: boolean; onClick: () => void };
+  children?: ReactNode;
+}
+
+// A create, edit or confirm form of the settings over the page.
+export function FormDialog({
+  title,
+  hint,
+  submitLabel,
+  ready,
+  pending,
+  dirty = false,
+  danger = false,
+  wide = false,
+  plain = false,
+  onSubmit,
+  onClose,
+  secondary,
+  children,
+}: FormDialogProps) {
+  const titleId = useId();
+  const hintId = useId();
+  const [asking, setAsking] = useState(false);
+  useUnsavedChanges(dirty);
+
+  function cancel() {
+    if (pending) return;
+    if (dirty) setAsking(true);
+    else onClose();
+  }
+
+  return (
+    <Modal
+      labelledBy={titleId}
+      {...(hint === undefined ? {} : { describedBy: hintId })}
+      role={danger ? 'alertdialog' : 'dialog'}
+      className={`panel ${wide ? 'db-modal' : 'db-dialog'} form-dialog`}
+      plain={plain}
+      onEscape={() => {
+        if (asking) setAsking(false);
+        else cancel();
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready && !pending) onSubmit();
+      }}
+    >
+      <header className="form-dialog-head">
+        <h2 id={titleId}>{title}</h2>
+        {hint !== undefined && (
+          <p id={hintId} className="muted">
+            {hint}
+          </p>
+        )}
+      </header>
+      {children}
+      {asking ? (
+        <DiscardPrompt
+          onDiscard={onClose}
+          onKeep={() => {
+            setAsking(false);
+          }}
+        />
+      ) : (
+        <div className="actions form-dialog-actions">
+          <Button
+            type="submit"
+            variant={danger ? 'danger' : 'primary'}
+            disabled={!ready || pending}
+          >
+            {submitLabel}
+          </Button>
+          {secondary && (
+            <Button
+              type="button"
+              disabled={!secondary.ready || pending}
+              onClick={secondary.onClick}
+            >
+              {secondary.label}
+            </Button>
+          )}
+          <Button type="button" disabled={pending} autoFocus={danger} onClick={cancel}>
+            Cancel
+          </Button>
+        </div>
+      )}
+    </Modal>
+  );
+}

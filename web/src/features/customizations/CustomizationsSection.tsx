@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { CUSTOMIZATION_LABEL } from './labels';
 import { useSectionLabel } from '../settings/sectionContext';
-import { useUnsavedChanges } from '../settings/unsaved';
-import { useState, type SubmitEvent } from 'react';
+import { useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
@@ -17,6 +16,7 @@ import './customizations.css';
 import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
+import { FormDialog } from '../settings/FormDialog';
 
 export const POINT_LABELS: Readonly<Record<ExtensionPoint, string>> = {
   skill: 'Skill',
@@ -39,28 +39,28 @@ const MESSAGES = {
   'customization-no-standard': 'Nothing is shipped under this name, so there is nothing to copy.',
 };
 
-function CreateForm() {
+function CreateDialog({ onClose }: { onClose: () => void }) {
   const [point, setPoint] = useState<ExtensionPoint>('skill');
   const [name, setName] = useState('');
   const [content, setContent] = useState('');
-  useUnsavedChanges(name !== '' || content !== '');
   const create = useCreateCustomization();
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    create.mutate(
-      { point, name, ...(content.trim() !== '' && { content }) },
-      {
-        onSuccess: () => {
-          setName('');
-          setContent('');
-        },
-      },
-    );
-  }
-
   return (
-    <form className="customization-create" aria-label="New customization" onSubmit={submit}>
+    <FormDialog
+      title={CUSTOMIZATION_LABEL.create}
+      submitLabel="Add customization"
+      wide
+      ready={name !== ''}
+      pending={create.isPending}
+      dirty={name !== '' || content !== ''}
+      onSubmit={() => {
+        create.mutate(
+          { point, name, ...(content.trim() !== '' && { content }) },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
       <div className="form-row">
         <label className="field">
           <span>{CUSTOMIZATION_LABEL.kind}</span>
@@ -74,7 +74,7 @@ function CreateForm() {
             <option value="output-style">{POINT_LABELS['output-style']}</option>
           </select>
         </label>
-        <label className="field">
+        <label className="field customization-name-field">
           <span>{CUSTOMIZATION_LABEL.name}</span>
           <input
             className="mono"
@@ -100,61 +100,81 @@ function CreateForm() {
           }}
         />
       </label>
-      <Button type="submit" variant="primary" disabled={create.isPending || name === ''}>
-        Add customization
-      </Button>
       <FormError
         message={problemMessage(create.error, MESSAGES, 'Could not add the customization.')}
       />
-    </form>
+    </FormDialog>
   );
 }
 
-function EditForm({ item, onDone }: { item: Customization; onDone: () => void }) {
+function EditDialog({ item, onClose }: { item: Customization; onClose: () => void }) {
   const [content, setContent] = useState(item.content);
-  useUnsavedChanges(content !== item.content);
   const update = useUpdateCustomization();
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    update.mutate(
-      { point: item.point, name: item.name, version: item.version, content },
-      { onSuccess: onDone },
-    );
-  }
-
   return (
-    <form aria-label={`Edit ${item.name}`} onSubmit={submit}>
-      <Input
-        multiline
-        className="customization-content"
-        aria-label={`Text of ${item.name}`}
-        value={content}
-        onChange={(text) => {
-          setContent(text);
-        }}
-      />
-      <div className="form-row">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={update.isPending || content === item.content}
-        >
-          Save
-        </Button>
-        <Button type="button" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
+    <FormDialog
+      title={`Edit ${item.name}`}
+      submitLabel="Save"
+      wide
+      ready={content !== item.content}
+      pending={update.isPending}
+      dirty={content !== item.content}
+      onSubmit={() => {
+        update.mutate(
+          { point: item.point, name: item.name, version: item.version, content },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{CUSTOMIZATION_LABEL.text}</span>
+        <Input
+          multiline
+          className="customization-content"
+          value={content}
+          onChange={(text) => {
+            setContent(text);
+          }}
+        />
+      </label>
       <FormError message={problemMessage(update.error, MESSAGES, 'Could not save the text.')} />
-    </form>
+    </FormDialog>
+  );
+}
+
+function ResetDialog({ item, onClose }: { item: Customization; onClose: () => void }) {
+  const remove = useDeleteCustomization();
+  return (
+    <FormDialog
+      title={`Reset ${item.name}`}
+      hint={
+        <>
+          Drop <strong>{item.name}</strong>? The shipped file, if any, is in charge again.
+        </>
+      }
+      submitLabel="Drop"
+      danger
+      ready
+      pending={remove.isPending}
+      onSubmit={() => {
+        remove.mutate(
+          { point: item.point, name: item.name, version: item.version },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
+      <FormError
+        message={problemMessage(remove.error, MESSAGES, 'Could not drop the customization.')}
+      />
+    </FormDialog>
   );
 }
 
 function Row({ item }: { item: Customization }) {
   const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view');
   const update = useUpdateCustomization();
-  const remove = useDeleteCustomization();
   const back = () => {
     setMode('view');
   };
@@ -171,40 +191,38 @@ function Row({ item }: { item: Customization }) {
             {STATE_LABELS[item.state]}
           </span>
         </div>
-        {mode === 'view' && (
-          <span className="project-actions">
-            <Button
-              type="button"
-              onClick={() => {
-                setMode('edit');
-              }}
-            >
-              Edit {item.name}
-            </Button>{' '}
-            <Button
-              type="button"
-              disabled={update.isPending}
-              onClick={() => {
-                update.mutate({
-                  point: item.point,
-                  name: item.name,
-                  version: item.version,
-                  enabled: !item.enabled,
-                });
-              }}
-            >
-              {item.enabled ? `Disable ${item.name}` : `Enable ${item.name}`}
-            </Button>{' '}
-            <Button
-              type="button"
-              onClick={() => {
-                setMode('delete');
-              }}
-            >
-              Reset {item.name}
-            </Button>
-          </span>
-        )}
+        <span className="project-actions">
+          <Button
+            aria-label={`Edit ${item.name}`}
+            onClick={() => {
+              setMode('edit');
+            }}
+          >
+            Edit
+          </Button>
+          <Button
+            disabled={update.isPending}
+            aria-label={item.enabled ? `Disable ${item.name}` : `Enable ${item.name}`}
+            onClick={() => {
+              update.mutate({
+                point: item.point,
+                name: item.name,
+                version: item.version,
+                enabled: !item.enabled,
+              });
+            }}
+          >
+            {item.enabled ? 'Disable' : 'Enable'}
+          </Button>
+          <Button
+            aria-label={`Reset ${item.name}`}
+            onClick={() => {
+              setMode('delete');
+            }}
+          >
+            Reset
+          </Button>
+        </span>
       </div>
       {item.problems.map((problem) => (
         <p key={`${problem.code}:${problem.message}`} className="form-error">
@@ -216,36 +234,10 @@ function Row({ item }: { item: Customization }) {
           {warning.message}
         </p>
       ))}
-      {mode === 'edit' && <EditForm item={item} onDone={back} />}
-      {mode === 'delete' && (
-        <div role="group" aria-label={`Reset ${item.name}`}>
-          <p>
-            Drop <strong>{item.name}</strong>? The shipped file, if any, is in charge again.
-          </p>
-          <Button
-            type="button"
-            variant="danger"
-            disabled={remove.isPending}
-            onClick={() => {
-              remove.mutate(
-                { point: item.point, name: item.name, version: item.version },
-                { onSuccess: back },
-              );
-            }}
-          >
-            Drop
-          </Button>{' '}
-          <Button type="button" onClick={back}>
-            Keep
-          </Button>
-        </div>
-      )}
+      {mode === 'edit' && <EditDialog item={item} onClose={back} />}
+      {mode === 'delete' && <ResetDialog item={item} onClose={back} />}
       <FormError
-        message={problemMessage(
-          update.error ?? remove.error,
-          MESSAGES,
-          'Could not change the customization.',
-        )}
+        message={problemMessage(update.error, MESSAGES, 'Could not change the customization.')}
       />
     </li>
   );
@@ -255,12 +247,24 @@ export function CustomizationsSection() {
   const customizations = useQuery(customizationsQuery());
   const items = customizations.data ?? [];
   const label = useSectionLabel('Customizations');
+  const [creating, setCreating] = useState(false);
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
-      <p className="muted">
-        Your own skills and output styles. They replace a shipped one of the same name or come on
-        top; a text with problems leaves the shipped file in charge.
-      </p>
+      <div className="settings-card-head">
+        <p className="muted">
+          Your own skills and output styles. They replace a shipped one of the same name or come on
+          top; a text with problems leaves the shipped file in charge.
+        </p>
+        <Button
+          variant="primary"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setCreating(true);
+          }}
+        >
+          {CUSTOMIZATION_LABEL.create}
+        </Button>
+      </div>
       {customizations.isError && <FormError message="Could not load the customizations." />}
       {customizations.data && items.length === 0 && (
         <p className="muted">Nothing is customized yet.</p>
@@ -270,7 +274,13 @@ export function CustomizationsSection() {
           <Row key={`${item.point}/${item.name}`} item={item} />
         ))}
       </ul>
-      <CreateForm />
+      {creating && (
+        <CreateDialog
+          onClose={() => {
+            setCreating(false);
+          }}
+        />
+      )}
     </Panel>
   );
 }

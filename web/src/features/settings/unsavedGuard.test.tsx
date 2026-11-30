@@ -110,6 +110,12 @@ const routes = {
   'GET /api/v1/snippets': () => json(200, { items: [snippet] }),
 };
 
+// Opens a settings dialog with its button; the dialog takes the button's name unless told.
+async function dialogOf(button: string, title = button) {
+  await userEvent.click(await screen.findByRole('button', { name: button }));
+  return within(screen.getByRole('dialog', { name: title }));
+}
+
 function nav() {
   return screen.getByRole('navigation', { name: 'Settings sections' });
 }
@@ -283,56 +289,51 @@ describe('every form that holds unsent text reports it', () => {
 
   it('the new project', async () => {
     await guarded('/settings#projects', async () => {
-      const form = await screen.findByRole('form', { name: 'New project' });
-      await userEvent.type(within(form).getByRole('textbox', { name: 'Key' }), 'AB');
+      const form = await dialogOf('New project');
+      await userEvent.type(form.getByRole('textbox', { name: 'Key' }), 'AB');
     });
   });
 
   it('a new project form that is empty does not', async () => {
     fakeApi(routes);
     renderApp('/settings#projects');
-    await screen.findByRole('form', { name: 'New project' });
+    await dialogOf('New project');
     await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
     expect(question()).toBeNull();
   });
 
   it('the rename of a project', async () => {
     await guarded('/settings#projects', async () => {
-      await userEvent.click(await screen.findByRole('button', { name: 'Rename ARC' }));
-      const form = screen.getByRole('form', { name: 'Rename ARC' });
-      await userEvent.type(within(form).getByRole('textbox'), ' more');
+      const form = await dialogOf('Rename ARC');
+      await userEvent.type(form.getByRole('textbox'), ' more');
     });
   });
 
   it('the new account', async () => {
     await guarded('/settings#accounts', async () => {
-      const form = await screen.findByRole('form', { name: 'New account' });
-      await userEvent.type(within(form).getByRole('textbox', { name: 'Name' }), 'W');
+      const form = await dialogOf('Add account', 'New account');
+      await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'W');
     });
   });
 
   it('the run token of an account', async () => {
     await guarded('/settings#accounts', async () => {
-      const row = await screen.findByRole('listitem', { name: 'Max' });
-      await userEvent.type(within(row).getByLabelText('Run token'), 'sk-ant');
+      const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+      await userEvent.type(form.getByLabelText('Run token'), 'sk-ant');
     });
   });
 
   it('the rename of an account', async () => {
     await guarded('/settings#accounts', async () => {
-      await userEvent.click(await screen.findByRole('button', { name: 'Rename Max' }));
-      const form = screen.getByRole('form', { name: 'Rename Max' });
-      await userEvent.type(within(form).getByRole('textbox'), ' more');
+      const form = await dialogOf('Edit Max');
+      await userEvent.type(form.getByRole('textbox', { name: 'Name' }), ' more');
     });
   });
 
   it('a limit that is typed and not yet sent', async () => {
     await guarded('/settings#accounts', async () => {
-      const row = await screen.findByRole('listitem', { name: 'Max' });
-      await userEvent.type(
-        within(row).getByRole('textbox', { name: '5 hours limit in percent' }),
-        '5',
-      );
+      const form = await dialogOf('Edit Max');
+      await userEvent.type(form.getByRole('textbox', { name: '5 hours limit in percent' }), '5');
     });
   });
 
@@ -346,31 +347,29 @@ describe('every form that holds unsent text reports it', () => {
 
   it('the new customization', async () => {
     await guarded('/settings#customizations', async () => {
-      const form = await screen.findByRole('form', { name: 'New customization' });
-      await userEvent.type(within(form).getByRole('textbox', { name: 'Name' }), 'my-skill');
+      const form = await dialogOf('New customization');
+      await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'my-skill');
     });
   });
 
   it('an edit of a customization', async () => {
     await guarded('/settings#customizations', async () => {
-      await userEvent.click(await screen.findByRole('button', { name: 'Edit review' }));
-      const editor = screen.getByRole('form', { name: 'Edit review' });
-      await userEvent.type(within(editor).getByRole('textbox'), ' more');
+      const editor = await dialogOf('Edit review');
+      await userEvent.type(editor.getByRole('textbox'), ' more');
     });
   });
 
   it('the new snippet', async () => {
     await guarded('/settings#snippets', async () => {
-      const form = await screen.findByRole('form', { name: 'New snippet' });
-      await userEvent.type(within(form).getByRole('textbox', { name: 'Name' }), 'Mine');
+      const form = await dialogOf('New snippet');
+      await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Mine');
     });
   });
 
   it('an edit of a snippet', async () => {
     await guarded('/settings#snippets', async () => {
-      await userEvent.click(await screen.findByRole('button', { name: 'Edit Red links' }));
-      const editor = screen.getByRole('form', { name: 'Edit Red links' });
-      await userEvent.type(within(editor).getByRole('textbox', { name: 'Name of Red links' }), 'x');
+      const editor = await dialogOf('Edit Red links');
+      await userEvent.type(editor.getByRole('textbox', { name: 'Name' }), 'x');
     });
   });
 

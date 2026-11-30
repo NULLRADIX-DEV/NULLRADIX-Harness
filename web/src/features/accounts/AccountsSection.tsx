@@ -25,6 +25,7 @@ import {
 import './accounts.css';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
+import { FormDialog } from '../settings/FormDialog';
 
 export const NAME_MAX_LENGTH = 60;
 export const CONFLICT_MESSAGE = 'This account changed in the meantime. The list is up to date now.';
@@ -38,350 +39,6 @@ const MESSAGES = {
     'This does not look like a token of `claude setup-token`. It starts with sk-ant-oat.',
   'secret-store-failed': 'The system secret store did not answer. Try again in a moment.',
 };
-
-function AddAccountForm() {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [dir, setDir] = useState('');
-  useUnsavedChanges(name !== '' || email !== '' || dir !== '');
-  const create = useCreateAccount();
-  const createWithLogin = useCreateAccountLogin();
-  const busy = create.isPending || createWithLogin.isPending;
-
-  function reset() {
-    setName('');
-    setEmail('');
-    setDir('');
-  }
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    create.mutate(
-      { name, ...(dir.trim() === '' ? {} : { configDir: dir.trim() }) },
-      { onSuccess: reset },
-    );
-  }
-
-  function addAndLogIn() {
-    createWithLogin.mutate(
-      {
-        ...(name.trim() === '' ? {} : { name }),
-        ...(email.trim() === '' ? {} : { email: email.trim() }),
-      },
-      { onSuccess: reset },
-    );
-  }
-
-  return (
-    <form className="account-add" aria-label="New account" onSubmit={submit}>
-      <div className="form-row">
-        <label className="field account-name-field">
-          <span>{ACCOUNT_LABEL.name}</span>
-          <input
-            value={name}
-            maxLength={NAME_MAX_LENGTH}
-            autoComplete="off"
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-          />
-        </label>
-        <label className="field account-name-field">
-          <span>{ACCOUNT_LABEL.email}</span>
-          <input
-            type="email"
-            value={email}
-            placeholder="me@example.com"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => {
-              setEmail(event.target.value);
-            }}
-          />
-        </label>
-        <Button type="submit" disabled={busy || name.trim() === ''}>
-          Add account
-        </Button>
-        <Button type="button" variant="primary" disabled={busy} onClick={addAndLogIn}>
-          Add and log in with Claude
-        </Button>
-      </div>
-      <p className="field-hint muted">
-        The email is optional and fills the login page. Without a name, the account is named after
-        the email once it is logged in.
-      </p>
-      <details className="account-more">
-        <summary>{ACCOUNT_LABEL.existingFolder}</summary>
-        <label className="field">
-          <span>{ACCOUNT_LABEL.folder}</span>
-          <input
-            className="mono"
-            value={dir}
-            placeholder="~/.mcacc/work/claude"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => {
-              setDir(event.target.value);
-            }}
-          />
-        </label>
-        <p className="field-hint muted">
-          For a folder where Claude Code is already logged in. Without one, the account gets its own
-          folder.
-        </p>
-      </details>
-      <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the account.')} />
-      <FormError
-        message={problemMessage(createWithLogin.error, MESSAGES, 'Could not add the account.')}
-      />
-    </form>
-  );
-}
-
-function LimitInput({
-  label,
-  value,
-  disabled,
-  onSave,
-}: {
-  label: string;
-  value: number | null | undefined;
-  disabled: boolean;
-  onSave: (limit: number | null) => void;
-}) {
-  const shown = value === null || value === undefined ? '' : String(value);
-  const [text, setText] = useState(shown);
-  const [invalid, setInvalid] = useState(false);
-  const [seen, setSeen] = useState(shown);
-  useUnsavedChanges(text.trim() !== shown);
-
-  // follow the stored value when it changes elsewhere
-  if (seen !== shown) {
-    setSeen(shown);
-    setText(shown);
-    setInvalid(false);
-  }
-
-  function save() {
-    const trimmed = text.trim();
-    if (trimmed === shown) {
-      setInvalid(false);
-      return;
-    }
-    const limit = trimmed === '' ? null : Number(trimmed);
-    if (limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= 100)) {
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
-    onSave(limit);
-  }
-
-  return (
-    <label className="account-limit">
-      <span>{label}</span>
-      <input
-        className="short"
-        inputMode="numeric"
-        value={text}
-        placeholder="-"
-        disabled={disabled}
-        aria-invalid={invalid}
-        aria-label={`${label} limit in percent`}
-        onChange={(event) => {
-          setText(event.target.value);
-        }}
-        onBlur={save}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') save();
-        }}
-      />
-      <span>%</span>
-      {invalid && (
-        <span className="form-error" role="alert">
-          {LIMIT_MESSAGE}
-        </span>
-      )}
-    </label>
-  );
-}
-
-function RunToken({ account }: { account: Account }) {
-  const [token, setToken] = useState('');
-  useUnsavedChanges(token !== '');
-  const set = useSetRunToken();
-  const clear = useClearRunToken();
-  const busy = set.isPending || clear.isPending;
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    set.mutate(
-      { id: account.id, token: token.trim(), version: account.version },
-      {
-        onSuccess: () => {
-          setToken('');
-          set.reset();
-        },
-      },
-    );
-  }
-
-  if (account.hasRunToken) {
-    return (
-      <div className="account-token">
-        <span>{ACCOUNT_LABEL.runToken}</span>
-        <span className="account-badge">set</span>
-        <Button
-          type="button"
-          disabled={busy}
-          aria-label={`Remove the run token of ${account.name}`}
-          onClick={() => {
-            clear.mutate({ id: account.id, version: account.version });
-          }}
-        >
-          Remove
-        </Button>
-        <FormError
-          message={problemMessage(clear.error, MESSAGES, 'Could not remove the run token.')}
-        />
-      </div>
-    );
-  }
-  return (
-    <form className="account-token" aria-label={`Run token of ${account.name}`} onSubmit={submit}>
-      <label className="field account-token-field">
-        <span>{ACCOUNT_LABEL.runToken}</span>
-        <input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={token}
-          placeholder="sk-ant-oat01-..."
-          onChange={(event) => {
-            setToken(event.target.value);
-          }}
-        />
-      </label>
-      <Button type="submit" disabled={busy || token.trim() === ''}>
-        Save token
-      </Button>
-      <p className="field-hint muted">
-        Create it in a terminal with <code>claude setup-token</code>. It is kept in the system
-        secret store and never shown again.
-      </p>
-      <FormError message={problemMessage(set.error, MESSAGES, 'Could not store the run token.')} />
-    </form>
-  );
-}
-
-function RenameForm({ account, onDone }: { account: Account; onDone: () => void }) {
-  const [name, setName] = useState(account.name);
-  useUnsavedChanges(name !== account.name);
-  const update = useUpdateAccount();
-  const trimmed = name.trim();
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    update.mutate({ id: account.id, name, version: account.version }, { onSuccess: onDone });
-  }
-
-  return (
-    <form className="project-edit" aria-label={`Rename ${account.name}`} onSubmit={submit}>
-      <div className="form-row">
-        <label className="field account-name-field">
-          <span className="visually-hidden">{ACCOUNT_LABEL.name}</span>
-          <input
-            value={name}
-            maxLength={NAME_MAX_LENGTH}
-            autoComplete="off"
-            autoFocus
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') onDone();
-            }}
-          />
-        </label>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={update.isPending || trimmed === '' || trimmed === account.name}
-        >
-          Save
-        </Button>
-        <Button type="button" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
-      <FormError
-        message={problemMessage(update.error, MESSAGES, 'Could not rename the account.')}
-      />
-    </form>
-  );
-}
-
-function RemoveConfirm({
-  account,
-  accountsDir,
-  onDone,
-}: {
-  account: Account;
-  accountsDir: string;
-  onDone: () => void;
-}) {
-  const [deleteDir, setDeleteDir] = useState(false);
-  const remove = useDeleteAccount();
-  const own = account.configDir?.startsWith(accountsDir) === true;
-
-  return (
-    <div
-      className="project-confirm"
-      role="group"
-      aria-label={`Remove ${account.name}`}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onDone();
-      }}
-    >
-      <p>
-        Remove <strong>{account.name}</strong>? Its run token is forgotten. This cannot be undone.
-      </p>
-      {own && (
-        <label className="account-check">
-          <input
-            type="checkbox"
-            checked={deleteDir}
-            onChange={(event) => {
-              setDeleteDir(event.target.checked);
-            }}
-          />
-          <span>Also delete its Claude folder with the login</span>
-        </label>
-      )}
-      <div className="form-row">
-        <Button
-          type="button"
-          variant="danger"
-          disabled={remove.isPending}
-          onClick={() => {
-            remove.mutate(
-              { id: account.id, version: account.version, deleteDir: own && deleteDir },
-              { onSuccess: onDone },
-            );
-          }}
-        >
-          Remove
-        </Button>
-        <Button type="button" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
-      <FormError
-        message={problemMessage(remove.error, MESSAGES, 'Could not remove the account.')}
-      />
-    </div>
-  );
-}
 
 export const REASONS = {
   disabled: 'No limits are read while the account is disabled.',
@@ -579,7 +236,353 @@ function UsageLine({ account, status }: { account: Account; status: AccountStatu
   );
 }
 
-type RowMode = 'view' | 'rename' | 'remove';
+function AddAccountDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [dir, setDir] = useState('');
+  const create = useCreateAccount();
+  const createWithLogin = useCreateAccountLogin();
+  const busy = create.isPending || createWithLogin.isPending;
+
+  function addAndLogIn() {
+    createWithLogin.mutate(
+      {
+        ...(name.trim() === '' ? {} : { name }),
+        ...(email.trim() === '' ? {} : { email: email.trim() }),
+      },
+      { onSuccess: onClose },
+    );
+  }
+
+  return (
+    <FormDialog
+      title="New account"
+      hint="The email is optional and fills the login page. Without a name, the account is named after the email once it is logged in."
+      submitLabel="Add and log in with Claude"
+      ready
+      pending={busy}
+      dirty={name !== '' || email !== '' || dir !== ''}
+      onSubmit={addAndLogIn}
+      onClose={onClose}
+      secondary={{
+        label: ACCOUNT_LABEL.add,
+        ready: name.trim() !== '',
+        onClick: () => {
+          create.mutate(
+            { name, ...(dir.trim() === '' ? {} : { configDir: dir.trim() }) },
+            { onSuccess: onClose },
+          );
+        },
+      }}
+    >
+      <label className="field">
+        <span>{ACCOUNT_LABEL.name}</span>
+        <input
+          value={name}
+          maxLength={NAME_MAX_LENGTH}
+          autoComplete="off"
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </label>
+      <label className="field">
+        <span>{ACCOUNT_LABEL.email}</span>
+        <input
+          type="email"
+          value={email}
+          placeholder="me@example.com"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => {
+            setEmail(event.target.value);
+          }}
+        />
+      </label>
+      <details className="account-more">
+        <summary>{ACCOUNT_LABEL.existingFolder}</summary>
+        <label className="field">
+          <span>{ACCOUNT_LABEL.folder}</span>
+          <input
+            className="mono"
+            value={dir}
+            placeholder="~/.mcacc/work/claude"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              setDir(event.target.value);
+            }}
+          />
+        </label>
+        <p className="field-hint muted">
+          For a folder where Claude Code is already logged in, added with Add account. Without one,
+          the account gets its own folder.
+        </p>
+      </details>
+      <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the account.')} />
+      <FormError
+        message={problemMessage(createWithLogin.error, MESSAGES, 'Could not add the account.')}
+      />
+    </FormDialog>
+  );
+}
+
+function limitText(value: number | null | undefined): string {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+// A whole number from 1 to 100, null for an empty field, undefined for anything else.
+function parseLimit(text: string): number | null | undefined {
+  const trimmed = text.trim();
+  if (trimmed === '') return null;
+  const limit = Number(trimmed);
+  return Number.isInteger(limit) && limit >= 1 && limit <= 100 ? limit : undefined;
+}
+
+function LimitField({
+  label,
+  value,
+  invalid,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  invalid: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="field account-limit-field">
+      <span>{label}</span>
+      <span className="account-limit">
+        <input
+          className="short"
+          inputMode="numeric"
+          value={value}
+          placeholder="-"
+          aria-invalid={invalid}
+          aria-label={`${label} limit in percent`}
+          onChange={(event) => {
+            onChange(event.target.value);
+          }}
+        />
+        <span aria-hidden="true">%</span>
+      </span>
+    </label>
+  );
+}
+
+function EditAccountDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+  const [name, setName] = useState(account.name);
+  const [five, setFive] = useState(limitText(account.limitFiveHour));
+  const [week, setWeek] = useState(limitText(account.limitWeek));
+  const update = useUpdateAccount();
+  const fiveLimit = parseLimit(five);
+  const weekLimit = parseLimit(week);
+  const trimmed = name.trim();
+  const changes = {
+    ...(trimmed !== account.name && { name }),
+    ...(five.trim() !== limitText(account.limitFiveHour) &&
+      fiveLimit !== undefined && { limitFiveHour: fiveLimit }),
+    ...(week.trim() !== limitText(account.limitWeek) &&
+      weekLimit !== undefined && { limitWeek: weekLimit }),
+  };
+  const invalid = fiveLimit === undefined || weekLimit === undefined;
+
+  return (
+    <FormDialog
+      title={`Edit ${account.name}`}
+      submitLabel="Save"
+      ready={trimmed !== '' && !invalid && Object.keys(changes).length > 0}
+      pending={update.isPending}
+      dirty={
+        name !== account.name ||
+        five !== limitText(account.limitFiveHour) ||
+        week !== limitText(account.limitWeek)
+      }
+      onSubmit={() => {
+        update.mutate(
+          { id: account.id, version: account.version, ...changes },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{ACCOUNT_LABEL.name}</span>
+        <input
+          value={name}
+          maxLength={NAME_MAX_LENGTH}
+          autoComplete="off"
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </label>
+      <fieldset className="account-limits">
+        <legend>Usage limits</legend>
+        <p className="field-hint muted">
+          Runs stop using the account once it reached a limit. Empty fields set no limit.
+        </p>
+        <div className="form-row">
+          <LimitField
+            label="5 hours"
+            value={five}
+            invalid={fiveLimit === undefined}
+            onChange={setFive}
+          />
+          <LimitField
+            label="Week"
+            value={week}
+            invalid={weekLimit === undefined}
+            onChange={setWeek}
+          />
+        </div>
+        {invalid && (
+          <p className="form-error" role="alert">
+            {LIMIT_MESSAGE}
+          </p>
+        )}
+      </fieldset>
+      <FormError message={problemMessage(update.error, MESSAGES, 'Could not save the account.')} />
+    </FormDialog>
+  );
+}
+
+function RunTokenDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+  const [token, setToken] = useState('');
+  const set = useSetRunToken();
+  return (
+    <FormDialog
+      title={`Run token of ${account.name}`}
+      hint={
+        <>
+          Create it in a terminal with <code>claude setup-token</code>. It is kept in the system
+          secret store and never shown again.
+        </>
+      }
+      submitLabel="Save token"
+      ready={token.trim() !== ''}
+      pending={set.isPending}
+      dirty={token !== ''}
+      onSubmit={() => {
+        set.mutate(
+          { id: account.id, token: token.trim(), version: account.version },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{ACCOUNT_LABEL.runToken}</span>
+        <input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={token}
+          placeholder="sk-ant-oat01-..."
+          onChange={(event) => {
+            setToken(event.target.value);
+          }}
+        />
+      </label>
+      <FormError message={problemMessage(set.error, MESSAGES, 'Could not store the run token.')} />
+    </FormDialog>
+  );
+}
+
+function RemoveDialog({
+  account,
+  accountsDir,
+  onClose,
+}: {
+  account: Account;
+  accountsDir: string;
+  onClose: () => void;
+}) {
+  const [deleteDir, setDeleteDir] = useState(false);
+  const remove = useDeleteAccount();
+  const own = account.configDir?.startsWith(accountsDir) === true;
+
+  return (
+    <FormDialog
+      title={`Remove ${account.name}`}
+      hint={
+        <>
+          Remove <strong>{account.name}</strong>? Its run token is forgotten. This cannot be undone.
+        </>
+      }
+      submitLabel="Remove"
+      danger
+      ready
+      pending={remove.isPending}
+      onSubmit={() => {
+        remove.mutate(
+          { id: account.id, version: account.version, deleteDir: own && deleteDir },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
+      {own && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={deleteDir}
+            onChange={(event) => {
+              setDeleteDir(event.target.checked);
+            }}
+          />
+          <span>Also delete its Claude folder with the login</span>
+        </label>
+      )}
+      <FormError
+        message={problemMessage(remove.error, MESSAGES, 'Could not remove the account.')}
+      />
+    </FormDialog>
+  );
+}
+
+function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void }) {
+  const clear = useClearRunToken();
+  return (
+    <div className="account-token">
+      <span>{ACCOUNT_LABEL.runToken}</span>
+      {account.hasRunToken ? (
+        <>
+          <span className="account-badge">set</span>
+          <Button
+            disabled={clear.isPending}
+            aria-label={`Remove the run token of ${account.name}`}
+            onClick={() => {
+              clear.mutate({ id: account.id, version: account.version });
+            }}
+          >
+            Remove
+          </Button>
+        </>
+      ) : (
+        <>
+          <span className="muted">not set</span>
+          <Button aria-label={`Set the run token of ${account.name}`} onClick={onSet}>
+            Set
+          </Button>
+        </>
+      )}
+      <FormError
+        message={problemMessage(clear.error, MESSAGES, 'Could not remove the run token.')}
+      />
+    </div>
+  );
+}
+
+function limitsText(account: Account): string {
+  const five = limitText(account.limitFiveHour);
+  const week = limitText(account.limitWeek);
+  if (five === '' && week === '') return 'No usage limits';
+  return `Limits: 5 hours ${five === '' ? '-' : `${five}%`}, week ${week === '' ? '-' : `${week}%`}`;
+}
+
+type RowMode = 'view' | 'edit' | 'token' | 'remove';
 
 function AccountRow({
   account,
@@ -611,52 +614,43 @@ function AccountRow({
         {paused && (
           <span className="account-badge">paused until {resetTime(account.pausedUntil)}</span>
         )}
-        {mode === 'view' && (
-          <span className="project-actions">
-            {paused && (
-              <Button
-                type="button"
-                aria-label={`Resume ${account.name}`}
-                disabled={resume.isPending}
-                onClick={() => {
-                  resume.mutate(account.id);
-                }}
-              >
-                Resume
-              </Button>
-            )}
+        <span className="project-actions">
+          {paused && (
             <Button
-              type="button"
-              aria-label={`Rename ${account.name}`}
+              aria-label={`Resume ${account.name}`}
+              disabled={resume.isPending}
               onClick={() => {
-                setMode('rename');
+                resume.mutate(account.id);
               }}
             >
-              Rename
+              Resume
             </Button>
-            {account.slug !== 'default' && (
-              <Button
-                type="button"
-                aria-label={`Remove ${account.name}`}
-                onClick={() => {
-                  setMode('remove');
-                }}
-              >
-                Remove
-              </Button>
-            )}
-          </span>
-        )}
+          )}
+          <Button
+            aria-label={`Edit ${account.name}`}
+            onClick={() => {
+              setMode('edit');
+            }}
+          >
+            Edit
+          </Button>
+          {account.slug !== 'default' && (
+            <Button
+              aria-label={`Remove ${account.name}`}
+              onClick={() => {
+                setMode('remove');
+              }}
+            >
+              Remove
+            </Button>
+          )}
+        </span>
       </div>
       {account.configDir && <p className="account-dir mono muted">{account.configDir}</p>}
       <UsageLine account={account} status={status} />
       <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? false} />
-      {mode === 'rename' && <RenameForm account={account} onDone={back} />}
-      {mode === 'remove' && (
-        <RemoveConfirm account={account} accountsDir={accountsDir} onDone={back} />
-      )}
       <div className="account-settings">
-        <label className="account-check">
+        <label className="check">
           <input
             type="checkbox"
             checked={account.enabled}
@@ -671,7 +665,7 @@ function AccountRow({
           />
           <span>{ACCOUNT_LABEL.enabled}</span>
         </label>
-        <label className="account-check">
+        <label className="check">
           <input
             type="checkbox"
             checked={account.fallback}
@@ -686,25 +680,20 @@ function AccountRow({
           />
           <span>{ACCOUNT_LABEL.fallback}</span>
         </label>
-        <LimitInput
-          label="5 hours"
-          value={account.limitFiveHour}
-          disabled={update.isPending}
-          onSave={(limit) => {
-            update.mutate({ id: account.id, limitFiveHour: limit, version: account.version });
-          }}
-        />
-        <LimitInput
-          label="Week"
-          value={account.limitWeek}
-          disabled={update.isPending}
-          onSave={(limit) => {
-            update.mutate({ id: account.id, limitWeek: limit, version: account.version });
-          }}
-        />
+        <span className="muted">{limitsText(account)}</span>
       </div>
       <FormError message={problemMessage(update.error, MESSAGES, 'Could not save the account.')} />
-      <RunToken account={account} />
+      <RunTokenLine
+        account={account}
+        onSet={() => {
+          setMode('token');
+        }}
+      />
+      {mode === 'edit' && <EditAccountDialog account={account} onClose={back} />}
+      {mode === 'token' && <RunTokenDialog account={account} onClose={back} />}
+      {mode === 'remove' && (
+        <RemoveDialog account={account} accountsDir={accountsDir} onClose={back} />
+      )}
     </li>
   );
 }
@@ -730,15 +719,33 @@ function AccountList() {
 
 export function AccountsSection() {
   const label = useSectionLabel('Accounts');
+  const [adding, setAdding] = useState(false);
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
-      <p className="muted account-note">
-        Runs can be spread over several Claude logins. Using several subscriptions to get around the
-        limits of one may break Anthropic&apos;s terms, so use accounts meant for it, such as team
-        seats.
-      </p>
-      <AddAccountForm />
+      <div className="settings-card-head">
+        <p className="muted">
+          Runs can be spread over several Claude logins. Using several subscriptions to get around
+          the limits of one may break Anthropic&apos;s terms, so use accounts meant for it, such as
+          team seats.
+        </p>
+        <Button
+          variant="primary"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setAdding(true);
+          }}
+        >
+          {ACCOUNT_LABEL.add}
+        </Button>
+      </div>
       <AccountList />
+      {adding && (
+        <AddAccountDialog
+          onClose={() => {
+            setAdding(false);
+          }}
+        />
+      )}
     </Panel>
   );
 }

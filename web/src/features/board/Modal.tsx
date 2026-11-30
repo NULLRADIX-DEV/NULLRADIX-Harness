@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type SubmitEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type SubmitEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useSlotted } from '../../shared/ui/useSlotted';
 
@@ -42,6 +49,8 @@ export function Modal({
   children,
 }: ModalProps) {
   const ref = useRef<HTMLFormElement>(null);
+  // read while rendering: a field with autofocus inside takes the focus before any effect runs
+  const [opener] = useState(() => document.activeElement);
   // the theme styles only the visible shell; role, focus and Escape stay here
   const slotted = useSlotted('Dialog', { labelledBy, role, className, children }, children);
   const content = plain ? children : slotted.node;
@@ -49,12 +58,11 @@ export function Modal({
 
   useEffect(() => {
     const node = ref.current;
-    const previous = document.activeElement;
     // a field with autofocus took the focus while mounting
     if (node && !node.contains(document.activeElement)) (focusables(node)[0] ?? node).focus();
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) {
-        previous.focus();
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus();
         return;
       }
       // the opening button is gone: the dialog below, if any, takes the focus
@@ -63,7 +71,7 @@ export function Modal({
         .at(-1);
       below?.focus();
     };
-  }, []);
+  }, [opener]);
 
   function onKeyDown(event: KeyboardEvent<HTMLFormElement>) {
     const node = ref.current;

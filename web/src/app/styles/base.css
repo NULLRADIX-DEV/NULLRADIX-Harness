@@ -54,7 +54,8 @@ button {
   font: inherit;
 }
 
-input,
+/* Text fields only; checkboxes, radios and file pickers keep their own box */
+input:not([type='checkbox'], [type='radio'], [type='file']),
 select,
 textarea {
   min-height: var(--control-height);
@@ -97,7 +98,7 @@ textarea {
   font-size: 13px;
 }
 
-input:focus,
+input:not([type='checkbox'], [type='radio'], [type='file']):focus,
 select:focus,
 textarea:focus {
   outline: none;
@@ -109,6 +110,24 @@ textarea:focus {
 :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+/* A checkbox or radio with its text beside it */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .visually-hidden {

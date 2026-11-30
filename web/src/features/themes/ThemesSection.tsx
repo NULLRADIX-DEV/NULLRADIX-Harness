@@ -29,7 +29,7 @@ function CodeSwitch({ theme }: { theme: Theme }) {
   const set = useSetThemeCode();
   return (
     <div className="theme-code">
-      <label className="theme-check">
+      <label className="check">
         <input
           type="checkbox"
           role="switch"

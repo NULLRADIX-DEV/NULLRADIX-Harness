@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { SNIPPET_LABEL } from './labels';
 import { useSectionLabel } from '../settings/sectionContext';
-import { useUnsavedChanges } from '../settings/unsaved';
-import { useState, type SubmitEvent } from 'react';
+import { useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { snippetId } from '../../shared/lib/snippets';
 import { FormError } from '../../shared/ui/FormError';
@@ -16,6 +15,7 @@ import {
 import './snippets.css';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
+import { FormDialog } from '../settings/FormDialog';
 
 const NAME_MAX = 100;
 
@@ -28,27 +28,19 @@ const MESSAGES = {
   'snippet-too-large': 'The style text is larger than 64 KiB.',
 };
 
-function CreateForm({ taken }: { taken: readonly string[] }) {
-  const [name, setName] = useState('');
-  const [css, setCss] = useState('');
-  useUnsavedChanges(name !== '' || css !== '');
-  const create = useCreateSnippet();
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    create.mutate(
-      { id: snippetId(name, taken), name: name.trim(), css },
-      {
-        onSuccess: () => {
-          setName('');
-          setCss('');
-        },
-      },
-    );
-  }
-
+function SnippetFields({
+  name,
+  css,
+  onName,
+  onCss,
+}: {
+  name: string;
+  css: string;
+  onName: (name: string) => void;
+  onCss: (css: string) => void;
+}) {
   return (
-    <form className="snippet-create" aria-label="New snippet" onSubmit={submit}>
+    <>
       <label className="field">
         <span>{SNIPPET_LABEL.name}</span>
         <input
@@ -56,7 +48,7 @@ function CreateForm({ taken }: { taken: readonly string[] }) {
           maxLength={NAME_MAX}
           autoComplete="off"
           onChange={(event) => {
-            setName(event.target.value);
+            onName(event.target.value);
           }}
         />
       </label>
@@ -68,84 +60,97 @@ function CreateForm({ taken }: { taken: readonly string[] }) {
           spellCheck={false}
           placeholder="a { color: red; }"
           onChange={(event) => {
-            setCss(event.target.value);
+            onCss(event.target.value);
           }}
         />
       </label>
-      <Button type="submit" variant="primary" disabled={create.isPending || name.trim() === ''}>
-        Add snippet
-      </Button>
-      <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the snippet.')} />
-    </form>
+    </>
   );
 }
 
-function EditForm({ item, onDone }: { item: Snippet; onDone: () => void }) {
+function CreateDialog({ taken, onClose }: { taken: readonly string[]; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [css, setCss] = useState('');
+  const create = useCreateSnippet();
+  return (
+    <FormDialog
+      title={SNIPPET_LABEL.create}
+      submitLabel="Add snippet"
+      wide
+      ready={name.trim() !== ''}
+      pending={create.isPending}
+      dirty={name !== '' || css !== ''}
+      onSubmit={() => {
+        create.mutate(
+          { id: snippetId(name, taken), name: name.trim(), css },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
+      <SnippetFields name={name} css={css} onName={setName} onCss={setCss} />
+      <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the snippet.')} />
+    </FormDialog>
+  );
+}
+
+function EditDialog({ item, onClose }: { item: Snippet; onClose: () => void }) {
   const [name, setName] = useState(item.name);
   const [css, setCss] = useState(item.css);
-  useUnsavedChanges(name !== item.name || css !== item.css);
   const update = useUpdateSnippet();
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    update.mutate(
-      {
-        id: item.id,
-        version: item.version,
-        ...(name.trim() !== item.name && { name: name.trim() }),
-        ...(css !== item.css && { css }),
-      },
-      { onSuccess: onDone },
-    );
-  }
-
+  const changed = name.trim() !== item.name || css !== item.css;
   return (
-    <form aria-label={`Edit ${item.name}`} onSubmit={submit}>
-      <label className="field">
-        <span>Name of {item.name}</span>
-        <input
-          value={name}
-          maxLength={NAME_MAX}
-          autoComplete="off"
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-        />
-      </label>
-      <textarea
-        className="snippet-content"
-        aria-label={`Style of ${item.name}`}
-        value={css}
-        spellCheck={false}
-        onChange={(event) => {
-          setCss(event.target.value);
-        }}
-      />
-      <div className="form-row">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={
-            update.isPending ||
-            name.trim() === '' ||
-            (name.trim() === item.name && css === item.css)
-          }
-        >
-          Save
-        </Button>
-        <Button type="button" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
+    <FormDialog
+      title={`Edit ${item.name}`}
+      submitLabel="Save"
+      wide
+      ready={name.trim() !== '' && changed}
+      pending={update.isPending}
+      dirty={name !== item.name || css !== item.css}
+      onSubmit={() => {
+        update.mutate(
+          {
+            id: item.id,
+            version: item.version,
+            ...(name.trim() !== item.name && { name: name.trim() }),
+            ...(css !== item.css && { css }),
+          },
+          { onSuccess: onClose },
+        );
+      }}
+      onClose={onClose}
+    >
+      <SnippetFields name={name} css={css} onName={setName} onCss={setCss} />
       <FormError message={problemMessage(update.error, MESSAGES, 'Could not save the snippet.')} />
-    </form>
+    </FormDialog>
+  );
+}
+
+function DeleteDialog({ item, onClose }: { item: Snippet; onClose: () => void }) {
+  const remove = useDeleteSnippet();
+  return (
+    <FormDialog
+      title={`Delete ${item.name}`}
+      hint="Its style no longer applies. This cannot be undone."
+      submitLabel="Delete"
+      danger
+      ready
+      pending={remove.isPending}
+      onSubmit={() => {
+        remove.mutate({ id: item.id, version: item.version }, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <FormError
+        message={problemMessage(remove.error, MESSAGES, 'Could not delete the snippet.')}
+      />
+    </FormDialog>
   );
 }
 
 function Row({ item }: { item: Snippet }) {
   const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view');
   const update = useUpdateSnippet();
-  const remove = useDeleteSnippet();
   const back = () => {
     setMode('view');
   };
@@ -159,63 +164,38 @@ function Row({ item }: { item: Snippet }) {
             {item.id} - {item.enabled ? 'On' : 'Off'}
           </span>
         </div>
-        {mode === 'view' && (
-          <span className="project-actions">
-            <Button
-              type="button"
-              onClick={() => {
-                setMode('edit');
-              }}
-            >
-              Edit {item.name}
-            </Button>{' '}
-            <Button
-              type="button"
-              disabled={update.isPending}
-              onClick={() => {
-                update.mutate({ id: item.id, version: item.version, enabled: !item.enabled });
-              }}
-            >
-              {item.enabled ? `Turn off ${item.name}` : `Turn on ${item.name}`}
-            </Button>{' '}
-            <Button
-              type="button"
-              onClick={() => {
-                setMode('delete');
-              }}
-            >
-              Delete {item.name}
-            </Button>
-          </span>
-        )}
-      </div>
-      {mode === 'edit' && <EditForm item={item} onDone={back} />}
-      {mode === 'delete' && (
-        <div role="group" aria-label={`Delete ${item.name}`}>
-          <p>
-            Delete <strong>{item.name}</strong>? Its style no longer applies.
-          </p>
+        <span className="project-actions">
           <Button
-            type="button"
-            variant="danger"
-            disabled={remove.isPending}
+            aria-label={`Edit ${item.name}`}
             onClick={() => {
-              remove.mutate({ id: item.id, version: item.version }, { onSuccess: back });
+              setMode('edit');
+            }}
+          >
+            Edit
+          </Button>
+          <Button
+            disabled={update.isPending}
+            aria-label={item.enabled ? `Turn off ${item.name}` : `Turn on ${item.name}`}
+            onClick={() => {
+              update.mutate({ id: item.id, version: item.version, enabled: !item.enabled });
+            }}
+          >
+            {item.enabled ? 'Turn off' : 'Turn on'}
+          </Button>
+          <Button
+            aria-label={`Delete ${item.name}`}
+            onClick={() => {
+              setMode('delete');
             }}
           >
             Delete
-          </Button>{' '}
-          <Button type="button" onClick={back}>
-            Keep
           </Button>
-        </div>
-      )}
+        </span>
+      </div>
+      {mode === 'edit' && <EditDialog item={item} onClose={back} />}
+      {mode === 'delete' && <DeleteDialog item={item} onClose={back} />}
       <FormError
-        message={problemMessage(
-          update.error ?? remove.error,
-          MESSAGES,
-          'Could not change the snippet.',
-        )}
+        message={problemMessage(update.error, MESSAGES, 'Could not change the snippet.')}
       />
     </li>
   );
@@ -225,12 +205,24 @@ export function SnippetsSection() {
   const snippets = useQuery(snippetsQuery());
   const items = snippets.data ?? [];
   const label = useSectionLabel('CSS snippets');
+  const [creating, setCreating] = useState(false);
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
-      <p className="muted">
-        Your own styles on top of the theme. Snippets that are on apply in the order of this list;
-        links to other sites and imports are refused.
-      </p>
+      <div className="settings-card-head">
+        <p className="muted">
+          Your own styles on top of the theme. Snippets that are on apply in the order of this list;
+          links to other sites and imports are refused.
+        </p>
+        <Button
+          variant="primary"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setCreating(true);
+          }}
+        >
+          {SNIPPET_LABEL.create}
+        </Button>
+      </div>
       {snippets.isError && <FormError message="Could not load the snippets." />}
       {snippets.data && items.length === 0 && <p className="muted">No snippets yet.</p>}
       <ul className="snippet-list" aria-label="Snippets">
@@ -238,7 +230,14 @@ export function SnippetsSection() {
           <Row key={item.id} item={item} />
         ))}
       </ul>
-      <CreateForm taken={items.map((item) => item.id)} />
+      {creating && (
+        <CreateDialog
+          taken={items.map((item) => item.id)}
+          onClose={() => {
+            setCreating(false);
+          }}
+        />
+      )}
     </Panel>
   );
 }

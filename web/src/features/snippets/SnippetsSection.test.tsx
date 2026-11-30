@@ -95,7 +95,8 @@ describe('SnippetsSection', () => {
     const api = server([item()]);
     renderApp('/settings#snippets');
     await screen.findByText('Red links');
-    const form = within(screen.getByRole('form', { name: 'New snippet' }));
+    await userEvent.click(screen.getByRole('button', { name: 'New snippet' }));
+    let form = within(screen.getByRole('dialog', { name: 'New snippet' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Red links');
     await userEvent.click(form.getByRole('textbox', { name: 'Style' }));
     await userEvent.paste('b { color: blue }');
@@ -107,8 +108,11 @@ describe('SnippetsSection', () => {
       name: 'Red links',
       css: 'b { color: blue }',
     });
-    expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('');
+    expect(screen.queryByRole('dialog', { name: 'New snippet' })).not.toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole('button', { name: 'New snippet' }));
+    form = within(screen.getByRole('dialog', { name: 'New snippet' }));
+    expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('');
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Import');
     await userEvent.click(form.getByRole('textbox', { name: 'Style' }));
     await userEvent.paste("@import 'x.css';");
@@ -120,22 +124,22 @@ describe('SnippetsSection', () => {
     const api = server([item()]);
     renderApp('/settings#snippets');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Red links' }));
-    const editor = screen.getByRole('form', { name: 'Edit Red links' });
-    const text = within(editor).getByRole('textbox', { name: 'Style of Red links' });
+    const editor = screen.getByRole('dialog', { name: 'Edit Red links' });
+    const text = within(editor).getByRole('textbox', { name: 'Style' });
     await userEvent.clear(text);
     await userEvent.click(text);
     await userEvent.paste('a { color: darkred }');
     await userEvent.click(within(editor).getByRole('button', { name: 'Save' }));
     await waitFor(() => {
-      expect(screen.queryByRole('form', { name: 'Edit Red links' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Edit Red links' })).not.toBeInTheDocument();
     });
     const [request] = api.requests('PATCH /api/v1/snippets/red');
     expect(await request?.clone().json()).toEqual({ version: 1, css: 'a { color: darkred }' });
 
     api.set('PATCH /api/v1/snippets/red', () => problem(409, 'version-conflict', 'stale'));
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Red links' }));
-    const again = within(screen.getByRole('form', { name: 'Edit Red links' }));
-    await userEvent.type(again.getByRole('textbox', { name: 'Style of Red links' }), '!');
+    const again = within(screen.getByRole('dialog', { name: 'Edit Red links' }));
+    await userEvent.type(again.getByRole('textbox', { name: 'Style' }), '!');
     await userEvent.click(again.getByRole('button', { name: 'Save' }));
     expect(await again.findByRole('alert')).toHaveTextContent('changed in the meantime');
   });
@@ -154,11 +158,11 @@ describe('SnippetsSection', () => {
     const api = server([item()]);
     renderApp('/settings#snippets');
     await userEvent.click(await screen.findByRole('button', { name: 'Delete Red links' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(api.requests('DELETE /api/v1/snippets/red')).toHaveLength(0);
     await userEvent.click(screen.getByRole('button', { name: 'Delete Red links' }));
     await userEvent.click(
-      within(screen.getByRole('group', { name: 'Delete Red links' })).getByRole('button', {
+      within(screen.getByRole('alertdialog', { name: 'Delete Red links' })).getByRole('button', {
         name: 'Delete',
       }),
     );

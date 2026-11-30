@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { PROJECT_LABEL } from './labels';
 import { useSectionLabel } from '../settings/sectionContext';
-import { useUnsavedChanges } from '../settings/unsaved';
-import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
+import { useId, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
@@ -14,6 +13,7 @@ import {
 } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
+import { FormDialog } from '../settings/FormDialog';
 import { NAME_MAX_LENGTH } from './limits';
 import { ProjectKeyField, ProjectKeyHint, ProjectNameField } from './ProjectFields';
 
@@ -26,195 +26,133 @@ const MESSAGES = {
   'project-has-boards': 'This project still has boards. Delete them first under Manage boards.',
 };
 
-function CreateProjectForm() {
+function CreateProjectDialog({ onClose }: { onClose: () => void }) {
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
-  useUnsavedChanges(key !== '' || name !== '');
   const create = useCreateProject();
   const hintId = useId();
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    create.mutate(
-      { key, name },
-      {
-        onSuccess: () => {
-          setKey('');
-          setName('');
-        },
-      },
-    );
-  }
-
   return (
-    <form className="project-create" aria-label="New project" onSubmit={submit}>
-      <div className="form-row">
-        <ProjectKeyField
-          label={PROJECT_LABEL.key}
-          className="project-key-field"
-          value={key}
-          onChange={setKey}
-          hintId={hintId}
-        />
-        <ProjectNameField
-          label={PROJECT_LABEL.name}
-          className="project-name-field"
-          value={name}
-          onChange={setName}
-        />
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={create.isPending || key === '' || name.trim() === ''}
-        >
-          Create project
-        </Button>
-      </div>
+    <FormDialog
+      title={PROJECT_LABEL.create}
+      submitLabel="Create project"
+      ready={key !== '' && name.trim() !== ''}
+      pending={create.isPending}
+      dirty={key !== '' || name !== ''}
+      onSubmit={() => {
+        create.mutate({ key, name }, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <ProjectKeyField
+        label={PROJECT_LABEL.key}
+        className="project-key-field"
+        value={key}
+        onChange={setKey}
+        hintId={hintId}
+      />
       <ProjectKeyHint id={hintId} />
+      <ProjectNameField label={PROJECT_LABEL.name} value={name} onChange={setName} />
       <FormError
         message={problemMessage(create.error, MESSAGES, 'Could not create the project.')}
       />
-    </form>
+    </FormDialog>
   );
 }
 
-function RenameForm({ project, onDone }: { project: Project; onDone: () => void }) {
+function RenameDialog({ project, onClose }: { project: Project; onClose: () => void }) {
   const [name, setName] = useState(project.name);
-  useUnsavedChanges(name !== project.name);
   const rename = useRenameProject();
   const trimmed = name.trim();
-  const unchanged = trimmed === '' || trimmed === project.name;
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    rename.mutate({ id: project.id, name, version: project.version }, { onSuccess: onDone });
-  }
 
   return (
-    <form className="project-edit" aria-label={`Rename ${project.key}`} onSubmit={submit}>
-      <div className="form-row">
-        <label className="field project-name-field">
-          <span className="visually-hidden">{PROJECT_LABEL.name}</span>
-          <input
-            value={name}
-            maxLength={NAME_MAX_LENGTH}
-            autoComplete="off"
-            autoFocus
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') onDone();
-            }}
-          />
-        </label>
-        <Button type="submit" variant="primary" disabled={rename.isPending || unchanged}>
-          Save
-        </Button>
-        <Button type="button" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
+    <FormDialog
+      title={`Rename ${project.key}`}
+      submitLabel="Save"
+      ready={trimmed !== '' && trimmed !== project.name}
+      pending={rename.isPending}
+      dirty={name !== project.name}
+      onSubmit={() => {
+        rename.mutate({ id: project.id, name, version: project.version }, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{PROJECT_LABEL.name}</span>
+        <input
+          value={name}
+          maxLength={NAME_MAX_LENGTH}
+          autoComplete="off"
+          autoFocus
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </label>
       <FormError
         message={problemMessage(rename.error, MESSAGES, 'Could not rename the project.')}
       />
-    </form>
+    </FormDialog>
   );
 }
 
-function DeleteConfirm({ project, onDone }: { project: Project; onDone: () => void }) {
+function DeleteDialog({ project, onClose }: { project: Project; onClose: () => void }) {
   const remove = useDeleteProject();
-  const cancelButton = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    cancelButton.current?.focus();
-  }, []);
-
   return (
-    <div
-      className="project-confirm"
-      role="group"
-      aria-label={`Delete ${project.key}`}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onDone();
+    <FormDialog
+      title={`Delete ${project.key}`}
+      hint={
+        <>
+          Delete <strong>{project.name}</strong>? This cannot be undone.
+        </>
+      }
+      submitLabel="Delete"
+      danger
+      ready
+      pending={remove.isPending}
+      onSubmit={() => {
+        remove.mutate({ id: project.id, version: project.version }, { onSuccess: onClose });
       }}
+      onClose={onClose}
     >
-      <p>
-        Delete <strong>{project.name}</strong>? This cannot be undone.
-      </p>
-      <div className="form-row">
-        <Button
-          type="button"
-          variant="danger"
-          disabled={remove.isPending}
-          onClick={() => {
-            remove.mutate({ id: project.id, version: project.version }, { onSuccess: onDone });
-          }}
-        >
-          Delete
-        </Button>
-        <button ref={cancelButton} type="button" className="btn" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
       <FormError
         message={problemMessage(remove.error, MESSAGES, 'Could not delete the project.')}
       />
-    </div>
+    </FormDialog>
   );
 }
 
-type RowMode = 'view' | 'rename' | 'delete';
-
 function ProjectRow({ project }: { project: Project }) {
-  const [mode, setMode] = useState<RowMode>('view');
-  const previousMode = useRef<RowMode>('view');
-  const renameButton = useRef<HTMLButtonElement>(null);
-  const deleteButton = useRef<HTMLButtonElement>(null);
+  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
   const back = () => {
     setMode('view');
   };
-
-  useEffect(() => {
-    // hand focus back to the button opening the form
-    if (mode === 'view' && previousMode.current === 'rename') renameButton.current?.focus();
-    if (mode === 'view' && previousMode.current === 'delete') deleteButton.current?.focus();
-    previousMode.current = mode;
-  }, [mode]);
   return (
     <li className="project-row">
       <div className="project-line">
         <span className="project-key mono">{project.key}</span>
         <span className="project-name">{project.name}</span>
-        {mode === 'view' && (
-          <span className="project-actions">
-            <button
-              ref={renameButton}
-              type="button"
-              className="btn"
-              aria-label={`Rename ${project.key}`}
-              onClick={() => {
-                setMode('rename');
-              }}
-            >
-              Rename
-            </button>
-            <button
-              ref={deleteButton}
-              type="button"
-              className="btn"
-              aria-label={`Delete ${project.key}`}
-              onClick={() => {
-                setMode('delete');
-              }}
-            >
-              Delete
-            </button>
-          </span>
-        )}
+        <span className="project-actions">
+          <Button
+            aria-label={`Rename ${project.key}`}
+            onClick={() => {
+              setMode('rename');
+            }}
+          >
+            Rename
+          </Button>
+          <Button
+            aria-label={`Delete ${project.key}`}
+            onClick={() => {
+              setMode('delete');
+            }}
+          >
+            Delete
+          </Button>
+        </span>
       </div>
-      {mode === 'rename' && <RenameForm project={project} onDone={back} />}
-      {mode === 'delete' && <DeleteConfirm project={project} onDone={back} />}
+      {mode === 'rename' && <RenameDialog project={project} onClose={back} />}
+      {mode === 'delete' && <DeleteDialog project={project} onClose={back} />}
     </li>
   );
 }
@@ -235,10 +173,29 @@ function ProjectList() {
 
 export function ProjectsSection() {
   const label = useSectionLabel('Projects');
+  const [creating, setCreating] = useState(false);
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
-      <CreateProjectForm />
+      <div className="settings-card-head">
+        <p className="muted">Each project has a key its ticket keys start with.</p>
+        <Button
+          variant="primary"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setCreating(true);
+          }}
+        >
+          {PROJECT_LABEL.create}
+        </Button>
+      </div>
       <ProjectList />
+      {creating && (
+        <CreateProjectDialog
+          onClose={() => {
+            setCreating(false);
+          }}
+        />
+      )}
     </Panel>
   );
 }

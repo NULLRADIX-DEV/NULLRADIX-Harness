@@ -140,7 +140,8 @@ describe('CustomizationsSection', () => {
     const api = server();
     renderApp('/settings#customizations');
     await screen.findByText('Nothing is customized yet.');
-    const form = within(screen.getByRole('form', { name: 'New customization' }));
+    await userEvent.click(screen.getByRole('button', { name: 'New customization' }));
+    let form = within(screen.getByRole('dialog', { name: 'New customization' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'review');
     await userEvent.type(form.getByRole('textbox', { name: 'Text' }), 'text');
     await userEvent.click(form.getByRole('button', { name: 'Add customization' }));
@@ -151,8 +152,11 @@ describe('CustomizationsSection', () => {
       name: 'review',
       content: 'text',
     });
-    expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('');
+    expect(screen.queryByRole('dialog', { name: 'New customization' })).not.toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole('button', { name: 'New customization' }));
+    form = within(screen.getByRole('dialog', { name: 'New customization' }));
+    expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('');
     await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'other');
     await userEvent.click(form.getByRole('button', { name: 'Add customization' }));
     expect(await form.findByRole('alert')).toHaveTextContent('Nothing is shipped under this name');
@@ -162,13 +166,13 @@ describe('CustomizationsSection', () => {
     const api = server([item()]);
     renderApp('/settings#customizations');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit review' }));
-    const editor = screen.getByRole('form', { name: 'Edit review' });
-    const text = within(editor).getByRole('textbox', { name: 'Text of review' });
+    const editor = screen.getByRole('dialog', { name: 'Edit review' });
+    const text = within(editor).getByRole('textbox', { name: 'Text' });
     await userEvent.clear(text);
     await userEvent.type(text, 'new text');
     await userEvent.click(within(editor).getByRole('button', { name: 'Save' }));
     await waitFor(() => {
-      expect(screen.queryByRole('form', { name: 'Edit review' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Edit review' })).not.toBeInTheDocument();
     });
     const [request] = api.requests('PATCH /api/v1/customizations/skill/review');
     expect(await request?.clone().json()).toEqual({ version: 1, content: 'new text' });
@@ -177,8 +181,8 @@ describe('CustomizationsSection', () => {
       problem(409, 'version-conflict', 'stale'),
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Edit review' }));
-    const again = within(screen.getByRole('form', { name: 'Edit review' }));
-    await userEvent.type(again.getByRole('textbox', { name: 'Text of review' }), '!');
+    const again = within(screen.getByRole('dialog', { name: 'Edit review' }));
+    await userEvent.type(again.getByRole('textbox', { name: 'Text' }), '!');
     await userEvent.click(again.getByRole('button', { name: 'Save' }));
     expect(await again.findByRole('alert')).toHaveTextContent('changed in the meantime');
   });
@@ -197,11 +201,11 @@ describe('CustomizationsSection', () => {
     const api = server([item()]);
     renderApp('/settings#customizations');
     await userEvent.click(await screen.findByRole('button', { name: 'Reset review' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(api.requests('DELETE /api/v1/customizations/skill/review')).toHaveLength(0);
     await userEvent.click(screen.getByRole('button', { name: 'Reset review' }));
     await userEvent.click(
-      within(screen.getByRole('group', { name: 'Reset review' })).getByRole('button', {
+      within(screen.getByRole('alertdialog', { name: 'Reset review' })).getByRole('button', {
         name: 'Drop',
       }),
     );
