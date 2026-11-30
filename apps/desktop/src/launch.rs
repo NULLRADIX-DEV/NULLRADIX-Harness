@@ -88,10 +88,30 @@ pub(crate) struct Setup {
     pub(crate) web_dir: Option<PathBuf>,
 }
 
+/// The arguments of this start, without the program.
+pub(crate) fn start_args() -> Vec<OsString> {
+    trusted_args(&env::args_os().skip(1).collect::<Vec<_>>())
+}
+
+/// A start by a link carries the link alone; with anything else beside it, no argument counts.
+pub(crate) fn trusted_args<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Vec<OsString> {
+    let is_link = |arg: &S| {
+        arg.as_ref()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with("nullradix:")
+    };
+    // the link handler quotes `%1`; a quote inside a link adds flags such as `--home`
+    if args.iter().any(is_link) && args.len() != 1 {
+        return Vec::new();
+    }
+    args.iter().map(|arg| arg.as_ref().to_owned()).collect()
+}
+
 impl Setup {
     /// `--profile` and `--home` win over `NULLRADIX_PROFILE` and `NULLRADIX_HOME`.
     pub(crate) fn from_env() -> Result<Self, LaunchError> {
-        let args: Vec<OsString> = env::args_os().skip(1).collect();
+        let args = start_args();
         let program = env::current_exe().map_err(LaunchError::Exe)?;
         Ok(Self::resolve(
             &args,

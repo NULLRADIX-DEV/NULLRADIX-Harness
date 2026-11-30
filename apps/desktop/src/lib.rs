@@ -111,7 +111,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .manage(Arc::new(update::Updates::new(INSTALLED)))
         .manage(live)
         .setup(move |app| {
-            let hidden = env::args_os().any(|arg| arg == HIDDEN);
+            let hidden = launch::start_args().iter().any(|arg| arg == HIDDEN);
             let guard = Arc::clone(&window_shell);
             let loaded = Arc::clone(&window_shell);
             let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
