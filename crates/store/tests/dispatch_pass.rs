@@ -9356,3 +9356,67 @@ async fn a_ticket_whose_folder_is_under_check_is_not_claimed() {
     f.dispatcher.starter.wait_idle().await;
     assert_eq!(f.dispatcher.pass.run().await.started, [second]);
 }
+
+#[tokio::test]
+async fn a_waiting_merge_waits_for_the_checks_of_the_last_ticket_on_its_branch() {
+    let f = fixture().await;
+    f.enable().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let first = f.ready("First", &["auto"]).await;
+    let second = f.ready("Second", &["auto"]).await;
+    f.worktrees
+        .start(
+            &first,
+            f.local,
+            ROOT,
+            StartMode::New,
+            false,
+            false,
+            &f.person,
+        )
+        .await
+        .unwrap();
+    f.worktrees
+        .start(
+            &second,
+            f.local,
+            ROOT,
+            StartMode::JoinTicket(first.clone()),
+            false,
+            false,
+            &f.person,
+        )
+        .await
+        .unwrap();
+    // the first is done and its merge waits for the second, which the dispatcher works on
+    f.agent_changes(&first, "done", None).await;
+    let record = f.record(&first).await;
+    assert!(f.dispatcher.merges.queue(&record).await.unwrap());
+    f.tickets
+        .release(
+            &second,
+            Some("planned"),
+            &f.person,
+            None,
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    let started = f.dispatcher.pass.run().await;
+    assert_eq!(started.started, [second.clone()], "{started:?}");
+    f.agent_changes(&second, "done", None).await;
+    let run = f.finish_run(&second).await;
+    // every ticket on the branch is done, but the checks of the second still run
+    let during = f.dispatcher.pass.run().await;
+    f.checks.entered.notified().await;
+    assert!(during.merged.is_empty(), "{during:?}");
+    assert!(f.git.requests.lock().unwrap().is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    let after = f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Done));
+    assert_eq!(after.merged.len(), 2, "{after:?}");
+    assert_eq!(f.git.requests.lock().unwrap().len(), 1);
+}

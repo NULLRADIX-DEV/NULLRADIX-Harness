@@ -193,6 +193,12 @@ impl MergeAll {
         if !ready_to_merge(tickets.iter().copied()) {
             return self.wait(job, &branch).await;
         }
+        // a done ticket whose run is not settled yet still has its checks and its gate ahead
+        for ticket in &tickets {
+            if unsettled(&self.parts.runs, &ticket.record().key.to_string()).await? {
+                return Ok(());
+            }
+        }
         // the session ended and nothing settled it: it counts as not resolved
         if record.phase == MergePhase::ConflictSession {
             let text = "the merge session ended without an evaluation";
@@ -682,17 +688,19 @@ impl MergeCatchUp {
             git,
         }
     }
+}
 
-    /// Whether the newest work run of the ticket ended without its outcome.
-    async fn unsettled(&self, key: &str) -> Result<bool, AppError> {
-        let filter = RunFilter {
-            subject_key: Some(key.to_owned()),
-            kind: Some(RunKind::Work),
-            ..RunFilter::default()
-        };
-        let newest = self.runs.find(&filter, 1).await?;
-        Ok(newest.first().is_some_and(|run| run.outcome().is_none()))
-    }
+/// Whether the newest work run of the ticket ended without its outcome; checks may still run.
+async fn unsettled(runs: &RunService, key: &str) -> Result<bool, AppError> {
+    let filter = RunFilter {
+        subject_key: Some(key.to_owned()),
+        kind: Some(RunKind::Work),
+        ..RunFilter::default()
+    };
+    let newest = runs.find(&filter, 1).await?;
+    Ok(newest
+        .first()
+        .is_some_and(|run| !run.status().is_active() && run.outcome().is_none()))
 }
 
 #[async_trait]
@@ -729,7 +737,7 @@ impl PassStep for MergeCatchUp {
                 continue;
             }
             // an ended run not settled yet still has its checks and its gate ahead
-            if self.unsettled(&key).await? {
+            if unsettled(&self.runs, &key).await? {
                 continue;
             }
             let Some(entry) = self.worktrees.of_ticket(record.id).await? else {
