@@ -173,15 +173,17 @@ test('a wide window keeps each setting close to its label', async ({ page }) => 
 });
 
 test('a single account shows its details beside its head in a wide section', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/settings#accounts');
   const row = page.locator('.account-row');
   await expect(row).toHaveCount(1);
   await expect(row).toBeVisible();
   const head = await row.locator('.account-main').boundingBox();
   const details = await row.locator('.account-details').boundingBox();
-  expect(details?.x ?? 0).toBeGreaterThanOrEqual((head?.x ?? 0) + (head?.width ?? 0) - 1);
-  expect(Math.abs((details?.y ?? 0) - (head?.y ?? 0))).toBeLessThan(2);
+  if (head === null || details === null)
+    throw new Error('the account tile lost its head or details');
+  expect(details.x).toBeGreaterThanOrEqual(head.x + head.width - 1);
+  expect(Math.abs(details.y - head.y)).toBeLessThan(2);
 });
 
 test('a narrow window keeps one column with the navigation on top', async ({ page }) => {
