@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-function StrokeIcon({ className, children }: { className?: string; children: ReactNode }) {
+export function StrokeIcon({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <svg
       className={className}
@@ -21,6 +21,22 @@ function StrokeIcon({ className, children }: { className?: string; children: Rea
 
 export function LineIcon({ children }: { children: ReactNode }) {
   return <StrokeIcon className="nav-icon">{children}</StrokeIcon>;
+}
+
+export function AddIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M12 5v14M5 12h14" />
+    </StrokeIcon>
+  );
+}
+
+export function RemoveIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7" />
+    </StrokeIcon>
+  );
 }
 
 // A pencil for a button; a theme keeps it as it is no navigation icon.

@@ -16,6 +16,7 @@ import {
   type QuestionOption,
 } from './queries';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
 import { questionProblem } from './messages';
@@ -351,15 +352,14 @@ export function QuestionDetail({
           <span className={`badge qx-state-${question.state}`}>{STATE_LABELS[question.state]}</span>
           {question.ready && <span className="badge waiting">Ready</span>}
           {!editing && (
-            <Button
+            <IconButton
+              icon="edit"
+              label="Edit"
               type="button"
-              className="small"
               onClick={() => {
                 setEditing(true);
               }}
-            >
-              Edit
-            </Button>
+            />
           )}
           {question.state === 'open' && <ResearchButton questionKey={question.key} />}
         </header>

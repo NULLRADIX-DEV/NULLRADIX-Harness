@@ -213,6 +213,13 @@ input[type='file']::file-selector-button {
   cursor: not-allowed;
 }
 
+.btn.action-icon {
+  flex: none;
+  width: var(--control-height);
+  min-height: var(--control-height);
+  padding: 0;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -510,7 +517,7 @@ input[type='file']::file-selector-button {
   opacity: 1;
 }
 
-/* Pages start next to the sidebar; a wide window leaves the room on the right */
+/* Pages fill the workspace, with a narrower option for reading. */
 .page {
   max-width: var(--page-width);
   margin: 0;

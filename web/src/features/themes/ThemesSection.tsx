@@ -10,6 +10,7 @@ import {
   type Theme,
 } from '../../shared/query/themes';
 import { FormError } from '../../shared/ui/FormError';
+import { AddIcon, RemoveIcon } from '../../shared/ui/icons';
 import { FormDialog } from '../settings/FormDialog';
 import { ThemeConfirmDialog, confirmationOf } from './ThemeConfirmDialog';
 import './themes.css';
@@ -66,14 +67,15 @@ function RemoveRow({ theme }: { theme: Theme }) {
       </div>
       <button
         type="button"
-        className="btn"
+        className="btn action-icon"
         aria-haspopup="dialog"
         aria-label={`Remove ${theme.name}`}
+        title={`Remove ${theme.name}`}
         onClick={() => {
           setAsking(true);
         }}
       >
-        Remove
+        <RemoveIcon />
       </button>
       {asking && (
         <FormDialog
@@ -163,13 +165,15 @@ export function ThemesSection() {
         <h3 id="themes-heading">{THEME_LABEL.installed}</h3>
         <button
           type="button"
-          className="btn"
+          className="btn action-icon"
           aria-haspopup="dialog"
+          aria-label={THEME_LABEL.installPackage}
+          title={THEME_LABEL.installPackage}
           onClick={() => {
             setInstalling(true);
           }}
         >
-          {THEME_LABEL.installPackage}
+          <AddIcon />
         </button>
       </div>
       {themes.isError && <FormError message="Could not load the themes." />}

@@ -5,6 +5,7 @@ import { MarkdownView } from '../markdown/lazy';
 import { StepForm } from './StepForm';
 import type { TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
+import { AddIcon, EditIcon } from '../../shared/ui/icons';
 
 // `text` is what the step said when the form opened; the daemon refuses a step changed since.
 type Mode = { kind: 'add' } | { kind: 'edit' | 'remove'; id: string; text: string } | null;
@@ -159,7 +160,7 @@ export function TicketSteps({
                         if (!locked) setMode({ kind: 'edit', id: step.id, text: step.text });
                       }}
                     >
-                      &#9998;
+                      <EditIcon />
                     </button>
                     <button
                       type="button"
@@ -234,13 +235,15 @@ export function TicketSteps({
         <button
           ref={addButton}
           type="button"
-          className="btn small db-step-add"
+          className="btn action-icon db-step-add"
+          aria-label="Add step"
+          title="Add step"
           disabled={locked}
           onClick={() => {
             setMode({ kind: 'add' });
           }}
         >
-          + Step
+          <AddIcon />
         </button>
       )}
     </section>

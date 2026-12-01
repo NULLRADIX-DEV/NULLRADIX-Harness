@@ -21,6 +21,7 @@ import {
 import { AccountPicker, type AccountChoice } from './controls';
 import type { DispatcherConfig } from './queries';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Combobox } from '../../shared/ui/Combobox';
 import { useKnownChoices } from '../knownValues/queries';
 import { FormDialog } from '../settings/FormDialog';
@@ -291,9 +292,7 @@ function RowActions({
 }) {
   return (
     <span className="dispatcher-actions">
-      <Button aria-haspopup="dialog" aria-label={`Edit ${label}`} onClick={onEdit}>
-        Edit
-      </Button>
+      <IconButton icon="edit" aria-haspopup="dialog" label={`Edit ${label}`} onClick={onEdit} />
       <Move label={label} at={at} count={count} onMove={onMove} />
       <Button aria-label={`Remove ${label}`} onClick={onRemove}>
         Remove
@@ -366,14 +365,14 @@ export function ProfilesEditor({
         })}
       </ul>
       <div>
-        <Button
+        <IconButton
+          icon="add"
+          label="Add profile"
           aria-haspopup="dialog"
           onClick={() => {
             setOpen({ key: null });
           }}
-        >
-          Add profile
-        </Button>
+        />
       </div>
       {open !== null && shown !== undefined && (
         <ProfileDialog
@@ -450,14 +449,14 @@ export function LadderEditor({ form, errors, edit }: Omit<EditorProps, 'accounts
         })}
       </ol>
       <div>
-        <Button
+        <IconButton
+          icon="add"
+          label="Add step"
           type="button"
           onClick={() => {
             edit(addLadderStep);
           }}
-        >
-          Add step
-        </Button>
+        />
       </div>
     </div>
   );
@@ -642,14 +641,14 @@ export function RulesEditor({ form, errors, accounts, edit }: EditorProps) {
         })}
       </ul>
       <div>
-        <Button
+        <IconButton
+          icon="add"
+          label="Add rule"
           aria-haspopup="dialog"
           onClick={() => {
             setOpen({ key: null });
           }}
-        >
-          Add rule
-        </Button>
+        />
       </div>
       {open !== null && shown !== undefined && (
         <RuleDialog
@@ -757,14 +756,14 @@ export function SetupStepsEditor({ form, errors, edit }: Omit<EditorProps, 'acco
         </p>
       )}
       <div>
-        <Button
+        <IconButton
+          icon="add"
+          label="Add setup step"
           type="button"
           onClick={() => {
             edit(addSetupStep);
           }}
-        >
-          Add setup step
-        </Button>
+        />
       </div>
     </div>
   );
@@ -862,14 +861,14 @@ export function ChecksEditor({ form, errors, edit }: Omit<EditorProps, 'accounts
         </p>
       )}
       <div>
-        <Button
+        <IconButton
+          icon="add"
+          label="Add check"
           type="button"
           onClick={() => {
             edit(addCheckStep);
           }}
-        >
-          Add check
-        </Button>
+        />
       </div>
     </div>
   );

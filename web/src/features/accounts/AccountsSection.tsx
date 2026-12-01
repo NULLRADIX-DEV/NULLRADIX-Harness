@@ -25,6 +25,7 @@ import {
 } from './queries';
 import './accounts.css';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
@@ -612,26 +613,24 @@ function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void 
       {account.hasRunToken ? (
         <>
           <span className="account-badge">set</span>
-          <Button
+          <IconButton
+            icon="remove"
             disabled={clear.isPending}
-            aria-label={`Remove the run token of ${account.name}`}
+            label={`Remove the run token of ${account.name}`}
             onClick={() => {
               clear.mutate({ id: account.id, version: account.version });
             }}
-          >
-            Remove token
-          </Button>
+          />
         </>
       ) : (
         <>
           <span className="muted">not set</span>
-          <Button
+          <IconButton
+            icon="edit"
             aria-haspopup="dialog"
-            aria-label={`Set the run token of ${account.name}`}
+            label={`Set the run token of ${account.name}`}
             onClick={onSet}
-          >
-            Set token
-          </Button>
+          />
         </>
       )}
       <FormError
@@ -754,25 +753,23 @@ function AccountRow({
               Resume
             </Button>
           )}
-          <Button
+          <IconButton
+            icon="edit"
             aria-haspopup="dialog"
-            aria-label={`Edit ${account.name}`}
+            label={`Edit ${account.name}`}
             onClick={() => {
               setMode('edit');
             }}
-          >
-            Edit
-          </Button>
+          />
           {account.slug !== 'default' && (
-            <Button
+            <IconButton
+              icon="remove"
               aria-haspopup="dialog"
-              aria-label={`Remove ${account.name}`}
+              label={`Remove ${account.name}`}
               onClick={() => {
                 setMode('remove');
               }}
-            >
-              Remove
-            </Button>
+            />
           )}
         </div>
       </div>
@@ -809,15 +806,15 @@ export function AccountsSection() {
   const { slot } = useSection();
   const [adding, setAdding] = useState(false);
   const addButton = (
-    <Button
+    <IconButton
+      icon="add"
+      label={ACCOUNT_LABEL.add}
       variant="primary"
       aria-haspopup="dialog"
       onClick={() => {
         setAdding(true);
       }}
-    >
-      {ACCOUNT_LABEL.add}
-    </Button>
+    />
   );
   return (
     <Panel as="section" className="accounts-panel page-section" {...label}>

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { boardsQuery, type Board } from '../boards/queries';
 import { projectsQuery, type Project } from '../projects/queries';
 import { BoardDialogs, type BoardDialogState } from './BoardDialogs';
@@ -31,15 +32,13 @@ function BoardRow({
         )}
       </div>
       <div className="actions">
-        <Button
-          className="small"
-          aria-label={`Rename ${board.name}`}
+        <IconButton
+          icon="edit"
+          label={`Rename ${board.name}`}
           onClick={() => {
             onChoose('rename');
           }}
-        >
-          Rename
-        </Button>
+        />
         <Button
           className="small"
           aria-label={`Repository of ${board.name}`}
@@ -49,16 +48,14 @@ function BoardRow({
         >
           Repository
         </Button>
-        <Button
-          className="small"
+        <IconButton
+          icon="remove"
           variant="danger"
-          aria-label={`Delete ${board.name}`}
+          label={`Delete ${board.name}`}
           onClick={() => {
             onChoose('delete');
           }}
-        >
-          Delete
-        </Button>
+        />
       </div>
     </li>
   );
@@ -93,9 +90,7 @@ function ProjectBlock({
           <span className="mono">{project.key}</span> {project.name}
         </button>
         <span className="muted">{summary(boards)}</span>
-        <Button className="small" aria-label={`New board in ${project.key}`} onClick={onNew}>
-          New board
-        </Button>
+        <IconButton icon="add" label={`New board in ${project.key}`} onClick={onNew} />
       </div>
       {open && (
         <div id={bodyId}>
@@ -143,14 +138,14 @@ export function BoardManagerDialog({ onClose }: { onClose: () => void }) {
       >
         <div className="db-manager-line">
           <h2 id={titleId}>Manage boards</h2>
-          <Button
+          <IconButton
+            icon="add"
+            label="New project"
             onClick={() => {
               setMessage(null);
               setAdding(true);
             }}
-          >
-            New project
-          </Button>
+          />
           <Button onClick={onClose}>Close</Button>
         </div>
         {message !== null && (

@@ -17,6 +17,7 @@ import { NewTicketDialog } from './NewTicketDialog';
 import { TicketPanel } from './TicketPanel';
 import './board.css';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 
 export const NOTICE_MS = 4000;
 export const TICKET_PARAM = 'ticket';
@@ -196,7 +197,9 @@ export function BoardPage() {
         >
           Dependencies
         </Button>
-        <Button
+        <IconButton
+          icon="add"
+          label="New ticket"
           type="button"
           variant="primary"
           disabled={!board}
@@ -204,9 +207,7 @@ export function BoardPage() {
             setNotice(null);
             setCreating(true);
           }}
-        >
-          New ticket
-        </Button>
+        />
       </div>
       {notice !== null && (
         <div className="banner info" role="status">

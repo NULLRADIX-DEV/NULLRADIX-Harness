@@ -15,6 +15,7 @@ import {
 import './customizations.css';
 import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
@@ -194,15 +195,14 @@ function Row({ item }: { item: Customization }) {
           </span>
         </div>
         <span className="project-actions">
-          <Button
+          <IconButton
+            icon="edit"
             aria-haspopup="dialog"
-            aria-label={`Edit ${item.name}`}
+            label={`Edit ${item.name}`}
             onClick={() => {
               setMode('edit');
             }}
-          >
-            Edit
-          </Button>
+          />
           <Button
             disabled={update.isPending}
             aria-label={item.enabled ? `Disable ${item.name}` : `Enable ${item.name}`}
@@ -259,15 +259,15 @@ export function CustomizationsSection() {
           Your own skills and output styles. They replace a shipped one of the same name or come on
           top; a text with problems leaves the shipped file in charge.
         </p>
-        <Button
+        <IconButton
+          icon="add"
+          label={CUSTOMIZATION_LABEL.create}
           variant="primary"
           aria-haspopup="dialog"
           onClick={() => {
             setCreating(true);
           }}
-        >
-          {CUSTOMIZATION_LABEL.create}
-        </Button>
+        />
       </div>
       {customizations.isError && <FormError message="Could not load the customizations." />}
       {customizations.data && items.length === 0 && (

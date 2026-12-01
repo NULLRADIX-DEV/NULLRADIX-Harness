@@ -13,6 +13,7 @@ import {
   type CatalogTheme,
 } from '../../shared/query/themeCatalog';
 import { FormError } from '../../shared/ui/FormError';
+import { AddIcon, RemoveIcon } from '../../shared/ui/icons';
 import { FormDialog } from '../settings/FormDialog';
 import { ThemeConfirmDialog, confirmationOf } from './ThemeConfirmDialog';
 import './themes.css';
@@ -283,13 +284,15 @@ export function CatalogSection() {
         <h3 id="catalog-heading">{THEME_LABEL.catalog}</h3>
         <button
           type="button"
-          className="btn"
+          className="btn action-icon"
           aria-haspopup="dialog"
+          aria-label={THEME_LABEL.addSource}
+          title={THEME_LABEL.addSource}
           onClick={() => {
             setAdding(true);
           }}
         >
-          {THEME_LABEL.addSource}
+          <AddIcon />
         </button>
       </div>
       {sources.isError && <FormError message="Could not load the catalog sources." />}
@@ -304,14 +307,15 @@ export function CatalogSection() {
             <div className="theme-row-text">{source.url}</div>
             <button
               type="button"
-              className="btn"
+              className="btn action-icon"
               disabled={remove.isPending}
               aria-label={`Remove source ${source.url}`}
+              title={`Remove source ${source.url}`}
               onClick={() => {
                 remove.mutate({ id: source.id, version: sources.data?.version ?? 0 });
               }}
             >
-              Remove
+              <RemoveIcon />
             </button>
           </li>
         ))}

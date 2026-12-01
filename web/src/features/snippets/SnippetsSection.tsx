@@ -14,6 +14,7 @@ import {
 } from './queries';
 import './snippets.css';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
@@ -167,15 +168,14 @@ function Row({ item }: { item: Snippet }) {
           </span>
         </div>
         <span className="project-actions">
-          <Button
+          <IconButton
+            icon="edit"
             aria-haspopup="dialog"
-            aria-label={`Edit ${item.name}`}
+            label={`Edit ${item.name}`}
             onClick={() => {
               setMode('edit');
             }}
-          >
-            Edit
-          </Button>
+          />
           <Button
             disabled={update.isPending}
             aria-label={item.enabled ? `Turn off ${item.name}` : `Turn on ${item.name}`}
@@ -185,15 +185,14 @@ function Row({ item }: { item: Snippet }) {
           >
             {item.enabled ? 'Turn off' : 'Turn on'}
           </Button>
-          <Button
+          <IconButton
+            icon="remove"
             aria-haspopup="dialog"
-            aria-label={`Delete ${item.name}`}
+            label={`Delete ${item.name}`}
             onClick={() => {
               setMode('delete');
             }}
-          >
-            Delete
-          </Button>
+          />
         </span>
       </div>
       {mode === 'edit' && <EditDialog item={item} onClose={back} />}
@@ -217,15 +216,15 @@ export function SnippetsSection() {
           Your own styles on top of the theme. Snippets that are on apply in the order of this list;
           links to other sites and imports are refused.
         </p>
-        <Button
+        <IconButton
+          icon="add"
+          label={SNIPPET_LABEL.create}
           variant="primary"
           aria-haspopup="dialog"
           onClick={() => {
             setCreating(true);
           }}
-        >
-          {SNIPPET_LABEL.create}
-        </Button>
+        />
       </div>
       {snippets.isError && <FormError message="Could not load the snippets." />}
       {snippets.data && items.length === 0 && <p className="muted">No snippets yet.</p>}

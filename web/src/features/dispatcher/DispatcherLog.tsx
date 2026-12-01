@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Combobox } from '../../shared/ui/Combobox';
 import { FormError } from '../../shared/ui/FormError';
 import { Modal } from '../board/Modal';
@@ -75,15 +76,15 @@ export function DispatcherLog({ onClose }: { onClose: () => void }) {
           />
         </label>
         <Button type="submit">Filter</Button>
-        <Button
+        <IconButton
+          icon="refresh"
+          label="Refresh"
           type="button"
           onClick={() => {
             // a reset loads the newest page only, not every older one shown
             void queryClient.resetQueries({ queryKey: logQuery(filter).queryKey });
           }}
-        >
-          Refresh
-        </Button>
+        />
       </div>
       {log.isPending && <p className="muted">Loading the log...</p>}
       <FormError message={problemMessage(log.error, {}, 'The log could not be loaded.')} />
