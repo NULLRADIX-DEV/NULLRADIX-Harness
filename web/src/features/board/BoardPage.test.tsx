@@ -44,6 +44,36 @@ describe('BoardPage', () => {
     expect(await screen.findByRole('button', { name: 'Dispatcher: Paused' })).toBeInTheDocument();
   });
 
+  it('names the page Board while no board is chosen', async () => {
+    boardServer({ boards: [], entries: [] });
+    renderApp('/board');
+    await screen.findByRole('heading', { name: 'No board yet' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Board', exact: true })).toHaveTextContent(
+      /^Board$/,
+    );
+  });
+
+  it('names the page by the project key of the chosen board', async () => {
+    boardServer({ entries: [entry(ticket())] });
+    renderApp('/board');
+    const title = await screen.findByRole('heading', { level: 1, name: 'ARC board' });
+    expect(title).toHaveTextContent('ARC');
+  });
+
+  it('changes the key when a board of another project is chosen', async () => {
+    const other = board({
+      id: OTHER_BOARD,
+      projectId: OTHER_PROJECT,
+      projectKey: 'OPS',
+      name: 'Ops',
+    });
+    boardServer({ boards: [board(), other], entries: [entry(ticket())] });
+    renderApp('/board');
+    await screen.findByRole('heading', { level: 1, name: 'ARC board' });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Board' }), OTHER_BOARD);
+    expect(await screen.findByRole('heading', { level: 1, name: 'OPS board' })).toBeInTheDocument();
+  });
+
   it('follows a board chosen elsewhere, like the switcher of a theme shell', async () => {
     const other = board({
       id: OTHER_BOARD,

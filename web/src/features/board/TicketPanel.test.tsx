@@ -222,7 +222,7 @@ describe('TicketPanel', () => {
     const panel = await openTicket();
     const title = panel.getByRole('textbox', { name: 'Title' });
     await userEvent.type(title, ' today');
-    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
@@ -240,12 +240,12 @@ describe('TicketPanel', () => {
     const panel = await openTicket();
     const title = panel.getByRole('textbox', { name: 'Title' });
     await userEvent.type(title, ' today');
-    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
 
     expect(await panel.findByRole('alert')).toBeVisible();
     expect(title).toHaveValue('Show the board today');
 
-    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
     await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(title).not.toBeInTheDocument();
   });
@@ -257,7 +257,7 @@ describe('TicketPanel', () => {
     await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
     const editor = await panel.findByRole('textbox', { name: 'Description' });
     await userEvent.type(editor, ' draft');
-    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
 
     const confirmation = screen.getByRole('alertdialog', { name: 'Leave without saving?' });
     const backdrop = confirmation.parentElement;
@@ -266,7 +266,7 @@ describe('TicketPanel', () => {
     expect(editor).toHaveValue('Columns and cards draft');
     expect(editor).toHaveFocus();
 
-    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
     await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
   });
