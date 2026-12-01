@@ -19,7 +19,7 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
           aria-valuenow={done}
         >
           <span
-            className="card-steps-fill"
+            className={done >= total ? 'card-steps-fill complete' : 'card-steps-fill'}
             style={{ width: `${String(Math.round((done / total) * 100))}%` }}
           />
         </span>

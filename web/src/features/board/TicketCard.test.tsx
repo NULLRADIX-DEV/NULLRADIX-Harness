@@ -27,6 +27,14 @@ describe('TicketCard theme hooks', () => {
     expect(card.querySelector('.badge.prio-urgent')).toHaveTextContent('Urgent');
   });
 
+  it('marks the step bar complete only when every step is done', () => {
+    const done = renderCard({ stepsDone: 3, stepsTotal: 3 });
+    expect(done.querySelector('.card-steps-fill')).toHaveClass('complete');
+    done.remove();
+    const partly = renderCard({ stepsDone: 1, stepsTotal: 3 });
+    expect(partly.querySelector('.card-steps-fill')).not.toHaveClass('complete');
+  });
+
   it('marks a high priority card with the priority class', () => {
     const card = renderCard({ priority: 'high' });
     expect(card.querySelector('.badge.prio-high')).toBeInTheDocument();

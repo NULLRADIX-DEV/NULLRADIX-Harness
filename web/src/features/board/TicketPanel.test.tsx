@@ -113,6 +113,10 @@ describe('TicketPanel', () => {
     await userEvent.click(activity.getByRole('tab', { name: 'Merges' }));
     await userEvent.keyboard('{ArrowRight}');
     expect(activity.getByRole('tab', { name: 'History' })).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(activity.getByRole('tab', { name: 'Runs' })).toHaveFocus();
+    await userEvent.keyboard('{End}');
+    expect(activity.getByRole('tab', { name: 'History' })).toHaveFocus();
     const history = panel.getByRole('tabpanel', { name: 'History' });
     expect(within(history).getByText('Created in Backlog')).toBeInTheDocument();
     expect(within(history).getByText('Waiting for the API')).toBeInTheDocument();
