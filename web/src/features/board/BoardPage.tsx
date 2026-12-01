@@ -160,8 +160,13 @@ export function BoardPage() {
   return (
     <div className="page db-board">
       <div className="db-board-head">
-        <h1 ref={heading} tabIndex={-1} className="page-title">
-          Board
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="page-title"
+          aria-label={board ? `${board.projectKey} board` : undefined}
+        >
+          {board ? board.projectKey : 'Board'}
         </h1>
         {board && boards.data && (
           <BoardPicker boards={boards.data} value={board.id} onChange={choose} />

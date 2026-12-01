@@ -99,7 +99,9 @@ test('a theme replaces the shell and the dashboard, and safe mode brings the app
   );
 
   // the page of the route shows inside the theme shell
-  await expect(shell.getByRole('heading', { level: 1, name: 'Board', exact: true })).toBeVisible();
+  await expect(
+    shell.getByRole('heading', { level: 1, name: 'ARC board', exact: true }),
+  ).toBeVisible();
 
   // a board chosen through the host is the board the app shows and remembers
   const night = page.getByLabel('Night board');
@@ -185,5 +187,7 @@ export default { id: 'night-shell', slots: { Shell } };
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('link', { name: 'Board', exact: true })
     .click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Board', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'ARC board', exact: true }),
+  ).toBeVisible();
 });

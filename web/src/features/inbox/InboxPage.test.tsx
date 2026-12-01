@@ -169,7 +169,7 @@ describe('InboxPage', () => {
     renderApp('/inbox');
     await userEvent.click(await screen.findByRole('link', { name: 'Note 1 Login page is slow' }));
     expect(await screen.findByRole('dialog', { name: 'Notes on Main' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Board' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'ARC board' })).toBeInTheDocument();
   });
 
   it('filters by kind and board through the address', async () => {

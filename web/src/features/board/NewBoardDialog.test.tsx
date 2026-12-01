@@ -226,7 +226,7 @@ describe('NewBoardDialog', () => {
     await userEvent.type(dialog.getByRole('textbox', { name: 'Board name' }), 'Main');
     await userEvent.click(dialog.getByRole('button', { name: 'Create board' }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Board', level: 1 })).toHaveFocus();
+      expect(screen.getByRole('heading', { name: 'ARC board', level: 1 })).toHaveFocus();
     });
   });
 });
