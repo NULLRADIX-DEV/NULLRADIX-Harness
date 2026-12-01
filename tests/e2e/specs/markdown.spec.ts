@@ -117,6 +117,8 @@ test('ticket texts render Markdown, Mermaid, checklists, links and pasted images
   await expect(pasted).toBeVisible();
   await expect.poll(() => loaded(pasted)).toBe(1);
   await panel.getByRole('button', { name: 'Save (Ctrl+Enter)' }).click();
+  // the preview shows the same link until the save lands and the editor closes
+  await expect(box).toBeHidden();
   await expect(panel.getByRole('tabpanel').getByRole('link', { name: '#ARC-0002' })).toBeVisible();
 
   // the link opens the other ticket in place
