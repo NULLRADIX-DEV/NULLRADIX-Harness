@@ -69,7 +69,7 @@ describe('BoardPage', () => {
     boardServer({ boards: [board(), other], entries: [entry(ticket())] });
     renderApp('/board');
     await screen.findByRole('heading', { level: 1, name: 'ARC board' });
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Board' }), OTHER_BOARD);
+    await choose(screen.getByRole('combobox', { name: 'Board' }), 'Ops');
     expect(await screen.findByRole('heading', { level: 1, name: 'OPS board' })).toBeInTheDocument();
   });
 
