@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_ID } from '../../test/boardServer';
+import { choose } from '../../test/select';
 import { boardAdminServer, project } from '../../test/boardAdminServer';
 import { json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
@@ -23,8 +24,10 @@ describe('NewBoardDialog', () => {
     renderApp('/board');
     const dialog = await openDialog();
     // the project of the shown board is preselected
-    expect(await dialog.findByRole('combobox', { name: 'Project' })).toHaveValue(PROJECT_ID);
-    await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), OPS_ID);
+    expect(await dialog.findByRole('combobox', { name: 'Project' })).toHaveTextContent(
+      'ARC - Arches',
+    );
+    await choose(dialog.getByRole('combobox', { name: 'Project' }), 'OPS - Operations');
     await userEvent.type(dialog.getByRole('textbox', { name: 'Board name' }), 'Roadmap');
     await userEvent.click(dialog.getByRole('button', { name: 'Create board' }));
 
@@ -36,7 +39,7 @@ describe('NewBoardDialog', () => {
     expect(await screen.findByText(/^Board Roadmap created./)).toBeInTheDocument();
     const created = server.boards().find((entry) => entry.name === 'Roadmap');
     expect(created?.projectKey).toBe('OPS');
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveValue(created?.id);
+    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Roadmap');
   });
 
   it('makes the project first when none exists', async () => {
@@ -45,7 +48,7 @@ describe('NewBoardDialog', () => {
     expect(await screen.findByRole('heading', { name: 'No board yet' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'New board' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New board' }));
-    expect(await dialog.findByRole('combobox', { name: 'Project' })).toHaveDisplayValue(
+    expect(await dialog.findByRole('combobox', { name: 'Project' })).toHaveTextContent(
       'New project...',
     );
     await userEvent.type(dialog.getByRole('textbox', { name: 'Project key' }), 'arc');
@@ -60,7 +63,7 @@ describe('NewBoardDialog', () => {
     const [made] = server.api.requests('POST /api/v1/projects');
     expect(await made?.clone().json()).toEqual({ key: 'ARC', name: 'Arches' });
     expect(server.boards()).toHaveLength(1);
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveDisplayValue('Main');
+    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Main');
   });
 
   it('asks for a valid key, a project name and a board name before it sends anything', async () => {
@@ -152,7 +155,7 @@ describe('NewBoardDialog', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Create board' }));
     expect(await dialog.findByRole('alert')).toBeInTheDocument();
     await waitFor(() => {
-      expect(dialog.getByRole('combobox', { name: 'Project' })).toHaveDisplayValue('ARC - Arches');
+      expect(dialog.getByRole('combobox', { name: 'Project' })).toHaveTextContent('ARC - Arches');
     });
 
     await userEvent.click(dialog.getByRole('button', { name: 'Create board' }));
@@ -192,7 +195,7 @@ describe('NewBoardDialog', () => {
     hold.open();
     const name = await dialog.findByRole('textbox', { name: 'Board name' });
     expect(dialog.queryByRole('textbox', { name: 'Project key' })).not.toBeInTheDocument();
-    expect(dialog.getByRole('combobox', { name: 'Project' })).toHaveValue(PROJECT_ID);
+    expect(dialog.getByRole('combobox', { name: 'Project' })).toHaveTextContent('ARC - Arches');
     expect(name).toHaveFocus();
   });
 

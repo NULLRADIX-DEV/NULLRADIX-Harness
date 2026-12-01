@@ -48,7 +48,6 @@ h2 {
 }
 
 input,
-select,
 textarea,
 button {
   font: inherit;
@@ -56,7 +55,6 @@ button {
 
 /* Text fields only; checkboxes, radios and file pickers keep their own box */
 input:not([type='checkbox'], [type='radio'], [type='file']),
-select,
 textarea {
   min-height: var(--control-height);
   padding: 0 12px;
@@ -73,23 +71,6 @@ textarea::placeholder {
   color: var(--muted);
 }
 
-select {
-  -webkit-appearance: none;
-  appearance: none;
-  padding-right: 30px;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 15px) 52%,
-    calc(100% - 10px) 52%;
-  background-size:
-    5px 5px,
-    5px 5px;
-  background-repeat: no-repeat;
-  cursor: pointer;
-}
-
 textarea {
   width: 100%;
   min-height: 96px;
@@ -99,7 +80,6 @@ textarea {
 }
 
 input:not([type='checkbox'], [type='radio'], [type='file']):focus,
-select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent);
@@ -107,7 +87,7 @@ textarea:focus {
 }
 
 /* Keyboard focus follows the theme accent. */
-:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+:is(a, button, input, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -228,7 +208,7 @@ input[type='file']::file-selector-button {
 }
 
 @media (forced-colors: active) {
-  :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  :is(a, button, input, textarea, summary, [tabindex]):focus-visible {
     outline-color: Highlight;
   }
 }

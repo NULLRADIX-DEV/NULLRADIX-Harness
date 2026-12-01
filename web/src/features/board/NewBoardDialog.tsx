@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useId, useState, type SubmitEvent } from 'react';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
+import { Select } from '../../shared/ui/Select';
 import { useCreateBoard } from '../boards/manage';
 import type { Board } from '../boards/queries';
 import { settled } from '../../shared/query/settled';
@@ -95,20 +96,18 @@ export function NewBoardDialog({
         <>
           <label className="field">
             <span>Project</span>
-            <select
+            <Select
               value={choice}
               disabled={busy}
-              onChange={(event) => {
-                setChosen(event.target.value);
-              }}
-            >
-              {known.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.key} - {project.name}
-                </option>
-              ))}
-              <option value={NEW_PROJECT}>New project...</option>
-            </select>
+              onChange={setChosen}
+              options={[
+                ...known.map((project) => ({
+                  value: project.id,
+                  label: `${project.key} - ${project.name}`,
+                })),
+                { value: NEW_PROJECT, label: 'New project...' },
+              ]}
+            />
           </label>
           {makesProject && (
             <>

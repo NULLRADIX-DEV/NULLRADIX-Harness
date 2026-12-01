@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../../app/providers';
 import { createQueryClient } from '../../app/queryClient';
 import type { components } from '../../shared/api/client';
+import { choose } from '../../test/select';
 import { overviewDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { knownValueRoutes, optionNames } from '../../test/knownValues';
@@ -360,7 +361,7 @@ describe('DispatcherOverview', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Show the log' }));
     const dialog = await screen.findByRole('dialog', { name: 'Dispatcher log' });
     expect(await within(dialog).findByText('No lines.')).toBeInTheDocument();
-    await userEvent.selectOptions(within(dialog).getByLabelText('Level'), 'error');
+    await choose(within(dialog).getByLabelText('Level'), 'error and above');
     await userEvent.type(within(dialog).getByLabelText('Ticket or question'), 'ARC-0007');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Filter' }));
     await waitFor(() => {

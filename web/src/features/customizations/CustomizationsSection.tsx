@@ -14,6 +14,7 @@ import {
 } from './queries';
 import './customizations.css';
 import { Input } from '../../shared/ui/Input';
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
@@ -66,15 +67,16 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
       <div className="form-row">
         <label className="field">
           <span>{CUSTOMIZATION_LABEL.kind}</span>
-          <select
+          <Select
             value={point}
-            onChange={(event) => {
-              setPoint(event.target.value === 'output-style' ? 'output-style' : 'skill');
+            options={[
+              { value: 'skill', label: POINT_LABELS.skill },
+              { value: 'output-style', label: POINT_LABELS['output-style'] },
+            ]}
+            onChange={(next) => {
+              setPoint(next === 'output-style' ? 'output-style' : 'skill');
             }}
-          >
-            <option value="skill">{POINT_LABELS.skill}</option>
-            <option value="output-style">{POINT_LABELS['output-style']}</option>
-          </select>
+          />
         </label>
         <label className="field customization-name-field">
           <span>{CUSTOMIZATION_LABEL.name}</span>

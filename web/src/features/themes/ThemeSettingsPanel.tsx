@@ -9,6 +9,7 @@ import {
   type Theme,
 } from '../../shared/query/themes';
 import { FormError } from '../../shared/ui/FormError';
+import { Select } from '../../shared/ui/Select';
 import { useTheme } from '../../shared/ui/ThemeProvider';
 import { Panel } from '../../shared/ui/Panel';
 import { Button } from '../../shared/ui/Button';
@@ -74,20 +75,15 @@ function ThemeSettingsForm({ theme }: { theme: Theme }) {
                     }}
                   />
                 ) : (
-                  <select
+                  <Select
                     {...control}
                     disabled={busy}
                     value={typeof value === 'string' ? value : setting.default}
-                    onChange={(event) => {
-                      change(setting.key, event.target.value);
+                    options={setting.options}
+                    onChange={(next) => {
+                      change(setting.key, next);
                     }}
-                  >
-                    {setting.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 )
               }
             </SettingRow>

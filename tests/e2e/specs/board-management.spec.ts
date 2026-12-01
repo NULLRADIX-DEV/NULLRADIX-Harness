@@ -18,7 +18,7 @@ async function boardsMenu(page: Page, item: string): Promise<void> {
 }
 
 function shownBoard(page: Page) {
-  return page.getByRole('combobox', { name: 'Board' }).locator('option:checked');
+  return page.getByRole('combobox', { name: 'Board' });
 }
 
 test('boards are created, renamed and deleted in the app', async ({ page, daemon }) => {
@@ -37,9 +37,7 @@ test('boards are created, renamed and deleted in the app', async ({ page, daemon
 
   // a later board joins the project of the shown one and takes over the page
   await boardsMenu(page, 'New board');
-  await expect(
-    create.getByRole('combobox', { name: 'Project' }).locator('option:checked'),
-  ).toHaveText('ARC - Arches');
+  await expect(create.getByRole('combobox', { name: 'Project' })).toHaveText('ARC - Arches');
   await create.getByLabel('Board name').fill('Roadmap');
   await create.getByRole('button', { name: 'Create board' }).click();
   await expect(shownBoard(page)).toHaveText('Roadmap');

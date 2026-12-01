@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { choose } from '../../test/select';
 import { PROJECT_ID } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem } from '../../test/fakeApi';
@@ -555,14 +556,14 @@ describe('QuestionsPage editing and links', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
     const filters = within(screen.getByRole('group', { name: 'Filters' }));
-    await userEvent.selectOptions(filters.getByRole('combobox', { name: 'Tag' }), 'storage');
+    await choose(filters.getByRole('combobox', { name: 'Tag' }), 'storage');
     expect(list.queryByRole('button', { name: /ARC-Q0002/ })).not.toBeInTheDocument();
     expect(list.getByRole('button', { name: /ARC-Q0001/ })).toBeInTheDocument();
-    await userEvent.selectOptions(filters.getByRole('combobox', { name: 'Origin' }), 'human');
+    await choose(filters.getByRole('combobox', { name: 'Origin' }), 'Person');
     expect(list.getByText('No questions match these filters.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(list.getByRole('button', { name: /ARC-Q0002/ })).toBeInTheDocument();
-    await userEvent.selectOptions(filters.getByRole('combobox', { name: 'Ticket' }), 'ARC-0001');
+    await choose(filters.getByRole('combobox', { name: 'Ticket' }), 'ARC-0001');
     expect(list.queryByRole('button', { name: /ARC-Q0002/ })).not.toBeInTheDocument();
   });
 
@@ -581,7 +582,7 @@ describe('QuestionsPage editing and links', () => {
     const list = within(await screen.findByRole('region', { name: 'Question list' }));
     expect(await list.findByRole('button', { name: /ARC-Q0001/ })).toBeInTheDocument();
     expect(list.queryByRole('button', { name: /ARC-Q0002/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Ticket' })).toHaveValue('ARC-0001');
+    expect(screen.getByRole('combobox', { name: 'Ticket' })).toHaveTextContent('ARC-0001');
   });
 });
 

@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { choose } from '../../test/select';
 import { board, boardServer, entry, ticket } from '../../test/boardServer';
 import { problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
@@ -11,14 +12,19 @@ const OTHER_PROJECT = '0190a0b0-0000-7000-8000-000000000002';
 
 describe('OpenLinkPage', () => {
   it('opens a linked ticket on its own board', async () => {
-    const other = board({ id: OTHER_BOARD, projectId: OTHER_PROJECT, projectKey: 'OPS' });
+    const other = board({
+      id: OTHER_BOARD,
+      projectId: OTHER_PROJECT,
+      projectKey: 'OPS',
+      name: 'Ops',
+    });
     boardServer({
       boards: [board(), other],
       entries: [entry(ticket()), entry(ticket({ boardId: OTHER_BOARD, key: 'OPS-0007' }))],
     });
     window.localStorage.setItem(BOARD_STORAGE_KEY, board().id);
     const view = renderApp('/open/ticket/OPS-0007', { history: 'browser' });
-    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveValue(OTHER_BOARD);
+    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
     expect(await screen.findByRole('dialog', { name: 'Ticket OPS-0007' })).toBeInTheDocument();
     await waitFor(() => {
       expect(window.location.search).toBe('?ticket=OPS-0007');
@@ -27,14 +33,19 @@ describe('OpenLinkPage', () => {
     // the link only visits; the board chosen before stays chosen
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(board().id);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveValue(OTHER_BOARD);
+    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
     view.unmount();
     renderApp('/board');
-    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveValue(board().id);
+    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveTextContent('Main');
   });
 
   it('ends the visit when a board is chosen', async () => {
-    const other = board({ id: OTHER_BOARD, projectId: OTHER_PROJECT, projectKey: 'OPS' });
+    const other = board({
+      id: OTHER_BOARD,
+      projectId: OTHER_PROJECT,
+      projectKey: 'OPS',
+      name: 'Ops',
+    });
     boardServer({
       boards: [board(), other],
       entries: [entry(ticket()), entry(ticket({ boardId: OTHER_BOARD, key: 'OPS-0007' }))],
@@ -42,11 +53,11 @@ describe('OpenLinkPage', () => {
     renderApp('/open/ticket/OPS-0007', { history: 'browser' });
     const picker = await screen.findByRole('combobox', { name: 'Board' });
     await waitFor(() => {
-      expect(picker).toHaveValue(OTHER_BOARD);
+      expect(picker).toHaveTextContent('Ops');
     });
     // the board chosen is the one already saved; the choice itself stays
-    await userEvent.selectOptions(picker, board().id);
-    expect(picker).toHaveValue(board().id);
+    await choose(picker, 'Main');
+    expect(picker).toHaveTextContent('Main');
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(board().id);
   });
 

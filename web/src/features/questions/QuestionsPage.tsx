@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Button } from '../../shared/ui/Button';
+import { Select } from '../../shared/ui/Select';
 import { IconButton } from '../../shared/ui/IconButton';
 import { projectsQuery } from '../projects/queries';
 import { boardsQuery } from '../boards/queries';
@@ -151,19 +152,17 @@ export function QuestionsPage() {
         {projects.data && projectId !== undefined && (
           <label className="field db-board-picker">
             <span className="visually-hidden">Project</span>
-            <select
+            <Select
               value={projectId}
-              onChange={(event) => {
-                setChosen(event.target.value);
+              options={projects.data.map((project) => ({
+                value: project.id,
+                label: `${project.key} ${project.name}`,
+              }))}
+              onChange={(project) => {
+                setChosen(project);
                 setSearchParams({});
               }}
-            >
-              {projects.data.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.key} {project.name}
-                </option>
-              ))}
-            </select>
+            />
           </label>
         )}
       </div>

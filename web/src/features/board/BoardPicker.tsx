@@ -1,4 +1,5 @@
 import type { Board } from '../boards/queries';
+import { Select } from '../../shared/ui/Select';
 import { groupByProject } from './boardChoice';
 
 export function BoardPicker({
@@ -13,22 +14,14 @@ export function BoardPicker({
   return (
     <label className="field db-board-picker">
       <span className="visually-hidden">Board</span>
-      <select
+      <Select
         value={value}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-      >
-        {groupByProject(boards).map((group) => (
-          <optgroup key={group.projectKey} label={group.projectKey}>
-            {group.boards.map((board) => (
-              <option key={board.id} value={board.id}>
-                {board.name}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
+        onChange={onChange}
+        options={groupByProject(boards).map((group) => ({
+          label: group.projectKey,
+          options: group.boards.map((board) => ({ value: board.id, label: board.name })),
+        }))}
+      />
     </label>
   );
 }

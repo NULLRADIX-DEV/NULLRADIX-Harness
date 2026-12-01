@@ -17,7 +17,7 @@ import {
 import {
   ChecksEditor,
   LadderEditor,
-  ProfileOptions,
+  profileOptions,
   ProfilesEditor,
   RulesEditor,
   SetupStepsEditor,
@@ -199,13 +199,14 @@ function Operation({ form, errors, edit }: FormProps) {
         <SelectSetting
           label={LABEL.merging.mergeStrategy}
           value={form.mergeStrategy}
+          options={[
+            { value: 'merge', label: 'Merge commit (all commits stay)' },
+            { value: 'squash', label: 'Squash (one commit per ticket)' },
+          ]}
           onChange={(value) => {
             set('mergeStrategy', value === 'squash' ? 'squash' : 'merge');
           }}
-        >
-          <option value="merge">Merge commit (all commits stay)</option>
-          <option value="squash">Squash (one commit per ticket)</option>
-        </SelectSetting>
+        />
         <CheckSetting
           label={LABEL.merging.waitForApprovalBeforeMerging}
           hint={
@@ -222,13 +223,14 @@ function Operation({ form, errors, edit }: FormProps) {
           label={LABEL.merging.worktrees}
           hint="Joining needs the same spec and target branch and paths that do not overlap."
           value={form.joinWorktrees}
+          options={[
+            { value: 'none', label: 'One worktree per ticket' },
+            { value: 'same-spec', label: 'Tickets of one spec share a worktree' },
+          ]}
           onChange={(value) => {
             set('joinWorktrees', value === 'same-spec' ? 'same-spec' : 'none');
           }}
-        >
-          <option value="none">One worktree per ticket</option>
-          <option value="same-spec">Tickets of one spec share a worktree</option>
-        </SelectSetting>
+        />
       </Group>
     </>
   );
@@ -294,12 +296,11 @@ function Profiles({
           hint="Used when no rule and no label picks one."
           value={form.defaultProfile}
           error={errors['defaultProfile']}
+          options={profileOptions(names, form.defaultProfile, '-')}
           onChange={(value) => {
             set('defaultProfile', value);
           }}
-        >
-          <ProfileOptions names={names} value={form.defaultProfile} empty="-" />
-        </SelectSetting>
+        />
         <CheckSetting
           label={LABEL.profiles.escalateAfterAnAbort}
           hint="Each further attempt uses the next profile of the ladder."
@@ -345,13 +346,14 @@ function AccountSettings({ form, errors, edit }: FormProps) {
       <SelectSetting
         label={LABEL.accounts.accountChoice}
         value={form.accountStrategy}
+        options={[
+          { value: 'most-free', label: 'Most free capacity' },
+          { value: 'order', label: 'First free one of the list' },
+        ]}
         onChange={(value) => {
           set('accountStrategy', value === 'order' ? 'order' : 'most-free');
         }}
-      >
-        <option value="most-free">Most free capacity</option>
-        <option value="order">First free one of the list</option>
-      </SelectSetting>
+      />
       <NumberSetting
         label={LABEL.accounts.accountFullFromPercent}
         value={form.accountLimitPercent}
@@ -426,12 +428,11 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           label={LABEL.research.researchProfile}
           value={form.researchProfile}
           error={errors['research.profile']}
+          options={profileOptions(names, form.researchProfile, 'Default profile')}
           onChange={(value) => {
             set('researchProfile', value);
           }}
-        >
-          <ProfileOptions names={names} value={form.researchProfile} empty="Default profile" />
-        </SelectSetting>
+        />
       </Group>
       <Group
         title={GROUP.planning}
@@ -463,12 +464,11 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           label={LABEL.planning.planningProfile}
           value={form.planningProfile}
           error={errors['planning.profile']}
+          options={profileOptions(names, form.planningProfile, 'Default profile')}
           onChange={(value) => {
             set('planningProfile', value);
           }}
-        >
-          <ProfileOptions names={names} value={form.planningProfile} empty="Default profile" />
-        </SelectSetting>
+        />
       </Group>
     </>
   );

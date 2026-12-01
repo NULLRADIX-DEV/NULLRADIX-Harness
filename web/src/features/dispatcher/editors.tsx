@@ -23,6 +23,7 @@ import type { DispatcherConfig } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Combobox } from '../../shared/ui/Combobox';
+import { Select, type SelectOption } from '../../shared/ui/Select';
 import { useKnownChoices } from '../knownValues/queries';
 import { FormDialog } from '../settings/FormDialog';
 import { PRIORITIES } from '../tickets/labels';
@@ -76,27 +77,17 @@ function RowErrors({ errors, prefix }: { errors: FieldErrors; prefix: string }) 
   );
 }
 
-export function ProfileOptions({
-  names,
-  value,
-  empty,
-}: {
-  names: readonly string[];
-  value: string;
-  empty?: string;
-}) {
+export function profileOptions(
+  names: readonly string[],
+  value: string,
+  empty?: string,
+): SelectOption[] {
   const unknown = value.trim() !== '' && !names.includes(value.trim());
-  return (
-    <>
-      {empty !== undefined && <option value="">{empty}</option>}
-      {unknown && <option value={value}>{`(missing: ${value})`}</option>}
-      {names.map((name) => (
-        <option key={name} value={name}>
-          {name}
-        </option>
-      ))}
-    </>
-  );
+  return [
+    ...(empty === undefined ? [] : [{ value: '', label: empty }]),
+    ...(unknown ? [{ value, label: `(missing: ${value})` }] : []),
+    ...names.map((name) => ({ value: name, label: name })),
+  ];
 }
 
 export function profileNames(form: DispatcherForm): string[] {
@@ -222,19 +213,16 @@ function ProfileDialog({
         </div>
         <label className="field">
           <span>{PROFILE_FIELD.effort}</span>
-          <select
+          <Select
             value={draft.effort}
-            onChange={(event) => {
-              set({ effort: event.target.value });
+            options={[
+              { value: '', label: 'Default' },
+              ...EFFORT_LEVELS.map((level) => ({ value: level, label: level })),
+            ]}
+            onChange={(effort) => {
+              set({ effort });
             }}
-          >
-            <option value="">Default</option>
-            {EFFORT_LEVELS.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
+          />
         </label>
       </div>
       <div className="form-row dispatcher-dialog-row">
@@ -405,11 +393,11 @@ export function LadderEditor({ form, errors, edit }: Omit<EditorProps, 'accounts
             <li key={step.key} className="dispatcher-item">
               <div className="dispatcher-row ladder">
                 <span className="muted">{at + 1}.</span>
-                <select
+                <Select
                   aria-label={`Ladder ${label} profile`}
                   value={step.profile}
-                  onChange={(event) => {
-                    const profile = event.target.value;
+                  options={profileOptions(names, step.profile, '-')}
+                  onChange={(profile) => {
                     edit((current) => ({
                       ...current,
                       ladder: current.ladder.map((item) =>
@@ -417,9 +405,7 @@ export function LadderEditor({ form, errors, edit }: Omit<EditorProps, 'accounts
                       ),
                     }));
                   }}
-                >
-                  <ProfileOptions names={names} value={step.profile} empty="-" />
-                </select>
+                />
                 <span className="dispatcher-actions">
                   <Move
                     label={`ladder ${label}`}
@@ -558,14 +544,13 @@ function RuleDialog({
       </div>
       <label className="field">
         <span>{RULE_FIELD.profile}</span>
-        <select
+        <Select
           value={draft.profile}
-          onChange={(event) => {
-            set({ profile: event.target.value });
+          options={profileOptions(names, draft.profile, '-')}
+          onChange={(profile) => {
+            set({ profile });
           }}
-        >
-          <ProfileOptions names={names} value={draft.profile} empty="-" />
-        </select>
+        />
       </label>
       <div className="field">
         <span>{RULE_FIELD.accounts}</span>

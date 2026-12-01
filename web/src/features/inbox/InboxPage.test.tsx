@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { choose } from '../../test/select';
 import { BOARD_ID, PROJECT_ID, boardServer } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
 import { json, problem } from '../../test/fakeApi';
@@ -179,7 +180,7 @@ describe('InboxPage', () => {
     expect(titles()).toEqual(['Note 1 Login page is slow']);
     await userEvent.click(screen.getByRole('button', { name: 'Note (1)' }));
     expect(titles()).toHaveLength(4);
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Board' }), BOARD_ID);
+    await choose(screen.getByRole('combobox', { name: 'Board' }), 'ARC / Main');
     await screen.findByText('Reordering works only without filters.');
     const asked = api.requests(`GET ${INBOX}`).map((request) => new URL(request.url));
     expect(asked.at(-1)?.searchParams.get('boardId')).toBe(BOARD_ID);

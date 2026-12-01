@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Button } from '../../shared/ui/Button';
 import { Combobox } from '../../shared/ui/Combobox';
+import { Select, type SelectItem } from '../../shared/ui/Select';
 import type { Choices } from '../knownValues/queries';
 import { SettingRow, labelIdOf } from '../settings/SettingRow';
 
@@ -105,21 +106,18 @@ export function SelectSetting(
   props: Common & {
     value: string;
     onChange: (value: string) => void;
-    children: ReactNode;
+    options: readonly SelectItem[];
   },
 ) {
   return (
     <SettingRow label={props.label} hint={props.hint} error={props.error}>
       {(control) => (
-        <select
+        <Select
           {...control}
           value={props.value}
-          onChange={(event) => {
-            props.onChange(event.target.value);
-          }}
-        >
-          {props.children}
-        </select>
+          options={props.options}
+          onChange={props.onChange}
+        />
       )}
     </SettingRow>
   );

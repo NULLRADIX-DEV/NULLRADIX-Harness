@@ -13,7 +13,7 @@
   margin: 0 16px 0 0;
 }
 
-.db-board-picker select {
+.db-board-picker .select-trigger {
   min-width: 220px;
 }
 
@@ -974,7 +974,6 @@
 
 /* Busy controls stay focusable, so they are dimmed through aria-disabled. */
 .db-step-row input[aria-disabled='true'],
-.db-fields select[aria-disabled='true'],
 .db-fields input[aria-disabled='true'] {
   opacity: 0.5;
   cursor: default;
@@ -1289,6 +1288,6 @@
   gap: 6px;
 }
 
-.board-switcher .db-board-picker select {
+.board-switcher .db-board-picker .select-trigger {
   min-width: 0;
 }
