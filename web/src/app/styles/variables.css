@@ -133,6 +133,10 @@
   --page-width: none;
   --page-width-narrow: 1040px;
   --gutter: 40px;
+  /* themes override these three to restyle every scrollbar */
+  --scrollbar-size: 10px;
+  --scrollbar-thumb: color-mix(in srgb, var(--line-strong) 45%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--line-strong) 80%, transparent);
 }
 
 :root[data-theme='dark'],
