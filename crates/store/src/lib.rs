@@ -102,6 +102,7 @@ impl Store {
         base: SqliteConnectOptions,
     ) -> Result<SqlitePool, StoreError> {
         MIGRATOR.run(writer).await?;
+        tickets::backfill_folded_titles(writer).await?;
         Ok(SqlitePoolOptions::new()
             .max_connections(READERS)
             .connect_with(base.read_only(true))
@@ -174,6 +175,56 @@ mod tests {
             .unwrap();
         assert_eq!(applied, i64::try_from(MIGRATOR.iter().count()).unwrap());
         store.close().await;
+    }
+
+    #[tokio::test]
+    async fn opening_a_database_from_0_6_0_folds_existing_unicode_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nullradix.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        MIGRATOR.run_to(20_261_130_000_000, &pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO actors (id, kind, name, created_at)
+                 VALUES (x'01010101010101010101010101010101', 'human', 'Anna', 1);
+             INSERT INTO projects (id, key, name, created_at, updated_at)
+                 VALUES (x'02020202020202020202020202020202', 'ARC', 'Arches', 1, 1);
+             INSERT INTO boards (id, project_id, name, owner_id, created_at, updated_at)
+                 SELECT x'03030303030303030303030303030303', projects.id, 'Main', actors.id, 1, 1
+                 FROM projects CROSS JOIN actors
+                 WHERE projects.key = 'ARC' AND actors.name = 'Anna';
+             INSERT INTO tickets (id, project_id, board_id, number, title, description,
+                                  acceptance, plan, handbook, diagram, status, priority,
+                                  needs_planning, created_by, created_at, updated_at, version)
+                 SELECT x'04040404040404040404040404040404', project_id, id, 1, '\u{d6}FFNEN', '',
+                        '', '', '', '', 'done', 'normal', 0, owner_id, 1, 2, 3 FROM boards
+                 WHERE id = x'03030303030303030303030303030303';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        for _ in 0..2 {
+            let store = Store::open(&path).await.unwrap();
+            let ticket: (String, String, i64, i64) =
+                sqlx::query_as("SELECT title, title_folded, updated_at, version FROM tickets")
+                    .fetch_one(&store.reader)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                ticket,
+                ("\u{d6}FFNEN".to_owned(), "\u{f6}ffnen".to_owned(), 2, 3)
+            );
+            store.close().await;
+        }
     }
 
     #[tokio::test]

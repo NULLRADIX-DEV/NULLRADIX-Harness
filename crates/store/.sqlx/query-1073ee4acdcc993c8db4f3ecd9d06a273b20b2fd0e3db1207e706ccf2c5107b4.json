@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT rid AS \"rid!\", title FROM tickets\n               WHERE board_id = ? AND status NOT IN ('done', 'not-needed')",
+  "query": "SELECT rid AS \"rid!\", title FROM tickets\n               WHERE title_folded IS NULL LIMIT 256",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
-      null,
+      false,
       false
     ]
   },
-  "hash": "fd977e97cbb9cc9083d0ada67f9e4f94a800575b8b330a63597e78f9705d6227"
+  "hash": "1073ee4acdcc993c8db4f3ecd9d06a273b20b2fd0e3db1207e706ccf2c5107b4"
 }

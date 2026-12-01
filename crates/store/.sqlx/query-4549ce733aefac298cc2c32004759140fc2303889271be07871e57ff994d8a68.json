@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tickets SET title_folded = ? WHERE rid = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4549ce733aefac298cc2c32004759140fc2303889271be07871e57ff994d8a68"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT p.key AS project_key, t.number\n               FROM tickets t JOIN projects p ON p.id = t.project_id\n               WHERE t.rid IN (SELECT value FROM json_each(?1))\n               ORDER BY t.number LIMIT 1",
+  "query": "SELECT p.key AS project_key, t.number\n               FROM tickets t JOIN projects p ON p.id = t.project_id\n               WHERE t.board_id = ? AND t.title_folded = ?\n                 AND t.status NOT IN ('done', 'not-needed')\n               ORDER BY t.number LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "5fa18c18bb5acc3a47c1b276844f7867600a6f70920992bdf54a72084b6e4b85"
+  "hash": "61947638fec7ffa466ce8e423c4f323f69c760fff4f6381b4b53ebe3793ef4fa"
 }
