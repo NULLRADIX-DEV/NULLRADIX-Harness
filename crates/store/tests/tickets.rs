@@ -413,6 +413,23 @@ async fn open_tickets_with_the_same_title_are_refused_unless_allowed() {
 }
 
 #[tokio::test]
+async fn renaming_a_ticket_replaces_its_duplicate_title() {
+    let fx = fixture().await;
+    let (_, board) = fx.board("ARC").await;
+    let key = fx.create(&board, titled("Before"), AGENT).await.unwrap();
+    let rename = TicketPatch {
+        title: Some(String::from("After")),
+        ..TicketPatch::default()
+    };
+    fx.update(&key, rename, 1, PERSON).await.unwrap();
+    assert_eq!(
+        fx.create(&board, titled("AFTER"), AGENT).await,
+        Err(String::from("ticket-duplicate"))
+    );
+    fx.create(&board, titled("Before"), AGENT).await.unwrap();
+}
+
+#[tokio::test]
 async fn dependencies_decide_columns_locks_and_what_unlocks() {
     let fx = fixture().await;
     let (_, board) = fx.board("ARC").await;

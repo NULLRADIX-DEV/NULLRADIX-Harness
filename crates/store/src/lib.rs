@@ -102,6 +102,7 @@ impl Store {
         base: SqliteConnectOptions,
     ) -> Result<SqlitePool, StoreError> {
         MIGRATOR.run(writer).await?;
+        tickets::backfill_folded_titles(writer).await?;
         Ok(SqlitePoolOptions::new()
             .max_connections(READERS)
             .connect_with(base.read_only(true))
@@ -173,6 +174,91 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(applied, i64::try_from(MIGRATOR.iter().count()).unwrap());
+        store.close().await;
+    }
+
+    /// Opens a 0.6.0 database in `dir` holding ARC-1 twice; the ticket as read after each open.
+    async fn reopened_0_6_0_ticket(dir: &Path, title: &str) -> [(String, String, i64, i64); 2] {
+        let path = dir.join("nullradix.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        MIGRATOR.run_to(20_261_130_000_000, &pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO actors (id, kind, name, created_at)
+                 VALUES (x'01010101010101010101010101010101', 'human', 'Anna', 1);
+             INSERT INTO projects (id, key, name, created_at, updated_at)
+                 VALUES (x'02020202020202020202020202020202', 'ARC', 'Arches', 1, 1);
+             INSERT INTO boards (id, project_id, name, owner_id, created_at, updated_at)
+                 SELECT x'03030303030303030303030303030303', projects.id, 'Main', actors.id, 1, 1
+                 FROM projects CROSS JOIN actors
+                 WHERE projects.key = 'ARC' AND actors.name = 'Anna';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO tickets (id, project_id, board_id, number, title, description,
+                                  acceptance, plan, handbook, diagram, status, priority,
+                                  needs_planning, created_by, created_at, updated_at, version)
+                 SELECT x'04040404040404040404040404040404', project_id, id, 1, ?, '',
+                        '', '', '', '', 'done', 'normal', 0, owner_id, 1, 2, 3 FROM boards
+                 WHERE id = x'03030303030303030303030303030303'",
+        )
+        .bind(title)
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let mut seen: Vec<(String, String, i64, i64)> = Vec::new();
+        for _ in 0..2 {
+            let store = Store::open(&path).await.unwrap();
+            seen.push(
+                sqlx::query_as("SELECT title, title_folded, updated_at, version FROM tickets")
+                    .fetch_one(&store.reader)
+                    .await
+                    .unwrap(),
+            );
+            store.close().await;
+        }
+        [seen[0].clone(), seen[1].clone()]
+    }
+
+    #[tokio::test]
+    async fn opening_a_database_from_0_6_0_folds_existing_unicode_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let folded = ("\u{d6}FFNEN".to_owned(), "\u{f6}ffnen".to_owned(), 2, 3);
+        assert_eq!(
+            reopened_0_6_0_ticket(dir.path(), "\u{d6}FFNEN").await,
+            [folded.clone(), folded]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stored_title_that_no_longer_parses_does_not_stop_the_start() {
+        use nullradix_app::tickets::TicketRepository;
+        use std::error::Error as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let blank = ("  ".to_owned(), "  ".to_owned(), 2, 3);
+        assert_eq!(
+            reopened_0_6_0_ticket(dir.path(), "  ").await,
+            [blank.clone(), blank]
+        );
+        let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
+        let key = nullradix_domain::TicketKey::parse("ARC-1").unwrap();
+        let error = TicketRepository::get(&store, &key).await.err().unwrap();
+        assert_eq!(
+            error.source().map(ToString::to_string).as_deref(),
+            Some("stored value is invalid: invalid ticket title")
+        );
         store.close().await;
     }
 

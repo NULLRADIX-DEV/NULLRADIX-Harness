@@ -13,7 +13,7 @@ use nullradix_domain::{
     ProjectKey, Step, TargetBranch, Ticket, TicketKey, TicketRecord, TicketStatus, TicketTitle,
     Timestamp, Tombstone, Version,
 };
-use sqlx::{Sqlite, SqliteConnection, Transaction};
+use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 use uuid::Uuid;
 
 use crate::boards::missed;
@@ -685,37 +685,21 @@ impl TicketWrite for Write {
         folded: &str,
     ) -> Result<Option<TicketKey>, AppError> {
         let uuid = board.as_uuid();
-        // only titles leave the database; the key is read for a match alone
-        let rows = sqlx::query!(
-            r#"SELECT rid AS "rid!", title FROM tickets
-               WHERE board_id = ? AND status NOT IN ('done', 'not-needed')"#,
-            uuid,
-        )
-        .fetch_all(&mut *self.0)
-        .await
-        .map_err(database)?;
-        let mut matches = Vec::new();
-        for row in rows {
-            let title = TicketTitle::parse(&row.title).map_err(|_| corrupt("ticket title"))?;
-            if title.folded() == folded {
-                matches.push(row.rid);
-            }
-        }
-        if matches.is_empty() {
-            return Ok(None);
-        }
-        let rids = id_list(&matches);
         let first = sqlx::query!(
-            r#"SELECT p.key AS project_key, t.number
+            "SELECT p.key AS project_key, t.number
                FROM tickets t JOIN projects p ON p.id = t.project_id
-               WHERE t.rid IN (SELECT value FROM json_each(?1))
-               ORDER BY t.number LIMIT 1"#,
-            rids,
+               WHERE t.board_id = ? AND t.title_folded = ?
+                 AND t.status NOT IN ('done', 'not-needed')
+               ORDER BY t.number LIMIT 1",
+            uuid,
+            folded,
         )
-        .fetch_one(&mut *self.0)
+        .fetch_optional(&mut *self.0)
         .await
         .map_err(database)?;
-        Ok(Some(ticket_key(&first.project_key, first.number)?))
+        Ok(first
+            .map(|row| ticket_key(&row.project_key, row.number))
+            .transpose()?)
     }
 
     async fn dependency_index(
@@ -950,6 +934,42 @@ async fn one(connection: &mut SqliteConnection, id: Uuid) -> Result<Option<Ticke
         .map(|row| row.ticket))
 }
 
+pub(crate) async fn backfill_folded_titles(writer: &SqlitePool) -> Result<(), StoreError> {
+    // an up-to-date database is only read, so opening it takes no write lock
+    let pending = sqlx::query_scalar!(
+        r#"SELECT rid AS "rid!" FROM tickets WHERE title_folded IS NULL LIMIT 1"#,
+    )
+    .fetch_optional(writer)
+    .await?;
+    if pending.is_none() {
+        return Ok(());
+    }
+    let mut tx = writer.begin_with("BEGIN IMMEDIATE").await?;
+    loop {
+        let rows = sqlx::query!(
+            r#"SELECT rid AS "rid!", title FROM tickets
+               WHERE title_folded IS NULL LIMIT 256"#,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            // a title that no longer parses still opens; its reads report it as before
+            let folded = TicketTitle::fold(&row.title);
+            sqlx::query!(
+                "UPDATE tickets SET title_folded = ? WHERE rid = ?",
+                folded,
+                row.rid,
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    Ok(tx.commit().await?)
+}
+
 async fn update_ticket(
     connection: &mut SqliteConnection,
     record: &TicketRecord,
@@ -958,6 +978,7 @@ async fn update_ticket(
     let id = record.id.as_uuid();
     let board = record.board.as_uuid();
     let title = record.title.as_str();
+    let title_folded = record.title.folded();
     let status = record.status.as_str();
     let priority = record.priority.as_str();
     let needs_planning = i64::from(record.needs_planning);
@@ -971,7 +992,8 @@ async fn update_ticket(
     let version = record.version.value();
     let expected = expected.value();
     let updated = sqlx::query!(
-        "UPDATE tickets SET board_id = ?, title = ?, description = ?, acceptance = ?, plan = ?,
+        "UPDATE tickets SET board_id = ?, title = ?, title_folded = ?, description = ?,
+                            acceptance = ?, plan = ?,
                             handbook = ?, diagram = ?, status = ?, priority = ?,
                             assignee = ?, needs_planning = ?, blocked_reason = ?,
                             target_branch = ?, spec = ?, spec_task = ?, touches = ?,
@@ -981,6 +1003,7 @@ async fn update_ticket(
          WHERE id = ? AND version = ?",
         board,
         title,
+        title_folded,
         record.description,
         record.acceptance,
         record.plan,
@@ -1031,6 +1054,7 @@ async fn insert_ticket(
     let board = record.board.as_uuid();
     let number = i64::from(record.key.number());
     let title = record.title.as_str();
+    let title_folded = record.title.folded();
     let status = record.status.as_str();
     let priority = record.priority.as_str();
     let needs_planning = i64::from(record.needs_planning);
@@ -1043,17 +1067,19 @@ async fn insert_ticket(
     let updated_at = record.updated_at.as_millis();
     let version = record.version.value();
     let inserted = sqlx::query!(
-        "INSERT INTO tickets (id, project_id, board_id, number, title, description, acceptance,
+        "INSERT INTO tickets (id, project_id, board_id, number, title, title_folded,
+                              description, acceptance,
                               plan, handbook, diagram, status, priority, assignee,
                               needs_planning, blocked_reason, target_branch, spec, spec_task,
                               touches, consumes, produces, created_by, created_at,
                               updated_at, version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         project,
         board,
         number,
         title,
+        title_folded,
         record.description,
         record.acceptance,
         record.plan,

@@ -446,6 +446,70 @@ async fn the_newest_keys_of_every_project_are_read_without_sorting_the_whole_tab
 }
 
 #[tokio::test]
+async fn creating_a_ticket_seeks_open_titles_by_board_and_folded_title() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let statements = recorder();
+    statements.take();
+    board
+        .tickets
+        .create(
+            board.main.project(),
+            board.main.id(),
+            &titled("Fresh title", &[], &[]),
+            &board.person,
+            PERSON,
+        )
+        .await
+        .unwrap();
+    let seen = statements.take();
+    let sql = seen
+        .iter()
+        .find(|sql| sql.contains("status NOT IN ('done', 'not-needed')"))
+        .unwrap_or_else(|| panic!("the open title lookup was not seen: {seen:#?}"));
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let plan = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+        .fetch_all(&mut connection)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect::<Vec<_>>();
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("ix_tickets_open_title (board_id=? AND title_folded=?)")),
+        "{sql}: {plan:?}"
+    );
+    connection.close().await.unwrap();
+    board.store.close().await;
+}
+
+#[tokio::test]
+async fn opening_the_store_finds_unfolded_titles_without_a_table_scan() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    board.store.close().await;
+    let statements = recorder();
+    statements.take();
+    Store::open(&board.path).await.unwrap().close().await;
+    let seen: BTreeSet<String> = statements
+        .take()
+        .into_iter()
+        .filter(|sql| sql.contains("title_folded IS NULL"))
+        .collect();
+    assert!(!seen.is_empty(), "the unfolded title check was not seen");
+    let found = table_scans(&board.path, &seen).await;
+    assert!(found.is_empty(), "table scans:\n{}", found.join("\n"));
+}
+
+#[tokio::test]
 async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
     let _turn = TURN.lock().await;
     let dir = tempfile::tempdir().unwrap();
