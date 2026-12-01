@@ -48,9 +48,7 @@ describe('BoardPage', () => {
     boardServer({ boards: [], entries: [] });
     renderApp('/board');
     await screen.findByRole('heading', { name: 'No board yet' });
-    expect(screen.getByRole('heading', { level: 1, name: 'Board', exact: true })).toHaveTextContent(
-      /^Board$/,
-    );
+    expect(screen.getByRole('heading', { level: 1, name: /^Board$/ })).toHaveTextContent(/^Board$/);
   });
 
   it('names the page by the project key of the chosen board', async () => {
