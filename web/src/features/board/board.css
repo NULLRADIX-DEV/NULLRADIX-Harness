@@ -75,11 +75,7 @@
 }
 
 .db-column.locked {
-  background: repeating-linear-gradient(
-    135deg,
-    var(--column-locked-a) 0 8px,
-    var(--column-locked-b) 8px 16px
-  );
+  background: var(--column-locked-a);
 }
 
 .column-head {
@@ -179,9 +175,7 @@
 }
 
 .column-empty {
-  padding: 28px 8px;
-  border: 1.5px dashed var(--line-dashed);
-  border-radius: 10px;
+  padding: 18px 8px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
@@ -214,10 +208,6 @@
   flex: none;
 }
 
-.db-card.is-waiting {
-  border-style: dashed;
-}
-
 .db-card-open {
   display: flex;
   flex-direction: column;
@@ -232,12 +222,9 @@
   cursor: pointer;
 }
 
-.card-top {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 4px 8px;
+.card-heading {
+  display: grid;
+  gap: 4px;
 }
 
 .card-id {
@@ -249,26 +236,63 @@
 }
 
 .card-title {
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
   letter-spacing: -0.005em;
   overflow-wrap: anywhere;
 }
 
-.card-waiting {
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  padding: 8px 10px;
-  border: 1px solid var(--waiting-line);
-  border-radius: 8px;
+.card-status {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-inline-start: 2px solid currentColor;
+  border-radius: var(--radius-control);
   background: var(--waiting-bg);
   color: var(--waiting-fg);
-  font-family: var(--font-mono);
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.card-status-blocked {
+  background: var(--blocked-bg);
+  color: var(--blocked-fg);
+}
+
+.card-status-review,
+.card-status-planning {
+  background: var(--status-bg);
+  color: var(--status-fg);
+}
+
+.card-status-detail {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-footer {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.card-labels > :is(.badge, .tag) {
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--idle-bg);
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-labels > .badge {
+  display: block;
 }
 
 .card-steps {
@@ -293,11 +317,7 @@
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: var(--primary);
-}
-
-.card-steps-fill.complete {
-  background: var(--ok);
+  background: var(--line-strong);
 }
 
 .card-steps-text {
@@ -547,10 +567,32 @@
 
 .db-panel-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 26px;
   font-size: 12px;
+}
+
+.db-save-state {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 2px 7px;
+  border-radius: var(--radius-control);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.db-save-state[data-state='Unsaved changes'] {
+  background: var(--waiting-bg);
+  color: var(--waiting-fg);
+}
+
+.db-save-state[data-state='Save failed'] {
+  background: var(--blocked-bg);
+  color: var(--blocked-fg);
 }
 
 /* The title grows with its text up to three lines, then scrolls */
@@ -605,6 +647,11 @@
 
 .db-panel-main > .form-error {
   margin: 0;
+}
+
+.db-panel-main > .db-properties-grid {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
 }
 
 .db-panel-side {
@@ -700,10 +747,26 @@
 
 /* Tabs of the ticket panel */
 .db-tablist {
-  display: flex;
-  gap: 2px;
-  overflow-x: auto;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
   border-bottom: 1px solid var(--line);
+}
+
+.db-tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.db-tab-row + .db-tab-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.db-tab-row + .db-tab-row [role='tab'],
+.db-tabpanel .db-tablist [role='tab'] {
+  min-height: 32px;
+  font-size: 12px;
 }
 
 .db-tablist [role='tab'] {
@@ -738,6 +801,10 @@
 
 .db-tabpanel[hidden] {
   display: none;
+}
+
+.db-tabpanel > .db-tabs > .db-tablist {
+  background: var(--surface-alt);
 }
 
 .db-tabpanel p {

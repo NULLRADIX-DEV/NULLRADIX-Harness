@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { TicketMerges } from '../merge/TicketMerges';
 import { TicketQuestions } from '../questions/TicketQuestions';
 import { ticketRunsQuery } from '../runs/dispatchQueries';
@@ -13,11 +13,11 @@ import { TicketHistory } from './TicketHistory';
 import { TicketSteps } from './TicketSteps';
 import type { TicketActions } from './useTicketActions';
 
-export type TabKey =
-  TextField | 'steps' | 'comments' | 'questions' | 'review' | 'merges' | 'runs' | 'history';
+export type TabKey = TextField | 'steps' | 'comments' | 'questions' | 'review' | 'activity';
+type ActivityKey = 'runs' | 'merges' | 'history';
 
-interface Tab {
-  key: TabKey;
+interface Tab<Key extends string> {
+  key: Key;
   label: string;
   filled: boolean;
   content: ReactNode;
@@ -48,10 +48,9 @@ export function TicketTabs({
 }) {
   const { ticket, steps, history, comments } = detail;
   const { data: runs = [] } = useQuery(ticketRunsQuery(ticket.key));
-  const buttons = useRef(new Map<TabKey, HTMLButtonElement>());
-  const id = useId();
+  const [activity, setActivity] = useState<ActivityKey>('runs');
 
-  const textTab = (field: TextField): Tab => ({
+  const textTab = (field: TextField): Tab<TabKey> => ({
     key: field,
     label: TEXTS[field].label,
     filled: ticket[field].trim() !== '',
@@ -65,7 +64,38 @@ export function TicketTabs({
       />
     ),
   });
-  const tabs: Tab[] = [
+  const activityTabs: Tab<ActivityKey>[] = [
+    {
+      key: 'runs',
+      label: runs.length > 0 ? `Runs (${String(runs.length)})` : 'Runs',
+      filled: false,
+      content: <TicketRuns ticketKey={ticket.key} />,
+    },
+    {
+      key: 'merges',
+      label: 'Merges',
+      filled: false,
+      // The list reads git-side jobs only while shown.
+      content:
+        active === 'activity' && activity === 'merges' ? (
+          <TicketMerges
+            ticketKey={ticket.key}
+            version={ticket.version}
+            status={ticket.status}
+            blockedReason={ticket.blockedReason}
+            branch={ticket.branch}
+          />
+        ) : null,
+    },
+    {
+      key: 'history',
+      label: 'History',
+      filled: false,
+      content: <TicketHistory history={history} />,
+    },
+  ];
+
+  const tabs: Tab<TabKey>[] = [
     textTab('description'),
     {
       key: 'steps',
@@ -73,15 +103,24 @@ export function TicketTabs({
       filled: false,
       content: <TicketSteps steps={steps} actions={actions} />,
     },
-    textTab('acceptance'),
-    textTab('plan'),
-    textTab('handbook'),
-    textTab('diagram'),
     {
       key: 'comments',
       label: `Comments (${String(comments.length)})`,
       filled: false,
       content: <TicketComments comments={comments} actions={actions} boardId={ticket.boardId} />,
+    },
+    {
+      key: 'activity',
+      label: 'Activity',
+      filled: false,
+      content: (
+        <TabGroup
+          label="Ticket activity"
+          rows={[activityTabs]}
+          active={activity}
+          onActive={setActivity}
+        />
+      ),
     },
     {
       key: 'questions',
@@ -110,77 +149,98 @@ export function TicketTabs({
           },
         ]
       : []),
-    {
-      key: 'merges',
-      label: 'Merges',
-      filled: false,
-      // the list reads git-side jobs; it loads only while it is shown
-      content:
-        active === 'merges' ? (
-          <TicketMerges
-            ticketKey={ticket.key}
-            version={ticket.version}
-            status={ticket.status}
-            blockedReason={ticket.blockedReason}
-            branch={ticket.branch}
-          />
-        ) : null,
-    },
-    {
-      key: 'runs',
-      label: runs.length > 0 ? `Runs (${String(runs.length)})` : 'Runs',
-      filled: false,
-      content: <TicketRuns ticketKey={ticket.key} />,
-    },
-    {
-      key: 'history',
-      label: 'History',
-      filled: false,
-      content: <TicketHistory history={history} />,
-    },
   ];
 
-  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    if (step === 0) return;
+  return (
+    <TabGroup
+      label="Ticket content"
+      rows={[
+        tabs,
+        [textTab('acceptance'), textTab('plan'), textTab('handbook'), textTab('diagram')],
+      ]}
+      active={active}
+      onActive={setActive}
+    />
+  );
+}
+
+function TabGroup<Key extends string>({
+  label,
+  rows,
+  active,
+  onActive,
+}: {
+  label: string;
+  rows: Tab<Key>[][];
+  active: Key;
+  onActive: (key: Key) => void;
+}) {
+  const buttons = useRef(new Map<Key, HTMLButtonElement>());
+  const id = useId();
+  const tabs = rows.flat();
+  // A change elsewhere can remove the Review tab while the user is viewing it.
+  const selected = tabs.find((tab) => tab.key === active) ?? tabs[0];
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, tab: Tab<Key>) {
+    const index = tabs.indexOf(tab);
+    let next: Tab<Key> | undefined;
+    switch (event.key) {
+      case 'ArrowRight':
+        next = tabs[(index + 1) % tabs.length];
+        break;
+      case 'ArrowLeft':
+        next = tabs[(index - 1 + tabs.length) % tabs.length];
+        break;
+      case 'Home':
+        next = tabs[0];
+        break;
+      case 'End':
+        next = tabs.at(-1);
+        break;
+      default:
+        return;
+    }
     event.preventDefault();
-    const next = tabs[(index + step + tabs.length) % tabs.length];
     if (!next) return;
-    setActive(next.key);
+    onActive(next.key);
     buttons.current.get(next.key)?.focus();
   }
 
   return (
     <div className="db-tabs">
-      <div role="tablist" aria-label="Ticket content" className="db-tablist">
-        {tabs.map((tab, index) => (
-          <button
-            key={tab.key}
-            ref={(button) => {
-              if (button) buttons.current.set(tab.key, button);
-              else buttons.current.delete(tab.key);
-            }}
-            type="button"
-            role="tab"
-            id={`${id}-tab-${tab.key}`}
-            aria-selected={tab.key === active}
-            aria-controls={`${id}-panel-${tab.key}`}
-            tabIndex={tab.key === active ? 0 : -1}
-            className={tab.key === active ? 'active' : undefined}
-            onClick={() => {
-              setActive(tab.key);
-            }}
-            onKeyDown={(event) => {
-              onKeyDown(event, index);
-            }}
-          >
-            {tab.label}
-            {tab.filled && (
-              <span aria-hidden="true" className="db-tab-dot">
-                &nbsp;&bull;
-              </span>
-            )}
-          </button>
+      <div role="tablist" aria-label={label} className="db-tablist">
+        {rows.map((row) => (
+          <div role="presentation" className="db-tab-row" key={row[0]?.key}>
+            {row.map((tab) => (
+              <button
+                key={tab.key}
+                ref={(button) => {
+                  if (button) buttons.current.set(tab.key, button);
+                  else buttons.current.delete(tab.key);
+                }}
+                type="button"
+                role="tab"
+                id={`${id}-tab-${tab.key}`}
+                aria-selected={tab === selected}
+                aria-controls={`${id}-panel-${tab.key}`}
+                tabIndex={tab === selected ? 0 : -1}
+                className={tab === selected ? 'active' : undefined}
+                onClick={() => {
+                  onActive(tab.key);
+                }}
+                onKeyDown={(event) => {
+                  onKeyDown(event, tab);
+                }}
+              >
+                {tab.label}
+                {tab.filled && (
+                  <span aria-hidden="true" className="db-tab-dot">
+                    &nbsp;&bull;
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
       {tabs.map((tab) => (
@@ -190,7 +250,7 @@ export function TicketTabs({
           id={`${id}-panel-${tab.key}`}
           aria-labelledby={`${id}-tab-${tab.key}`}
           className="db-tabpanel"
-          hidden={tab.key !== active}
+          hidden={tab !== selected}
         >
           {tab.content}
         </div>

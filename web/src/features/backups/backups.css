@@ -1,19 +1,33 @@
+.backup-list-wrap {
+  container-type: inline-size;
+}
+
 .backup-list {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.75rem 0;
 }
 
-.backup-list th,
-.backup-list td {
-  padding: 0.35rem 0.5rem;
+.backup-list th {
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
   text-align: left;
-  border-bottom: 1px solid var(--line);
 }
 
-.backup-row-actions {
-  text-align: right;
-  white-space: nowrap;
+.backup-list td {
+  padding: 10px 0;
+  vertical-align: middle;
+}
+
+.backup-list .record-meta {
+  margin-top: 3px;
+}
+
+.backup-list .backup-row-actions {
+  width: 1%;
+  padding-inline-start: 8px;
 }
 
 .backup-confirm {

@@ -81,14 +81,17 @@ describe('SnippetsSection', () => {
     expect(await screen.findByText('No snippets yet.')).toBeInTheDocument();
   });
 
-  it('lists snippets with their id and switch', async () => {
+  it('lists snippets with their id, state and toggle action', async () => {
     server([item(), item({ id: 'blue', name: 'Blue', enabled: false, order: 2 })]);
     renderApp('/settings#snippets');
-    const rows = within(list());
-    expect(await rows.findByText('Red links')).toBeInTheDocument();
-    expect(rows.getByText('red - On')).toBeInTheDocument();
-    expect(rows.getByText('blue - Off')).toBeInTheDocument();
-    expect(rows.getByRole('button', { name: 'Turn on Blue' })).toBeInTheDocument();
+    const snippets = await screen.findByRole('list', { name: 'Snippets' });
+    const [red, blue] = within(snippets).getAllByRole('listitem');
+    expect(red).toHaveTextContent('Red links');
+    expect(red).toHaveTextContent('red');
+    expect(red).toHaveTextContent('On');
+    expect(blue).toHaveTextContent('blue');
+    expect(blue).toHaveTextContent('Off');
+    expect(within(snippets).getByRole('button', { name: 'Turn on Blue' })).toBeInTheDocument();
   });
 
   it('adds a snippet under an id made from its name and shows why a bad one is refused', async () => {
@@ -101,7 +104,7 @@ describe('SnippetsSection', () => {
     await userEvent.click(form.getByRole('textbox', { name: 'Style' }));
     await userEvent.paste('b { color: blue }');
     await userEvent.click(form.getByRole('button', { name: 'Add snippet' }));
-    expect(await within(list()).findByText('red-links - On')).toBeInTheDocument();
+    expect(await within(list()).findByText('red-links')).toBeInTheDocument();
     const [request] = api.requests('POST /api/v1/snippets');
     expect(await request?.clone().json()).toEqual({
       id: 'red-links',
@@ -149,7 +152,7 @@ describe('SnippetsSection', () => {
     renderApp('/settings#snippets');
     await userEvent.click(await screen.findByRole('button', { name: 'Turn off Red links' }));
     expect(await screen.findByRole('button', { name: 'Turn on Red links' })).toBeInTheDocument();
-    expect(screen.getByText('red - Off')).toBeInTheDocument();
+    expect(screen.getByText('Off')).toBeInTheDocument();
     const [request] = api.requests('PATCH /api/v1/snippets/red');
     expect(await request?.clone().json()).toEqual({ version: 1, enabled: false });
   });

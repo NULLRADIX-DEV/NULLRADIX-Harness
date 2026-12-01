@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
+import { Link, useLocation, type To } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { useNow } from '../../shared/lib/useNow';
 import { FormError } from '../../shared/ui/FormError';
@@ -10,6 +11,7 @@ import { Panel } from '../../shared/ui/Panel';
 
 export const FINISHED_MESSAGE = 'This run has already finished.';
 export const GONE_MESSAGE = 'This run no longer exists.';
+export const RUNS_SECTION_ID = 'dashboard-runs';
 
 const MESSAGES = {
   'run-finished': FINISHED_MESSAGE,
@@ -142,17 +144,20 @@ function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
 
 function RunList({
   runs,
+  failedOnly,
   selectedId,
   onSelect,
   buttonRef,
 }: {
   runs: Run[];
+  failedOnly: boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
   buttonRef: (id: string) => (button: HTMLButtonElement | null) => void;
 }) {
   const now = useNow(runs.some((run) => isActive(run.status)));
   if (runs.length === 0) {
+    if (failedOnly) return <p className="muted">No recent failed runs.</p>;
     return (
       <p className="muted">
         No runs yet. Start one with <code>nullradix run start -- PROGRAM</code>.
@@ -177,12 +182,20 @@ function RunList({
   );
 }
 
-export function RunsSection() {
-  const headingId = useId();
+export function RunsSection({ allRunsTo }: { allRunsTo: To | undefined }) {
+  const failedOnly = allRunsTo !== undefined;
+  const { hash, key } = useLocation();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const { status, data } = useQuery(runsQuery());
-  const selected = data?.find((run) => run.id === selectedId);
+  const runs = data ?? [];
+  const shown = failedOnly ? runs.filter((run) => run.status === 'failed') : runs;
+  const selected = shown.find((run) => run.id === selectedId);
+
+  useEffect(() => {
+    if (hash === `#${RUNS_SECTION_ID}`) heading.current?.focus();
+  }, [hash, key]);
 
   const buttonRef = (id: string) => (button: HTMLButtonElement | null) => {
     if (button) rows.current.set(id, button);
@@ -196,13 +209,23 @@ export function RunsSection() {
   }
 
   return (
-    <Panel as="section" className="panel page-section" aria-labelledby={headingId}>
-      <h2 id={headingId}>Runs</h2>
+    <Panel as="section" className="panel page-section" aria-labelledby={RUNS_SECTION_ID}>
+      <div className="dash-card-head">
+        <h2 id={RUNS_SECTION_ID} ref={heading} tabIndex={-1}>
+          {failedOnly ? 'Failed runs' : 'Runs'}
+        </h2>
+        {allRunsTo && (
+          <Link to={allRunsTo} preventScrollReset>
+            Show all runs
+          </Link>
+        )}
+      </div>
       {status === 'pending' && <p className="muted">Loading runs...</p>}
       {status === 'error' && <p className="form-error">Could not load the runs.</p>}
       {status === 'success' && (
         <RunList
-          runs={data}
+          runs={shown}
+          failedOnly={failedOnly}
           selectedId={selectedId}
           buttonRef={buttonRef}
           onSelect={(id) => {

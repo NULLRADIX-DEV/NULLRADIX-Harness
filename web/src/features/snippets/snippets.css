@@ -1,10 +1,15 @@
-.snippet-line {
-  display: flex;
-  align-items: center;
+.snippet-state {
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+  font-size: 12px;
+  font-weight: 500;
 }
 
-.snippet-title {
-  min-width: 0;
+.snippet-state.enabled {
+  background: var(--running-bg);
+  color: var(--running-fg);
 }
 
 .snippet-content {

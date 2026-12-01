@@ -136,6 +136,20 @@ describe('CommandPalette', () => {
     expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Style the login');
   });
 
+  it('finds a ticket by its board and title and highlights both matches', async () => {
+    server();
+    renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.type(field(), 'price side');
+
+    const option = await screen.findByRole('option', { name: /Price list.*ARC-0008.*Side/ });
+    expect(option).toHaveTextContent(/^Price list/);
+    expect(Array.from(option.querySelectorAll('mark'), (hit) => hit.textContent)).toEqual([
+      'Price',
+      'Side',
+    ]);
+  });
+
   it('opens a hit on a click', async () => {
     server();
     const { router } = renderApp('/inbox');
@@ -433,9 +447,7 @@ describe('CommandPalette', () => {
     expect(status).toHaveTextContent(/^$/);
     await userEvent.type(field(), 'dispatcher overview');
     await waitFor(() => {
-      expect(status).toHaveTextContent(
-        `${String(results().getAllByRole('option').length)} results`,
-      );
+      expect(status).toHaveTextContent('1 result');
     });
   });
 

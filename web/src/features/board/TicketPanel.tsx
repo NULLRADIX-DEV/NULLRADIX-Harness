@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -22,7 +23,7 @@ import { TicketProperties } from './TicketProperties';
 import { TicketTabs, type TabKey } from './TicketTabs';
 import { TicketSessions } from './TicketSessions';
 import { TicketWork } from './TicketWork';
-import { useDraft } from './useDraft';
+import { InlineDraftContext, useDraft, useInlineDirty } from './useDraft';
 import { useTicketActions, type TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
 
@@ -35,9 +36,11 @@ function oneLine(text: string): string {
 // The title grows with its text; Enter or leaving the field saves it.
 function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketActions }) {
   const { draft, setDraft, behind, acknowledge } = useDraft(ticket.title);
+  const dirty = draft !== ticket.title;
+  useInlineDirty(dirty);
 
   function commit() {
-    if (actions.busy || draft.trim() === '' || draft === ticket.title) return;
+    if (actions.busy || draft.trim() === '' || !dirty) return;
     if (behind) {
       acknowledge();
       actions.conflict('Title');
@@ -50,7 +53,7 @@ function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketAction
     <textarea
       className="db-title"
       aria-label="Title"
-      data-inline-dirty={draft !== ticket.title ? '' : undefined}
+      data-inline-dirty={dirty ? '' : undefined}
       rows={1}
       value={draft}
       onChange={(event) => {
@@ -69,11 +72,13 @@ function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketAction
 function PanelHead({
   ticketKey,
   meta,
+  saveState,
   onClose,
   children,
 }: {
   ticketKey: string;
   meta?: ReactNode;
+  saveState?: string;
   onClose: () => void;
   children?: ReactNode;
 }) {
@@ -92,6 +97,16 @@ function PanelHead({
         <div className="db-panel-meta">
           <span className="card-id">{ticketKey}</span>
           {meta && <span className="muted">{meta}</span>}
+          {saveState && (
+            <span
+              className="db-save-state"
+              role="status"
+              aria-label="Ticket save state"
+              data-state={saveState}
+            >
+              {saveState}
+            </span>
+          )}
         </div>
         {children}
       </div>
@@ -170,6 +185,7 @@ function TicketView({
   onDeleted,
   onOpen,
   pendingSave,
+  hasDrafts,
 }: {
   detail: TicketDetail;
   loadError: string | null;
@@ -177,11 +193,16 @@ function TicketView({
   onDeleted: () => void;
   onOpen: (key: string) => void;
   pendingSave: RefObject<Promise<boolean> | null>;
+  hasDrafts: boolean;
 }) {
   const { ticket } = detail;
   const actions = useTicketActions(ticket, pendingSave);
   const [askAcceptance, setAskAcceptance] = useState(false);
   const [tab, setTab] = useState<TabKey>('description');
+  let saveState = 'Saved';
+  if (actions.saving) saveState = 'Saving…';
+  else if (actions.saveFailed) saveState = 'Save failed';
+  else if (hasDrafts) saveState = 'Unsaved changes';
 
   function changeStatus(status: TicketStatus) {
     if (status === ticket.status) return;
@@ -193,6 +214,7 @@ function TicketView({
     <>
       <PanelHead
         ticketKey={ticket.key}
+        saveState={saveState}
         meta={
           <>
             Version {ticket.version} &middot; created by {ticket.createdByName}
@@ -205,8 +227,8 @@ function TicketView({
       <div className="db-panel-body">
         <div className="db-panel-main">
           <FormError message={loadError ?? ticketProblem(actions.failure, ticket)} />
-          <TicketProperties ticket={ticket} actions={actions} onStatus={changeStatus} />
           <TicketTabs detail={detail} actions={actions} active={tab} onActive={setTab} />
+          <TicketProperties ticket={ticket} actions={actions} onStatus={changeStatus} />
         </div>
         <div className="db-panel-side">
           <TicketPlanning ticket={ticket} />
@@ -255,12 +277,20 @@ export function TicketPanel({
   const ref = useRef<HTMLElement>(null);
   const pendingSave = useRef<Promise<boolean> | null>(null);
   const drafts = useRef(new Set<string>());
+  const inlineDrafts = useRef(new Set<string>());
+  const [hasDrafts, setHasDrafts] = useState(false);
   const [leaving, setLeaving] = useState<{ message: string; leave: () => void } | null>(null);
+  const reportInlineDraft = useCallback((reporter: string, dirty: boolean) => {
+    if (dirty) inlineDrafts.current.add(reporter);
+    else inlineDrafts.current.delete(reporter);
+    setHasDrafts(drafts.current.size > 0 || inlineDrafts.current.size > 0);
+  }, []);
   const unsaved = useMemo<UnsavedApi>(
     () => ({
       report(reporter, dirty) {
         if (dirty) drafts.current.add(reporter);
         else drafts.current.delete(reporter);
+        setHasDrafts(drafts.current.size > 0 || inlineDrafts.current.size > 0);
       },
       ask(message, leave) {
         setLeaving({ message, leave });
@@ -372,31 +402,34 @@ export function TicketPanel({
       onKeyDown={onKeyDown}
     >
       <UnsavedContext value={unsaved}>
-        {data ? (
-          <TicketView
-            detail={data}
-            loadError={status === 'error' ? loadProblem(error) : null}
-            onClose={close}
-            onDeleted={onClose}
-            pendingSave={pendingSave}
-            onOpen={(key) => {
-              leaveTicket(() => {
-                onOpen(key);
-              });
-            }}
-          />
-        ) : (
-          <>
-            <PanelHead ticketKey={ticketKey} onClose={close} />
-            <div className="db-panel-state">
-              {status === 'pending' ? (
-                <p className="muted">Loading ticket...</p>
-              ) : (
-                <FormError message={loadProblem(error)} />
-              )}
-            </div>
-          </>
-        )}
+        <InlineDraftContext value={reportInlineDraft}>
+          {data ? (
+            <TicketView
+              detail={data}
+              loadError={status === 'error' ? loadProblem(error) : null}
+              onClose={close}
+              onDeleted={onClose}
+              pendingSave={pendingSave}
+              hasDrafts={hasDrafts}
+              onOpen={(key) => {
+                leaveTicket(() => {
+                  onOpen(key);
+                });
+              }}
+            />
+          ) : (
+            <>
+              <PanelHead ticketKey={ticketKey} onClose={close} />
+              <div className="db-panel-state">
+                {status === 'pending' ? (
+                  <p className="muted">Loading ticket...</p>
+                ) : (
+                  <FormError message={loadProblem(error)} />
+                )}
+              </div>
+            </>
+          )}
+        </InlineDraftContext>
       </UnsavedContext>
       {leaving && (
         <LeaveDialog

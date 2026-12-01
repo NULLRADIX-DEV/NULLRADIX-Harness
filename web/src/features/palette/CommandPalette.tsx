@@ -63,6 +63,13 @@ function useTicketSearch(boards: readonly Board[], enabled: boolean): TicketSear
 
 const NO_BOARDS: readonly Board[] = [];
 
+function markMatches(text: string, pattern: RegExp | null) {
+  if (!pattern) return text;
+  return text
+    .split(pattern)
+    .map((part, at) => (at % 2 === 0 ? part : <mark key={at}>{part}</mark>));
+}
+
 // Search over boards, tickets, settings and actions; arrows choose, Enter runs, Escape closes.
 export function CommandPalette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
@@ -75,6 +82,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const status = useQuery(dispatcherStatusQuery());
   const commands = useDispatcherCommands();
   const words = useMemo(() => queryWords(query), [query]);
+  const pattern = useMemo(() => {
+    if (words.length === 0) return null;
+    const literals = [...new Set(words)]
+      .sort((a, b) => b.length - a.length)
+      .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+    return new RegExp('(' + literals.join('|') + ')', 'iu');
+  }, [words]);
   const boardList = boards.data ?? NO_BOARDS;
   const tickets = useTicketSearch(boardList, words.length > 0);
 
@@ -140,6 +154,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     count += group.entries.length;
   }
   const more = groups.some((group) => group.more);
+  const resultCount = `${String(hits.length)} ${hits.length === 1 ? 'result' : 'results'}`;
 
   return (
     <Modal
@@ -204,6 +219,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                     key={entry.id}
                     id={optionId(at)}
                     role="option"
+                    aria-label={[entry.label, entry.key, entry.detail].filter(Boolean).join(' ')}
                     aria-selected={at === current}
                     aria-disabled={entry.target.kind === 'dispatcher' && commands.busy}
                     className={at === current ? 'palette-option active' : 'palette-option'}
@@ -218,12 +234,22 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                       choose(entry);
                     }}
                   >
-                    <span className="palette-option-head">
-                      {entry.key !== undefined && <span className="mono">{entry.key}</span>}
-                      <span className="palette-option-label">{entry.label}</span>
+                    <span className="palette-option-label">
+                      {markMatches(entry.label, pattern)}
                     </span>
-                    {entry.detail !== undefined && entry.detail !== '' && (
-                      <span className="palette-option-detail muted">{entry.detail}</span>
+                    {(Boolean(entry.key) || Boolean(entry.detail)) && (
+                      <span className="palette-option-context">
+                        {entry.key && (
+                          <span className="palette-option-key mono">
+                            {markMatches(entry.key, pattern)}
+                          </span>
+                        )}
+                        {entry.detail && (
+                          <span className="palette-option-detail">
+                            {markMatches(entry.detail, pattern)}
+                          </span>
+                        )}
+                      </span>
                     )}
                   </div>
                 );
@@ -236,22 +262,22 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </div>
-        {words.length === 0 && (
-          <p className="palette-hint muted">
-            Type to search tickets too. Up and Down choose, Enter opens, Escape closes.
-          </p>
-        )}
-        {words.length > 0 && tickets.loading && <p className="muted">Loading tickets...</p>}
-        {tickets.failed && <p className="form-error">Could not load the tickets of every board.</p>}
         {words.length > 0 && hits.length === 0 && !tickets.loading && (
-          <p className="muted">Nothing found.</p>
+          <p className="palette-empty muted">Nothing found.</p>
         )}
-        <p className="visually-hidden" role="status">
-          {words.length === 0
-            ? ''
-            : `${String(hits.length)} results${more ? ', more match a narrower search' : ''}`}
-        </p>
       </div>
+      {tickets.failed && <p className="form-error">Could not load the tickets of every board.</p>}
+      <footer className="palette-footer">
+        <span role="status">
+          {words.length > 0 &&
+            (tickets.loading
+              ? 'Loading tickets...'
+              : `${resultCount}${more ? ', more match a narrower search' : ''}`)}
+        </span>
+        <span aria-hidden="true">
+          <kbd>&uarr;</kbd> <kbd>&darr;</kbd> Select <kbd>Enter</kbd> Open <kbd>Esc</kbd> Close
+        </span>
+      </footer>
     </Modal>
   );
 }

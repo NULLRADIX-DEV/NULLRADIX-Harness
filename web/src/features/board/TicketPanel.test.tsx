@@ -106,7 +106,13 @@ describe('TicketPanel', () => {
     expect(await panel.findByText('Columns and cards')).toBeInTheDocument();
     expect(panel.getByRole('button', { name: 'ARC-0002' })).toHaveClass('is-open');
 
-    await userEvent.click(panel.getByRole('tab', { name: 'History' }));
+    expect(panel.queryByRole('tab', { name: 'History' })).not.toBeInTheDocument();
+    await userEvent.click(panel.getByRole('tab', { name: 'Activity' }));
+    const activity = within(panel.getByRole('tablist', { name: 'Ticket activity' }));
+    expect(activity.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(activity.getByRole('tab', { name: 'Merges' }));
+    await userEvent.keyboard('{ArrowRight}');
+    expect(activity.getByRole('tab', { name: 'History' })).toHaveFocus();
     const history = panel.getByRole('tabpanel', { name: 'History' });
     expect(within(history).getByText('Created in Backlog')).toBeInTheDocument();
     expect(within(history).getByText('Waiting for the API')).toBeInTheDocument();
@@ -114,6 +120,54 @@ describe('TicketPanel', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ARC-0001/ })).toHaveFocus();
+  });
+
+  it('keeps unsaved text across Activity and reflects the actual save outcome', async () => {
+    const fake = server();
+    const { api } = fake;
+    renderApp('/board');
+    const panel = await openTicket();
+    expect(panel.getByRole('status', { name: 'Ticket save state' })).toHaveTextContent('Saved');
+
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    await userEvent.type(await panel.findByRole('textbox', { name: 'Description' }), ' updated');
+    expect(panel.getByRole('status', { name: 'Ticket save state' })).toHaveTextContent(
+      'Unsaved changes',
+    );
+    await userEvent.click(panel.getByRole('tab', { name: 'Activity' }));
+    await userEvent.click(panel.getByRole('tab', { name: 'Description' }));
+    expect(panel.getByRole('textbox', { name: 'Description' })).toHaveValue(
+      'Columns and cards updated',
+    );
+
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.set(`PATCH ${BASE}`, async () => {
+      await held;
+      return problem(500, 'save-failed', 'Ticket update failed');
+    });
+    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
+    expect(panel.getByRole('status', { name: 'Ticket save state' })).toHaveTextContent('Saving');
+    release();
+    await waitFor(() => {
+      expect(panel.getByRole('status', { name: 'Ticket save state' })).toHaveTextContent(
+        'Save failed',
+      );
+    });
+    expect(panel.getByRole('textbox', { name: 'Description' })).toHaveValue(
+      'Columns and cards updated',
+    );
+    api.set(`PATCH ${BASE}`, () => {
+      fake.bumpElsewhere(KEY, { description: 'Columns and cards updated' });
+      const item = fake.entries.get(KEY);
+      return item ? json(200, item) : problem(404, 'ticket-not-found', KEY);
+    });
+    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
+    await waitFor(() => {
+      expect(panel.getByRole('status', { name: 'Ticket save state' })).toHaveTextContent('Saved');
+    });
   });
 
   it('saves an edited title with the version it read', async () => {
@@ -296,7 +350,9 @@ describe('TicketPanel', () => {
     await waitFor(() => {
       expect(optionNames(branches)).toEqual(['main', 'release/2']);
     });
-    expect(panel.getByRole('status')).toHaveTextContent(KNOWN_VALUES_PROBLEM);
+    expect(
+      within(panel.getByRole('region', { name: 'Properties' })).getByRole('status'),
+    ).toHaveTextContent(KNOWN_VALUES_PROBLEM);
   });
 
   it('offers the specs the board already uses', async () => {
@@ -325,7 +381,9 @@ describe('TicketPanel', () => {
     const panel = await openTicket();
     const assignee = panel.getByRole('combobox', { name: 'Assignee' });
     await userEvent.type(assignee, 'Ann');
-    expect(await panel.findByRole('status')).toHaveTextContent(KNOWN_VALUES_PROBLEM);
+    expect(
+      await within(panel.getByRole('region', { name: 'Properties' })).findByRole('status'),
+    ).toHaveTextContent(KNOWN_VALUES_PROBLEM);
     await userEvent.tab();
 
     await panel.findByText(/Version 2/);

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { boardServer } from '../../test/boardServer';
+import { BOARD_ID, boardServer } from '../../test/boardServer';
 import { configView, statusDto } from '../../test/dispatcherFixture';
 import { FakeEventSource } from '../../test/eventSource';
 import { json, problem } from '../../test/fakeApi';
@@ -197,6 +197,59 @@ function lastQuery(api: ReturnType<typeof server>): URLSearchParams {
 }
 
 describe('DashboardPage', () => {
+  it('links attention counts to their matching views above the statistics', async () => {
+    const api = server({ items: [BLOCKED, ACCEPT, QUESTION, NOTE] });
+    api.set('GET /api/v1/runs', () =>
+      json(200, {
+        items: [
+          { id: 'failed', label: 'Build failed', status: 'failed', createdAt: 1, version: 1 },
+          { id: 'passed', label: 'Build passed', status: 'succeeded', createdAt: 2, version: 1 },
+        ],
+      }),
+    );
+    renderApp(`/dashboard?board=${BOARD_ID}&period=7`);
+    const attention = within(screen.getByRole('region', { name: 'Needs attention' }));
+    const reviews = await attention.findByRole('link', { name: /Reviews & approvals.*1/i });
+    expect(reviews).toHaveAttribute('href', `/inbox?kind=accept&board=${BOARD_ID}`);
+    const inboxRequest = api.requests('GET /api/v1/me/inbox').at(-1);
+    expect(inboxRequest?.url).toContain(`boardId=${BOARD_ID}`);
+    const blocked = attention.getByRole('link', { name: /Blocked tickets.*1/i });
+    expect(blocked).toHaveAttribute(
+      'href',
+      `/inbox?kind=merge%2Csetup%2Cblocked&board=${BOARD_ID}`,
+    );
+
+    const failed = await attention.findByRole('link', { name: /Recent failed runs.*1/i });
+    const statistics = await screen.findByRole('heading', { name: 'Runs per week' });
+    expect(
+      failed.compareDocumentPosition(statistics) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await userEvent.click(failed);
+    const runs = within(screen.getByRole('region', { name: 'Failed runs' }));
+    expect(runs.getByRole('heading', { name: 'Failed runs' })).toHaveFocus();
+    expect(runs.getByText('Build failed')).toBeInTheDocument();
+    expect(runs.queryByText('Build passed')).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Range' })).toHaveValue('7');
+    await userEvent.click(runs.getByRole('link', { name: 'Show all runs' }));
+    expect(
+      within(screen.getByRole('list', { name: 'Runs' })).getByText('Build passed'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows zero counts when the inbox and recent runs are empty', async () => {
+    server({ items: [] });
+    renderApp('/dashboard');
+    const attention = within(screen.getByRole('region', { name: 'Needs attention' }));
+    expect(attention.getAllByText('Loading...')).toHaveLength(3);
+    expect(
+      await attention.findByRole('link', { name: /Reviews & approvals.*0/i }),
+    ).toBeInTheDocument();
+    expect(attention.getByRole('link', { name: /Blocked tickets.*0/i })).toBeInTheDocument();
+    await userEvent.click(await attention.findByRole('link', { name: /Recent failed runs.*0/i }));
+    expect(screen.getByText('No recent failed runs.')).toBeInTheDocument();
+  });
+
   it('shows the numbers, the chart, the ladder and the obstacles', async () => {
     const api = server();
     renderApp('/dashboard');
