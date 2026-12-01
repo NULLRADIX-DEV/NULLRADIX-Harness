@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { projectsQuery } from '../projects/queries';
 import { boardsQuery } from '../boards/queries';
 import { pickBoard } from '../board/boardChoice';
@@ -136,17 +137,16 @@ export function QuestionsPage() {
           >
             {isFiltering(criteria, false) ? 'Filters (on)' : 'Filters'}
           </Button>
-          <Button
+          <IconButton
+            icon="add"
+            label="New question"
             type="button"
             variant="primary"
-            className="small"
             disabled={project === undefined}
             onClick={() => {
               setAsking(true);
             }}
-          >
-            New question
-          </Button>
+          />
         </div>
         {projects.data && projectId !== undefined && (
           <label className="field db-board-picker">

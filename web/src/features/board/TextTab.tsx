@@ -4,6 +4,7 @@ import { cardsQuery, type Ticket } from '../tickets/queries';
 import type { TicketActions } from './useTicketActions';
 import { MarkdownEditor, MarkdownView, MermaidBlock } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { useUnsavedChanges } from '../settings/unsaved';
 
 export type TextField = 'description' | 'acceptance' | 'plan' | 'handbook' | 'diagram';
@@ -111,14 +112,14 @@ export function TextTab({
   return (
     <>
       <div className="actions">
-        <Button
+        <IconButton
+          icon="edit"
+          label="Edit"
           type="button"
           onClick={() => {
             setEdit({ draft: text, from: text });
           }}
-        >
-          Edit
-        </Button>
+        />
       </div>
       {text.trim() === '' ? (
         <p className="muted">{empty}</p>

@@ -4,6 +4,7 @@ import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { useNow } from '../../shared/lib/useNow';
 import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { FormError } from '../../shared/ui/FormError';
 import { Panel } from '../../shared/ui/Panel';
 import { SettingRow } from '../settings/SettingRow';
@@ -400,16 +401,15 @@ export function BackupsSection() {
                     <td>{REASONS[backup.reason]}</td>
                     <td>{sizeText(backup.size)}</td>
                     <td className="backup-row-actions">
-                      <Button
+                      <IconButton
+                        icon="download"
                         variant="ghost"
-                        aria-label={`${BACKUP_LABEL.download} ${backup.name}`}
+                        label={`${BACKUP_LABEL.download} ${backup.name}`}
                         onClick={() => {
                           setDownloadError(null);
                           downloadBackup(backup.name).catch(setDownloadError);
                         }}
-                      >
-                        {BACKUP_LABEL.download}
-                      </Button>
+                      />
                       <Button
                         variant="ghost"
                         aria-label={`${BACKUP_LABEL.restore} ${backup.name}`}
@@ -420,16 +420,15 @@ export function BackupsSection() {
                       >
                         {BACKUP_LABEL.restore}
                       </Button>
-                      <Button
+                      <IconButton
+                        icon="remove"
                         variant="ghost"
-                        aria-label={`${BACKUP_LABEL.remove} ${backup.name}`}
+                        label={`${BACKUP_LABEL.remove} ${backup.name}`}
                         disabled={waiting}
                         onClick={() => {
                           setAsking({ kind: 'delete', name: backup.name });
                         }}
-                      >
-                        {BACKUP_LABEL.remove}
-                      </Button>
+                      />
                     </td>
                   </tr>
                 ))}

@@ -1,19 +1,22 @@
 .accounts-panel {
-  display: grid;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   gap: 20px;
 }
 
 .account-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
   gap: 16px;
   margin: 0;
   padding: 0;
   list-style: none;
+  container-type: inline-size;
 }
 
 .account-notice {
-  margin: 0;
+  margin: auto 0 0;
   padding: 12px 16px;
   border: 1px solid var(--note-line);
   border-radius: var(--radius-control);
@@ -50,6 +53,23 @@
   border-style: dashed;
   border-color: var(--line-dashed);
   background: var(--surface-alt);
+}
+
+@container (min-width: 720px) {
+  .account-row:only-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .account-row:only-child > .account-details {
+    margin: 0;
+    border-top: 0;
+    border-left: 1px solid var(--line-soft);
+  }
+
+  .account-row:only-child > .account-tools {
+    grid-column: 1 / -1;
+  }
 }
 
 .account-main {
@@ -221,7 +241,7 @@
   margin-left: auto;
 }
 
-.account-row .btn {
+.account-row .btn:not(.action-icon) {
   min-height: 32px;
   padding-inline: 8px;
   font-size: 12px;
@@ -303,6 +323,7 @@
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
   gap: 4px 8px;
+  max-width: 24rem;
   align-items: baseline;
   font-size: 12px;
   font-variant-numeric: tabular-nums;

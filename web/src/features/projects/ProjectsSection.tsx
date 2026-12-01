@@ -11,7 +11,7 @@ import {
   useRenameProject,
   type Project,
 } from './queries';
-import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
@@ -140,24 +140,22 @@ function ProjectRow({ project }: { project: Project }) {
         <span className="project-key mono">{project.key}</span>
         <span className="project-name">{project.name}</span>
         <span className="project-actions">
-          <Button
+          <IconButton
+            icon="edit"
             aria-haspopup="dialog"
-            aria-label={`Rename ${project.key}`}
+            label={`Rename ${project.key}`}
             onClick={() => {
               setMode('rename');
             }}
-          >
-            Rename
-          </Button>
-          <Button
+          />
+          <IconButton
+            icon="remove"
             aria-haspopup="dialog"
-            aria-label={`Delete ${project.key}`}
+            label={`Delete ${project.key}`}
             onClick={() => {
               setMode('delete');
             }}
-          >
-            Delete
-          </Button>
+          />
         </span>
       </div>
       {mode === 'rename' && <RenameDialog project={project} onClose={back} />}
@@ -187,15 +185,15 @@ export function ProjectsSection() {
     <Panel as="section" className="panel page-section settings-card" {...label}>
       <div className="settings-card-head">
         <p className="muted">Each project has a key its ticket keys start with.</p>
-        <Button
+        <IconButton
+          icon="add"
+          label={PROJECT_LABEL.create}
           variant="primary"
           aria-haspopup="dialog"
           onClick={() => {
             setCreating(true);
           }}
-        >
-          {PROJECT_LABEL.create}
-        </Button>
+        />
       </div>
       <ProjectList />
       {creating && (

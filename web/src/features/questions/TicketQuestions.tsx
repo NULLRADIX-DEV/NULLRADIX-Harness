@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Button } from '../../shared/ui/Button';
+import { IconButton } from '../../shared/ui/IconButton';
 import type { Ticket } from '../tickets/queries';
 import { AskQuestionDialog } from './AskQuestionDialog';
 import { QUESTION_PARAM, QUESTION_TICKET_PARAM } from './params';
@@ -14,15 +14,14 @@ export function TicketQuestions({ ticket }: { ticket: Ticket }) {
   return (
     <section className="db-ticket-questions" aria-label="Questions">
       <div className="actions">
-        <Button
+        <IconButton
+          icon="add"
+          label="Ask a question"
           type="button"
-          className="small"
           onClick={() => {
             setAsking(true);
           }}
-        >
-          Ask a question
-        </Button>
+        />
       </div>
       {open.length === 0 ? (
         <p className="muted">

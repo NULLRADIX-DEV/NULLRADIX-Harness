@@ -28,7 +28,7 @@ async function searchableWithDialogs(root: HTMLElement): Promise<string[]> {
     (button) => button.getAttribute('aria-haspopup') === 'dialog' && !button.closest('li'),
   );
   for (const opener of openers) {
-    found.push(opener.textContent);
+    found.push(opener.getAttribute('aria-label') ?? opener.textContent);
     await userEvent.click(opener);
     found.push(...searchable(screen.getByRole('dialog')));
     await userEvent.keyboard('{Escape}');

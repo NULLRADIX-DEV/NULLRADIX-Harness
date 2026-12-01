@@ -1,16 +1,25 @@
 /* Settings: section navigation on the left, one section on the right */
 
 /* Legacy class names stay on purpose: themes style them, see themes.md of the doc repo */
+.page.settings-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-inline: clamp(14px, 1.3vw, 24px) var(--gutter);
+  padding-bottom: 20px;
+}
+
 .settings-layout {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 32px;
-  align-items: start;
+  flex: 1;
+  grid-template-columns: clamp(184px, 15vw, 216px) minmax(0, 1fr);
+  gap: 24px;
 }
 
 .settings-nav {
   position: sticky;
   top: 16px;
+  align-self: start;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -124,7 +133,6 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-width: var(--page-width-narrow);
 }
 
 .settings-head {
@@ -264,7 +272,7 @@
   margin-left: auto;
 }
 
-.settings-card .project-actions .btn {
+.settings-card .project-actions .btn:not(.action-icon) {
   min-height: 32px;
   padding-inline: 10px;
   font-size: 13px;
@@ -697,6 +705,7 @@
 
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
     gap: 20px;
   }
 
@@ -759,7 +768,16 @@
   }
 
   .settings-head {
-    flex-direction: column;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .settings-head-text {
+    flex-basis: 11rem;
+  }
+
+  .settings-status-slot:empty {
+    display: none;
   }
 }
 

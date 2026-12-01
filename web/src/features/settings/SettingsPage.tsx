@@ -140,8 +140,15 @@ export function SettingsPage() {
 
   // the strip of a narrow window keeps the shown page in view when the window is resized
   useEffect(() => {
+    let mounted = true;
+    if ('fonts' in document) {
+      void document.fonts.ready.then(() => {
+        if (mounted) showShownLink();
+      });
+    }
     window.addEventListener('resize', showShownLink);
     return () => {
+      mounted = false;
       window.removeEventListener('resize', showShownLink);
     };
   }, [showShownLink]);
