@@ -177,10 +177,9 @@ mod tests {
         store.close().await;
     }
 
-    /// Opens a 0.6.0 database holding one done ticket twice; the ticket as read after each open.
-    async fn reopened_0_6_0_ticket(title: &str) -> [(String, String, i64, i64); 2] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nullradix.db");
+    /// Opens a 0.6.0 database in `dir` holding ARC-1 twice; the ticket as read after each open.
+    async fn reopened_0_6_0_ticket(dir: &Path, title: &str) -> [(String, String, i64, i64); 2] {
+        let path = dir.join("nullradix.db");
         let options = SqliteConnectOptions::new()
             .filename(&path)
             .create_if_missing(true)
@@ -234,17 +233,33 @@ mod tests {
 
     #[tokio::test]
     async fn opening_a_database_from_0_6_0_folds_existing_unicode_titles() {
+        let dir = tempfile::tempdir().unwrap();
         let folded = ("\u{d6}FFNEN".to_owned(), "\u{f6}ffnen".to_owned(), 2, 3);
         assert_eq!(
-            reopened_0_6_0_ticket("\u{d6}FFNEN").await,
+            reopened_0_6_0_ticket(dir.path(), "\u{d6}FFNEN").await,
             [folded.clone(), folded]
         );
     }
 
     #[tokio::test]
     async fn a_stored_title_that_no_longer_parses_does_not_stop_the_start() {
+        use nullradix_app::tickets::TicketRepository;
+        use std::error::Error as _;
+
+        let dir = tempfile::tempdir().unwrap();
         let blank = ("  ".to_owned(), "  ".to_owned(), 2, 3);
-        assert_eq!(reopened_0_6_0_ticket("  ").await, [blank.clone(), blank]);
+        assert_eq!(
+            reopened_0_6_0_ticket(dir.path(), "  ").await,
+            [blank.clone(), blank]
+        );
+        let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
+        let key = nullradix_domain::TicketKey::parse("ARC-1").unwrap();
+        let error = TicketRepository::get(&store, &key).await.err().unwrap();
+        assert_eq!(
+            error.source().map(ToString::to_string).as_deref(),
+            Some("stored value is invalid: invalid ticket title")
+        );
+        store.close().await;
     }
 
     #[tokio::test]
