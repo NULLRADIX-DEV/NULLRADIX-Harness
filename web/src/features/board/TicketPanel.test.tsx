@@ -234,6 +234,55 @@ describe('TicketPanel', () => {
     });
   });
 
+  // Holds the title save until the test lets it through.
+  function holdSaves(api: ReturnType<typeof server>['api']): () => void {
+    const saveTitle = api.get(`PATCH ${BASE}`);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.set(`PATCH ${BASE}`, async (request) => {
+      await held;
+      return saveTitle ? saveTitle(request) : problem(404, 'not-found', BASE);
+    });
+    return release;
+  }
+
+  it('closes after an outside click once a slow title save has landed', async () => {
+    const { api } = server();
+    const release = holdSaves(api);
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.type(panel.getByRole('textbox', { name: 'Title' }), ' today');
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
+    expect(screen.getByRole('dialog', { name: `Ticket ${KEY}` })).toBeInTheDocument();
+    release();
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
+    });
+  });
+
+  it('stays open when the person clicks back into the ticket while an outside click saves', async () => {
+    const { api } = server();
+    const release = holdSaves(api);
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.type(panel.getByRole('textbox', { name: 'Title' }), ' today');
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
+    await userEvent.click(panel.getByRole('tab', { name: 'Description' }));
+    release();
+
+    await waitFor(() => {
+      expect(panel.getByRole('status', { name: 'Ticket save state' })).toHaveTextContent('Saved');
+    });
+    // the effects of the saved render decide whether the panel closes
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('dialog', { name: `Ticket ${KEY}` })).toBeInTheDocument();
+  });
+
   it('keeps the title draft visible when an outside click cannot save it', async () => {
     const { api } = server();
     api.set(`PATCH ${BASE}`, () => problem(500, 'internal', 'write failed'));

@@ -53,6 +53,9 @@ export function fakeApi(handlers: Record<string, Handler> = {}) {
     set(route: string, handler: Handler) {
       routes[route] = handler;
     },
+    get(route: string): Handler | undefined {
+      return routes[route];
+    },
     requests(route: string): Request[] {
       return fetch.mock.calls
         .map(([request]) => request)

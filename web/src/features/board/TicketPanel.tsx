@@ -290,6 +290,8 @@ export function TicketPanel({
   const inlineDrafts = useRef(new Set<string>());
   const [hasDrafts, setHasDrafts] = useState(false);
   const [leaving, setLeaving] = useState<{ message: string; leave: () => void } | null>(null);
+  // an outside click waits for its save to show in the panel, unless the person comes back
+  const [closeWhenSaved, setCloseWhenSaved] = useState<'waiting' | 'saved' | null>(null);
   const reportInlineDraft = useCallback((reporter: string, dirty: boolean) => {
     if (dirty) inlineDrafts.current.add(reporter);
     else inlineDrafts.current.delete(reporter);
@@ -350,18 +352,26 @@ export function TicketPanel({
         unsaved.ask(DISCARD_TICKET, onClose);
         return;
       }
+      setCloseWhenSaved('waiting');
       void save.then((saved) => {
-        if (!saved) return;
-        requestAnimationFrame(() => {
-          if (ref.current && !ref.current.querySelector('[data-inline-dirty]') && !isModalOpen()) {
-            close();
-          }
-        });
+        setCloseWhenSaved((current) => (current === 'waiting' && saved ? 'saved' : null));
       });
       return;
     }
     close();
   });
+
+  const closeOnceShown = useEffectEvent(() => {
+    if (pendingSave.current) return;
+    if (ref.current?.querySelector('[data-inline-dirty]') || isModalOpen()) return;
+    setCloseWhenSaved(null);
+    close();
+  });
+
+  // the saved ticket reaches the fields in a later render than the save itself
+  useEffect(() => {
+    if (closeWhenSaved === 'saved') closeOnceShown();
+  }, [closeWhenSaved, data]);
 
   useEffect(() => {
     const node = ref.current;
@@ -372,6 +382,7 @@ export function TicketPanel({
       !event.composedPath().includes(node) && !isModalOpen() && !inSelectList(event);
     const press = (event: PointerEvent) => {
       pressedOutside = event.isPrimary && event.button === 0 && outside(event);
+      if (event.composedPath().includes(node)) setCloseWhenSaved(null);
       const active = document.activeElement;
       previous = active instanceof HTMLElement && node.contains(active) ? active : null;
     };
@@ -399,6 +410,7 @@ export function TicketPanel({
   }, []);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    setCloseWhenSaved(null);
     if (event.key === 'Escape') close();
   }
 
