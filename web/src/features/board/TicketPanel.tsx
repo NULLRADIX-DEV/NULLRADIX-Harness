@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from 'react';
 import { FormError } from '../../shared/ui/FormError';
+import { inSelectList } from '../../shared/ui/Select';
 import { LeaveDialog } from '../settings/LeaveDialog';
 import { UnsavedContext, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
@@ -289,6 +290,8 @@ export function TicketPanel({
   const inlineDrafts = useRef(new Set<string>());
   const [hasDrafts, setHasDrafts] = useState(false);
   const [leaving, setLeaving] = useState<{ message: string; leave: () => void } | null>(null);
+  // an outside click waits for its save to show in the panel, unless the person comes back
+  const [closeWhenSaved, setCloseWhenSaved] = useState<'waiting' | 'saved' | null>(null);
   const reportInlineDraft = useCallback((reporter: string, dirty: boolean) => {
     if (dirty) inlineDrafts.current.add(reporter);
     else inlineDrafts.current.delete(reporter);
@@ -349,27 +352,37 @@ export function TicketPanel({
         unsaved.ask(DISCARD_TICKET, onClose);
         return;
       }
+      setCloseWhenSaved('waiting');
       void save.then((saved) => {
-        if (!saved) return;
-        requestAnimationFrame(() => {
-          if (ref.current && !ref.current.querySelector('[data-inline-dirty]') && !isModalOpen()) {
-            close();
-          }
-        });
+        setCloseWhenSaved((current) => (current === 'waiting' && saved ? 'saved' : null));
       });
       return;
     }
     close();
   });
 
+  const closeOnceShown = useEffectEvent(() => {
+    if (pendingSave.current) return;
+    if (ref.current?.querySelector('[data-inline-dirty]') || isModalOpen()) return;
+    setCloseWhenSaved(null);
+    close();
+  });
+
+  // the saved ticket reaches the fields in a later render than the save itself
+  useEffect(() => {
+    if (closeWhenSaved === 'saved') closeOnceShown();
+  }, [closeWhenSaved, data]);
+
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
     let pressedOutside = false;
     let previous: HTMLElement | null = null;
-    const outside = (event: Event) => !event.composedPath().includes(node) && !isModalOpen();
+    const outside = (event: Event) =>
+      !event.composedPath().includes(node) && !isModalOpen() && !inSelectList(event);
     const press = (event: PointerEvent) => {
       pressedOutside = event.isPrimary && event.button === 0 && outside(event);
+      if (event.composedPath().includes(node)) setCloseWhenSaved(null);
       const active = document.activeElement;
       previous = active instanceof HTMLElement && node.contains(active) ? active : null;
     };
@@ -397,6 +410,7 @@ export function TicketPanel({
   }, []);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    setCloseWhenSaved(null);
     if (event.key === 'Escape') close();
   }
 

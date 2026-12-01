@@ -1,5 +1,6 @@
 import { expect, test } from '../support/fixtures';
 import { seedProject } from '../support/seed';
+import { chooseOption } from '../support/select';
 
 test('the dispatcher overview shows planned steps, the log and suggestions', async ({
   page,
@@ -50,7 +51,7 @@ test('the dispatcher overview shows planned steps, the log and suggestions', asy
   await overview.getByRole('button', { name: 'Show the log' }).click();
   const log = page.getByRole('dialog', { name: 'Dispatcher log' });
   await expect(log.getByLabel('Level')).toBeVisible();
-  await log.getByLabel('Level').selectOption('error');
+  await chooseOption(log.getByLabel('Level'), 'error and above');
   await expect(log.getByText('No lines.')).toBeVisible();
   await log.getByRole('button', { name: 'Close' }).click();
   await expect(log).toBeHidden();

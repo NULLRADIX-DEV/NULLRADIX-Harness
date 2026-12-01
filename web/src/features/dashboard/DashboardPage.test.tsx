@@ -7,6 +7,7 @@ import { FakeEventSource } from '../../test/eventSource';
 import { json, problem } from '../../test/fakeApi';
 import { isoDay } from './format';
 import { renderApp } from '../../test/renderApp';
+import { choose } from '../../test/select';
 import type { InboxItem } from '../inbox/queries';
 import type { DispatchStats } from './queries';
 
@@ -239,7 +240,7 @@ describe('DashboardPage', () => {
     expect(runs.getByRole('heading', { name: 'Failed runs' })).toHaveFocus();
     expect(runs.getByText('Build failed')).toBeInTheDocument();
     expect(runs.queryByText('Build passed')).toBeNull();
-    expect(screen.getByRole('combobox', { name: 'Range' })).toHaveValue('7');
+    expect(screen.getByRole('combobox', { name: 'Range' })).toHaveTextContent('Last 7 days');
     await userEvent.click(runs.getByRole('link', { name: 'Show all runs' }));
     expect(
       within(screen.getByRole('list', { name: 'Runs' })).getByText('Build passed'),
@@ -384,11 +385,12 @@ describe('DashboardPage', () => {
     const api = server();
     renderApp('/dashboard?board=0190a0b0-0000-7000-8000-00000000dead');
     const board = screen.getByRole('combobox', { name: 'Board' });
-    await within(board).findByRole('option', { name: /ARC \// });
+    await userEvent.click(board);
+    await screen.findByRole('option', { name: /ARC \// });
     await waitFor(() => {
       expect(lastQuery(api).has('boardId')).toBe(false);
     });
-    expect(board).toHaveValue('');
+    expect(board).toHaveTextContent('All boards');
   });
 
   it('keeps a custom range within today and a year', async () => {
@@ -473,7 +475,7 @@ describe('DashboardPage', () => {
     renderApp('/dashboard?kind=merge&period=7');
     await screen.findByRole('heading', { name: 'Runs per week' });
     expect(screen.getByRole('button', { name: 'Merge' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('combobox', { name: 'Range' })).toHaveValue('7');
+    expect(screen.getByRole('combobox', { name: 'Range' })).toHaveTextContent('Last 7 days');
     const first = lastQuery(api);
     expect(first.get('kind')).toBe('merge');
     const days =
@@ -483,8 +485,7 @@ describe('DashboardPage', () => {
     expect(days).toBe(6);
 
     const board = screen.getByRole('combobox', { name: 'Board' });
-    const option = await within(board).findByRole('option', { name: /ARC \// });
-    await userEvent.selectOptions(board, option);
+    await choose(board, /ARC \//);
     await waitFor(() => {
       expect(lastQuery(api).get('boardId')).not.toBeNull();
     });
@@ -493,11 +494,12 @@ describe('DashboardPage', () => {
   it('enables "since config change" from the date the stats return', async () => {
     const api = server();
     renderApp('/dashboard');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Range' }));
     const option = await screen.findByRole('option', {
       name: /Since config change \(20 Nov 2026\)/,
     });
-    expect(option).toBeEnabled();
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Range' }), option);
+    expect(option).not.toHaveAttribute('aria-disabled');
+    await userEvent.click(option);
     await waitFor(() => {
       expect(lastQuery(api).get('from')).toBe('config');
     });
@@ -506,15 +508,18 @@ describe('DashboardPage', () => {
   it('disables "since config change" while no change is known', async () => {
     server({ stats: () => json(200, statsDto({ configChangedAt: null })) });
     renderApp('/dashboard');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Range' }));
     const option = await screen.findByRole('option', { name: /Since config change \(none yet\)/ });
-    expect(option).toBeDisabled();
+    expect(option).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(option);
+    expect(screen.getByRole('combobox', { name: 'Range' })).toHaveTextContent('Last 8 weeks');
   });
 
   it('takes a custom range and pulls the other edge along', async () => {
     const api = server();
     renderApp('/dashboard');
     await screen.findByRole('heading', { name: 'Runs per week' });
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Range' }), 'custom');
+    await choose(screen.getByRole('combobox', { name: 'Range' }), 'Custom...');
     // starts with the range shown before
     const from = await screen.findByLabelText('From');
     const to = screen.getByLabelText('To');

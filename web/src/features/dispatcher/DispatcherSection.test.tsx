@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { choose } from '../../test/select';
 import { configView, defaultConfig } from '../../test/dispatcherFixture';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
@@ -113,8 +114,8 @@ async function editRow(form: HTMLElement, opener: string, fields: Record<string,
   const dialog = within(screen.getByRole('dialog'));
   for (const [label, value] of Object.entries(fields)) {
     const control = dialog.getByLabelText(label);
-    if (control instanceof HTMLSelectElement) {
-      await userEvent.selectOptions(control, value);
+    if (control instanceof HTMLButtonElement) {
+      await choose(control, value);
     } else {
       await userEvent.clear(control);
       if (value !== '') await userEvent.type(control, value);
@@ -224,20 +225,22 @@ describe('DispatcherSection', () => {
 
     await go('Merge and worktrees');
     headings('Merging', 'Worktree setup');
-    expect(within(form).getByLabelText('Merge strategy')).toHaveValue('merge');
+    expect(within(form).getByLabelText('Merge strategy')).toHaveTextContent(
+      'Merge commit (all commits stay)',
+    );
 
     await go('Profiles and rules');
     headings('Profiles', 'Escalation ladder', 'Rules');
     expect(cells(form, 'profile 2')[0]).toBe('medium');
     expect(cells(form, 'profile 3')[3]).toBe('150');
-    expect(within(form).getByLabelText('Default profile')).toHaveValue('medium');
-    expect(within(form).getByLabelText('Ladder step 3 profile')).toHaveValue('large');
+    expect(within(form).getByLabelText('Default profile')).toHaveTextContent('medium');
+    expect(within(form).getByLabelText('Ladder step 3 profile')).toHaveTextContent('large');
     expect(cells(form, 'rule 4')[2]).toBe('6');
     expect(cells(form, 'rule 2')[4]).toBe('large');
 
     await go('Account choice');
     headings('Accounts');
-    expect(within(form).getByLabelText('Account choice')).toHaveValue('most-free');
+    expect(within(form).getByLabelText('Account choice')).toHaveTextContent('Most free capacity');
 
     await go('Research and planning');
     headings('Research', 'Planning');
@@ -467,7 +470,7 @@ describe('DispatcherSection', () => {
     await userEvent.type(wip, '3');
     await userEvent.type(textbox(form, 'Window from (HH:MM)'), '18:00');
     await userEvent.type(textbox(form, 'Window to (HH:MM)'), '07:00');
-    await userEvent.selectOptions(within(form).getByLabelText('Merge strategy'), 'squash');
+    await choose(within(form).getByLabelText('Merge strategy'), 'Squash (one commit per ticket)');
     expect(statusLine()).toHaveTextContent('Not saved yet');
     await save(form);
 
@@ -708,7 +711,7 @@ describe('DispatcherSection', () => {
     const form = await open('profiles');
     await editRow(form, 'Edit profile 3', { Name: 'huge' });
     expect(cells(form, 'rule 2')[4]).toBe('huge');
-    expect(within(form).getByLabelText('Ladder step 3 profile')).toHaveValue('huge');
+    expect(within(form).getByLabelText('Ladder step 3 profile')).toHaveTextContent('huge');
     await save(form);
 
     await waitFor(() => {
@@ -756,7 +759,7 @@ describe('DispatcherSection', () => {
 
     await editRow(form, 'Add profile', { Name: 'tiny' });
     await userEvent.click(within(form).getByRole('button', { name: 'Add step' }));
-    expect(within(form).getByLabelText('Ladder step 4 profile')).toHaveValue('tiny');
+    expect(within(form).getByLabelText('Ladder step 4 profile')).toHaveTextContent('tiny');
     await userEvent.click(within(form).getByRole('button', { name: 'Remove ladder step 1' }));
 
     await editRow(form, 'Add rule', { 'Labels (any)': 'quick, easy' });

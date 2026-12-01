@@ -400,7 +400,7 @@
   max-width: 640px;
 }
 
-.setting-control > select {
+.setting-control > .select {
   min-width: 200px;
   max-width: 100%;
 }
@@ -757,7 +757,7 @@
     justify-content: flex-start;
   }
 
-  .setting-control > select,
+  .setting-control > .select,
   .setting-control > input:not([type='checkbox']):not(.short) {
     width: 100%;
   }

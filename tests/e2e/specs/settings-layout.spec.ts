@@ -1,5 +1,6 @@
 import { text } from '../support/json';
 import { expect, test } from '../support/fixtures';
+import { chooseOption } from '../support/select';
 
 const SECTIONS = [
   ['general', 'General'],
@@ -213,7 +214,7 @@ test('a narrow window shows the shown sub-page in the strip and keeps the save b
   await expect(link).toBeInViewport({ ratio: 1 });
 
   const form = page.getByRole('form', { name: 'Dispatcher configuration' });
-  await form.getByLabel('Default profile').selectOption('small');
+  await chooseOption(form.getByLabel('Default profile'), 'small');
   const bar = page.locator('.settings-footer');
   await expect(bar).toBeVisible();
   expect(

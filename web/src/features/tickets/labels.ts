@@ -1,3 +1,4 @@
+import type { SelectOption } from '../../shared/ui/Select';
 import type { Column, Priority, TicketStatus } from './queries';
 
 export const COLUMNS: readonly Column[] = [
@@ -40,6 +41,16 @@ export const PRIORITY_LABELS: Readonly<Record<Priority, string>> = {
   normal: 'Normal',
   low: 'Low',
 };
+
+export const STATUS_OPTIONS: readonly SelectOption[] = STATUSES.map((status) => ({
+  value: status,
+  label: COLUMN_LABELS[status],
+}));
+
+export const PRIORITY_OPTIONS: readonly SelectOption[] = PRIORITIES.map((priority) => ({
+  value: priority,
+  label: PRIORITY_LABELS[priority],
+}));
 
 export function isStatus(value: string): value is TicketStatus {
   return (STATUSES as readonly string[]).includes(value);

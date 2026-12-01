@@ -120,7 +120,7 @@
 }
 
 .dispatcher-row input,
-.dispatcher-row select {
+.dispatcher-row .select {
   width: 100%;
   min-width: 0;
 }

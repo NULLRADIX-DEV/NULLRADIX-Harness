@@ -1,12 +1,11 @@
 import {
-  PRIORITIES,
-  PRIORITY_LABELS,
-  STATUSES,
-  COLUMN_LABELS,
+  PRIORITY_OPTIONS,
+  STATUS_OPTIONS,
   isPriority,
   isStatus,
   splitList,
 } from '../tickets/labels';
+import { Select } from '../../shared/ui/Select';
 import { useBoardChoices, useBranchChoices, useTicketLabelChoices } from '../knownValues/queries';
 import type { Ticket, TicketStatus } from '../tickets/queries';
 import { InlineField } from './InlineField';
@@ -40,36 +39,25 @@ export function TicketProperties({
       <div className="db-fields">
         <label className="field">
           <span>Status</span>
-          <select
+          <Select
             value={ticket.status}
-            aria-disabled={busy}
-            onChange={(event) => {
-              if (!busy && isStatus(event.target.value)) onStatus(event.target.value);
+            options={STATUS_OPTIONS}
+            locked={busy}
+            onChange={(status) => {
+              if (!busy && isStatus(status)) onStatus(status);
             }}
-          >
-            {STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {COLUMN_LABELS[status]}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label className="field">
           <span>Priority</span>
-          <select
+          <Select
             value={ticket.priority}
-            aria-disabled={busy}
-            onChange={(event) => {
-              if (!busy && isPriority(event.target.value))
-                void actions.save({ priority: event.target.value });
+            options={PRIORITY_OPTIONS}
+            locked={busy}
+            onChange={(priority) => {
+              if (!busy && isPriority(priority)) void actions.save({ priority });
             }}
-          >
-            {PRIORITIES.map((priority) => (
-              <option key={priority} value={priority}>
-                {PRIORITY_LABELS[priority]}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label className="option-row db-field-check">
           <input

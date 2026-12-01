@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
+import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
 import { dispatcherConfigQuery } from '../dispatcher/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
@@ -178,20 +179,20 @@ export function DashboardPage({ today }: { today?: Date }) {
         </div>
         <label className="field">
           <span className="visually-hidden">Board</span>
-          <select
+          <Select
             aria-label="Board"
             value={filter.boardId ?? ''}
-            onChange={(event) => {
-              change({ boardId: event.target.value || null });
+            options={[
+              { value: '', label: 'All boards' },
+              ...(boards.data ?? []).map((board) => ({
+                value: board.id,
+                label: `${board.projectKey} / ${board.name}`,
+              })),
+            ]}
+            onChange={(boardId) => {
+              change({ boardId: boardId || null });
             }}
-          >
-            <option value="">All boards</option>
-            {boards.data?.map((board) => (
-              <option key={board.id} value={board.id}>
-                {`${board.projectKey} / ${board.name}`}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <Segmented<StatsKind>
           label="Run kind"
@@ -201,31 +202,25 @@ export function DashboardPage({ today }: { today?: Date }) {
             change({ kind });
           }}
         />
-        <select
+        <Select
           aria-label="Range"
           value={filter.period}
-          onChange={(event) => {
-            choosePeriod(event.target.value as Period);
-          }}
-        >
-          {PERIODS.map((period) =>
-            period.value === 'config' ? (
-              <option
-                key={period.value}
-                value={period.value}
-                disabled={changedAt === null && filter.period !== 'config'}
-              >
-                {changedAt === null
-                  ? `${period.label} (none yet)`
-                  : `${period.label} (${formatDay(isoDay(new Date(changedAt)), true)})`}
-              </option>
-            ) : (
-              <option key={period.value} value={period.value}>
-                {period.label}
-              </option>
-            ),
+          options={PERIODS.map((period) =>
+            period.value === 'config'
+              ? {
+                  value: period.value,
+                  label:
+                    changedAt === null
+                      ? `${period.label} (none yet)`
+                      : `${period.label} (${formatDay(isoDay(new Date(changedAt)), true)})`,
+                  disabled: changedAt === null && filter.period !== 'config',
+                }
+              : { value: period.value, label: period.label },
           )}
-        </select>
+          onChange={(period) => {
+            choosePeriod(period as Period);
+          }}
+        />
         {filter.period === 'custom' && filter.from !== undefined && filter.to !== undefined && (
           <div className="dash-range" role="group" aria-label="Custom range">
             <input

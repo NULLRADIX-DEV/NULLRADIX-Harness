@@ -12,6 +12,7 @@ import {
   ticket,
 } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
+import { choose } from '../../test/select';
 import { json, problem } from '../../test/fakeApi';
 import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { KNOWN_VALUES_PROBLEM } from '../knownValues/queries';
@@ -97,7 +98,7 @@ describe('TicketPanel', () => {
 
     expect(panel.getByRole('textbox', { name: 'Title' })).toHaveValue('Show the board');
     expect(panel.getByText(/Version 1/)).toBeInTheDocument();
-    expect(panel.getByRole('combobox', { name: 'Status' })).toHaveValue('backlog');
+    expect(panel.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Backlog');
     expect(panel.getByRole('combobox', { name: 'Labels' })).toHaveValue('web');
     expect(panel.getByRole('tab', { name: 'Description' })).toHaveAttribute(
       'aria-selected',
@@ -233,6 +234,55 @@ describe('TicketPanel', () => {
     });
   });
 
+  // Holds the title save until the test lets it through.
+  function holdSaves(api: ReturnType<typeof server>['api']): () => void {
+    const saveTitle = api.get(`PATCH ${BASE}`);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.set(`PATCH ${BASE}`, async (request) => {
+      await held;
+      return saveTitle ? saveTitle(request) : problem(404, 'not-found', BASE);
+    });
+    return release;
+  }
+
+  it('closes after an outside click once a slow title save has landed', async () => {
+    const { api } = server();
+    const release = holdSaves(api);
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.type(panel.getByRole('textbox', { name: 'Title' }), ' today');
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
+    expect(screen.getByRole('dialog', { name: `Ticket ${KEY}` })).toBeInTheDocument();
+    release();
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
+    });
+  });
+
+  it('stays open when the person clicks back into the ticket while an outside click saves', async () => {
+    const { api } = server();
+    const release = holdSaves(api);
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.type(panel.getByRole('textbox', { name: 'Title' }), ' today');
+    await userEvent.click(screen.getByRole('heading', { name: 'ARC board' }));
+    await userEvent.click(panel.getByRole('tab', { name: 'Description' }));
+    release();
+
+    await waitFor(() => {
+      expect(panel.getByRole('status', { name: 'Ticket save state' })).toHaveTextContent('Saved');
+    });
+    // the effects of the saved render decide whether the panel closes
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('dialog', { name: `Ticket ${KEY}` })).toBeInTheDocument();
+  });
+
   it('keeps the title draft visible when an outside click cannot save it', async () => {
     const { api } = server();
     api.set(`PATCH ${BASE}`, () => problem(500, 'internal', 'write failed'));
@@ -275,7 +325,7 @@ describe('TicketPanel', () => {
     server();
     renderApp('/board');
     const panel = await openTicket();
-    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'done');
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'Done');
     const acceptance = screen.getByRole('dialog', { name: /How can one tell/ });
     const backdrop = acceptance.parentElement;
     if (!backdrop) throw new Error('The acceptance dialog has no backdrop.');
@@ -551,7 +601,7 @@ describe('TicketPanel', () => {
       version: 1,
     });
 
-    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'Planned');
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'Planned');
     await waitFor(() => {
       expect(panel.queryByRole('textbox', { name: 'Blocked reason' })).not.toBeInTheDocument();
     });
@@ -645,12 +695,12 @@ describe('TicketPanel', () => {
     const panel = await openTicket();
     await userEvent.click(panel.getByRole('tab', { name: 'Acceptance' }));
     api.set(`POST ${BASE}/move`, () => problem(422, 'not-needed-human-only', 'people only'));
-    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'Not needed');
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'Not needed');
 
     expect(await panel.findByRole('alert')).toHaveTextContent(
       'Only a person can mark a ticket as not needed.',
     );
-    expect(panel.getByRole('combobox', { name: 'Status' })).toHaveValue('backlog');
+    expect(panel.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Backlog');
     expect(await lastBody(api.requests(`POST ${BASE}/move`))).toEqual({
       status: 'not-needed',
       version: 1,
@@ -661,7 +711,7 @@ describe('TicketPanel', () => {
     const { api } = server();
     renderApp('/board');
     const panel = await openTicket();
-    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'Done');
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'Done');
 
     const ask = within(await screen.findByRole('dialog', { name: /How can one tell/ }));
     await userEvent.type(ask.getByRole('textbox', { name: 'Acceptance' }), 'It renders');
@@ -681,11 +731,21 @@ describe('TicketPanel', () => {
     server();
     renderApp('/board');
     const panel = await openTicket();
-    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
 
     const progress = screen.getByRole('region', { name: 'In progress' });
     expect(await within(progress).findByText('Show the board')).toBeInTheDocument();
-    expect(panel.getByRole('combobox', { name: 'Status' })).toHaveValue('in-progress');
+    expect(panel.getByRole('combobox', { name: 'Status' })).toHaveTextContent('In progress');
+  });
+
+  it('stays open while an option is picked from a list that sits outside the panel', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.click(panel.getByRole('combobox', { name: 'Priority' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Urgent' }));
+    expect(screen.getByRole('dialog', { name: `Ticket ${KEY}` })).toBeInTheDocument();
+    expect(panel.getByRole('combobox', { name: 'Priority' })).toHaveTextContent('Urgent');
   });
 
   it('moves the card on the answer to the move, before the cards come again', async () => {
@@ -702,7 +762,7 @@ describe('TicketPanel', () => {
       await held;
       return json(200, { items: [] });
     });
-    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
 
     const progress = screen.getByRole('region', { name: 'In progress' });
     expect(await within(progress).findByText('Show the board')).toBeInTheDocument();
@@ -725,7 +785,7 @@ describe('TicketPanel', () => {
       await answered;
       return json(200, moved);
     });
-    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
     // meanwhile another client blocks the ticket twice over, and the board shows that
     fake.bumpElsewhere(KEY, { status: 'blocked', column: 'blocked' });
     fake.bumpElsewhere(KEY, {});

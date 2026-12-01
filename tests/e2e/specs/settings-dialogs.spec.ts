@@ -42,7 +42,7 @@ const OVERLAPS = `(selector) => {
       element.closest('.visually-hidden') === null &&
       (folded === null || element.closest('summary') !== null);
   };
-  const controls = [...root.querySelectorAll('button, input, select, textarea')].filter(shown);
+  const controls = [...root.querySelectorAll('button, input, textarea')].filter(shown);
   const name = (element) =>
     element.tagName.toLowerCase() + ' "' + (element.getAttribute('aria-label') ?? element.textContent).trim() + '"';
   const found = [];

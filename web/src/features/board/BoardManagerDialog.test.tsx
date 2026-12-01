@@ -76,7 +76,9 @@ describe('BoardManagerDialog', () => {
     const manager = await openManager();
     await userEvent.click(await manager.findByRole('button', { name: 'New board in OPS' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New board' }));
-    expect(await dialog.findByRole('combobox', { name: 'Project' })).toHaveValue(OPS_ID);
+    expect(await dialog.findByRole('combobox', { name: 'Project' })).toHaveTextContent(
+      'OPS - Operations',
+    );
     await userEvent.type(dialog.getByRole('textbox', { name: 'Board name' }), 'Billing');
     await userEvent.click(dialog.getByRole('button', { name: 'Create board' }));
 

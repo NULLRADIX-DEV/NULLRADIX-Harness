@@ -1,7 +1,7 @@
 import { useId, useState, type SubmitEvent } from 'react';
 import { FormError } from '../../shared/ui/FormError';
 import type { Board } from '../boards/queries';
-import { PRIORITIES, PRIORITY_LABELS, isPriority, splitList } from '../tickets/labels';
+import { PRIORITY_OPTIONS, isPriority, splitList } from '../tickets/labels';
 import {
   useCreateTicket,
   type CreateTicketInput,
@@ -16,6 +16,7 @@ import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { Combobox } from '../../shared/ui/Combobox';
+import { Select } from '../../shared/ui/Select';
 import { useTicketLabelChoices } from '../knownValues/queries';
 
 interface Draft {
@@ -136,18 +137,13 @@ export function NewTicketDialog({
       <div className="db-fields">
         <label className="field">
           <span>Priority</span>
-          <select
+          <Select
             value={draft.priority}
-            onChange={(event) => {
-              if (isPriority(event.target.value)) edit({ priority: event.target.value });
+            options={PRIORITY_OPTIONS}
+            onChange={(priority) => {
+              if (isPriority(priority)) edit({ priority });
             }}
-          >
-            {PRIORITIES.map((priority) => (
-              <option key={priority} value={priority}>
-                {PRIORITY_LABELS[priority]}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label className="field">
           <span id={labelsId}>Labels</span>

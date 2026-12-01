@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
+import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
 import { BOARD_PARAM, NOTES_PARAM, TICKET_PARAM } from '../board/BoardPage';
 import '../board/board.css';
@@ -249,20 +250,20 @@ export function InboxPage() {
       <div className="inbox-filters">
         <label className="field">
           <span className="visually-hidden">Board</span>
-          <select
+          <Select
             aria-label="Board"
             value={boardId ?? ''}
-            onChange={(event) => {
-              setParam('board', event.target.value || null);
+            options={[
+              { value: '', label: 'All boards' },
+              ...(boards.data ?? []).map((board) => ({
+                value: board.id,
+                label: `${board.projectKey} / ${board.name}`,
+              })),
+            ]}
+            onChange={(board) => {
+              setParam('board', board || null);
             }}
-          >
-            <option value="">All boards</option>
-            {boards.data?.map((board) => (
-              <option key={board.id} value={board.id}>
-                {`${board.projectKey} / ${board.name}`}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         {INBOX_KINDS.map((kind) => (
           <button

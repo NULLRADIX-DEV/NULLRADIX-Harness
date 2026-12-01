@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
+import { Select } from '../../shared/ui/Select';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Combobox } from '../../shared/ui/Combobox';
 import { FormError } from '../../shared/ui/FormError';
@@ -48,18 +49,13 @@ export function DispatcherLog({ onClose }: { onClose: () => void }) {
       <div className="dispatcher-log-filter">
         <label>
           Level
-          <select
+          <Select
             value={filter.level}
-            onChange={(event) => {
-              setFilter({ ...filter, level: event.target.value as LogLevel });
+            options={LEVELS.map((level) => ({ value: level, label: `${level} and above` }))}
+            onChange={(level) => {
+              setFilter({ ...filter, level: level as LogLevel });
             }}
-          >
-            {LEVELS.map((level) => (
-              <option key={level} value={level}>
-                {level} and above
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label>
           Ticket or question

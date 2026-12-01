@@ -3,6 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { THEME_STORAGE_KEY, removeThemeStylesheet } from '../../shared/lib/theme';
 import type { Theme, ThemeSettings } from '../../shared/query/themes';
+import { choose } from '../../test/select';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
@@ -101,7 +102,7 @@ describe('ThemeSettingsPanel', () => {
     await waitFor(() => {
       expect(dim).not.toBeChecked();
     });
-    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveValue('bold');
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent('Bold');
     expect(screen.getByText('Less light')).toBeInTheDocument();
   });
 
@@ -113,7 +114,7 @@ describe('ThemeSettingsPanel', () => {
       expect(dim).toBeEnabled();
     });
     expect(dim).toBeChecked();
-    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveValue('calm');
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent('Calm');
     expect(screen.getByRole('button', { name: 'Reset to defaults' })).toBeDisabled();
   });
 
@@ -131,7 +132,7 @@ describe('ThemeSettingsPanel', () => {
     await waitFor(() => {
       expect(dim).toBeEnabled();
     });
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Mode' }), 'bold');
+    await choose(screen.getByRole('combobox', { name: 'Mode' }), 'Bold');
     await waitFor(() => {
       expect(api.requests(`PUT ${SETTINGS_ROUTE}`)).toHaveLength(2);
     });
@@ -157,7 +158,7 @@ describe('ThemeSettingsPanel', () => {
     await waitFor(() => {
       expect(screen.getByRole('checkbox', { name: 'Dim the sky' })).toBeChecked();
     });
-    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveValue('calm');
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent('Calm');
     const [request] = api.requests(`DELETE ${SETTINGS_ROUTE}`);
     expect(new URL(request?.url ?? '').searchParams.get('version')).toBe('2');
     expect(screen.getByRole('button', { name: 'Reset to defaults' })).toBeDisabled();

@@ -7,7 +7,7 @@
   margin-bottom: 12px;
 }
 
-.inbox-filters select {
+.inbox-filters .select-trigger {
   min-width: 180px;
 }
 

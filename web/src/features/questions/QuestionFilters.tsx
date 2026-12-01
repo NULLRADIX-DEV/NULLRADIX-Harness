@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { ORIGINS, linksOf, tagsOf, type OriginKind, type QuestionFilter } from './filter';
 import type { Question } from './queries';
 
@@ -22,52 +23,42 @@ export function QuestionFilters({
     <div className="qx-filterbar" role="group" aria-label="Filters">
       <label className="field">
         <span className="visually-hidden">Tag</span>
-        <select
+        <Select
           value={value.tag}
-          onChange={(event) => {
-            set({ tag: event.target.value });
+          options={[
+            { value: '', label: 'Tag: all' },
+            ...tagsOf(questions).map((tag) => ({ value: tag, label: tag })),
+          ]}
+          onChange={(tag) => {
+            set({ tag });
           }}
-        >
-          <option value="">Tag: all</option>
-          {tagsOf(questions).map((tag) => (
-            <option key={tag} value={tag}>
-              {tag}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       <label className="field">
         <span className="visually-hidden">Ticket</span>
-        <select
+        <Select
           value={value.link}
-          onChange={(event) => {
-            set({ link: event.target.value });
+          options={[
+            { value: '', label: 'Ticket: all' },
+            ...linksOf(questions, value.link).map((key) => ({ value: key, label: key })),
+          ]}
+          onChange={(link) => {
+            set({ link });
           }}
-        >
-          <option value="">Ticket: all</option>
-          {linksOf(questions, value.link).map((key) => (
-            <option key={key} value={key}>
-              {key}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       <label className="field">
         <span className="visually-hidden">Origin</span>
-        <select
+        <Select
           value={value.origin}
-          onChange={(event) => {
-            const origin = event.target.value;
+          options={[
+            { value: '', label: 'Origin: all' },
+            ...ORIGINS.map(([kind, label]) => ({ value: kind, label })),
+          ]}
+          onChange={(origin) => {
             set({ origin: isOrigin(origin) ? origin : '' });
           }}
-        >
-          <option value="">Origin: all</option>
-          {ORIGINS.map(([kind, label]) => (
-            <option key={kind} value={kind}>
-              {label}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       <button
         type="button"
