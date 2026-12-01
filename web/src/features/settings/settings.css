@@ -5,7 +5,6 @@
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  padding-inline: clamp(14px, 1.3vw, 24px) var(--gutter);
   padding-bottom: 20px;
 }
 
@@ -334,6 +333,7 @@
 /* One setting: label and help on the left, the control on the right */
 .setting-row {
   display: grid;
+  max-width: var(--page-width-narrow);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px 32px;

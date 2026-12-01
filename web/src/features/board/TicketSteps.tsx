@@ -236,7 +236,7 @@ export function TicketSteps({
           ref={addButton}
           type="button"
           className="btn action-icon db-step-add"
-          aria-label="+ Step"
+          aria-label="Add step"
           title="Add step"
           disabled={locked}
           onClick={() => {

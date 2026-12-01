@@ -673,7 +673,7 @@ describe('TicketPanel', () => {
       expectText: 'Write the page',
     });
 
-    await userEvent.click(panel.getByRole('button', { name: '+ Step' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Add step' }));
     const form = within(panel.getByRole('form', { name: 'New step' }));
     await userEvent.type(form.getByRole('textbox', { name: 'Text' }), 'Write the tests{Enter}');
 

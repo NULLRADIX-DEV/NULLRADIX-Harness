@@ -241,6 +241,27 @@ describe('SettingsPage', () => {
     );
   });
 
+  it('brings the shown link into view again once the web fonts are loaded', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    let loaded = (): void => undefined;
+    const ready = new Promise<void>((resolve) => {
+      loaded = resolve;
+    });
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { ready } });
+    try {
+      renderApp('/settings#projects');
+      const before = scroll.mock.calls.length;
+      await act(async () => {
+        loaded();
+        await ready;
+      });
+      expect(scroll.mock.calls.length).toBe(before + 1);
+    } finally {
+      Reflect.deleteProperty(document, 'fonts');
+    }
+  });
+
   it('keeps the shown link in view when the window is resized', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;

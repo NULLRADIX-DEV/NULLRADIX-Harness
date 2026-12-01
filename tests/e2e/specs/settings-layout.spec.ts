@@ -158,6 +158,32 @@ test('the theme cards apply a theme and the theme still styles the settings', as
   await expect(page.locator('.theme-card.active')).toContainText('Light');
 });
 
+test('a wide window keeps each setting close to its label', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1200 });
+  await page.goto('/settings#dispatcher/operation');
+  const rows = page.locator('.setting-row');
+  await expect(rows.first()).toBeVisible();
+  const widths = await rows.evaluateAll((all) =>
+    all
+      .filter((row) => row.getClientRects().length > 0)
+      .map((row) => row.getBoundingClientRect().width),
+  );
+  expect(widths.length).toBeGreaterThan(0);
+  for (const width of widths) expect(width).toBeLessThanOrEqual(1040);
+});
+
+test('a single account shows its details beside its head in a wide section', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/settings#accounts');
+  const row = page.locator('.account-row');
+  await expect(row).toHaveCount(1);
+  await expect(row).toBeVisible();
+  const head = await row.locator('.account-main').boundingBox();
+  const details = await row.locator('.account-details').boundingBox();
+  expect(details?.x ?? 0).toBeGreaterThanOrEqual((head?.x ?? 0) + (head?.width ?? 0) - 1);
+  expect(Math.abs((details?.y ?? 0) - (head?.y ?? 0))).toBeLessThan(2);
+});
+
 test('a narrow window keeps one column with the navigation on top', async ({ page }) => {
   await page.goto('/settings#appearance');
   await page.setViewportSize({ width: 390, height: 844 });
