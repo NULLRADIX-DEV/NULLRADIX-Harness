@@ -74,6 +74,19 @@
   overflow-y: auto;
 }
 
+/* Column scrollbars show only while the pointer or focus is in the column */
+.db-column::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+
+.db-column:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+}
+
+.db-column:is(:hover, :focus-within)::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
 .db-column.locked {
   background: var(--column-locked-a);
 }
