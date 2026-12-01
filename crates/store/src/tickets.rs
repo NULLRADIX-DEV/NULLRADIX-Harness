@@ -935,6 +935,15 @@ async fn one(connection: &mut SqliteConnection, id: Uuid) -> Result<Option<Ticke
 }
 
 pub(crate) async fn backfill_folded_titles(writer: &SqlitePool) -> Result<(), StoreError> {
+    // an up-to-date database is only read, so opening it takes no write lock
+    let pending = sqlx::query_scalar!(
+        r#"SELECT rid AS "rid!" FROM tickets WHERE title_folded IS NULL LIMIT 1"#,
+    )
+    .fetch_optional(writer)
+    .await?;
+    if pending.is_none() {
+        return Ok(());
+    }
     let mut tx = writer.begin_with("BEGIN IMMEDIATE").await?;
     loop {
         let rows = sqlx::query!(
@@ -947,8 +956,8 @@ pub(crate) async fn backfill_folded_titles(writer: &SqlitePool) -> Result<(), St
             break;
         }
         for row in rows {
-            let title = TicketTitle::parse(&row.title).map_err(|_| corrupt("ticket title"))?;
-            let folded = title.folded();
+            // a title that no longer parses still opens; its reads report it as before
+            let folded = TicketTitle::fold(&row.title);
             sqlx::query!(
                 "UPDATE tickets SET title_folded = ? WHERE rid = ?",
                 folded,

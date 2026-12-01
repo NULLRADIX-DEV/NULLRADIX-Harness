@@ -491,6 +491,25 @@ async fn creating_a_ticket_seeks_open_titles_by_board_and_folded_title() {
 }
 
 #[tokio::test]
+async fn opening_the_store_finds_unfolded_titles_without_a_table_scan() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    board.store.close().await;
+    let statements = recorder();
+    statements.take();
+    Store::open(&board.path).await.unwrap().close().await;
+    let seen: BTreeSet<String> = statements
+        .take()
+        .into_iter()
+        .filter(|sql| sql.contains("title_folded IS NULL"))
+        .collect();
+    assert!(!seen.is_empty(), "the unfolded title check was not seen");
+    let found = table_scans(&board.path, &seen).await;
+    assert!(found.is_empty(), "table scans:\n{}", found.join("\n"));
+}
+
+#[tokio::test]
 async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
     let _turn = TURN.lock().await;
     let dir = tempfile::tempdir().unwrap();

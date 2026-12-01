@@ -177,8 +177,8 @@ mod tests {
         store.close().await;
     }
 
-    #[tokio::test]
-    async fn opening_a_database_from_0_6_0_folds_existing_unicode_titles() {
+    /// Opens a 0.6.0 database holding one done ticket twice; the ticket as read after each open.
+    async fn reopened_0_6_0_ticket(title: &str) -> [(String, String, i64, i64); 2] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nullradix.db");
         let options = SqliteConnectOptions::new()
@@ -199,32 +199,52 @@ mod tests {
              INSERT INTO boards (id, project_id, name, owner_id, created_at, updated_at)
                  SELECT x'03030303030303030303030303030303', projects.id, 'Main', actors.id, 1, 1
                  FROM projects CROSS JOIN actors
-                 WHERE projects.key = 'ARC' AND actors.name = 'Anna';
-             INSERT INTO tickets (id, project_id, board_id, number, title, description,
+                 WHERE projects.key = 'ARC' AND actors.name = 'Anna';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO tickets (id, project_id, board_id, number, title, description,
                                   acceptance, plan, handbook, diagram, status, priority,
                                   needs_planning, created_by, created_at, updated_at, version)
-                 SELECT x'04040404040404040404040404040404', project_id, id, 1, '\u{d6}FFNEN', '',
+                 SELECT x'04040404040404040404040404040404', project_id, id, 1, ?, '',
                         '', '', '', '', 'done', 'normal', 0, owner_id, 1, 2, 3 FROM boards
-                 WHERE id = x'03030303030303030303030303030303';",
+                 WHERE id = x'03030303030303030303030303030303'",
         )
+        .bind(title)
         .execute(&pool)
         .await
         .unwrap();
         pool.close().await;
 
+        let mut seen: Vec<(String, String, i64, i64)> = Vec::new();
         for _ in 0..2 {
             let store = Store::open(&path).await.unwrap();
-            let ticket: (String, String, i64, i64) =
+            seen.push(
                 sqlx::query_as("SELECT title, title_folded, updated_at, version FROM tickets")
                     .fetch_one(&store.reader)
                     .await
-                    .unwrap();
-            assert_eq!(
-                ticket,
-                ("\u{d6}FFNEN".to_owned(), "\u{f6}ffnen".to_owned(), 2, 3)
+                    .unwrap(),
             );
             store.close().await;
         }
+        [seen[0].clone(), seen[1].clone()]
+    }
+
+    #[tokio::test]
+    async fn opening_a_database_from_0_6_0_folds_existing_unicode_titles() {
+        let folded = ("\u{d6}FFNEN".to_owned(), "\u{f6}ffnen".to_owned(), 2, 3);
+        assert_eq!(
+            reopened_0_6_0_ticket("\u{d6}FFNEN").await,
+            [folded.clone(), folded]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stored_title_that_no_longer_parses_does_not_stop_the_start() {
+        let blank = ("  ".to_owned(), "  ".to_owned(), 2, 3);
+        assert_eq!(reopened_0_6_0_ticket("  ").await, [blank.clone(), blank]);
     }
 
     #[tokio::test]

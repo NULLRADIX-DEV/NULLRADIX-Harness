@@ -30,7 +30,13 @@ impl TicketTitle {
     /// The title as the duplicate check compares it: case does not count.
     #[must_use]
     pub fn folded(&self) -> String {
-        self.0.to_lowercase()
+        Self::fold(&self.0)
+    }
+
+    /// Folds stored title text the same way, also text that no longer parses as a title.
+    #[must_use]
+    pub fn fold(text: &str) -> String {
+        text.to_lowercase()
     }
 }
 
