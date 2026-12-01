@@ -110,6 +110,9 @@ describe('SessionsPage', () => {
     expect(within(group).getByText('1 h 05 min')).toBeInTheDocument();
     expect(within(group).getByText('Last activity 5 min ago')).toBeInTheDocument();
     expect(within(group).getByText('0190a0b0')).toBeInTheDocument();
+    const meta = within(group).getByText('0190a0b0').closest('.session-meta');
+    expect(meta).toHaveClass('muted');
+    expect(meta).toHaveTextContent('Last activity 5 min ago');
     const agents = within(group).getByRole('list', { name: 'Subagents of SE-001: Fix the login' });
     expect(within(agents).getAllByRole('listitem')).toHaveLength(1);
     expect(within(agents).getByText('Explore')).toBeInTheDocument();

@@ -187,6 +187,31 @@ describe('TicketPanel', () => {
     expect(await within(backlog).findByText('Show the whole board')).toBeInTheDocument();
   });
 
+  it('shows unsaved changes while the title differs from the saved one', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    const state = panel.getByRole('status', { name: 'Ticket save state' });
+    expect(state).toHaveTextContent('Saved');
+    await userEvent.type(panel.getByRole('textbox', { name: 'Title' }), ' more');
+    expect(state).toHaveTextContent('Unsaved changes');
+    expect(state).toHaveAttribute('data-state', 'dirty');
+    await userEvent.keyboard('{Backspace>5/}');
+    expect(state).toHaveTextContent('Saved');
+  });
+
+  it('shows unsaved changes while a property field differs from the saved one', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    const state = panel.getByRole('status', { name: 'Ticket save state' });
+    const assignee = panel.getByRole('combobox', { name: 'Assignee' });
+    await userEvent.type(assignee, 'ben');
+    expect(state).toHaveTextContent('Unsaved changes');
+    await userEvent.clear(assignee);
+    expect(state).toHaveTextContent('Saved');
+  });
+
   it('closes on an outside click and saves the title on blur', async () => {
     const { api } = server();
     renderApp('/board');

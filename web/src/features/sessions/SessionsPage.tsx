@@ -54,7 +54,7 @@ function SessionRow({ session, now }: { session: Session; now: number }) {
         >
           {sessionTitle(session)}
         </Link>
-        <span className="session-meta record-meta">
+        <span className="session-meta muted record-meta">
           <span className="mono" title={session.id}>
             {short}
           </span>

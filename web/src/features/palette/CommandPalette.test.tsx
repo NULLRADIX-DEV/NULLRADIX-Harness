@@ -48,6 +48,16 @@ beforeEach(() => {
 });
 
 describe('CommandPalette', () => {
+  it('describes the search field with the keys and the ticket hint', async () => {
+    server();
+    renderApp('/inbox');
+    await screen.findByRole('link', { name: 'Inbox' });
+    await openWithKeys();
+    expect(field()).toHaveAccessibleDescription(
+      'Tickets show after typing. \u2191 \u2193 Select Enter Open Esc Close',
+    );
+  });
+
   it('opens on Ctrl+K with the field focused and gives the focus back on Escape', async () => {
     server();
     renderApp('/inbox');

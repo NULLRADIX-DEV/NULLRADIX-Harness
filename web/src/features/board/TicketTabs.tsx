@@ -111,7 +111,7 @@ export function TicketTabs({
     },
     {
       key: 'activity',
-      label: 'Activity',
+      label: runs.length > 0 ? `Activity (${String(runs.length)})` : 'Activity',
       filled: false,
       content: (
         <TabGroup

@@ -69,6 +69,15 @@ function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketAction
   );
 }
 
+type SaveState = 'saved' | 'saving' | 'dirty' | 'error';
+
+const SAVE_LABELS: Record<SaveState, string> = {
+  saved: 'Saved',
+  saving: 'Saving...',
+  dirty: 'Unsaved changes',
+  error: 'Save failed',
+};
+
 function PanelHead({
   ticketKey,
   meta,
@@ -78,7 +87,7 @@ function PanelHead({
 }: {
   ticketKey: string;
   meta?: ReactNode;
-  saveState?: string;
+  saveState?: SaveState;
   onClose: () => void;
   children?: ReactNode;
 }) {
@@ -104,7 +113,7 @@ function PanelHead({
               aria-label="Ticket save state"
               data-state={saveState}
             >
-              {saveState}
+              {SAVE_LABELS[saveState]}
             </span>
           )}
         </div>
@@ -199,10 +208,10 @@ function TicketView({
   const actions = useTicketActions(ticket, pendingSave);
   const [askAcceptance, setAskAcceptance] = useState(false);
   const [tab, setTab] = useState<TabKey>('description');
-  let saveState = 'Saved';
-  if (actions.saving) saveState = 'Saving…';
-  else if (actions.saveFailed) saveState = 'Save failed';
-  else if (hasDrafts) saveState = 'Unsaved changes';
+  let saveState: SaveState = 'saved';
+  if (actions.saving) saveState = 'saving';
+  else if (actions.saveFailed) saveState = 'error';
+  else if (hasDrafts) saveState = 'dirty';
 
   function changeStatus(status: TicketStatus) {
     if (status === ticket.status) return;

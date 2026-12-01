@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, type To } from 'react-router';
 import { inboxQuery, type InboxKind } from '../inbox/queries';
 import { RUN_LIST_LIMIT, runsQuery } from '../runs/queries';
-import { BLOCKED_KINDS } from './TodoColumn';
+import { APPROVAL_KINDS, BLOCKED_KINDS } from './TodoColumn';
 
 function inboxLink(boardId: string | null, kind: string): string {
   const search = new URLSearchParams({ kind });
@@ -72,8 +72,8 @@ export function AttentionSummary({
         <AttentionItem
           label="Reviews & approvals"
           status={inbox.status}
-          count={countInbox(['accept'])}
-          to={inboxLink(boardId, 'accept')}
+          count={countInbox(APPROVAL_KINDS)}
+          to={inboxLink(boardId, APPROVAL_KINDS.join(','))}
         />
         <AttentionItem
           label="Blocked tickets"

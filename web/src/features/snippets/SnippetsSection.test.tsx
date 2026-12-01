@@ -152,7 +152,8 @@ describe('SnippetsSection', () => {
     renderApp('/settings#snippets');
     await userEvent.click(await screen.findByRole('button', { name: 'Turn off Red links' }));
     expect(await screen.findByRole('button', { name: 'Turn on Red links' })).toBeInTheDocument();
-    expect(screen.getByText('Off')).toBeInTheDocument();
+    const row = within(list()).getByText('Red links').closest('li');
+    expect(row).toHaveTextContent('Off');
     const [request] = api.requests('PATCH /api/v1/snippets/red');
     expect(await request?.clone().json()).toEqual({ version: 1, enabled: false });
   });

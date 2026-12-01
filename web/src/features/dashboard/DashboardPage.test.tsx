@@ -131,6 +131,15 @@ const ACCEPT: InboxItem = {
   rank: 4,
 };
 
+const PLANNING: InboxItem = {
+  ...BLOCKED,
+  key: 'ARC-0003',
+  kind: 'planning',
+  title: 'Plan the export',
+  detail: null,
+  rank: 5,
+};
+
 const NOTE: InboxItem = {
   ...BLOCKED,
   type: 'note',
@@ -198,7 +207,7 @@ function lastQuery(api: ReturnType<typeof server>): URLSearchParams {
 
 describe('DashboardPage', () => {
   it('links attention counts to their matching views above the statistics', async () => {
-    const api = server({ items: [BLOCKED, ACCEPT, QUESTION, NOTE] });
+    const api = server({ items: [BLOCKED, ACCEPT, PLANNING, QUESTION, NOTE] });
     api.set('GET /api/v1/runs', () =>
       json(200, {
         items: [
@@ -209,8 +218,8 @@ describe('DashboardPage', () => {
     );
     renderApp(`/dashboard?board=${BOARD_ID}&period=7`);
     const attention = within(screen.getByRole('region', { name: 'Needs attention' }));
-    const reviews = await attention.findByRole('link', { name: /Reviews & approvals.*1/i });
-    expect(reviews).toHaveAttribute('href', `/inbox?kind=accept&board=${BOARD_ID}`);
+    const reviews = await attention.findByRole('link', { name: /Reviews & approvals.*2/i });
+    expect(reviews).toHaveAttribute('href', `/inbox?kind=accept%2Cplanning&board=${BOARD_ID}`);
     const inboxRequest = api.requests('GET /api/v1/me/inbox').at(-1);
     expect(inboxRequest?.url).toContain(`boardId=${BOARD_ID}`);
     const blocked = attention.getByRole('link', { name: /Blocked tickets.*1/i });
@@ -235,6 +244,29 @@ describe('DashboardPage', () => {
     expect(
       within(screen.getByRole('list', { name: 'Runs' })).getByText('Build passed'),
     ).toBeInTheDocument();
+  });
+
+  it('opens the inbox with only the kinds a count stands for', async () => {
+    server({ items: [BLOCKED, ACCEPT, PLANNING, QUESTION, NOTE] });
+    renderApp(`/dashboard?board=${BOARD_ID}`);
+    const attention = within(screen.getByRole('region', { name: 'Needs attention' }));
+    await userEvent.click(await attention.findByRole('link', { name: /Blocked tickets.*1/i }));
+    expect(await screen.findByText('Merge worktrees')).toBeInTheDocument();
+    for (const title of ['Login page', 'Plan the export', 'Which store?', 'Login page is slow']) {
+      expect(screen.queryByText(title)).not.toBeInTheDocument();
+    }
+  });
+
+  it('opens the inbox with approvals and planning for the approvals count', async () => {
+    server({ items: [BLOCKED, ACCEPT, PLANNING, QUESTION, NOTE] });
+    renderApp(`/dashboard?board=${BOARD_ID}`);
+    const attention = within(screen.getByRole('region', { name: 'Needs attention' }));
+    await userEvent.click(await attention.findByRole('link', { name: /Reviews & approvals.*2/i }));
+    expect(await screen.findByText('Login page')).toBeInTheDocument();
+    expect(screen.getByText('Plan the export')).toBeInTheDocument();
+    for (const title of ['Merge worktrees', 'Which store?']) {
+      expect(screen.queryByText(title)).not.toBeInTheDocument();
+    }
   });
 
   it('shows zero counts when the inbox and recent runs are empty', async () => {

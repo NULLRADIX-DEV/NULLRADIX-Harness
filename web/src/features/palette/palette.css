@@ -139,9 +139,20 @@
 }
 
 @media (max-width: 520px) {
-  .palette-footer [aria-hidden='true'],
+  .palette-help {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .palette-footer:has([role='status']:empty) {
-    display: none;
+    min-height: 0;
+    padding: 0;
+    border-top: 0;
   }
 }
 

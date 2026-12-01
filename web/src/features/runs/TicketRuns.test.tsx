@@ -56,7 +56,7 @@ async function openRunsTab(name: RegExp | string = /^Runs/) {
   const backlog = await screen.findByRole('region', { name: 'Backlog' });
   await userEvent.click(await within(backlog).findByRole('button', { name: /ARC-0001/ }));
   const panel = await screen.findByRole('dialog', { name: `Ticket ${KEY}` });
-  await userEvent.click(await within(panel).findByRole('tab', { name: 'Activity' }));
+  await userEvent.click(await within(panel).findByRole('tab', { name: /^Activity/ }));
   await userEvent.click(await within(panel).findByRole('tab', { name }));
   return within(await within(panel).findByRole('tabpanel', { name }));
 }
@@ -89,6 +89,7 @@ describe('ticket Runs tab', () => {
     });
     renderApp('/board');
     const runs = await openRunsTab(/^Runs \(2\)$/);
+    expect(screen.getByRole('tab', { name: 'Activity (2)' })).toBeInTheDocument();
     const [work, merge] = await runs.findAllByRole('region', { name: /^Run / });
     if (!work || !merge) throw new Error('two runs expected');
     expect(within(work).getByText('Succeeded')).toBeInTheDocument();

@@ -183,6 +183,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           aria-controls={`${id}-list`}
           aria-autocomplete="list"
           aria-activedescendant={activeId}
+          aria-describedby={`${id}-help`}
           placeholder="Search boards, tickets, settings and actions"
           value={query}
           onChange={(event) => {
@@ -274,8 +275,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
               ? 'Loading tickets...'
               : `${resultCount}${more ? ', more match a narrower search' : ''}`)}
         </span>
-        <span aria-hidden="true">
-          <kbd>&uarr;</kbd> <kbd>&darr;</kbd> Select <kbd>Enter</kbd> Open <kbd>Esc</kbd> Close
+        <span className="palette-help" id={`${id}-help`}>
+          Tickets show after typing. <kbd>&uarr;</kbd> <kbd>&darr;</kbd> Select <kbd>Enter</kbd>{' '}
+          Open <kbd>Esc</kbd> Close
         </span>
       </footer>
     </Modal>

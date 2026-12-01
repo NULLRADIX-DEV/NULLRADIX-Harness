@@ -1,4 +1,4 @@
-﻿import { useId } from 'react';
+import { useId } from 'react';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
@@ -19,7 +19,7 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
           aria-valuenow={done}
         >
           <span
-            className={done >= total ? 'card-steps-fill complete' : 'card-steps-fill'}
+            className="card-steps-fill"
             style={{ width: `${String(Math.round((done / total) * 100))}%` }}
           />
         </span>
@@ -34,24 +34,35 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
 function leadingStatus(ticket: Card) {
   if (ticket.status === 'done' || ticket.status === 'not-needed') return null;
   if (waitsForReview(ticket.status, ticket.blockedReason)) {
-    return { kind: 'review', label: 'Review needed' };
+    return { kind: 'review', label: 'Review needed', hook: 'badge blocked' };
   }
   if (ticket.status === 'blocked') {
-    return { kind: 'blocked', label: 'Blocked', detail: ticket.blockedReason?.trim() };
+    return {
+      kind: 'blocked',
+      label: 'Blocked',
+      hook: 'badge blocked',
+      detail: ticket.blockedReason?.trim(),
+    };
   }
   if (ticket.waiting) {
     return {
       kind: 'waiting',
+      hook: 'badge waiting',
       label: ticket.dependsOpen.length
         ? `waits on ${ticket.dependsOpen.join(', ')}`
         : 'Waiting on dependencies',
     };
   }
   if (ticket.openQuestions.length > 0) {
-    return { kind: 'question', label: 'Question open', detail: ticket.openQuestions.join(', ') };
+    return {
+      kind: 'question',
+      label: 'Question open',
+      hook: 'badge waiting',
+      detail: ticket.openQuestions.join(', '),
+    };
   }
   if (ticket.needsPlanning && ticket.status !== 'in-planning') {
-    return { kind: 'planning', label: 'Needs planning' };
+    return { kind: 'planning', label: 'Needs planning', hook: 'badge waiting' };
   }
   return null;
 }
@@ -103,29 +114,31 @@ export function TicketCard({
           <span className="card-title" id={`${id}-title`}>
             {ticket.title}
           </span>
+          {status && (
+            <span
+              id={`${id}-status`}
+              className={
+                status.kind === 'waiting'
+                  ? 'card-status card-waiting'
+                  : `card-status card-status-${status.kind}`
+              }
+            >
+              <strong className={status.hook}>{status.label}</strong>
+              {status.detail && (
+                <span className="card-status-detail" title={status.detail}>
+                  {status.detail}
+                </span>
+              )}
+            </span>
+          )}
         </span>
-        {status && (
-          <span
-            id={`${id}-status`}
-            className={
-              status.kind === 'waiting'
-                ? 'card-status card-waiting'
-                : `card-status card-status-${status.kind}`
-            }
-          >
-            <strong>{status.label}</strong>
-            {status.detail && (
-              <span className="card-status-detail" title={status.detail}>
-                {status.detail}
-              </span>
-            )}
-          </span>
-        )}
         {hasFooter && (
           <span className="card-footer" id={`${id}-footer`}>
             <span className="chips card-labels">
               {ticket.priority !== 'normal' && (
-                <span className="badge">{PRIORITY_LABELS[ticket.priority]}</span>
+                <span className={`badge prio-${ticket.priority}`}>
+                  {PRIORITY_LABELS[ticket.priority]}
+                </span>
               )}
               {ticket.assignee && <span className="badge">@{ticket.assignee}</span>}
               {attachments.map(({ field, label }) => (

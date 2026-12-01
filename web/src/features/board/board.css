@@ -245,6 +245,7 @@
 
 .card-status {
   display: grid;
+  margin-top: 6px;
   gap: 2px;
   padding: 6px 8px;
   border-inline-start: 2px solid currentColor;
@@ -254,6 +255,16 @@
   font-size: 11px;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.card-status > strong.badge {
+  display: inline;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: normal;
 }
 
 .card-status-blocked {
@@ -282,7 +293,7 @@
   border-top: 1px solid var(--line-soft);
 }
 
-.card-labels > :is(.badge, .tag) {
+.card .card-labels > :is(.badge, .tag) {
   max-width: 100%;
   overflow: hidden;
   background: var(--idle-bg);
@@ -291,7 +302,7 @@
   white-space: nowrap;
 }
 
-.card-labels > .badge {
+.card .card-labels > .badge {
   display: block;
 }
 
@@ -585,12 +596,12 @@
   font-weight: 500;
 }
 
-.db-save-state[data-state='Unsaved changes'] {
+.db-save-state[data-state='dirty'] {
   background: var(--waiting-bg);
   color: var(--waiting-fg);
 }
 
-.db-save-state[data-state='Save failed'] {
+.db-save-state[data-state='error'] {
   background: var(--blocked-bg);
   color: var(--blocked-fg);
 }
