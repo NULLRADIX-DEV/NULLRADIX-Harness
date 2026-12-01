@@ -13,11 +13,11 @@
 }
 
 .md :is(p, ul, ol, pre, blockquote, table) {
-  margin: 0 0 10px;
+  margin: 0 0 var(--space-3);
 }
 
 .md :is(h1, h2, h3, h4, h5, h6) {
-  margin: 16px 0 8px;
+  margin: var(--space-4) 0 var(--space-2);
   line-height: 1.3;
 }
 
@@ -47,7 +47,7 @@
   width: auto;
   min-height: 0;
   height: auto;
-  margin: 0 6px 0 0;
+  margin: 0 var(--space-2) 0 0;
   padding: 0;
   vertical-align: -2px;
 }
@@ -57,8 +57,8 @@
 }
 
 .md code {
-  padding: 1px 4px;
-  border-radius: 4px;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-sm);
   background: var(--code-bg);
   color: var(--code-fg);
   font-family: var(--font-mono);
@@ -67,7 +67,7 @@
 
 .md pre {
   overflow-x: auto;
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-3);
   border-radius: var(--radius-control);
   background: var(--code-bg);
   color: var(--code-fg);
@@ -79,7 +79,7 @@
 }
 
 .md blockquote {
-  padding-left: 12px;
+  padding-left: var(--space-3);
   border-left: 3px solid var(--quote-line);
   color: var(--text-soft);
 }
@@ -89,7 +89,7 @@
 }
 
 .md :is(th, td) {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);
 }
 
@@ -115,7 +115,7 @@
 /* Diagrams */
 .md-diagram {
   position: relative;
-  margin: 0 0 10px;
+  margin: 0 0 var(--space-3);
   overflow-x: auto;
 }
 
@@ -142,7 +142,7 @@
   top: 0;
   left: -100000px;
   width: 1200px;
-  font-size: 16px;
+  font-size: var(--text-lg);
   visibility: hidden;
   pointer-events: none;
 }
@@ -155,7 +155,7 @@
 .md-viewer-inner {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   height: 100%;
   background: var(--surface);
 }
@@ -164,7 +164,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .md-viewer-bar strong {
@@ -199,7 +199,7 @@
 .md-editor {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .md-editor-write {
@@ -218,30 +218,30 @@
   min-width: 0;
   max-height: 480px;
   overflow: auto;
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 1px dashed var(--line-dashed);
   border-radius: var(--radius-control);
 }
 
 .md-suggest {
   position: absolute;
-  z-index: 5;
+  z-index: var(--z-popover);
   left: 0;
   right: 0;
   max-height: 240px;
-  margin: 2px 0 0;
-  padding: 4px;
+  margin: var(--space-half) 0 0;
+  padding: var(--space-1);
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
-  box-shadow: var(--shadow-mid);
+  box-shadow: var(--elevation-2);
   list-style: none;
 }
 
 .md-suggest li {
-  padding: 4px 8px;
-  border-radius: 4px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;

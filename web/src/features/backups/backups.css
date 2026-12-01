@@ -8,21 +8,21 @@
 }
 
 .backup-list th {
-  padding: 0 0 8px;
+  padding: 0 0 var(--space-2);
   border-bottom: 1px solid var(--line-soft);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   text-align: left;
 }
 
 .backup-list td {
-  padding: 10px 0;
+  padding: var(--space-3) 0;
   vertical-align: middle;
 }
 
 .backup-list .record-meta {
-  margin-top: 3px;
+  margin-top: var(--space-1);
 }
 
 .backup-list .backup-row-actions {
@@ -32,11 +32,11 @@
 
 .backup-confirm {
   border: 1px solid var(--danger);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 0.75rem;
   margin: 0.75rem 0;
 }
 
 .backup-confirm p {
-  margin: 0 0 10px;
+  margin: 0 0 var(--space-3);
 }

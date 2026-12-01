@@ -2,10 +2,10 @@
 .db-modal.dep-graph-dialog {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
   width: min(1400px, 100%);
   height: calc(100vh - 96px);
-  padding: 14px 16px;
+  padding: var(--space-4) var(--space-4);
 }
 
 .dep-graph-head {
@@ -13,20 +13,20 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .dep-graph-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .dep-graph-name {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .dep-graph-logo {
@@ -36,7 +36,7 @@
 
 .dep-graph-heading h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-lg);
 }
 
 .dep-graph-chips,
@@ -45,18 +45,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .dep-graph-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
+  gap: var(--space-2);
+  padding: var(--space-half) var(--space-2);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--text-soft);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .dep-graph-chip.is-quiet {
@@ -67,26 +67,26 @@
 .dep-graph-chip-line {
   width: 14px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--graph-critical);
 }
 
 .dep-graph-tools .segmented {
   display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
+  gap: var(--space-half);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
   background: var(--line-soft);
 }
 
 .dep-graph-tools .segmented button {
-  padding: 4px 10px;
+  padding: var(--space-1) var(--space-3);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
@@ -99,20 +99,20 @@
 .dep-graph-switch {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
 }
 
 .dep-graph-search {
   width: 160px;
   height: var(--control-height);
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 1px solid var(--line-input);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 
 .dep-graph-zoom-value {
@@ -121,7 +121,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -133,15 +133,15 @@
 .dep-graph-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px;
-  font-size: 12px;
+  gap: var(--space-4);
+  font-size: var(--text-sm);
   color: var(--text-soft);
 }
 
 .dep-graph-legend ul {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -155,7 +155,7 @@
 .dep-graph-legend li {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .dep-graph-legend [data-status] .column-dot {
@@ -285,18 +285,18 @@
 .dep-graph-id {
   fill: var(--muted);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .dep-graph-title {
   fill: var(--text);
-  font-size: 13px;
+  font-size: var(--text-ui);
   font-weight: 500;
 }
 
 .dep-graph-steps-text {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .dep-graph-steps-track {
@@ -395,7 +395,7 @@
   height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -409,44 +409,44 @@
 .dep-item {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .dep-picker {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .dep-picker-input {
   width: 100%;
   height: var(--control-height);
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 1px solid var(--line-input);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 
 .dep-picker-list {
   max-height: 280px;
   margin: 0;
-  padding: 4px;
+  padding: var(--space-1);
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
-  box-shadow: var(--picker-shadow);
+  box-shadow: var(--elevation-2);
   list-style: none;
 }
 
 .dep-picker-group {
-  padding: 6px 6px 2px;
+  padding: var(--space-2) var(--space-2) var(--space-half);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -455,10 +455,10 @@
 .dep-picker-option {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 6px;
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-size: 12.5px;
+  gap: 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
@@ -469,7 +469,7 @@
 
 .dep-picker-reason {
   flex-basis: 100%;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 
 .dep-picker-option.is-active {

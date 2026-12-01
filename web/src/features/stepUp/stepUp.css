@@ -2,17 +2,17 @@
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 50;
+  z-index: var(--z-toast);
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   max-width: 420px;
-  padding: 10px 14px;
+  padding: var(--space-3) var(--space-4);
 }
 
 .step-up-panel {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .step-up-panel p {
@@ -21,7 +21,7 @@
 
 .step-up-code-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 
