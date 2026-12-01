@@ -163,11 +163,11 @@ test('a wide window keeps each setting close to its label', async ({ page }) => 
   await page.goto('/settings#dispatcher/operation');
   const rows = page.locator('.setting-row');
   await expect(rows.first()).toBeVisible();
-  const widths = await rows.evaluateAll((all) =>
-    all
-      .filter((row) => row.getClientRects().length > 0)
-      .map((row) => row.getBoundingClientRect().width),
-  );
+  const widths: number[] = [];
+  for (const row of await rows.all()) {
+    const box = await row.boundingBox();
+    if (box !== null) widths.push(box.width);
+  }
   expect(widths.length).toBeGreaterThan(0);
   for (const width of widths) expect(width).toBeLessThanOrEqual(1040);
 });
