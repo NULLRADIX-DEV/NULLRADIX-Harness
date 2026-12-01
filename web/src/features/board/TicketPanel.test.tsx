@@ -161,6 +161,10 @@ describe('TicketPanel', () => {
 
     expect(await panel.findByRole('alert')).toBeVisible();
     expect(title).toHaveValue('Show the board today');
+
+    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(title).not.toBeInTheDocument();
   });
 
   it('keeps an unsaved description until discarding it is confirmed', async () => {

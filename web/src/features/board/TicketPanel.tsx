@@ -26,6 +26,8 @@ import { useDraft } from './useDraft';
 import { useTicketActions, type TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
 
+const DISCARD_TICKET = 'This ticket has unsaved changes. Discard them and close it?';
+
 function oneLine(text: string): string {
   return text.replace(/[ \t]*\r?\n[ \t]*/g, ' ');
 }
@@ -280,7 +282,7 @@ export function TicketPanel({
 
   function leaveTicket(leave: () => void) {
     if (drafts.current.size > 0) {
-      unsaved.ask('This ticket has unsaved changes. Discard them and close it?', leave);
+      unsaved.ask(DISCARD_TICKET, leave);
       return;
     }
     const active = document.activeElement;
@@ -302,7 +304,13 @@ export function TicketPanel({
       event.stopPropagation();
       const active = document.activeElement;
       if (active instanceof HTMLElement && ref.current?.contains(active)) active.blur();
-      void pendingSave.current?.then((saved) => {
+      const save = pendingSave.current;
+      if (!save) {
+        previous?.focus();
+        unsaved.ask(DISCARD_TICKET, onClose);
+        return;
+      }
+      void save.then((saved) => {
         if (!saved) return;
         requestAnimationFrame(() => {
           if (ref.current && !ref.current.querySelector('[data-inline-dirty]') && !isModalOpen()) {
