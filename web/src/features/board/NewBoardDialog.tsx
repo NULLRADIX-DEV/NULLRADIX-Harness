@@ -75,7 +75,19 @@ export function NewBoardDialog({
   }
 
   return (
-    <Modal labelledBy={titleId} className="panel db-dialog" onSubmit={submit} onEscape={onClose}>
+    <Modal
+      labelledBy={titleId}
+      className="panel db-dialog"
+      onSubmit={submit}
+      onEscape={onClose}
+      backdropDirty={
+        name !== '' ||
+        choice !== (fallback?.id ?? NEW_PROJECT) ||
+        projectKey !== '' ||
+        projectName !== ''
+      }
+      backdropPending={busy}
+    >
       <h2 id={titleId}>New board</h2>
       {projects.isPending && <p className="muted">Loading the projects...</p>}
       {projects.isError && <p className="form-error">Could not load the projects.</p>}

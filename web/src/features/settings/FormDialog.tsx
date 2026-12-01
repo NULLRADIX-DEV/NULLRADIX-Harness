@@ -71,6 +71,7 @@ export function FormDialog({
       role={danger ? 'alertdialog' : 'dialog'}
       className={`panel ${wide ? 'db-modal' : 'db-dialog'} form-dialog`}
       plain={plain}
+      onBackdrop={cancel}
       onEscape={() => {
         if (asking) keepEditing();
         else cancel();

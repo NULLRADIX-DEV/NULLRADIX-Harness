@@ -146,7 +146,6 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       labelledBy={`${id}-title`}
       className="panel db-modal palette"
       onEscape={onClose}
-      onBackdrop={onClose}
       onSubmit={(event) => {
         event.preventDefault();
         const entry = hits[current];

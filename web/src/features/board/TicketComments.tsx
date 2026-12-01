@@ -6,6 +6,7 @@ import type { TicketActions } from './useTicketActions';
 import { useNow } from '../../shared/lib/useNow';
 import { MarkdownEditor, MarkdownView } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
+import { useUnsavedChanges } from '../settings/unsaved';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
@@ -31,6 +32,7 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
     enabled: boardId !== undefined && body !== '',
   });
   const empty = body.trim() === '';
+  useUnsavedChanges(!empty);
 
   function send() {
     if (empty || actions.busy || uploads > 0) return;

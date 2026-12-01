@@ -20,6 +20,17 @@
   width: 100%;
 }
 
+.settings-nav .settings-filter:focus {
+  border-color: var(--accent);
+  background: var(--surface-alt);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.settings-nav .settings-filter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .settings-nav-links {
   display: flex;
   flex-direction: column;
@@ -221,6 +232,61 @@
   flex: none;
 }
 
+.settings-card :is(.project-list, .snippet-list, .customization-list) {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  list-style: none;
+}
+
+.settings-card :is(.project-list, .snippet-list, .customization-list):empty {
+  display: none;
+}
+
+.settings-card :is(.project-row, .snippet-row, .customization-row) {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-alt);
+}
+
+.settings-card :is(.project-line, .snippet-line, .customization-line) {
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 8px;
+}
+
+.settings-card .project-actions {
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.settings-card .project-actions .btn {
+  min-height: 32px;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+
+.settings-card :is(.snippet-title, .customization-title) {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.settings-card :is(.snippet-title, .customization-title) > .muted {
+  font-size: 12px;
+}
+
+.settings-card .customization-row > p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 /* Create, edit and confirm forms over the page */
 .form-dialog {
   gap: 16px;
@@ -253,6 +319,8 @@
 
 .form-dialog-actions {
   margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
 }
 
 /* One setting: label and help on the left, the control on the right */

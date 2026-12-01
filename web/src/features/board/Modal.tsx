@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent,
@@ -7,6 +8,7 @@ import {
   type SubmitEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { PlainButton } from '../../shared/ui/Button';
 import { useSlotted } from '../../shared/ui/useSlotted';
 
 const FOCUSABLE = [
@@ -41,6 +43,8 @@ export interface ModalProps {
   plain?: boolean;
   // A press and release both on the backdrop; a drag out of the dialog keeps it open.
   onBackdrop?: () => void;
+  backdropDirty?: boolean;
+  backdropPending?: boolean;
   children: ReactNode;
 }
 
@@ -53,13 +57,17 @@ export function Modal({
   onSubmit,
   className = 'panel db-modal',
   plain = false,
-  onBackdrop,
+  onBackdrop = onEscape,
+  backdropDirty = false,
+  backdropPending = false,
   children,
 }: ModalProps) {
   const ref = useRef<HTMLFormElement>(null);
   // read while rendering: a field with autofocus inside takes the focus before any effect runs
   const [opener] = useState(() => document.activeElement);
   const pressedOnBackdrop = useRef(false);
+  const [confirming, setConfirming] = useState(false);
+  const confirmTitle = useId();
   // the theme styles only the visible shell; role, focus and Escape stay here
   const slotted = useSlotted('Dialog', { labelledBy, role, className, children }, children);
   const content = plain ? children : slotted.node;
@@ -82,6 +90,19 @@ export function Modal({
       below?.focus();
     };
   }, [opener]);
+
+  function dismissBackdrop() {
+    if (backdropPending || confirming) return;
+    if (!backdropDirty) {
+      onBackdrop();
+      return;
+    }
+    setConfirming(true);
+  }
+
+  function keepEditing() {
+    setConfirming(false);
+  }
 
   function onKeyDown(event: KeyboardEvent<HTMLFormElement>) {
     const node = ref.current;
@@ -106,16 +127,23 @@ export function Modal({
     }
   }
 
-  return createPortal(
+  const dialog = createPortal(
     <div
       className="db-modal-backdrop"
       onPointerDown={(event) => {
         pressedOnBackdrop.current = event.target === event.currentTarget;
+        if (pressedOnBackdrop.current) event.preventDefault();
+      }}
+      onPointerUp={(event) => {
+        if (event.target !== event.currentTarget) pressedOnBackdrop.current = false;
+      }}
+      onPointerCancel={() => {
+        pressedOnBackdrop.current = false;
       }}
       onClick={(event) => {
         const pressed = pressedOnBackdrop.current;
         pressedOnBackdrop.current = false;
-        if (onBackdrop && pressed && event.target === event.currentTarget) onBackdrop();
+        if (pressed && event.target === event.currentTarget) dismissBackdrop();
       }}
     >
       <form
@@ -139,5 +167,33 @@ export function Modal({
       </form>
     </div>,
     document.body,
+  );
+  return (
+    <>
+      {dialog}
+      {confirming && (
+        <Modal
+          labelledBy={confirmTitle}
+          role="alertdialog"
+          className="panel db-dialog"
+          plain
+          onEscape={keepEditing}
+          onSubmit={(event) => {
+            event.preventDefault();
+            onBackdrop();
+          }}
+        >
+          <strong id={confirmTitle}>Discard input?</strong>
+          <div className="actions">
+            <PlainButton type="submit" variant="danger">
+              Discard
+            </PlainButton>
+            <PlainButton type="button" autoFocus onClick={keepEditing}>
+              Keep editing
+            </PlainButton>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }

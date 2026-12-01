@@ -203,6 +203,9 @@ export function NotesDialog({
       labelledBy={titleId}
       className="panel db-modal db-notes-dialog"
       onSubmit={submit}
+      onBackdrop={() => {
+        leave(onClose);
+      }}
       onEscape={() => {
         if (leaving) setLeaving(null);
         else if (!cancelInline()) leave(onClose);

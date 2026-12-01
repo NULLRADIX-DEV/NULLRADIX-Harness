@@ -29,7 +29,14 @@ export function NewProjectDialog({
   }
 
   return (
-    <Modal labelledBy={titleId} className="panel db-dialog" onSubmit={submit} onEscape={onClose}>
+    <Modal
+      labelledBy={titleId}
+      className="panel db-dialog"
+      onSubmit={submit}
+      onEscape={onClose}
+      backdropDirty={key !== '' || name !== ''}
+      backdropPending={create.isPending}
+    >
       <h2 id={titleId}>New project</h2>
       <ProjectKeyField label="Project key" value={key} onChange={setKey} hintId={hintId} />
       <ProjectKeyHint id={hintId} />

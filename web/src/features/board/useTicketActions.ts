@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import {
   useAddComment,
   useAddStep,
@@ -32,7 +32,10 @@ export interface TicketActions {
 }
 
 // Every change of an open ticket, based on the version of the last read.
-export function useTicketActions(ticket: Ticket): TicketActions {
+export function useTicketActions(
+  ticket: Ticket,
+  pendingSaveRef: RefObject<Promise<boolean> | null>,
+): TicketActions {
   const update = useUpdateTicket();
   const moveTicket = useMoveTicket();
   const deleteTicket = useDeleteTicket();
@@ -63,7 +66,14 @@ export function useTicketActions(ticket: Ticket): TicketActions {
     conflict: (label) => {
       setFailure(new FieldConflict(label));
     },
-    save: (fields) => run(() => update.mutateAsync({ key, version, change: fields })),
+    save(fields) {
+      const save = run(() => update.mutateAsync({ key, version, change: fields }));
+      pendingSaveRef.current = save;
+      void save.then(() => {
+        if (pendingSaveRef.current === save) pendingSaveRef.current = null;
+      });
+      return save;
+    },
     move: (status, acceptance) =>
       run(() =>
         moveTicket.mutateAsync({
