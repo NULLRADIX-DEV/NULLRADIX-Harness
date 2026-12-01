@@ -17,6 +17,7 @@ import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
 import { NAME_MAX_LENGTH } from './limits';
 import { ProjectKeyField, ProjectKeyHint, ProjectNameField } from './ProjectFields';
+import '../settings/listRows.css';
 
 export const CONFLICT_MESSAGE = 'This project changed in the meantime. The list is up to date now.';
 export const GONE_MESSAGE = 'This project no longer exists.';
@@ -135,13 +136,16 @@ function ProjectRow({ project }: { project: Project }) {
     setMode('view');
   };
   return (
-    <li className="project-row">
-      <div className="project-line">
-        <span className="project-key mono">{project.key}</span>
-        <span className="project-name">{project.name}</span>
-        <span className="project-actions">
+    <li className="project-row record-row">
+      <div className="project-line record-line">
+        <strong className="project-name record-title">{project.name}</strong>
+        <span className="record-meta">
+          <span className="project-key mono">{project.key}</span>
+        </span>
+        <span className="project-actions record-actions">
           <IconButton
             icon="edit"
+            variant="ghost"
             aria-haspopup="dialog"
             label={`Rename ${project.key}`}
             onClick={() => {
@@ -150,6 +154,7 @@ function ProjectRow({ project }: { project: Project }) {
           />
           <IconButton
             icon="remove"
+            variant="ghost"
             aria-haspopup="dialog"
             label={`Delete ${project.key}`}
             onClick={() => {
@@ -170,7 +175,7 @@ function ProjectList() {
   if (status === 'error') return <p className="form-error">Could not load the projects.</p>;
   if (data.length === 0) return <p className="muted">No projects yet.</p>;
   return (
-    <ul className="project-list" aria-label="Projects">
+    <ul className="project-list record-list" aria-label="Projects">
       {data.map((project) => (
         <ProjectRow key={project.id} project={project} />
       ))}

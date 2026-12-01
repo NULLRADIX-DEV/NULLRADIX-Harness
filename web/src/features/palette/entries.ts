@@ -43,7 +43,7 @@ export interface PaletteEntry {
   id: string;
   group: PaletteGroup;
   label: string;
-  // a ticket key shown before the label
+  // a ticket key shown beside its board context
   key?: string;
   detail?: string;
   // lowercase text the words of a query are looked for in
@@ -151,7 +151,9 @@ export function ticketEntries(lists: readonly BoardTickets[]): PaletteEntry[] {
         key: ticket.key,
         label: ticket.title,
         detail: [board.name, COLUMN_LABELS[ticket.column], ...ticket.labels].join(' - '),
-        text: [ticket.key, short, ticket.title, ...ticket.labels].join(' ').toLowerCase(),
+        text: [ticket.key, short, ticket.title, board.name, ...ticket.labels]
+          .join(' ')
+          .toLowerCase(),
         names: [ticket.key.toLowerCase(), short.toLowerCase()],
         target: go(`/board?${TICKET_PARAM}=${encodeURIComponent(ticket.key)}`),
       } satisfies PaletteEntry;

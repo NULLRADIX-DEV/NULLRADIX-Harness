@@ -48,6 +48,16 @@ beforeEach(() => {
 });
 
 describe('CommandPalette', () => {
+  it('describes the search field with the keys and the ticket hint', async () => {
+    server();
+    renderApp('/inbox');
+    await screen.findByRole('link', { name: 'Inbox' });
+    await openWithKeys();
+    expect(field()).toHaveAccessibleDescription(
+      'Tickets show after typing. \u2191 \u2193 Select Enter Open Esc Close',
+    );
+  });
+
   it('opens on Ctrl+K with the field focused and gives the focus back on Escape', async () => {
     server();
     renderApp('/inbox');
@@ -134,6 +144,20 @@ describe('CommandPalette', () => {
       expect(router.state.location.pathname).toBe('/board');
     });
     expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Style the login');
+  });
+
+  it('finds a ticket by its board and title and highlights both matches', async () => {
+    server();
+    renderApp('/inbox');
+    await openWithKeys();
+    await userEvent.type(field(), 'price side');
+
+    const option = await screen.findByRole('option', { name: /Price list.*ARC-0008.*Side/ });
+    expect(option).toHaveTextContent(/^Price list/);
+    expect(Array.from(option.querySelectorAll('mark'), (hit) => hit.textContent)).toEqual([
+      'Price',
+      'Side',
+    ]);
   });
 
   it('opens a hit on a click', async () => {
@@ -433,9 +457,7 @@ describe('CommandPalette', () => {
     expect(status).toHaveTextContent(/^$/);
     await userEvent.type(field(), 'dispatcher overview');
     await waitFor(() => {
-      expect(status).toHaveTextContent(
-        `${String(results().getAllByRole('option').length)} results`,
-      );
+      expect(status).toHaveTextContent('1 result');
     });
   });
 

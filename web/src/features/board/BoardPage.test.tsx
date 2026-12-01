@@ -132,7 +132,7 @@ describe('BoardPage', () => {
     expect(within(backlog).getByText('ARC-0001')).toBeInTheDocument();
     expect(within(backlog).getByText('High')).toBeInTheDocument();
     expect(within(backlog).getByText('@ben')).toBeInTheDocument();
-    expect(within(backlog).getByText('Planning')).toBeInTheDocument();
+    expect(within(backlog).getByText('Needs planning')).toBeInTheDocument();
     expect(within(backlog).getByText('web')).toBeInTheDocument();
     expect(within(backlog).getByText('1/3 steps')).toBeInTheDocument();
     expect(within(backlog).getByRole('progressbar', { name: 'Steps done' })).toHaveAttribute(
@@ -145,6 +145,30 @@ describe('BoardPage', () => {
     expect(within(waiting).getByText('waits on ARC-0001')).toBeInTheDocument();
     expect(within(await column('In progress')).getByText('Plan it')).toBeInTheDocument();
     expect(within(await column('Done')).getByText('No tickets')).toBeInTheDocument();
+  });
+
+  it('shows review as the leading status when other flags compete', async () => {
+    boardServer({
+      entries: [
+        entry(
+          ticket({
+            status: 'blocked',
+            column: 'blocked',
+            blockedReason: 'Human Interaction: review before merge',
+            needsPlanning: true,
+            waiting: true,
+            dependsOpen: ['ARC-0002'],
+          }),
+        ),
+      ],
+    });
+    renderApp('/board');
+    const blocked = within(await column('Blocked'));
+    const card = await blocked.findByRole('button', { name: 'ARC-0001 Show the board' });
+    expect(within(card).getByText('Review needed')).toBeInTheDocument();
+    expect(within(card).queryByText('Blocked')).not.toBeInTheDocument();
+    expect(within(card).queryByText('Needs planning')).not.toBeInTheDocument();
+    expect(within(card).queryByText('waits on ARC-0002')).not.toBeInTheDocument();
   });
 
   it('shows an empty state without boards', async () => {

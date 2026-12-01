@@ -1,7 +1,7 @@
 import { useId, type KeyboardEvent } from 'react';
 import { Combobox } from '../../shared/ui/Combobox';
 import type { Choices } from '../knownValues/queries';
-import { useDraft } from './useDraft';
+import { useDraft, useInlineDirty } from './useDraft';
 
 function trimmed(text: string): string {
   return text.trim();
@@ -39,9 +39,11 @@ export function InlineField({
 }) {
   const { draft, setDraft, behind, acknowledge } = useDraft(value, normalize);
   const labelId = useId();
+  const dirty = !readOnly && normalize(draft) !== normalize(value);
+  useInlineDirty(dirty);
 
   function commit() {
-    if (busy || readOnly || normalize(draft) === normalize(value)) return;
+    if (busy || !dirty) return;
     if (behind) {
       acknowledge();
       onConflict(label);
@@ -57,10 +59,7 @@ export function InlineField({
   }
 
   return (
-    <label
-      className={wide ? 'field wide' : 'field'}
-      data-inline-dirty={!readOnly && normalize(draft) !== normalize(value) ? '' : undefined}
-    >
+    <label className={wide ? 'field wide' : 'field'} data-inline-dirty={dirty ? '' : undefined}>
       <span id={labelId}>{label}</span>
       {choices === undefined ? (
         <input

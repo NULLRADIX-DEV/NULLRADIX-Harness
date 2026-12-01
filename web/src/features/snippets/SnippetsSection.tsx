@@ -13,6 +13,7 @@ import {
   type Snippet,
 } from './queries';
 import './snippets.css';
+import '../settings/listRows.css';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
@@ -159,17 +160,17 @@ function Row({ item }: { item: Snippet }) {
   };
 
   return (
-    <li className="snippet-row">
-      <div className="snippet-line">
-        <div className="snippet-title">
-          <strong>{item.name}</strong>{' '}
-          <span className="muted mono">
-            {item.id} - {item.enabled ? 'On' : 'Off'}
+    <li className="snippet-row record-row">
+      <div className="snippet-line record-line">
+        <strong className="snippet-title record-title">{item.name}</strong>
+        <span className="record-meta mono">{item.id}</span>
+        <span className="project-actions record-actions">
+          <span className={item.enabled ? 'snippet-state enabled' : 'snippet-state'}>
+            {item.enabled ? 'On' : 'Off'}
           </span>
-        </div>
-        <span className="project-actions">
           <IconButton
             icon="edit"
+            variant="ghost"
             aria-haspopup="dialog"
             label={`Edit ${item.name}`}
             onClick={() => {
@@ -177,6 +178,8 @@ function Row({ item }: { item: Snippet }) {
             }}
           />
           <Button
+            variant="ghost"
+            className="small"
             disabled={update.isPending}
             aria-label={item.enabled ? `Turn off ${item.name}` : `Turn on ${item.name}`}
             onClick={() => {
@@ -187,6 +190,7 @@ function Row({ item }: { item: Snippet }) {
           </Button>
           <IconButton
             icon="remove"
+            variant="ghost"
             aria-haspopup="dialog"
             label={`Delete ${item.name}`}
             onClick={() => {
@@ -228,11 +232,13 @@ export function SnippetsSection() {
       </div>
       {snippets.isError && <FormError message="Could not load the snippets." />}
       {snippets.data && items.length === 0 && <p className="muted">No snippets yet.</p>}
-      <ul className="snippet-list" aria-label="Snippets">
-        {items.map((item) => (
-          <Row key={item.id} item={item} />
-        ))}
-      </ul>
+      {items.length > 0 && (
+        <ul className="snippet-list record-list" aria-label="Snippets">
+          {items.map((item) => (
+            <Row key={item.id} item={item} />
+          ))}
+        </ul>
+      )}
       {creating && (
         <CreateDialog
           taken={items.map((item) => item.id)}

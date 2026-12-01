@@ -80,6 +80,7 @@ test('a ticket is created, dispatched, reviewed and merged', async ({ page, daem
   // the accept queues the merge; a pass carries it out
   await dispatcherMenu(page, 'Run pass now');
   await card('Done').click();
+  await ticket.getByRole('tab', { name: 'Activity' }).click();
   await ticket.getByRole('tab', { name: 'Merges' }).click();
   await expect(ticket.getByText('Merged', { exact: true })).toBeVisible();
   const merged = await daemon.git(seed.repository, ['show', 'main:src/price.ts']);

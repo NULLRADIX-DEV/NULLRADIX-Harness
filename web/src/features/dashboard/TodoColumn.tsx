@@ -11,10 +11,14 @@ export const URGENT_MS = 24 * 3_600_000;
 
 type GroupKey = 'blocked' | 'question' | 'accept' | 'note';
 
+export const BLOCKED_KINDS: readonly InboxKind[] = ['merge', 'setup', 'blocked'];
+
+export const APPROVAL_KINDS: readonly InboxKind[] = ['accept', 'planning'];
+
 const GROUPS: readonly { key: GroupKey; label: string; kinds: readonly InboxKind[] }[] = [
-  { key: 'blocked', label: 'Blocked', kinds: ['merge', 'setup', 'blocked'] },
+  { key: 'blocked', label: 'Blocked', kinds: BLOCKED_KINDS },
   { key: 'question', label: 'Questions', kinds: ['question'] },
-  { key: 'accept', label: 'Approvals', kinds: ['accept', 'planning'] },
+  { key: 'accept', label: 'Approvals', kinds: APPROVAL_KINDS },
   { key: 'note', label: 'Notes', kinds: ['note'] },
 ];
 
