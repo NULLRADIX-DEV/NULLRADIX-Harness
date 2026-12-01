@@ -17,6 +17,8 @@ import { FieldConflict } from './messages';
 
 export interface TicketActions {
   busy: boolean;
+  saving: boolean;
+  saveFailed: boolean;
   // The error of the last change; a later success clears it.
   failure: unknown;
   // Reports a field whose saved value changed while the user typed over it.
@@ -44,27 +46,30 @@ export function useTicketActions(
   const removeOne = useRemoveStep();
   const moveOne = useMoveStep();
   const addComment = useAddComment();
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failed, setFailed] = useState<{ error: unknown; saving: boolean } | null>(null);
   const { key, version } = ticket;
+  const saving = [update, moveTicket, add, change, removeOne, moveOne, addComment].some(
+    (mutation) => mutation.isPending,
+  );
 
-  async function run(work: () => Promise<unknown>): Promise<boolean> {
-    setFailure(null);
+  async function run(work: () => Promise<unknown>, saving = true): Promise<boolean> {
+    setFailed(null);
     try {
       await work();
       return true;
     } catch (error) {
-      setFailure(error);
+      setFailed({ error, saving });
       return false;
     }
   }
 
   return {
-    busy: [update, moveTicket, deleteTicket, add, change, removeOne, moveOne, addComment].some(
-      (mutation) => mutation.isPending,
-    ),
-    failure,
+    busy: saving || deleteTicket.isPending,
+    saving,
+    saveFailed: failed?.saving ?? false,
+    failure: failed?.error ?? null,
     conflict: (label) => {
-      setFailure(new FieldConflict(label));
+      setFailed({ error: new FieldConflict(label), saving: true });
     },
     save(fields) {
       const save = run(() => update.mutateAsync({ key, version, change: fields }));
@@ -83,7 +88,7 @@ export function useTicketActions(
           ...(acceptance === undefined ? {} : { acceptance }),
         }),
       ),
-    remove: () => run(() => deleteTicket.mutateAsync({ key, version })),
+    remove: () => run(() => deleteTicket.mutateAsync({ key, version }), false),
     addStep: (text, detail) =>
       run(() => add.mutateAsync({ key, text, ...(detail === undefined ? {} : { detail }) })),
     changeStep: (id, fields) => run(() => change.mutateAsync({ key, id, change: fields })),

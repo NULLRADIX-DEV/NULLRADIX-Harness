@@ -1,4 +1,20 @@
-import { useCallback, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
+
+// Inline fields save on blur. They are tracked separately from drafts that need an explicit save.
+export const InlineDraftContext = createContext<(reporter: string, dirty: boolean) => void>(
+  () => undefined,
+);
+
+export function useInlineDirty(dirty: boolean): void {
+  const reporter = useId();
+  const report = useContext(InlineDraftContext);
+  useEffect(() => {
+    report(reporter, dirty);
+    return () => {
+      report(reporter, false);
+    };
+  }, [report, reporter, dirty]);
+}
 
 function same(text: string): string {
   return text;

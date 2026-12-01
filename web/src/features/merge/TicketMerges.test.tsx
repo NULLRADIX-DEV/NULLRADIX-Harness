@@ -49,6 +49,7 @@ async function openMerges() {
   const blocked = await screen.findByRole('region', { name: 'Blocked' });
   await userEvent.click(await within(blocked).findByRole('button', { name: /ARC-0001/ }));
   const panel = await screen.findByRole('dialog', { name: `Ticket ${KEY}` });
+  await userEvent.click(await within(panel).findByRole('tab', { name: 'Activity' }));
   await userEvent.click(await within(panel).findByRole('tab', { name: 'Merges' }));
   return within(await within(panel).findByRole('tabpanel', { name: 'Merges' }));
 }

@@ -1,11 +1,12 @@
+import { useId } from 'react';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
+import { waitsForReview } from '../review/reason';
 import { PRIORITY_LABELS } from '../tickets/labels';
 import type { TicketCard as Card } from '../tickets/queries';
 
 function StepsProgress({ done, total }: { done: number; total: number }) {
-  const complete = done >= total;
   return (
     <Progress done={done} total={total} label="Steps done" caption="steps done">
       <span className="card-steps">
@@ -18,7 +19,7 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
           aria-valuenow={done}
         >
           <span
-            className={complete ? 'card-steps-fill complete' : 'card-steps-fill'}
+            className={done >= total ? 'card-steps-fill complete' : 'card-steps-fill'}
             style={{ width: `${String(Math.round((done / total) * 100))}%` }}
           />
         </span>
@@ -30,13 +31,67 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
   );
 }
 
+function leadingStatus(ticket: Card) {
+  if (ticket.status === 'done' || ticket.status === 'not-needed') return null;
+  if (waitsForReview(ticket.status, ticket.blockedReason)) {
+    return { kind: 'review', label: 'Review needed', hook: 'badge blocked' };
+  }
+  if (ticket.status === 'blocked') {
+    return {
+      kind: 'blocked',
+      label: 'Blocked',
+      hook: 'badge blocked',
+      detail: ticket.blockedReason?.trim(),
+    };
+  }
+  if (ticket.waiting) {
+    return {
+      kind: 'waiting',
+      hook: 'badge waiting',
+      label: ticket.dependsOpen.length
+        ? `waits on ${ticket.dependsOpen.join(', ')}`
+        : 'Waiting on dependencies',
+    };
+  }
+  if (ticket.openQuestions.length > 0) {
+    return {
+      kind: 'question',
+      label: 'Question open',
+      hook: 'badge waiting',
+      detail: ticket.openQuestions.join(', '),
+    };
+  }
+  if (ticket.needsPlanning && ticket.status !== 'in-planning') {
+    return { kind: 'planning', label: 'Needs planning', hook: 'badge waiting' };
+  }
+  return null;
+}
+
+const ATTACHMENTS = [
+  { field: 'plan', label: 'Plan' },
+  { field: 'handbook', label: 'Handbook' },
+  { field: 'diagram', label: 'Diagram' },
+] as const;
+
 // The card element takes the list item role, position and ref of the column it sits in.
 export function TicketCard({
   ticket,
   onOpen,
   ...host
 }: { ticket: Card; onOpen: (key: string) => void } & Omit<HostAttributes, 'as'>) {
-  const blocked = ticket.status === 'blocked';
+  const id = useId();
+  const status = leadingStatus(ticket);
+  const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
+  const hasFooter =
+    ticket.priority !== 'normal' ||
+    Boolean(ticket.assignee) ||
+    ticket.labels.length > 0 ||
+    attachments.length > 0 ||
+    ticket.stepsTotal > 0;
+  const description = [
+    ...(status ? [`${id}-status`] : []),
+    ...(hasFooter ? [`${id}-footer`] : []),
+  ].join(' ');
   return (
     <CardFrame
       {...host}
@@ -46,48 +101,61 @@ export function TicketCard({
       <button
         type="button"
         className="db-card-open"
+        aria-labelledby={`${id}-key ${id}-title`}
+        aria-describedby={description || undefined}
         onClick={() => {
           onOpen(ticket.key);
         }}
       >
-        <span className="card-top">
-          <span className="card-id">{ticket.key}</span>
-          <span className="chips end">
-            {ticket.priority !== 'normal' && (
-              <span className={`badge prio-${ticket.priority}`}>
-                {PRIORITY_LABELS[ticket.priority]}
-              </span>
-            )}
-            {blocked && (
-              <span className="badge blocked" title={ticket.blockedReason ?? undefined}>
-                Blocked
-              </span>
-            )}
+        <span className="card-top card-heading">
+          <span className="card-id" id={`${id}-key`}>
+            {ticket.key}
           </span>
-        </span>
-        <span className="card-title">{ticket.title}</span>
-        <span className="chips">
-          {ticket.assignee && <span className="badge">@{ticket.assignee}</span>}
-          {ticket.needsPlanning && <span className="badge waiting">Planning</span>}
-          {ticket.openQuestions.length > 0 && (
-            <span className="badge waiting" title={ticket.openQuestions.join(', ')}>
-              Question
+          <span className="card-title" id={`${id}-title`}>
+            {ticket.title}
+          </span>
+          {status && (
+            <span
+              id={`${id}-status`}
+              className={
+                status.kind === 'waiting'
+                  ? 'card-status card-waiting'
+                  : `card-status card-status-${status.kind}`
+              }
+            >
+              <strong className={status.hook}>{status.label}</strong>
+              {status.detail && (
+                <span className="card-status-detail" title={status.detail}>
+                  {status.detail}
+                </span>
+              )}
             </span>
           )}
-          {ticket.texts.includes('plan') && <span className="badge">Plan</span>}
-          {ticket.texts.includes('handbook') && <span className="badge">Handbook</span>}
-          {ticket.texts.includes('diagram') && <span className="badge">Diagram</span>}
-          {ticket.labels.map((label) => (
-            <span key={label} className="tag">
-              {label}
-            </span>
-          ))}
         </span>
-        {ticket.stepsTotal > 0 && (
-          <StepsProgress done={ticket.stepsDone} total={ticket.stepsTotal} />
-        )}
-        {ticket.waiting && (
-          <span className="card-waiting">waits on {ticket.dependsOpen.join(', ')}</span>
+        {hasFooter && (
+          <span className="card-footer" id={`${id}-footer`}>
+            <span className="chips card-labels">
+              {ticket.priority !== 'normal' && (
+                <span className={`badge prio-${ticket.priority}`}>
+                  {PRIORITY_LABELS[ticket.priority]}
+                </span>
+              )}
+              {ticket.assignee && <span className="badge">@{ticket.assignee}</span>}
+              {attachments.map(({ field, label }) => (
+                <span className="badge" key={field}>
+                  {label}
+                </span>
+              ))}
+              {ticket.labels.map((label) => (
+                <span key={label} className="tag">
+                  {label}
+                </span>
+              ))}
+            </span>
+            {ticket.stepsTotal > 0 && (
+              <StepsProgress done={ticket.stepsDone} total={ticket.stepsTotal} />
+            )}
+          </span>
         )}
       </button>
     </CardFrame>

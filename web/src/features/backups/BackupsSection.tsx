@@ -24,6 +24,7 @@ import {
   type Backups,
 } from './queries';
 import './backups.css';
+import '../settings/listRows.css';
 
 const REASONS: Record<Backup['reason'], string> = {
   scheduled: 'Scheduled',
@@ -383,57 +384,66 @@ export function BackupsSection() {
           {data.items.length === 0 ? (
             !data.folderProblem && <p className="muted">No backups yet.</p>
           ) : (
-            <table className="backup-list">
-              <thead>
-                <tr>
-                  <th scope="col">Taken</th>
-                  <th scope="col">Why</th>
-                  <th scope="col">Size</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((backup) => (
-                  <tr key={backup.name}>
-                    <td title={backup.name}>{whenText(backup.createdAt)}</td>
-                    <td>{REASONS[backup.reason]}</td>
-                    <td>{sizeText(backup.size)}</td>
-                    <td className="backup-row-actions">
-                      <IconButton
-                        icon="download"
-                        variant="ghost"
-                        label={`${BACKUP_LABEL.download} ${backup.name}`}
-                        onClick={() => {
-                          setDownloadError(null);
-                          downloadBackup(backup.name).catch(setDownloadError);
-                        }}
-                      />
-                      <Button
-                        variant="ghost"
-                        aria-label={`${BACKUP_LABEL.restore} ${backup.name}`}
-                        disabled={waiting}
-                        onClick={() => {
-                          setAsking({ kind: 'restore', name: backup.name });
-                        }}
-                      >
-                        {BACKUP_LABEL.restore}
-                      </Button>
-                      <IconButton
-                        icon="remove"
-                        variant="ghost"
-                        label={`${BACKUP_LABEL.remove} ${backup.name}`}
-                        disabled={waiting}
-                        onClick={() => {
-                          setAsking({ kind: 'delete', name: backup.name });
-                        }}
-                      />
-                    </td>
+            <div className="backup-list-wrap">
+              <table className="backup-list">
+                <thead>
+                  <tr>
+                    <th scope="col">Backup</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {data.items.map((backup) => (
+                    <tr className="record-row" key={backup.name}>
+                      <td>
+                        <span className="record-title" title={backup.name}>
+                          {whenText(backup.createdAt)}
+                        </span>
+                        <span className="record-meta">
+                          <span>{REASONS[backup.reason]}</span>
+                          <span>{sizeText(backup.size)}</span>
+                        </span>
+                      </td>
+                      <td className="backup-row-actions">
+                        <div className="record-actions">
+                          <IconButton
+                            icon="download"
+                            variant="ghost"
+                            label={`${BACKUP_LABEL.download} ${backup.name}`}
+                            onClick={() => {
+                              setDownloadError(null);
+                              downloadBackup(backup.name).catch(setDownloadError);
+                            }}
+                          />
+                          <Button
+                            variant="ghost"
+                            className="small"
+                            aria-label={`${BACKUP_LABEL.restore} ${backup.name}`}
+                            disabled={waiting}
+                            onClick={() => {
+                              setAsking({ kind: 'restore', name: backup.name });
+                            }}
+                          >
+                            {BACKUP_LABEL.restore}
+                          </Button>
+                          <IconButton
+                            icon="remove"
+                            variant="ghost"
+                            label={`${BACKUP_LABEL.remove} ${backup.name}`}
+                            disabled={waiting}
+                            onClick={() => {
+                              setAsking({ kind: 'delete', name: backup.name });
+                            }}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           <FormError
             message={problemMessage(downloadError, {}, 'Could not download the backup.')}

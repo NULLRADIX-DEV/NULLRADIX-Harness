@@ -19,6 +19,7 @@ import { FavoritesSection, FavoriteStar } from './Favorites';
 import { SessionStateBadge } from './SessionStateBadge';
 import { Panel } from '../../shared/ui/Panel';
 import { Button } from '../../shared/ui/Button';
+import '../settings/listRows.css';
 
 const SHORT_ID = 8;
 
@@ -45,24 +46,32 @@ function SessionRow({ session, now }: { session: Session; now: number }) {
   const short = session.id.slice(0, SHORT_ID);
   const dim = session.displayState === 'stale' || session.displayState === 'ended';
   return (
-    <li className={dim ? 'session-row dim' : 'session-row'}>
-      <div className="session-line">
-        <FavoriteStar sessionId={session.id} />
-        <SessionStateBadge state={session.displayState} />
-        <span className="mono session-runtime">{formatDuration(sessionRuntime(session, now))}</span>
-        <span className="session-activity">
-          <Link className="session-title" to={`/sessions/${encodeURIComponent(session.id)}`}>
-            {sessionTitle(session)}
-          </Link>
-          <span className="session-meta muted">
-            <span className="mono" title={session.id}>
-              {short}
+    <li className={dim ? 'session-row record-row dim' : 'session-row record-row'}>
+      <div className="session-line record-line">
+        <Link
+          className="session-title record-title"
+          to={`/sessions/${encodeURIComponent(session.id)}`}
+        >
+          {sessionTitle(session)}
+        </Link>
+        <span className="session-meta muted record-meta">
+          <span className="mono" title={session.id}>
+            {short}
+          </span>
+          <span>Last activity {formatAgo(session.lastEventAt, now)}</span>
+          <span>
+            Runtime{' '}
+            <span className="mono session-runtime">
+              {formatDuration(sessionRuntime(session, now))}
             </span>
-            <span>Last activity {formatAgo(session.lastEventAt, now)}</span>
+          </span>
+          <span className="mono session-cwd" title={session.cwd}>
+            {session.cwd}
           </span>
         </span>
-        <span className="mono session-cwd" title={session.cwd}>
-          {session.cwd}
+        <span className="record-actions">
+          <SessionStateBadge state={session.displayState} />
+          <FavoriteStar sessionId={session.id} />
         </span>
       </div>
       <Subagents session={session} now={now} />
@@ -87,7 +96,7 @@ function Group({ group, now }: { group: SessionGroup; now: number }) {
           </>
         )}
       </div>
-      <ul className="session-list">
+      <ul className="session-list record-list">
         {group.sessions.map((session) => (
           <SessionRow key={session.id} session={session} now={now} />
         ))}

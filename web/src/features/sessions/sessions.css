@@ -20,6 +20,7 @@
 
 .session-group-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 10px;
 }
@@ -29,7 +30,6 @@
   font-size: 16px;
 }
 
-.session-list,
 .session-agents {
   display: flex;
   flex-direction: column;
@@ -38,66 +38,19 @@
   list-style: none;
 }
 
-.session-row {
-  padding: 10px 0;
-  border-top: 1px solid var(--line-soft);
-}
-
-.session-row.dim {
-  opacity: 0.65;
-}
-
-.session-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.session-runtime {
-  flex: none;
-  min-width: 96px;
-  font-size: 12px;
-}
-
-.session-activity {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.session-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-meta {
-  font-size: 12px;
-}
-
-.session-meta > span + span::before {
-  content: '\00b7';
-  margin: 0 6px;
-}
-
-.session-cwd {
-  flex: none;
-  max-width: 40%;
-  overflow: hidden;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.session-row.dim .session-title {
+  color: var(--text-soft);
 }
 
 .session-agents {
   gap: 4px;
-  margin: 6px 0 0 24px;
+  margin: 8px 0 0 16px;
   font-size: 12px;
 }
 
 .session-agents li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -127,16 +80,6 @@
 .session-state-ended,
 .session-state-stale {
   color: var(--muted);
-}
-
-@media (width <= 720px) {
-  .session-line {
-    flex-wrap: wrap;
-  }
-
-  .session-cwd {
-    max-width: 100%;
-  }
 }
 
 .sd-kicker {

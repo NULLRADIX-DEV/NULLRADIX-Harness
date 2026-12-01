@@ -5,7 +5,8 @@ import { FormError } from '../../shared/ui/FormError';
 import { boardsQuery } from '../boards/queries';
 import { dispatcherConfigQuery } from '../dispatcher/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
-import { RunsSection } from '../runs/RunsSection';
+import { RUNS_SECTION_ID, RunsSection } from '../runs/RunsSection';
+import { AttentionSummary } from './AttentionSummary';
 import { addDays, formatDay, isoDay } from './format';
 import { boardStatusQuery, statsQuery, type DispatchStats } from './queries';
 import {
@@ -26,6 +27,8 @@ import { RunsChart } from './RunsChart';
 import { AbortReasonsCard, KpiGrid, LadderCard, ObstaclesCard, UsageCard } from './StatsCards';
 import { TodoColumn } from './TodoColumn';
 import './dashboard.css';
+
+const RUN_STATUS_PARAM = 'runStatus';
 
 function Segmented<T extends string>({
   label,
@@ -133,9 +136,17 @@ export function DashboardPage({ today }: { today?: Date }) {
   const stats = useQuery({ ...statsQuery(params), placeholderData: keepPreviousData });
   const loaded = stats.data;
   const changedAt = loaded?.configChangedAt ?? null;
+  const failedOnly = search.get(RUN_STATUS_PARAM) === 'failed';
+  const allRunsSearch = new URLSearchParams(search);
+  allRunsSearch.delete(RUN_STATUS_PARAM);
+  const failedRunsSearch = new URLSearchParams(allRunsSearch);
+  failedRunsSearch.set(RUN_STATUS_PARAM, 'failed');
+  const runsHash = `#${RUNS_SECTION_ID}`;
 
   function change(next: Partial<DashboardFilter>) {
-    setSearch(filterParams({ ...filter, ...next }), { replace: true });
+    const params = filterParams({ ...filter, ...next });
+    if (failedOnly) params.set(RUN_STATUS_PARAM, 'failed');
+    setSearch(params, { replace: true });
   }
 
   function choosePeriod(period: Period) {
@@ -241,6 +252,10 @@ export function DashboardPage({ today }: { today?: Date }) {
         )}
         <DispatcherIndicator />
       </header>
+      <AttentionSummary
+        boardId={filter.boardId}
+        failedRunsTo={{ search: failedRunsSearch.toString(), hash: runsHash }}
+      />
       {stats.status === 'pending' && <p className="muted">Loading the statistics...</p>}
       {error !== null && <FormError message={error} />}
       <div
@@ -254,7 +269,9 @@ export function DashboardPage({ today }: { today?: Date }) {
           now={day.getTime()}
         />
       </div>
-      <RunsSection />
+      <RunsSection
+        allRunsTo={failedOnly ? { search: allRunsSearch.toString(), hash: runsHash } : undefined}
+      />
     </div>
   );
 }
