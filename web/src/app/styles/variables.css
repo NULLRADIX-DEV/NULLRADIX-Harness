@@ -1,3 +1,48 @@
+/* Mode-independent scales; elevations resolve per scope so previews follow their mode */
+:root,
+[data-preview-theme] {
+  --space-half: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --text-xs: 11px;
+  --leading-xs: 1.45;
+  --text-sm: 12px;
+  --leading-sm: 1.5;
+  --text-base: 14px;
+  --leading-base: 1.5;
+  --text-md: 15px;
+  --leading-md: 1.5;
+  --text-lg: 18px;
+  --leading-lg: 1.35;
+  --text-xl: 22px;
+  --leading-xl: 1.25;
+  --text-2xl: 28px;
+  --leading-2xl: 1.15;
+  --radius-sm: 6px;
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-card);
+  --radius-full: 999px;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 260ms;
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --elevation-1: 0 1px 2px var(--shadow-faint);
+  --elevation-2: 0 4px 16px var(--shadow-soft);
+  --elevation-3: 0 8px 24px var(--shadow-mid);
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-popover: 100;
+  --z-modal: 200;
+  --z-toast: 300;
+  --z-escape: 2147483000;
+}
+
 :root,
 [data-preview-theme='light'] {
   color-scheme: light;
