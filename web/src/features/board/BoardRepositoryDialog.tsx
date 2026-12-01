@@ -86,7 +86,14 @@ export function BoardRepositoryDialog({
   }
 
   return (
-    <Modal labelledBy={titleId} className="panel db-dialog" onSubmit={submit} onEscape={onClose}>
+    <Modal
+      labelledBy={titleId}
+      className="panel db-dialog"
+      onSubmit={submit}
+      onEscape={onClose}
+      backdropDirty={typed !== null && path !== (checkout?.path ?? '')}
+      backdropPending={busy}
+    >
       <h2 id={titleId}>Repository of {board.name}</h2>
       <p className="db-dialog-hint">
         {bound

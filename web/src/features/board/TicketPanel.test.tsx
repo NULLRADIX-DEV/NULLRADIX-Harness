@@ -133,6 +133,79 @@ describe('TicketPanel', () => {
     expect(await within(backlog).findByText('Show the whole board')).toBeInTheDocument();
   });
 
+  it('closes on an outside click and saves the title on blur', async () => {
+    const { api } = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    const title = panel.getByRole('textbox', { name: 'Title' });
+    await userEvent.type(title, ' today');
+    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
+    });
+    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({
+      title: 'Show the board today',
+      version: 1,
+    });
+  });
+
+  it('keeps the title draft visible when an outside click cannot save it', async () => {
+    const { api } = server();
+    api.set(`PATCH ${BASE}`, () => problem(500, 'internal', 'write failed'));
+    renderApp('/board');
+    const panel = await openTicket();
+    const title = panel.getByRole('textbox', { name: 'Title' });
+    await userEvent.type(title, ' today');
+    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+
+    expect(await panel.findByRole('alert')).toBeVisible();
+    expect(title).toHaveValue('Show the board today');
+  });
+
+  it('keeps an unsaved description until discarding it is confirmed', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    const editor = await panel.findByRole('textbox', { name: 'Description' });
+    await userEvent.type(editor, ' draft');
+    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+
+    const confirmation = screen.getByRole('alertdialog', { name: 'Leave without saving?' });
+    const backdrop = confirmation.parentElement;
+    if (!backdrop) throw new Error('The confirmation has no backdrop.');
+    await userEvent.click(backdrop);
+    expect(editor).toHaveValue('Columns and cards draft');
+    expect(editor).toHaveFocus();
+
+    await userEvent.click(screen.getByRole('heading', { name: 'Board' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
+  });
+
+  it('dismisses only the modal over a ticket when clicking its backdrop', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Status' }), 'done');
+    const acceptance = screen.getByRole('dialog', { name: /How can one tell/ });
+    const backdrop = acceptance.parentElement;
+    if (!backdrop) throw new Error('The acceptance dialog has no backdrop.');
+
+    const field = within(acceptance).getByRole('textbox', { name: 'Acceptance' });
+    await userEvent.type(field, 'It renders');
+    await userEvent.click(backdrop);
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(field).toHaveValue('It renders');
+    expect(field).toHaveFocus();
+    await userEvent.click(backdrop);
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+
+    expect(acceptance).not.toBeInTheDocument();
+    expect(panel.getByRole('textbox', { name: 'Title' })).toBeVisible();
+  });
+
   it('saves the labels when the field is left', async () => {
     const { api } = server();
     renderApp('/board');

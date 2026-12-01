@@ -57,7 +57,10 @@ export function InlineField({
   }
 
   return (
-    <label className={wide ? 'field wide' : 'field'}>
+    <label
+      className={wide ? 'field wide' : 'field'}
+      data-inline-dirty={!readOnly && normalize(draft) !== normalize(value) ? '' : undefined}
+    >
       <span id={labelId}>{label}</span>
       {choices === undefined ? (
         <input

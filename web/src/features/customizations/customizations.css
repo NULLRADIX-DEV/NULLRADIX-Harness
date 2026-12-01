@@ -1,22 +1,9 @@
-.customization-list {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-}
-
-.customization-row {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-}
-
 .customization-line {
   display: flex;
   align-items: center;
-  gap: 12px;
 }
 
 .customization-title {
-  flex: 1;
   min-width: 0;
 }
 

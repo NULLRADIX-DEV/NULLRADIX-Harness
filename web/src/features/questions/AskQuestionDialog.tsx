@@ -82,6 +82,7 @@ export function AskQuestionDialog({
     <Modal
       labelledBy={titleId}
       onSubmit={submit}
+      onBackdrop={cancel}
       onEscape={() => {
         if (asking) setAsking(false);
         else cancel();

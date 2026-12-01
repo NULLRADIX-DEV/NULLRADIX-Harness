@@ -509,7 +509,7 @@
       760px,
       calc(100vw - var(--sidebar-width) - 40px - (100vw - var(--sidebar-width) - 148px) / 8)
     ),
-    100%
+    calc(100% - 24px)
   );
   overflow-y: auto;
   border: 0;

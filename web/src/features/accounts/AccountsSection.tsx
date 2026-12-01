@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { ACCOUNT_LABEL } from './labels';
-import { useSectionLabel } from '../settings/sectionContext';
+import { useSection, useSectionLabel } from '../settings/sectionContext';
 import { useUnsavedChanges } from '../settings/unsaved';
-import { useId, useState, type SubmitEvent } from 'react';
+import { useId, useState, type CSSProperties, type SubmitEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
@@ -43,7 +44,7 @@ const MESSAGES = {
 
 export const REASONS = {
   disabled: 'No limits are read while the account is disabled.',
-  'no-login': "Not logged in. Log in with Claude Code using this account's folder.",
+  'no-login': 'Log in with Claude to see usage.',
   'token-expired': 'The login expired. Log in again with Claude Code.',
   'request-failed': 'Anthropic did not answer. Trying again soon.',
   'rate-limited': 'Anthropic asked to wait. Trying again later.',
@@ -52,6 +53,49 @@ export const REASONS = {
 function resetTime(resetsAt: number | null | undefined): string | null {
   if (resetsAt === null || resetsAt === undefined) return null;
   return new Date(resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function reachedLimit(percent: number, limit: number | null | undefined): boolean {
+  return limit != null && percent >= limit;
+}
+
+function UsageRing({
+  account,
+  usage,
+}: {
+  account: Account;
+  usage: AccountStatus['usage'] | undefined;
+}) {
+  const words = (account.name.split('@')[0] ?? '').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const initials = (
+    words.length > 1
+      ? words
+          .slice(0, 2)
+          .map((word) => Array.from(word)[0])
+          .join('')
+      : Array.from(words[0] ?? '')
+          .slice(0, 2)
+          .join('')
+  ).toLocaleUpperCase();
+  const windows = [
+    { percent: usage?.fiveHour?.percent ?? 0, limit: account.limitFiveHour },
+    { percent: usage?.sevenDay?.percent ?? 0, limit: account.limitWeek },
+  ];
+
+  return (
+    <span className="account-ring" aria-hidden="true">
+      {windows.map(({ percent, limit }, index) => (
+        <span
+          key={index}
+          className={reachedLimit(percent, limit) ? 'over' : undefined}
+          style={
+            { '--ring-fill': `${String(Math.max(0, Math.min(percent, 100)))}%` } as CSSProperties
+          }
+        />
+      ))}
+      <strong>{initials || '?'}</strong>
+    </span>
+  );
 }
 
 function Meter({
@@ -63,26 +107,22 @@ function Meter({
   window: { percent: number; resetsAt?: number | null } | null | undefined;
   limit: number | null | undefined;
 }) {
-  if (!window) {
-    return (
-      <span className="account-meter">
-        {label} <span className="muted">-</span>
-      </span>
-    );
-  }
-  const reset = resetTime(window.resetsAt);
-  const over = limit !== null && limit !== undefined && window.percent >= limit;
+  const reset = resetTime(window?.resetsAt);
+  const over = window && reachedLimit(window.percent, limit);
   return (
     <span className={`account-meter${over ? ' over' : ''}`}>
-      {label}{' '}
-      <meter
-        min={0}
-        max={100}
-        value={Math.min(window.percent, 100)}
-        aria-label={`${label} usage`}
-      />{' '}
-      <strong>{String(window.percent)}%</strong>
-      {reset !== null && <span className="muted"> resets {reset}</span>}
+      <span>{label}</span>
+      {window && (
+        <meter
+          className="visually-hidden"
+          min={0}
+          max={100}
+          value={Math.min(window.percent, 100)}
+          aria-label={`${label} usage`}
+        />
+      )}
+      <strong>{window ? `${String(window.percent)}%` : '-'}</strong>
+      {reset !== null && <span className="account-reset muted">resets {reset}</span>}
     </span>
   );
 }
@@ -116,9 +156,10 @@ function LoginBox({
   const cancel = useCancelLogin();
   if (!login || login.state === 'done' || login.state === 'cancelled') {
     return (
-      <div className="account-login">
+      <div className="account-login account-login-action">
         <Button
           type="button"
+          variant={loggedIn ? 'secondary' : 'primary'}
           disabled={start.isPending || !account.enabled}
           aria-label={`Log in ${account.name} with Claude`}
           onClick={() => {
@@ -217,21 +258,33 @@ function LoginBox({
 
 // Login, plan and limits of an account; without numbers the reason says why.
 function UsageLine({ account, status }: { account: Account; status: AccountStatus | undefined }) {
-  if (!status) return null;
+  if (!status) return <p className="account-usage-note muted">Usage unavailable</p>;
   const { usage } = status;
   const reason = usage.reason ? REASONS[usage.reason] : null;
   return (
     <div className="account-usage" aria-label={`Usage of ${account.name}`}>
-      {status.email && <span className="mono">{status.email}</span>}
-      {usage.plan && <span className="account-badge">{usage.plan}</span>}
-      {!status.loggedIn && account.enabled && <span className="account-badge">not logged in</span>}
-      {reason === null ? (
-        <>
+      <div className="account-status">
+        {status.email && <span className="account-email muted">{status.email}</span>}
+        {usage.plan && <span className="account-badge">{usage.plan}</span>}
+        {account.enabled && (
+          <span
+            className={`account-login-state ${status.login?.state === 'running' ? 'waiting' : status.loggedIn ? 'connected' : 'disconnected'}`}
+          >
+            {status.login?.state === 'running'
+              ? 'login in progress'
+              : status.loggedIn
+                ? 'logged in'
+                : 'not logged in'}
+          </span>
+        )}
+      </div>
+      {reason === null && account.enabled ? (
+        <div className="account-windows">
           <Meter label="5 hours" window={usage.fiveHour} limit={account.limitFiveHour} />
           <Meter label="Week" window={usage.sevenDay} limit={account.limitWeek} />
-        </>
+        </div>
       ) : (
-        <span className="muted">{reason}</span>
+        <p className="account-usage-note muted">{reason ?? REASONS.disabled}</p>
       )}
     </div>
   );
@@ -566,7 +619,7 @@ function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void 
               clear.mutate({ id: account.id, version: account.version });
             }}
           >
-            Remove
+            Remove token
           </Button>
         </>
       ) : (
@@ -577,7 +630,7 @@ function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void 
             aria-label={`Set the run token of ${account.name}`}
             onClick={onSet}
           >
-            Set
+            Set token
           </Button>
         </>
       )}
@@ -615,19 +668,81 @@ function AccountRow({
   };
 
   return (
-    <li className="account-row" aria-label={account.name}>
-      <div className="project-line">
-        <span className="project-key mono">{account.slug}</span>
-        <span className="project-name">{account.name}</span>
-        {account.configDir === null || account.configDir === undefined ? (
-          <span className="account-badge">server login</span>
-        ) : null}
-        {!account.enabled && <span className="account-badge">disabled</span>}
-        {account.enabled && account.fallback && <span className="account-badge">fallback</span>}
-        {paused && (
-          <span className="account-badge">paused until {resetTime(account.pausedUntil)}</span>
-        )}
-        <span className="project-actions">
+    <li className={`account-row${account.enabled ? '' : ' off'}`} aria-label={account.name}>
+      <div className="account-main">
+        <UsageRing account={account} usage={account.enabled ? status?.usage : undefined} />
+        <div className="account-overview">
+          <h3>{account.name}</h3>
+          <UsageLine account={account} status={status} />
+          <div className="account-status">
+            {!account.configDir && <span className="account-badge">server login</span>}
+            {!account.enabled && <span className="account-badge">disabled</span>}
+            {account.enabled && account.fallback && <span className="account-badge">fallback</span>}
+            {paused && (
+              <span className="account-badge waiting">
+                paused until {resetTime(account.pausedUntil)}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="account-details">
+        <div className="account-configuration">
+          <span className="account-slug mono" title="Account ID">
+            {account.slug}
+          </span>
+          {account.configDir && (
+            <span className="account-dir mono muted" title={account.configDir}>
+              {account.configDir}
+            </span>
+          )}
+        </div>
+        <div className="account-settings">
+          <label className="setting-control account-switch">
+            <input
+              type="checkbox"
+              checked={account.enabled}
+              disabled={update.isPending}
+              onChange={(event) => {
+                update.mutate({
+                  id: account.id,
+                  enabled: event.target.checked,
+                  version: account.version,
+                });
+              }}
+            />
+            <span>{ACCOUNT_LABEL.enabled}</span>
+          </label>
+          <label className="setting-control account-switch">
+            <input
+              type="checkbox"
+              checked={account.fallback}
+              disabled={update.isPending || !account.enabled}
+              onChange={(event) => {
+                update.mutate({
+                  id: account.id,
+                  fallback: event.target.checked,
+                  version: account.version,
+                });
+              }}
+            />
+            <span>{ACCOUNT_LABEL.fallback}</span>
+          </label>
+        </div>
+        <span className="account-limit-summary muted">{limitsText(account)}</span>
+        <FormError
+          message={problemMessage(update.error, MESSAGES, 'Could not save the account.')}
+        />
+        <RunTokenLine
+          account={account}
+          onSet={() => {
+            setMode('token');
+          }}
+        />
+      </div>
+      <div className="account-tools">
+        <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? false} />
+        <div className="account-actions">
           {paused && (
             <Button
               aria-label={`Resume ${account.name}`}
@@ -659,51 +774,8 @@ function AccountRow({
               Remove
             </Button>
           )}
-        </span>
+        </div>
       </div>
-      {account.configDir && <p className="account-dir mono muted">{account.configDir}</p>}
-      <UsageLine account={account} status={status} />
-      <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? false} />
-      <div className="account-settings">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={account.enabled}
-            disabled={update.isPending}
-            onChange={(event) => {
-              update.mutate({
-                id: account.id,
-                enabled: event.target.checked,
-                version: account.version,
-              });
-            }}
-          />
-          <span>{ACCOUNT_LABEL.enabled}</span>
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={account.fallback}
-            disabled={update.isPending || !account.enabled}
-            onChange={(event) => {
-              update.mutate({
-                id: account.id,
-                fallback: event.target.checked,
-                version: account.version,
-              });
-            }}
-          />
-          <span>{ACCOUNT_LABEL.fallback}</span>
-        </label>
-        <span className="muted">{limitsText(account)}</span>
-      </div>
-      <FormError message={problemMessage(update.error, MESSAGES, 'Could not save the account.')} />
-      <RunTokenLine
-        account={account}
-        onSet={() => {
-          setMode('token');
-        }}
-      />
       {mode === 'edit' && <EditAccountDialog account={account} onClose={back} />}
       {mode === 'token' && <RunTokenDialog account={account} onClose={back} />}
       {mode === 'remove' && (
@@ -719,7 +791,7 @@ function AccountList() {
   if (status === 'pending') return <p className="muted">Loading accounts...</p>;
   if (status === 'error') return <p className="form-error">Could not load the accounts.</p>;
   return (
-    <ul className="project-list" aria-label="Accounts">
+    <ul className="account-tiles" aria-label="Accounts">
       {data.items.map((account) => (
         <AccountRow
           key={account.id}
@@ -734,26 +806,27 @@ function AccountList() {
 
 export function AccountsSection() {
   const label = useSectionLabel('Accounts');
+  const { slot } = useSection();
   const [adding, setAdding] = useState(false);
+  const addButton = (
+    <Button
+      variant="primary"
+      aria-haspopup="dialog"
+      onClick={() => {
+        setAdding(true);
+      }}
+    >
+      {ACCOUNT_LABEL.add}
+    </Button>
+  );
   return (
-    <Panel as="section" className="panel page-section settings-card" {...label}>
-      <div className="settings-card-head">
-        <p className="muted">
-          Runs can be spread over several Claude logins. Using several subscriptions to get around
-          the limits of one may break Anthropic&apos;s terms, so use accounts meant for it, such as
-          team seats.
-        </p>
-        <Button
-          variant="primary"
-          aria-haspopup="dialog"
-          onClick={() => {
-            setAdding(true);
-          }}
-        >
-          {ACCOUNT_LABEL.add}
-        </Button>
-      </div>
+    <Panel as="section" className="accounts-panel page-section" {...label}>
+      {slot ? createPortal(addButton, slot) : <div className="account-actions">{addButton}</div>}
       <AccountList />
+      <p className="account-notice" role="note">
+        Using several subscriptions to get around the limits of one may break Anthropic&apos;s
+        terms. Use accounts meant for it, such as team seats.
+      </p>
       {adding && (
         <AddAccountDialog
           onClose={() => {

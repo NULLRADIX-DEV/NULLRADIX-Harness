@@ -28,7 +28,14 @@ export function RenameBoardDialog({
   }
 
   return (
-    <Modal labelledBy={titleId} className="panel db-dialog" onSubmit={submit} onEscape={onClose}>
+    <Modal
+      labelledBy={titleId}
+      className="panel db-dialog"
+      onSubmit={submit}
+      onEscape={onClose}
+      backdropDirty={name !== board.name}
+      backdropPending={rename.isPending}
+    >
       <h2 id={titleId}>Rename {board.name}</h2>
       <label className="field">
         <span>Name</span>

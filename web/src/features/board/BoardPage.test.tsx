@@ -382,9 +382,13 @@ describe('BoardPage', () => {
     await screen.findByText('Show the board');
     await userEvent.click(screen.getByRole('button', { name: 'New ticket' }));
     await userEvent.type(dialog().getByRole('textbox', { name: 'Title' }), 'Half done');
-    await userEvent.keyboard('{Escape}');
+    const form = screen.getByRole('dialog', { name: /New ticket/ });
+    const backdrop = form.parentElement;
+    if (!backdrop) throw new Error('The ticket dialog has no backdrop.');
+    await userEvent.click(backdrop);
 
     const confirm = within(screen.getByRole('alertdialog', { name: 'Discard input' }));
+    await userEvent.click(backdrop);
     await userEvent.click(confirm.getByRole('button', { name: 'Keep editing' }));
     expect(dialog().getByRole('textbox', { name: 'Title' })).toHaveValue('Half done');
     await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }));

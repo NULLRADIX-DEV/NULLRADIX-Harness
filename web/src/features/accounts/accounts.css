@@ -1,4 +1,27 @@
-/* Claude accounts in settings, built on the project list rows */
+.accounts-panel {
+  display: grid;
+  gap: 20px;
+}
+
+.account-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-notice {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--note-line);
+  border-radius: var(--radius-control);
+  background: var(--note-bg);
+  color: var(--note-fg);
+  font-size: 13px;
+}
+
 .account-more {
   margin-top: 8px;
   font-size: 13px;
@@ -16,22 +39,131 @@
 .account-row {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: 0 1px 2px var(--shadow-faint);
+}
+
+.account-row.off {
+  border-style: dashed;
+  border-color: var(--line-dashed);
+  background: var(--surface-alt);
+}
+
+.account-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 18px 16px;
+}
+
+.account-ring {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  font-size: 14px;
+}
+
+.account-ring > span {
+  --ring-width: 5px;
+  --ring-color: var(--usage-ok);
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--ring-color) var(--ring-fill), var(--line) 0);
+  mask-image: radial-gradient(farthest-side, transparent calc(100% - var(--ring-width)), #000 0);
+}
+
+.account-ring > span:nth-child(2) {
+  --ring-width: 4px;
+  --ring-color: var(--accent);
+  inset: 9px;
+}
+
+.account-ring > span.over {
+  --ring-color: var(--usage-over);
+}
+
+.account-row.off .account-ring {
+  color: var(--muted);
+}
+
+.account-overview {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.account-overview h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.account-details {
+  display: grid;
   gap: 10px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line-soft);
+  margin-top: auto;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+
+.account-configuration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.account-slug {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
 .account-dir {
-  margin: 0;
+  flex: 1 1 8rem;
+  min-width: 0;
   font-size: 12px;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .account-settings {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 20px;
+  gap: 8px 16px;
+}
+
+.account-switch {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.account-switch > input[type='checkbox']:checked {
+  background: var(--accent);
+}
+
+.account-switch > input[type='checkbox']:checked::before {
+  background: var(--on-accent);
+}
+
+.account-limit-summary {
+  font-size: 12px;
 }
 
 .account-limit {
@@ -62,48 +194,148 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  font-size: 13px;
+  gap: 6px 8px;
 }
 
-.account-badge {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--idle-bg);
-  color: var(--idle-fg);
+.account-token > .btn {
+  margin-left: auto;
+}
+
+.account-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+  background: var(--surface-alt);
+}
+
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.account-row .btn {
+  min-height: 32px;
+  padding-inline: 8px;
   font-size: 12px;
 }
 
+.account-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.account-badge.waiting {
+  background: var(--waiting-bg);
+  color: var(--waiting-fg);
+}
+
 .account-usage {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
   font-size: 13px;
 }
 
-.account-meter {
+.account-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.account-status:empty {
+  display: none;
+}
+
+.account-email {
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.account-login-state {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
-.account-meter meter {
-  width: 90px;
-  height: 8px;
+.account-login-state::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
 }
 
-.account-meter.over strong {
+.account-login-state.connected {
+  color: var(--running-fg);
+}
+
+.account-login-state.disconnected {
   color: var(--blocked-fg);
 }
 
+.account-login-state.waiting {
+  color: var(--waiting-fg);
+}
+
+.account-usage-note {
+  margin: 0;
+  font-size: 13px;
+}
+
+.account-windows {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
+  gap: 4px 8px;
+  align-items: baseline;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-meter {
+  display: contents;
+}
+
+.account-meter > :first-child {
+  grid-column: 1;
+}
+
+.account-reset {
+  text-align: right;
+}
+
+.account-meter.over strong {
+  color: var(--waiting-fg);
+}
+
 .account-login {
+  flex: 1 1 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
   align-items: flex-start;
   font-size: 13px;
+}
+
+.account-login-action:not(:has(.form-error)) {
+  flex: 0 1 auto;
 }
 
 .account-login p {
@@ -127,5 +359,37 @@
 
 .account-token-field {
   flex: 1;
-  min-width: 220px;
+  min-width: min(100%, 180px);
+}
+
+@media (max-width: 420px) {
+  .account-main {
+    gap: 12px;
+  }
+
+  .account-ring {
+    width: 54px;
+    height: 54px;
+    font-size: 12px;
+  }
+
+  .account-ring > span:nth-child(2) {
+    inset: 8px;
+  }
+}
+
+@media (forced-colors: active) {
+  .account-switch > input[type='checkbox']:checked {
+    background: Highlight;
+  }
+
+  .account-switch > input[type='checkbox']:checked::before {
+    background: HighlightText;
+  }
+
+  .account-ring > span:nth-child(n) {
+    --ring-color: Highlight;
+    background: conic-gradient(var(--ring-color) var(--ring-fill), GrayText 0);
+    forced-color-adjust: none;
+  }
 }

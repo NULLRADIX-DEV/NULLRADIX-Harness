@@ -1,8 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { FormError } from '../../shared/ui/FormError';
+import { LeaveDialog } from '../settings/LeaveDialog';
+import { UnsavedContext, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
 import { AcceptanceDialog } from './AcceptanceDialog';
+import { isModalOpen } from './Modal';
 import { loadProblem, ticketProblem } from './messages';
 import { TicketDependencies } from './TicketDependencies';
 import { TicketPlanning } from './TicketPlanning';
@@ -36,6 +48,7 @@ function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketAction
     <textarea
       className="db-title"
       aria-label="Title"
+      data-inline-dirty={draft !== ticket.title ? '' : undefined}
       rows={1}
       value={draft}
       onChange={(event) => {
@@ -152,15 +165,19 @@ function TicketView({
   detail,
   loadError,
   onClose,
+  onDeleted,
   onOpen,
+  pendingSave,
 }: {
   detail: TicketDetail;
   loadError: string | null;
   onClose: () => void;
+  onDeleted: () => void;
   onOpen: (key: string) => void;
+  pendingSave: RefObject<Promise<boolean> | null>;
 }) {
   const { ticket } = detail;
-  const actions = useTicketActions(ticket);
+  const actions = useTicketActions(ticket, pendingSave);
   const [askAcceptance, setAskAcceptance] = useState(false);
   const [tab, setTab] = useState<TabKey>('description');
 
@@ -203,7 +220,7 @@ function TicketView({
             }
           />
           <TicketSessions ticketKey={ticket.key} />
-          <DeleteTicket ticket={ticket} actions={actions} onDeleted={onClose} />
+          <DeleteTicket ticket={ticket} actions={actions} onDeleted={onDeleted} />
         </div>
       </div>
       {askAcceptance && (
@@ -222,7 +239,7 @@ function TicketView({
   );
 }
 
-// Side panel of one ticket over the board; Escape closes it and focus returns to the card.
+// The board stays interactive around the ticket panel.
 export function TicketPanel({
   ticketKey,
   onClose,
@@ -234,18 +251,106 @@ export function TicketPanel({
 }) {
   const { status, data, error } = useQuery(ticketQuery(ticketKey));
   const ref = useRef<HTMLElement>(null);
+  const pendingSave = useRef<Promise<boolean> | null>(null);
+  const drafts = useRef(new Set<string>());
+  const [leaving, setLeaving] = useState<{ message: string; leave: () => void } | null>(null);
+  const unsaved = useMemo<UnsavedApi>(
+    () => ({
+      report(reporter, dirty) {
+        if (dirty) drafts.current.add(reporter);
+        else drafts.current.delete(reporter);
+      },
+      ask(message, leave) {
+        setLeaving({ message, leave });
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     const node = ref.current;
     const previous = document.activeElement;
     if (node && !node.contains(previous)) node.focus();
     return () => {
+      const active = document.activeElement;
+      if (active !== document.body && !node?.contains(active)) return;
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
 
+  function leaveTicket(leave: () => void) {
+    if (drafts.current.size > 0) {
+      unsaved.ask('This ticket has unsaved changes. Discard them and close it?', leave);
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && ref.current?.contains(active)) active.blur();
+    leave();
+  }
+
+  function close() {
+    leaveTicket(onClose);
+  }
+
+  const dismissOutside = useEffectEvent((event: MouseEvent, previous: HTMLElement | null) => {
+    if (drafts.current.size > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      previous?.focus();
+    } else if (pendingSave.current || ref.current?.querySelector('[data-inline-dirty]')) {
+      event.preventDefault();
+      event.stopPropagation();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && ref.current?.contains(active)) active.blur();
+      void pendingSave.current?.then((saved) => {
+        if (!saved) return;
+        requestAnimationFrame(() => {
+          if (ref.current && !ref.current.querySelector('[data-inline-dirty]') && !isModalOpen()) {
+            close();
+          }
+        });
+      });
+      return;
+    }
+    close();
+  });
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    let pressedOutside = false;
+    let previous: HTMLElement | null = null;
+    const outside = (event: Event) => !event.composedPath().includes(node) && !isModalOpen();
+    const press = (event: PointerEvent) => {
+      pressedOutside = event.isPrimary && event.button === 0 && outside(event);
+      const active = document.activeElement;
+      previous = active instanceof HTMLElement && node.contains(active) ? active : null;
+    };
+    function release(event: PointerEvent) {
+      if (!outside(event)) pressedOutside = false;
+    }
+    function cancel() {
+      pressedOutside = false;
+    }
+    function click(event: MouseEvent) {
+      const dismiss = pressedOutside && outside(event);
+      pressedOutside = false;
+      if (dismiss) dismissOutside(event, previous);
+    }
+    document.addEventListener('pointerdown', press, true);
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', cancel, true);
+    document.addEventListener('click', click, true);
+    return () => {
+      document.removeEventListener('pointerdown', press, true);
+      document.removeEventListener('pointerup', release, true);
+      document.removeEventListener('pointercancel', cancel, true);
+      document.removeEventListener('click', click, true);
+    };
+  }, []);
+
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === 'Escape') onClose();
+    if (event.key === 'Escape') close();
   }
 
   return (
@@ -258,24 +363,44 @@ export function TicketPanel({
       aria-label={`Ticket ${ticketKey}`}
       onKeyDown={onKeyDown}
     >
-      {data ? (
-        <TicketView
-          detail={data}
-          loadError={status === 'error' ? loadProblem(error) : null}
-          onClose={onClose}
-          onOpen={onOpen}
+      <UnsavedContext value={unsaved}>
+        {data ? (
+          <TicketView
+            detail={data}
+            loadError={status === 'error' ? loadProblem(error) : null}
+            onClose={close}
+            onDeleted={onClose}
+            pendingSave={pendingSave}
+            onOpen={(key) => {
+              leaveTicket(() => {
+                onOpen(key);
+              });
+            }}
+          />
+        ) : (
+          <>
+            <PanelHead ticketKey={ticketKey} onClose={close} />
+            <div className="db-panel-state">
+              {status === 'pending' ? (
+                <p className="muted">Loading ticket...</p>
+              ) : (
+                <FormError message={loadProblem(error)} />
+              )}
+            </div>
+          </>
+        )}
+      </UnsavedContext>
+      {leaving && (
+        <LeaveDialog
+          message={leaving.message}
+          onStay={() => {
+            setLeaving(null);
+          }}
+          onLeave={() => {
+            setLeaving(null);
+            leaving.leave();
+          }}
         />
-      ) : (
-        <>
-          <PanelHead ticketKey={ticketKey} onClose={onClose} />
-          <div className="db-panel-state">
-            {status === 'pending' ? (
-              <p className="muted">Loading ticket...</p>
-            ) : (
-              <FormError message={loadProblem(error)} />
-            )}
-          </div>
-        </>
       )}
     </aside>
   );

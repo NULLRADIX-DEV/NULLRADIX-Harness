@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
+import { useUnsavedChanges } from '../settings/unsaved';
 
 export const STEP_MAX_LENGTH = 1000;
 
@@ -28,6 +29,7 @@ export function StepForm({
   const [text, setText] = useState(initial.text);
   const [detail, setDetail] = useState(initial.detail);
   const empty = text.trim() === '';
+  useUnsavedChanges(text !== initial.text || detail !== initial.detail);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();

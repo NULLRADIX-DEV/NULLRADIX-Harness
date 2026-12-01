@@ -4,6 +4,7 @@ import { cardsQuery, type Ticket } from '../tickets/queries';
 import type { TicketActions } from './useTicketActions';
 import { MarkdownEditor, MarkdownView, MermaidBlock } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
+import { useUnsavedChanges } from '../settings/unsaved';
 
 export type TextField = 'description' | 'acceptance' | 'plan' | 'handbook' | 'diagram';
 
@@ -30,6 +31,7 @@ export function TextTab({
   const [edit, setEdit] = useState<Edit | null>(null);
   const [uploads, setUploads] = useState(0);
   const text = ticket[field];
+  useUnsavedChanges(edit !== null && edit.draft !== text);
   const diagram = field === 'diagram';
   const title = `${ticket.key} ${label}`;
   // the board already holds this list; it only feeds the suggestions after `#`

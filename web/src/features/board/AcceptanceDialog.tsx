@@ -22,6 +22,7 @@ export function AcceptanceDialog({
       labelledBy={titleId}
       className="panel db-dialog"
       onEscape={onCancel}
+      backdropDirty={text !== ''}
       onSubmit={(event) => {
         event.preventDefault();
         if (ready) onConfirm(text.trim());

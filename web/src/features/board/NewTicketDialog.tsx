@@ -71,6 +71,8 @@ export function NewTicketDialog({
   const labels = useTicketLabelChoices(board.projectId, board.id);
   const dirty =
     draft.dependsOn.length > 0 ||
+    draft.priority !== EMPTY.priority ||
+    draft.needsPlanning !== EMPTY.needsPlanning ||
     [draft.title, draft.description, draft.labels, draft.acceptance]
       .map((text) => text.trim())
       .some((text) => text !== '');
@@ -103,6 +105,7 @@ export function NewTicketDialog({
     <Modal
       labelledBy={titleId}
       onSubmit={submit}
+      onBackdrop={cancel}
       onEscape={() => {
         if (asking) setAsking(false);
         else cancel();
