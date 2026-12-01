@@ -811,11 +811,3 @@
     outline: 2px solid Highlight;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .setting-control > input[type='checkbox'],
-  .setting-control > input[type='checkbox']::before,
-  .theme-card {
-    transition: none;
-  }
-}

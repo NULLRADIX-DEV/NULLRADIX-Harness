@@ -1220,12 +1220,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .card {
-    transition: none;
-  }
-}
-
 .db-ticket-sessions {
   display: flex;
   flex-direction: column;

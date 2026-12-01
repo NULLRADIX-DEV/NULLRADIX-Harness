@@ -7,8 +7,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -29,18 +29,30 @@ h3 {
   letter-spacing: -0.01em;
 }
 
-h1 {
-  font-size: 28px;
-  line-height: 1.15;
+h1,
+.page-title {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  line-height: var(--leading-2xl);
   letter-spacing: -0.02em;
 }
 
 h2 {
-  font-size: 16px;
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+}
+
+h3 {
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
 }
 
 .mono {
   font-family: var(--font-mono);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
 }
 
 .muted {
@@ -551,7 +563,6 @@ input[type='file']::file-selector-button {
 
 .page-title {
   margin: 0 0 20px;
-  font-size: 28px;
 }
 
 .panel {
@@ -1125,16 +1136,19 @@ input[type='file']::file-selector-button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn,
-  .nav a,
-  .nav a .nav-icon,
-  .shell-sidebar,
-  .shell-sidebar :is(.nav-label, kbd),
-  .shell-sidebar .btn.ghost,
-  .shell-sidebar .btn.ghost svg,
-  .shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg,
-  .shell-status .live-text {
-    transition: none;
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 
   .shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
