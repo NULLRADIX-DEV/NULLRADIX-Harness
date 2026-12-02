@@ -953,6 +953,31 @@ async fn the_real_walker_and_parser_index_a_checkout_on_disk() {
     assert_eq!(who[0].resolution, Some(Resolution::Exact));
 }
 
+/// Times reading and parsing alone, without the store.
+fn time_parse_only(root: &Path) {
+    use nullradix_app::code_map::{CodeParser, ParseInput};
+    let source = FsCodeSource::default();
+    let parser = TreeSitterParser::default();
+    let started = std::time::Instant::now();
+    let scan = source.scan(root).unwrap();
+    println!("scan: {:?} {} files", started.elapsed(), scan.files.len());
+    let started = std::time::Instant::now();
+    let mut edges = 0;
+    for file in &scan.files {
+        let bytes = source.read(root, &file.path).unwrap().unwrap();
+        let parsed = parser
+            .parse(&ParseInput {
+                path: &file.path,
+                language: file.language,
+                source: &bytes,
+                packages: &scan.packages,
+            })
+            .unwrap();
+        edges += parsed.edges.len();
+    }
+    println!("read and parse only: {:?} {edges} edges", started.elapsed());
+}
+
 /// Indexes the repository this test lives in and prints what it found, for a manual timing run.
 #[tokio::test]
 #[ignore = "manual run: cargo test -p nullradix-store --test code_map --release -- --ignored --nocapture"]
@@ -980,29 +1005,7 @@ async fn this_repository_can_be_indexed() {
     let path = CheckoutPath::parse(&root.to_string_lossy()).unwrap();
     let checkout = Checkout::new(id(), repository.id(), runner, path.clone(), path, now);
     store.insert(&repository, &checkout).await.unwrap();
-    {
-        use nullradix_app::code_map::{CodeParser, ParseInput};
-        let source = FsCodeSource::default();
-        let parser = TreeSitterParser::default();
-        let started = std::time::Instant::now();
-        let scan = source.scan(&root).unwrap();
-        println!("scan: {:?} {} files", started.elapsed(), scan.files.len());
-        let started = std::time::Instant::now();
-        let mut edges = 0;
-        for file in &scan.files {
-            let bytes = source.read(&root, &file.path).unwrap().unwrap();
-            let parsed = parser
-                .parse(&ParseInput {
-                    path: &file.path,
-                    language: file.language,
-                    source: &bytes,
-                    packages: &scan.packages,
-                })
-                .unwrap();
-            edges += parsed.edges.len();
-        }
-        println!("read and parse only: {:?} {edges} edges", started.elapsed());
-    }
+    time_parse_only(&root);
     for round in ["first", "second"] {
         let started = std::time::Instant::now();
         let IndexOutcome::Indexed(report) = service.index(repository.id()).await.unwrap() else {
@@ -1028,7 +1031,12 @@ async fn this_repository_can_be_indexed() {
     .await
     .unwrap();
     let rows: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT kind, CASE WHEN to_symbol IS NULL THEN 'open' ELSE resolution END, count(*)
+        "SELECT kind,
+                CASE WHEN to_symbol IS NOT NULL THEN resolution
+                     WHEN match_mode = 2 THEN 'name-only'
+                     WHEN match_mode = 1 THEN 'external'
+                     ELSE 'open' END,
+                count(*)
          FROM code_edges GROUP BY 1, 2 ORDER BY 1, 2",
     )
     .fetch_all(&mut connection)
@@ -1036,6 +1044,19 @@ async fn this_repository_can_be_indexed() {
     .unwrap();
     for (kind, how, total) in rows {
         println!("edges {kind} {how}: {total}");
+    }
+    {
+        use nullradix_app::backups::BackupFiles;
+        use nullradix_domain::backup::{BackupName, BackupReason};
+        let folder = dir.path().join("backups");
+        let name = BackupName::new(
+            Timestamp::from_millis(1_764_411_300_000),
+            BackupReason::Manual,
+        )
+        .to_string();
+        let started = std::time::Instant::now();
+        store.snapshot(&folder, &name).await.unwrap();
+        println!("backup snapshot: {:?}", started.elapsed());
     }
     let size = std::fs::metadata(dir.path().join("nullradix.db"))
         .unwrap()

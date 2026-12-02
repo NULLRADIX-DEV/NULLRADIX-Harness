@@ -177,6 +177,17 @@ async fn insert_file(
         .execute(&mut *connection)
         .await?;
     }
+    insert_edges(connection, index, file, &ids).await?;
+    Ok(())
+}
+
+/// Stores the references of one file, each marked for how it may be matched later.
+async fn insert_edges(
+    connection: &mut SqliteConnection,
+    index: i64,
+    file: &IndexedFile,
+    ids: &[i64],
+) -> Result<(), sqlx::Error> {
     let edges: Vec<serde_json::Value> = file
         .parsed
         .edges
