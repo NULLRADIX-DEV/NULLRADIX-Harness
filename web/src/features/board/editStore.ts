@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-// The card whose title is being edited; one at a time.
+// The card being edited in one way; one at a time.
 class EditStore {
   private editing: string | null = null;
   private listeners = new Set<() => void>();
@@ -34,4 +34,11 @@ export const cardEdit = new EditStore();
 
 export function useIsEditing(key: string): boolean {
   return useSyncExternalStore(cardEdit.subscribe, () => cardEdit.is(key));
+}
+
+// The card whose label popover is open.
+export const labelEdit = new EditStore();
+
+export function useIsEditingLabels(key: string): boolean {
+  return useSyncExternalStore(labelEdit.subscribe, () => labelEdit.is(key));
 }

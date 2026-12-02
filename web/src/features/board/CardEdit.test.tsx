@@ -133,7 +133,12 @@ describe('editing the title on the card', () => {
 describe('the title click on a card', () => {
   it('opens at once on a single click, with no timer to wait for', () => {
     const onOpen = vi.fn();
-    const edit = { rename: vi.fn(), setPriority: vi.fn() };
+    const edit = {
+      rename: vi.fn(),
+      setPriority: vi.fn(),
+      setLabels: vi.fn(),
+      knownLabels: () => [],
+    };
     render(<TicketCard ticket={cardOf(ticket())} onOpen={onOpen} edit={edit} />);
     fireEvent.click(screen.getByText('Show the board'));
     expect(onOpen).toHaveBeenCalledOnce();

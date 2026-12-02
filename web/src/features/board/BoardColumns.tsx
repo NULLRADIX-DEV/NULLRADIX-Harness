@@ -41,7 +41,7 @@ import { useBulk } from './useBulk';
 import { useCardEdit, type CardEdit } from './useCardEdit';
 import { useCardMove } from './useCardMove';
 import { useDensity } from './density';
-import { cardEdit } from './editStore';
+import { cardEdit, labelEdit } from './editStore';
 
 export const WAITING_HINT =
   'Waiting follows from open dependencies; it changes when they are done.';
@@ -526,6 +526,15 @@ export function BoardColumns({
     run: () => {
       const key = document.activeElement?.closest<HTMLElement>('[data-key]')?.dataset['key'];
       if (key !== undefined) cardEdit.start(key);
+    },
+  });
+  useShortcut({
+    keys: 'l',
+    label: 'Edit the labels of the focused card',
+    group: 'Board',
+    run: () => {
+      const key = document.activeElement?.closest<HTMLElement>('[data-key]')?.dataset['key'];
+      if (key !== undefined) labelEdit.start(key);
     },
   });
   useShortcut({

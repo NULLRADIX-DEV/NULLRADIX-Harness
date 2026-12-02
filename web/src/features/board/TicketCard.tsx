@@ -20,6 +20,7 @@ import { dragStore } from './dragStore';
 import { CheckIcon } from '../../shared/ui/icons';
 import { useDensity } from './density';
 import { cardEdit, useIsEditing } from './editStore';
+import { LabelEdit } from './LabelEdit';
 import { PriorityMenu } from './PriorityMenu';
 import { TitleEdit } from './TitleEdit';
 import type { CardEdit } from './useCardEdit';
@@ -298,17 +299,22 @@ export function TicketCard({
             {attachments.map(({ field, label }) => (
               <Badge key={field}>{label}</Badge>
             ))}
-            {ticket.labels.map((label) => (
-              <span key={label} className="tag">
-                {label}
-              </span>
-            ))}
+            {edit ? (
+              <LabelEdit ticket={ticket} edit={edit} floating={false} />
+            ) : (
+              ticket.labels.map((label) => (
+                <span key={label} className="tag">
+                  {label}
+                </span>
+              ))
+            )}
           </span>
           {ticket.stepsTotal > 0 && (
             <StepsProgress done={ticket.stepsDone} total={ticket.stepsTotal} />
           )}
         </div>
       )}
+      {!hasFooter && edit && <LabelEdit ticket={ticket} edit={edit} floating />}
       {selected && (
         <span className="db-card-check" id={`${id}-selected`}>
           <CheckIcon />
