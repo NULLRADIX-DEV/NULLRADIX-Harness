@@ -433,7 +433,7 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(mcp::mcp))
 }
 
-// Merged in routes(), not in memory_routes: more routes in that chain overflow the main stack of a debug build on Windows.
+// Merged in routes(): one more chain of routes in memory_routes overflows a Windows debug stack.
 fn memory_source_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(

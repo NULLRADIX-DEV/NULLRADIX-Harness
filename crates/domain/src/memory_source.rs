@@ -109,7 +109,7 @@ fn is_absolute(text: &str) -> bool {
     }
 }
 
-/// The trimmed absolute local path without trailing separators, at most [`SOURCE_PATH_MAX`] characters.
+/// The trimmed absolute local path without trailing separators and within the length limit.
 pub fn source_path(text: &str) -> Result<String, SourceError> {
     let path = text.trim();
     if path.is_empty() {
@@ -274,9 +274,7 @@ pub struct SourceFrontMatter<'a> {
 }
 
 impl<'a> SourceFrontMatter<'a> {
-    /// The only place that reads front matter: the block and the text after it.
-    ///
-    /// A block that is not closed within [`FRONT_MATTER_LINES_MAX`] lines is plain text.
+    /// The one reader of front matter; an unclosed or over-long block counts as plain text.
     #[must_use]
     pub fn split(text: &'a str) -> (Self, &'a str) {
         let first_end = text.find('\n').map_or(text.len(), |at| at + 1);

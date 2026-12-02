@@ -44,8 +44,7 @@ pub trait MemorySourceRepository: Send + Sync {
         expected: Version,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
-    /// Keeps what a sync found; the version stays, so edits by the person never clash with it.
-    /// `None` when the source is gone.
+    /// Keeps what a sync found without a new version; none when the source is gone.
     async fn record_sync(
         &self,
         id: Id<MemorySource>,
@@ -393,7 +392,7 @@ impl MemorySourceService {
         Ok(())
     }
 
-    /// Reads the source and writes what changed; the outer error is the store's, the inner the files'.
+    /// Reads the source and writes what changed; the inner error is the files.
     async fn run(
         &self,
         source: &MemorySource,
@@ -451,8 +450,7 @@ impl MemorySourceService {
         Ok(Ok((report, warning)))
     }
 
-    /// Adds or updates the entry of one file; the entry is read again inside the write, so
-    /// edits the person made since the sync began are kept and the write is guarded by its version.
+    /// Writes one file; the entry is read again inside the write so the person's edits stay.
     async fn apply_file(
         &self,
         source: &MemorySource,

@@ -653,8 +653,7 @@ impl MemoryEntry {
         Some(Self::touched(record, now))
     }
 
-    /// The entry after a sync read its file: a changed `hash` replaces title and body and
-    /// keeps tags, always, scope and kind; a returning file makes a gone entry active again.
+    /// The entry after a sync read its file; the person's tags, always, scope and kind stay.
     #[must_use]
     pub fn synced(&self, file: &SourceEntry, hash: &str, now: Timestamp) -> Self {
         let mut record = self.0.clone();

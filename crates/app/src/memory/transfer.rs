@@ -292,9 +292,7 @@ impl MemoryService {
         Ok(draft.ok().map(|draft| Prepared { id, draft }))
     }
 
-    /// Updates the entries a document names by id and adds the others as active.
-    ///
-    /// A rejected entry stays as it is; its block counts as skipped.
+    /// Updates the entries named by id and adds the others; a rejected one is skipped.
     pub async fn import(
         &self,
         actor: &MemoryActor,
