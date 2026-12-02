@@ -13,7 +13,7 @@ import {
 } from 'react';
 import { FormError } from '../../shared/ui/FormError';
 import { inSelectList } from '../../shared/ui/Select';
-import { inToast } from '../../shared/ui/Toast';
+import { inToast, useToast } from '../../shared/ui/Toast';
 import { LeaveDialog } from '../settings/LeaveDialog';
 import { UnsavedContext, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
@@ -83,6 +83,28 @@ const SAVE_LABELS: Record<SaveState, string> = {
   error: 'Save failed',
 };
 
+function CopyId({ ticketKey }: { ticketKey: string }) {
+  const toast = useToast();
+  return (
+    <button
+      type="button"
+      className="db-copy-id"
+      onClick={() => {
+        navigator.clipboard.writeText(ticketKey).then(
+          () => {
+            toast({ message: `${ticketKey} copied`, tone: 'success' });
+          },
+          () => {
+            toast({ message: `Could not copy ${ticketKey}`, tone: 'danger' });
+          },
+        );
+      }}
+    >
+      Copy ID
+    </button>
+  );
+}
+
 function PanelHead({
   ticketKey,
   meta,
@@ -108,6 +130,7 @@ function PanelHead({
       <div className="db-panel-heading">
         <div className="db-panel-meta">
           <span className="card-id">{ticketKey}</span>
+          <CopyId ticketKey={ticketKey} />
           {meta && <span className="muted">{meta}</span>}
           {saveState && (
             <span

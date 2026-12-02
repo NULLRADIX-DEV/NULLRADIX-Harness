@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
 import { cardsQuery } from '../tickets/queries';
@@ -8,6 +8,8 @@ import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
 import { NotesDialog } from '../notes/NotesDialog';
 import { BoardColumns } from './BoardColumns';
+import { BoardFilterBar } from './BoardFilterBar';
+import { filterCards, NO_FILTER, readFilter, writeFilter, type BoardFilter } from './boardFilter';
 import { BoardDialogs, type BoardDialogState } from './BoardDialogs';
 import { BoardManagerDialog } from './BoardManagerDialog';
 import { BoardMenu } from './BoardMenu';
@@ -88,8 +90,21 @@ export function BoardPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
+  const filter = useMemo(() => readFilter(searchParams), [searchParams]);
+  const setFilter = useCallback(
+    (next: BoardFilter) => {
+      setSearchParams((prev) => writeFilter(prev, next), { replace: true });
+    },
+    [setSearchParams],
+  );
   const cards = useQuery({ ...cardsQuery(board?.id ?? ''), enabled: board !== undefined });
-  const neighbours = columnNeighbours(cards.data, openKey);
+  const visible = useMemo(
+    () => (cards.data ? filterCards(cards.data, filter) : undefined),
+    [cards.data, filter],
+  );
+  // a ticket the filter hides keeps the neighbours of the whole column
+  const inView = visible?.some((card) => card.key === openKey) === true;
+  const neighbours = columnNeighbours(inView ? visible : cards.data, openKey);
   // a dialog asked for by link waits until the boards are known, then opens once per visit
   const [opened, setOpened] = useState<string | null>(null);
   const asked = (param: string) => searchParams.get(param) === '1' && boards.data !== undefined;
@@ -127,6 +142,7 @@ export function BoardPage() {
     setNoting(false);
     setGraphing(false);
     if (openKey !== null) closeTicket();
+    setFilter(NO_FILTER);
   });
   useEffect(() => {
     const before = shownBoard.current;
@@ -151,11 +167,19 @@ export function BoardPage() {
   }, [notice]);
 
   function openTicket(key: string) {
-    setSearchParams({ [TICKET_PARAM]: key });
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set(TICKET_PARAM, key);
+      return next;
+    });
   }
 
   function closeTicket() {
-    setSearchParams({});
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete(TICKET_PARAM);
+      return next;
+    });
   }
 
   function choose(id: string) {
@@ -248,7 +272,18 @@ export function BoardPage() {
           }}
         />
       )}
-      {board && <BoardColumns board={board} openKey={openKey} onOpen={openTicket} />}
+      {board && <BoardFilterBar filter={filter} cards={cards.data} onChange={setFilter} />}
+      {board && (
+        <BoardColumns
+          board={board}
+          openKey={openKey}
+          onOpen={openTicket}
+          filter={filter}
+          onClearFilter={() => {
+            setFilter(NO_FILTER);
+          }}
+        />
+      )}
       {creating && board && (
         <NewTicketDialog
           board={board}
