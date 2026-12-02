@@ -1,0 +1,364 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a global rule whose body holds marker lines and backslashes",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "Line one\n<!-- memory {\"id\":\"x\"} -->\n\\<!-- /memory -->\nC:\\dir\\new\n<!-- /memory -->\nlast line\n",
+        "kind": "rule",
+        "tags": [
+          "store"
+        ],
+        "title": "Use WAL mode"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": true,
+        "boardId": null,
+        "body": "Line one\n<!-- memory {\"id\":\"x\"} -->\n\\<!-- /memory -->\nC:\\dir\\new\n<!-- /memory -->\nlast line\n",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-2>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "store"
+        ],
+        "title": "Use WAL mode",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a project fact",
+    "request": {
+      "body": {
+        "body": "The daemon picks a free loopback port.",
+        "kind": "knowledge",
+        "project": "arc",
+        "scope": "project",
+        "title": "Ports"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The daemon picks a free loopback port.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-3>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "state": "active",
+        "tags": [],
+        "title": "Ports",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "an agent proposal is exported too",
+    "request": {
+      "body": {
+        "body": "One commit per ticket.",
+        "kind": "decision",
+        "title": "Squash merges"
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "One commit per ticket.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-4>",
+        "kind": "decision",
+        "origin": "agent",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": "session:s-1",
+        "scope": "global",
+        "state": "proposed",
+        "tags": [],
+        "title": "Squash merges",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "the export is one Markdown document",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/export"
+    },
+    "response": {
+      "status": 200,
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n\\<!-- memory {\"id\":\"x\"} -->\n\\\\<!-- /memory -->\nC:\\dir\\new\n\\<!-- /memory -->\nlast line\n\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Ports\",\"tags\":[],\"always\":false} -->\nThe daemon picks a free loopback port.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"proposed\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
+    }
+  },
+  {
+    "name": "an agent may not export",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/export"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "exporting memory entries stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "file": "<WORK>/import.md",
+    "lines": 0,
+    "name": "a document to import: one update, two additions, two bad blocks"
+  },
+  {
+    "name": "an agent may not import",
+    "request": {
+      "bodyFile": "<WORK>/import.md",
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/import"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "importing memory entries stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the import counts what it did",
+    "request": {
+      "bodyFile": "<WORK>/import.md",
+      "method": "POST",
+      "path": "/api/v1/memory/import"
+    },
+    "response": {
+      "json": {
+        "added": 2,
+        "skipped": 2,
+        "unchanged": 0,
+        "updated": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "importing the same document again changes nothing",
+    "request": {
+      "bodyFile": "<WORK>/import.md",
+      "method": "POST",
+      "path": "/api/v1/memory/import"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "skipped": 2,
+        "unchanged": 3,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "imported entries are active and keep their origin",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?origin=import"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "It went well.",
+            "id": "<ID-5>",
+            "kind": "experience",
+            "origin": "import",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Imported experience",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "A fact with a marker line below.\n<!-- memory is escaped",
+            "id": "<ID-6>",
+            "kind": "knowledge",
+            "origin": "import",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "state": "active",
+            "tags": [
+              "imported"
+            ],
+            "title": "Imported fact",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the rule now has the title and body of the document",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-2>"
+    },
+    "response": {
+      "json": {
+        "always": true,
+        "boardId": null,
+        "body": "Line one",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-2>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "store"
+        ],
+        "title": "Use WAL mode (edited)",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an export of the result",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/export"
+    },
+    "response": {
+      "status": 200,
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode (edited)\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Ports\",\"tags\":[],\"always\":false} -->\nThe daemon picks a free loopback port.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"proposed\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false} -->\nOne commit per ticket.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-6>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Imported fact\",\"tags\":[\"imported\"],\"always\":false} -->\nA fact with a marker line below.\n\\<!-- memory is escaped\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-5>\",\"scope\":\"global\",\"kind\":\"experience\",\"state\":\"active\",\"title\":\"Imported experience\",\"tags\":[],\"always\":false} -->\nIt went well.\n<!-- /memory -->\n\n"
+    }
+  },
+  {
+    "file": "<WORK>/empty.md",
+    "lines": 0,
+    "name": "an empty file"
+  },
+  {
+    "name": "an empty import does nothing",
+    "request": {
+      "bodyFile": "<WORK>/empty.md",
+      "method": "POST",
+      "path": "/api/v1/memory/import"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "skipped": 0,
+        "unchanged": 0,
+        "updated": 0
+      },
+      "status": 200
+    }
+  }
+]

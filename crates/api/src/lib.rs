@@ -430,6 +430,12 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory::reject_memory))
         .routes(routes!(memory::archive_memory))
         .routes(routes!(memory::restore_memory))
+        .routes(routes!(mcp::mcp))
+}
+
+// Merged in routes(), not in memory_routes: more routes in that chain overflow the main stack of a debug build on Windows.
+fn memory_source_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
         .routes(routes!(
             memory_sources::list_memory_sources,
             memory_sources::create_memory_source
@@ -441,7 +447,6 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::sync_memory_source))
         .routes(routes!(memory_sources::export_memory))
         .routes(routes!(memory_sources::import_memory))
-        .routes(routes!(mcp::mcp))
 }
 
 fn run_routes() -> OpenApiRouter<ApiState> {
@@ -612,7 +617,9 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(run_routes())
         .merge(question_routes())
         .merge(review_routes());
-    let v1 = extension_routes(v1).merge(dispatcher_routes());
+    let v1 = extension_routes(v1)
+        .merge(dispatcher_routes())
+        .merge(memory_source_routes());
     let mut doc = ApiDoc::openapi();
     doc.info.version = API_VERSION.to_string();
     doc.info.license = Some(

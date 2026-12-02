@@ -1,0 +1,119 @@
+{
+  "title": "Memory is exported as Markdown and imported again by the person only",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      }
+    },
+    {
+      "name": "a global rule whose body holds marker lines and backslashes",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Use WAL mode",
+          "body": "Line one\n<!-- memory {\"id\":\"x\"} -->\n\\<!-- /memory -->\nC:\\dir\\new\n<!-- /memory -->\nlast line\n",
+          "tags": ["store"],
+          "always": true
+        }
+      },
+      "save": { "rule": "json.id" }
+    },
+    {
+      "name": "a project fact",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "arc",
+          "kind": "knowledge",
+          "title": "Ports",
+          "body": "The daemon picks a free loopback port."
+        }
+      }
+    },
+    {
+      "name": "an agent proposal is exported too",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": { "kind": "decision", "title": "Squash merges", "body": "One commit per ticket." },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "the export is one Markdown document",
+      "http": { "method": "GET", "path": "/api/v1/memory/export" }
+    },
+    {
+      "name": "an agent may not export",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/export",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "a document to import: one update, two additions, two bad blocks",
+      "file": {
+        "path": "{{WORK}}/import.md",
+        "text": "# Notes from another machine\n\nSome text around the entries is ignored.\n\n<!-- memory {\"id\":\"{{rule}}\",\"scope\":\"global\",\"kind\":\"rule\",\"title\":\"Use WAL mode (edited)\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n<!-- /memory -->\n\n<!-- memory {\"id\":\"00000000-0000-7000-8000-000000000001\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"title\":\"Imported fact\",\"tags\":[\"Imported\"]} -->\nA fact with a marker line below.\n\\<!-- memory is escaped\n<!-- /memory -->\n\n<!-- memory {\"id\":\"00000000-0000-7000-8000-000000000002\",\"kind\":\"experience\",\"title\":\"Imported experience\"} -->\nIt went well.\n<!-- /memory -->\n\n<!-- memory {broken} -->\nlost\n<!-- /memory -->\n\n<!-- memory {\"id\":\"00000000-0000-7000-8000-000000000003\",\"scope\":\"project\",\"project\":\"NOPE\",\"kind\":\"rule\",\"title\":\"Unknown project\"} -->\nx\n<!-- /memory -->\n"
+      }
+    },
+    {
+      "name": "an agent may not import",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import",
+        "bodyFile": "{{WORK}}/import.md",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "the import counts what it did",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import",
+        "bodyFile": "{{WORK}}/import.md"
+      }
+    },
+    {
+      "name": "importing the same document again changes nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import",
+        "bodyFile": "{{WORK}}/import.md"
+      }
+    },
+    {
+      "name": "imported entries are active and keep their origin",
+      "http": { "method": "GET", "path": "/api/v1/memory?origin=import" }
+    },
+    {
+      "name": "the rule now has the title and body of the document",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{rule}}" }
+    },
+    {
+      "name": "an export of the result",
+      "http": { "method": "GET", "path": "/api/v1/memory/export" }
+    },
+    {
+      "name": "an empty file",
+      "file": { "path": "{{WORK}}/empty.md", "text": "" }
+    },
+    {
+      "name": "an empty import does nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import",
+        "bodyFile": "{{WORK}}/empty.md"
+      }
+    }
+  ]
+}
