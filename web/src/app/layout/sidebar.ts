@@ -1,5 +1,6 @@
 import { createContext, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { usesCommandKey } from '../../features/palette/shortcut';
+import { announceShellResize } from '../../shared/lib/shellResize';
 
 export const SIDEBAR_STORAGE_KEY = 'nullradix-sidebar';
 // laptop widths: wider than the top bar, narrower than a large monitor; the sidebar starts as icons
@@ -65,6 +66,7 @@ export function useSidebarCollapse(): SidebarState {
     const next: Choice = chosen ? 'expanded' : 'collapsed';
     const kept = next === (laptop ? 'collapsed' : 'expanded') ? null : next;
     writeChoice(kept);
+    announceShellResize();
     setChoice(kept);
   }, [chosen, laptop]);
   return { collapsed: chosen && !narrow, canCollapse: !narrow, toggle };

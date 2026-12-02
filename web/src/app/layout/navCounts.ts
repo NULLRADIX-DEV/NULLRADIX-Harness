@@ -8,10 +8,18 @@ export function formatCount(count: number): string {
   return count > COUNT_CAP ? `${String(COUNT_CAP)}+` : String(count);
 }
 
-// Waiting entries behind a nav item, both from one live inbox request; 0 for the rest.
+type Inbox = Awaited<ReturnType<NonNullable<ReturnType<typeof inboxQuery>['queryFn']>>>;
+
+const totalOf = (inbox: Inbox): number => inbox.total;
+const questionsOf = (inbox: Inbox): number => inbox.counts.question;
+
+// Waiting entries behind a nav item from one live inbox request; it renders only when they change.
 export function useNavCount(id: NavItem['id']): number {
-  const inbox = useQuery({ ...inboxQuery(null), enabled: id === 'inbox' || id === 'questions' });
-  if (id === 'inbox') return inbox.data?.total ?? 0;
-  if (id === 'questions') return inbox.data?.counts.question ?? 0;
-  return 0;
+  const counted = id === 'inbox' || id === 'questions';
+  const count = useQuery({
+    ...inboxQuery(null),
+    enabled: counted,
+    select: id === 'inbox' ? totalOf : questionsOf,
+  });
+  return counted ? (count.data ?? 0) : 0;
 }

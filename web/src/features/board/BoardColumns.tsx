@@ -28,6 +28,7 @@ import { EmptyState } from '../../shared/ui/EmptyState';
 import { AddIcon } from '../../shared/ui/icons';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useToast } from '../../shared/ui/Toast';
+import { onShellResize } from '../../shared/lib/shellResize';
 import type { TicketPrefill } from './NewTicketDialog';
 import { useShortcut } from '../palette/shortcuts';
 import { QuickAdd, canQuickAdd } from './QuickAdd';
@@ -449,6 +450,17 @@ export function BoardColumns({
   const toast = useToast();
   const [fresh, setFresh] = useState<string | null>(null);
   const container = useRef<HTMLDivElement>(null);
+  // While the sidebar moves the board keeps its width, so cards do not reflow every frame
+  useEffect(
+    () =>
+      onShellResize((phase) => {
+        const node = container.current;
+        if (node === null) return;
+        if (phase === 'start') node.style.width = `${String(node.getBoundingClientRect().width)}px`;
+        else node.style.removeProperty('width');
+      }),
+    [],
+  );
   const move = useCardMove(board.id, onOpen);
   const bulk = useBulk(board.id);
   const edit = useCardEdit(board.id);
