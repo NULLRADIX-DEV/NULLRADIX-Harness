@@ -758,3 +758,35 @@ async fn references_that_can_only_leave_the_repository_are_not_offered_for_match
     assert_eq!(offered[0].language, CodeLanguage::Rust);
     assert_eq!(store.counts(index).await.unwrap().edges, 3);
 }
+
+#[tokio::test]
+async fn both_directions_at_depth_two_keep_what_leaves_apart_from_what_arrives() {
+    let (store, index) = loaded().await;
+    // mid is called by top and other and calls leaf; leaf calls top and elsewhere
+    let mid = symbol_id(&store, index, "app::b::mid").await;
+    let both =
+        DepsQuery::parse(mid, Direction::Both, vec![EdgeKind::Calls], Some(2), None).unwrap();
+    let found = store.dependencies(index, &both).await.unwrap();
+    let steps: Vec<_> = found
+        .iter()
+        .map(|dependency| {
+            format!(
+                "{} {}>{}",
+                dependency.depth, dependency.from.qualified_name, dependency.target_name
+            )
+        })
+        .collect();
+    // step two out follows leaf's calls, step two in follows the callers of top and other;
+    // top's calls (mid) and leaf's callers (mid) are not reached by walking the wrong way
+    assert_eq!(
+        steps,
+        vec![
+            "1 app::b::mid>leaf",
+            "1 app::a::top>mid",
+            "1 app::a::other>mid",
+            "2 app::c::leaf>top",
+            "2 app::c::leaf>elsewhere",
+            "2 app::c::leaf>top",
+        ]
+    );
+}

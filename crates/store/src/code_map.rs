@@ -373,36 +373,51 @@ async fn walk(
     let kinds: Vec<&str> = query.kinds.iter().map(|kind| kind.as_str()).collect();
     let kinds = json_list(&kinds);
     let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
-    let mut seen: HashSet<i64> = HashSet::from([query.symbol.value()]);
-    let mut frontier = vec![query.symbol.value()];
+    // each direction walks its own way, so a step out is never a step back in
+    let start = query.symbol.value();
+    let mut out_seen: HashSet<i64> = HashSet::from([start]);
+    let mut in_seen: HashSet<i64> = HashSet::from([start]);
+    let mut out_frontier = if matches!(query.direction, Direction::Out | Direction::Both) {
+        vec![start]
+    } else {
+        Vec::new()
+    };
+    let mut in_frontier = if matches!(query.direction, Direction::In | Direction::Both) {
+        vec![start]
+    } else {
+        Vec::new()
+    };
     let mut found: Vec<Dependency> = Vec::new();
     for depth in 1..=query.depth {
-        if frontier.is_empty() || found.len() >= limit {
+        if (out_frontier.is_empty() && in_frontier.is_empty()) || found.len() >= limit {
             break;
         }
-        let list = json_list(&frontier);
-        let mut next = Vec::new();
-        if matches!(query.direction, Direction::Out | Direction::Both) {
+        let mut next_out = Vec::new();
+        let mut next_in = Vec::new();
+        if !out_frontier.is_empty() {
+            let list = json_list(&out_frontier);
             let room = i64::try_from(limit - found.len()).unwrap_or(i64::MAX);
             for row in edges_out(connection, index, &list, &kinds, room).await? {
                 if let Some(to) = row.to_id
-                    && seen.insert(to)
+                    && out_seen.insert(to)
                 {
-                    next.push(to);
+                    next_out.push(to);
                 }
                 found.push(row.into_dependency(depth)?);
             }
         }
-        if matches!(query.direction, Direction::In | Direction::Both) && found.len() < limit {
+        if !in_frontier.is_empty() && found.len() < limit {
+            let list = json_list(&in_frontier);
             let room = i64::try_from(limit - found.len()).unwrap_or(i64::MAX);
             for row in edges_in(connection, index, &list, &kinds, room).await? {
-                if seen.insert(row.from_id) {
-                    next.push(row.from_id);
+                if in_seen.insert(row.from_id) {
+                    next_in.push(row.from_id);
                 }
                 found.push(row.into_dependency(depth)?);
             }
         }
-        frontier = next;
+        out_frontier = next_out;
+        in_frontier = next_in;
     }
     Ok(found)
 }
