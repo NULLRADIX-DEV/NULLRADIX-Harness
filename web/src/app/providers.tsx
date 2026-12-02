@@ -1,5 +1,6 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { useApplyFontScale } from '../shared/lib/fontScale';
 import { StartAnimation } from '../shared/ui/StartAnimation';
 import { ToastProvider } from '../shared/ui/Toast';
 import { ThemeNotice } from '../shared/ui/ThemeNotice';
@@ -25,6 +26,7 @@ export function AppProviders({
   queryClient: QueryClient;
   children: ReactNode;
 }) {
+  useApplyFontScale();
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>

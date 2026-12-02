@@ -24,6 +24,9 @@ import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
+import { Segmented } from '../../shared/ui/Segmented';
+import { useShortcut } from '../palette/shortcuts';
+import { DENSITIES, DENSITY_LABELS, densitySetting, toggleDensity } from './density';
 
 export const NOTICE_MS = 4000;
 export const TICKET_PARAM = 'ticket';
@@ -64,6 +67,13 @@ function NoBoard({ onCreate }: { onCreate: () => void }) {
 }
 
 export function BoardPage() {
+  const density = densitySetting.use();
+  useShortcut({
+    keys: 'd',
+    label: 'Switch between comfortable and compact cards',
+    group: 'Board',
+    run: toggleDensity,
+  });
   const boards = useQuery(boardsQuery());
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedBoard = searchParams.get(BOARD_PARAM);
@@ -274,7 +284,17 @@ export function BoardPage() {
           }}
         />
       )}
-      {board && <BoardFilterBar filter={filter} cards={cards.data} onChange={setFilter} />}
+      {board && (
+        <div className="db-filter-row">
+          <BoardFilterBar filter={filter} cards={cards.data} onChange={setFilter} />
+          <Segmented
+            label="Card density"
+            value={density}
+            options={DENSITIES.map((value) => ({ value, label: DENSITY_LABELS[value] }))}
+            onChange={densitySetting.set}
+          />
+        </div>
+      )}
       {board && (
         <BoardColumns
           board={board}

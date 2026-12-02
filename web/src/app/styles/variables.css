@@ -1,3 +1,12 @@
+/* Text sizes follow the font size choice of the viewer (data-font-scale on the root) */
+:root[data-font-scale='small'] {
+  --font-scale: 0.92;
+}
+
+:root[data-font-scale='large'] {
+  --font-scale: 1.12;
+}
+
 /* Mode-independent scales; elevations resolve per scope so previews follow their mode */
 :root,
 [data-preview-theme] {
@@ -10,21 +19,21 @@
   --space-6: 24px;
   --space-7: 32px;
   --space-8: 40px;
-  --text-xs: 11px;
+  --text-xs: calc(11px * var(--font-scale, 1));
   --leading-xs: 1.45;
-  --text-sm: 12px;
+  --text-sm: calc(12px * var(--font-scale, 1));
   --leading-sm: 1.5;
-  --text-ui: 13px;
+  --text-ui: calc(13px * var(--font-scale, 1));
   --leading-ui: 1.45;
-  --text-base: 14px;
+  --text-base: calc(14px * var(--font-scale, 1));
   --leading-base: 1.5;
-  --text-md: 15px;
+  --text-md: calc(15px * var(--font-scale, 1));
   --leading-md: 1.5;
-  --text-lg: 18px;
+  --text-lg: calc(18px * var(--font-scale, 1));
   --leading-lg: 1.35;
-  --text-xl: 22px;
+  --text-xl: calc(22px * var(--font-scale, 1));
   --leading-xl: 1.25;
-  --text-2xl: 28px;
+  --text-2xl: calc(28px * var(--font-scale, 1));
   --leading-2xl: 1.15;
   --radius-sm: 6px;
   --radius-md: var(--radius-control);

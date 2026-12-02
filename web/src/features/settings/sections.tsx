@@ -80,9 +80,9 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     id: 'appearance',
     group: 'app',
     title: 'Appearance',
-    hint: 'Light, dark or installed themes, and whether Claude shares the look.',
+    hint: 'Light, dark or installed themes, text size, and whether Claude shares the look.',
     icon: 'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2 0-1.5-1-1.5-1-3 0-1 1-2 2.5-2H18a3 3 0 0 0 3-3c0-4.4-4-8-9-8z',
-    keywords: [THEME_LABEL.choice, THEME_LABEL.claude, THEME_LABEL.claudeSwitch],
+    keywords: [THEME_LABEL.choice, 'Font size', THEME_LABEL.claude, THEME_LABEL.claudeSwitch],
     Component: AppearanceSection,
   },
   {

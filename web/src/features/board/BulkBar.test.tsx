@@ -32,7 +32,9 @@ function region(name: string) {
 
 function select(...titles: string[]) {
   for (const title of titles) {
-    fireEvent.click(within(card(title)).getByRole('button'), { ctrlKey: true });
+    fireEvent.click(within(card(title)).getByRole('button', { name: new RegExp(title) }), {
+      ctrlKey: true,
+    });
   }
 }
 
