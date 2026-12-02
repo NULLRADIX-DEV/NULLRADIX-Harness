@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Progress } from '../../shared/ui/Progress';
 import type { Step } from '../tickets/queries';
 import { MarkdownView } from '../markdown/lazy';
 import { StepForm } from './StepForm';
 import type { TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
-import { AddIcon, EditIcon } from '../../shared/ui/icons';
+import { AddIcon } from '../../shared/ui/icons';
 
 // `text` is what the step said when the form opened; the daemon refuses a step changed since.
 type Mode = { kind: 'add' } | { kind: 'edit' | 'remove'; id: string; text: string } | null;
@@ -124,56 +125,44 @@ export function TicketSteps({
                     <span className="db-step-text">{step.text}</span>
                   </label>
                   <span className="db-step-tools">
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label={`Move ${name} up`}
-                      title="Move up"
+                    <IconButton
+                      icon="up"
+                      label={`Move ${name} up`}
+                      variant="ghost"
                       disabled={number === 1}
                       aria-disabled={locked}
                       onClick={() => {
                         if (!locked) void actions.moveStep(step.id, number - 1, step.text);
                       }}
-                    >
-                      &uarr;
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label={`Move ${name} down`}
-                      title="Move down"
+                    />
+                    <IconButton
+                      icon="down"
+                      label={`Move ${name} down`}
+                      variant="ghost"
                       disabled={number === steps.length}
                       aria-disabled={locked}
                       onClick={() => {
                         if (!locked) void actions.moveStep(step.id, number + 1, step.text);
                       }}
-                    >
-                      &darr;
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label={`Edit ${name}`}
-                      title="Edit"
+                    />
+                    <IconButton
+                      icon="edit"
+                      label={`Edit ${name}`}
+                      variant="ghost"
                       aria-disabled={locked}
                       onClick={() => {
                         if (!locked) setMode({ kind: 'edit', id: step.id, text: step.text });
                       }}
-                    >
-                      <EditIcon />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label={`Remove ${name}`}
-                      title="Remove"
+                    />
+                    <IconButton
+                      icon="close"
+                      label={`Remove ${name}`}
+                      variant="ghost"
                       aria-disabled={locked}
                       onClick={() => {
                         if (!locked) setMode({ kind: 'remove', id: step.id, text: step.text });
                       }}
-                    >
-                      &times;
-                    </button>
+                    />
                   </span>
                 </div>
                 {confirming && (

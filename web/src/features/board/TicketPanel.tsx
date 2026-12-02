@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { IconButton } from '../../shared/ui/IconButton';
 import {
   useCallback,
   useEffect,
@@ -95,15 +96,13 @@ function PanelHead({
 }) {
   return (
     <div className="db-panel-head">
-      <button
-        type="button"
-        className="icon-btn db-panel-close"
-        aria-label="Close"
-        title="Close"
+      <IconButton
+        icon="close"
+        label="Close"
+        variant="ghost"
+        className="db-panel-close"
         onClick={onClose}
-      >
-        &times;
-      </button>
+      />
       <div className="db-panel-heading">
         <div className="db-panel-meta">
           <span className="card-id">{ticketKey}</span>

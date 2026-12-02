@@ -55,16 +55,3 @@
 .db-note-similar ul {
   margin: 0;
 }
-
-.link-btn {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-}
-
-.link-btn:hover {
-  text-decoration: underline;
-}

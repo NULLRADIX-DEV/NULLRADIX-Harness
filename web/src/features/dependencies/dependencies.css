@@ -125,7 +125,7 @@
   cursor: pointer;
 }
 
-.dep-graph-tools .icon-btn.on {
+.dep-graph-tools .btn.on {
   color: var(--accent);
 }
 

@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { PlainButton } from './Button';
+import { CloseIcon } from './icons';
 import './toast.css';
 
 export type ToastTone = 'neutral' | 'success' | 'danger';
@@ -95,7 +96,7 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) 
         </PlainButton>
       )}
       <PlainButton variant="ghost" className="toast-close" aria-label="Dismiss" onClick={onClose}>
-        &times;
+        <CloseIcon />
       </PlainButton>
     </div>
   );

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
 import { Alert } from '../../shared/ui/Alert';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
@@ -111,9 +112,7 @@ function ThemeRow({ theme, loadedAt }: { theme: CatalogTheme; loadedAt: number }
           {theme.verified && (
             <>
               {' '}
-              <span className="badge" title="The index is signed with the key of its source">
-                Verified
-              </span>
+              <Badge title="The index is signed with the key of its source">Verified</Badge>
             </>
           )}
         </div>

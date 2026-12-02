@@ -1,5 +1,7 @@
 import { useId, useState, type SubmitEvent } from 'react';
-import { FormError } from '../../shared/ui/FormError';
+import { CloseIcon } from '../../shared/ui/icons';
+import { fieldErrors, hasUnplacedProblem } from '../../shared/api/fieldErrors';
+import { FieldError, FormError } from '../../shared/ui/FormError';
 import type { Board } from '../boards/queries';
 import { PRIORITY_OPTIONS, isPriority, splitList } from '../tickets/labels';
 import {
@@ -18,6 +20,8 @@ import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { Combobox } from '../../shared/ui/Combobox';
 import { Select } from '../../shared/ui/Select';
 import { useTicketLabelChoices } from '../knownValues/queries';
+
+const SHOWN_FIELDS = ['title', 'description', 'labels', 'acceptance'];
 
 interface Draft {
   title: string;
@@ -69,6 +73,12 @@ export function NewTicketDialog({
   const create = useCreateTicket();
   const titleId = useId();
   const labelsId = useId();
+  const errorId = useId();
+  const problems = fieldErrors(create.error);
+  const aria = (field: string) =>
+    problems[field]
+      ? { 'aria-invalid': true as const, 'aria-describedby': `${errorId}-${field}` }
+      : {};
   const labels = useTicketLabelChoices(board.projectId, board.id);
   const dirty =
     draft.dependsOn.length > 0 ||
@@ -118,22 +128,26 @@ export function NewTicketDialog({
         <input
           value={draft.title}
           autoComplete="off"
+          {...aria('title')}
           onChange={(event) => {
             edit({ title: event.target.value });
           }}
         />
       </label>
+      <FieldError id={`${errorId}-title`} message={problems['title']} />
       <label className="field">
         <span>Description</span>
         <Input
           multiline
           rows={6}
+          {...aria('description')}
           value={draft.description}
           onChange={(text) => {
             edit({ description: text });
           }}
         />
       </label>
+      <FieldError id={`${errorId}-description`} message={problems['description']} />
       <div className="db-fields">
         <label className="field">
           <span>Priority</span>
@@ -145,20 +159,24 @@ export function NewTicketDialog({
             }}
           />
         </label>
-        <label className="field">
-          <span id={labelsId}>Labels</span>
-          <Combobox
-            aria-labelledby={labelsId}
-            value={draft.labels}
-            options={labels.options}
-            problem={labels.problem}
-            separator=","
-            placeholder="comma separated"
-            onChange={(text) => {
-              edit({ labels: text });
-            }}
-          />
-        </label>
+        <div>
+          <label className="field">
+            <span id={labelsId}>Labels</span>
+            <Combobox
+              aria-labelledby={labelsId}
+              {...aria('labels')}
+              value={draft.labels}
+              options={labels.options}
+              problem={labels.problem}
+              separator=","
+              placeholder="comma separated"
+              onChange={(text) => {
+                edit({ labels: text });
+              }}
+            />
+          </label>
+          <FieldError id={`${errorId}-labels`} message={problems['labels']} />
+        </div>
         <div className="field" role="group" aria-label="Depends on">
           <span>Depends on</span>
           {draft.dependsOn.length > 0 && (
@@ -175,7 +193,7 @@ export function NewTicketDialog({
                       edit({ dependsOn: draft.dependsOn.filter((each) => each !== key) });
                     }}
                   >
-                    &times;
+                    <CloseIcon />
                   </button>
                 </span>
               ))}
@@ -211,6 +229,7 @@ export function NewTicketDialog({
         <Input
           multiline
           rows={3}
+          {...aria('acceptance')}
           placeholder={ACCEPTANCE_QUESTION}
           value={draft.acceptance}
           onChange={(text) => {
@@ -218,7 +237,12 @@ export function NewTicketDialog({
           }}
         />
       </label>
-      <FormError message={createProblem(create.error)} />
+      <FieldError id={`${errorId}-acceptance`} message={problems['acceptance']} />
+      <FormError
+        message={
+          hasUnplacedProblem(create.error, SHOWN_FIELDS) ? createProblem(create.error) : null
+        }
+      />
       {asking ? (
         <DiscardPrompt
           onDiscard={onClose}

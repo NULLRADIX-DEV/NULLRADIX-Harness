@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
 import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
@@ -117,7 +118,7 @@ function InboxRow({
       {...dragProps}
     >
       <div className="inbox-main">
-        <span className="badge inbox-badge">{KIND_LABELS[item.kind]}</span>
+        <Badge className="inbox-badge">{KIND_LABELS[item.kind]}</Badge>
         <Link to={inboxTarget(item)} className="inbox-title">
           <span className="card-id">{shownKey(item)}</span> {item.title}
         </Link>

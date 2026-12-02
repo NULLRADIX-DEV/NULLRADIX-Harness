@@ -1,4 +1,5 @@
 import { useId, type CSSProperties } from 'react';
+import { Badge } from '../../shared/ui/Badge';
 import { THEME_LABEL } from '../themes/labels';
 import { THEME_LABELS, THEME_MODES, isThemeMode, type ThemeMode } from '../../shared/lib/theme';
 import type { Theme } from '../../shared/query/themes';
@@ -154,25 +155,26 @@ export function ThemeCards({
             </span>
             <span className="theme-card-chips">
               {card.builtIn ? (
-                <span className="theme-chip official">
+                <Badge tone="accent" className="theme-chip">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                     <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />
                     <path d="M9 12l2 2 4-4" />
                   </svg>
                   Built in
-                </span>
+                </Badge>
               ) : (
-                <span className="theme-chip">Installed</span>
+                <Badge className="theme-chip">Installed</Badge>
               )}
-              <span className="theme-chip">{SCHEME_LABEL[card.scheme]}</span>
+              <Badge className="theme-chip">{SCHEME_LABEL[card.scheme]}</Badge>
               {card.claude && (
-                <span className="theme-chip claude" title="Brings a theme for Claude">
+                <Badge tone="accent" className="theme-chip" title="Brings a theme for Claude">
                   Claude
-                </span>
+                </Badge>
               )}
               {card.code && (
-                <span
-                  className="theme-chip with-code"
+                <Badge
+                  tone="waiting"
+                  className="theme-chip"
                   title="Replaces parts of the interface with code"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -180,7 +182,7 @@ export function ThemeCards({
                     <path d="M16 7l5 5-5 5" />
                   </svg>
                   With code
-                </span>
+                </Badge>
               )}
             </span>
           </label>

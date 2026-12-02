@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
 import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { ACCOUNT_LABEL } from './labels';
@@ -268,7 +269,7 @@ function UsageLine({ account, status }: { account: Account; status: AccountStatu
     <div className="account-usage" aria-label={`Usage of ${account.name}`}>
       <div className="account-status">
         {status.email && <span className="account-email muted">{status.email}</span>}
-        {usage.plan && <span className="account-badge">{usage.plan}</span>}
+        {usage.plan && <Badge>{usage.plan}</Badge>}
         {account.enabled && (
           <span
             className={`account-login-state ${status.login?.state === 'running' ? 'waiting' : status.loggedIn ? 'connected' : 'disconnected'}`}
@@ -614,7 +615,7 @@ function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void 
       <span>{ACCOUNT_LABEL.runToken}</span>
       {account.hasRunToken ? (
         <>
-          <span className="account-badge">set</span>
+          <Badge>set</Badge>
           <IconButton
             icon="remove"
             disabled={clear.isPending}
@@ -676,14 +677,10 @@ function AccountRow({
           <h3>{account.name}</h3>
           <UsageLine account={account} status={status} />
           <div className="account-status">
-            {!account.configDir && <span className="account-badge">server login</span>}
-            {!account.enabled && <span className="account-badge">disabled</span>}
-            {account.enabled && account.fallback && <span className="account-badge">fallback</span>}
-            {paused && (
-              <span className="account-badge waiting">
-                paused until {resetTime(account.pausedUntil)}
-              </span>
-            )}
+            {!account.configDir && <Badge>server login</Badge>}
+            {!account.enabled && <Badge>disabled</Badge>}
+            {account.enabled && account.fallback && <Badge>fallback</Badge>}
+            {paused && <Badge tone="waiting">paused until {resetTime(account.pausedUntil)}</Badge>}
           </div>
         </div>
       </div>

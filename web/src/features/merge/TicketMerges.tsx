@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
 import { canRetry, retryText } from './messages';
 import { mergesQuery, type MergeJob } from './queries';
 import { useRetryMerge } from './retry';
@@ -25,7 +26,7 @@ function JobLine({ job }: { job: MergeJob }) {
       : PHASES[job.phase];
   return (
     <li className="merge-job">
-      <span className="badge">{phase}</span> <span className="mono">{job.branch}</span>
+      <Badge>{phase}</Badge> <span className="mono">{job.branch}</span>
       {result}
       <span className="muted">{` / ${new Date(job.queuedAt).toLocaleString()}`}</span>
       {job.problem && <p className="muted">{job.problem}</p>}

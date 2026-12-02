@@ -145,14 +145,9 @@ function RunCard({
           <span className="overview-frees">frees {String(worker.unlocks)}</span>
         )}
         {run.subject && (
-          <button
-            type="button"
-            className="link-btn"
-            aria-label={`Output of ${run.subject}`}
-            onClick={onShow}
-          >
+          <Button className="link" aria-label={`Output of ${run.subject}`} onClick={onShow}>
             Output
-          </button>
+          </Button>
         )}
       </div>
     </li>
@@ -434,15 +429,14 @@ export function DispatcherOverview({
                   </span>
                 )}
                 <ResearchStats research={overview.research} />
-                <button
-                  type="button"
-                  className="link-btn"
+                <Button
+                  className="link"
                   onClick={() => {
                     setShowLog(true);
                   }}
                 >
                   Show the log
-                </button>
+                </Button>
               </div>
               {retryUntil !== null && (
                 <p className="muted">

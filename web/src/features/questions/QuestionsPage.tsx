@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
 import { Alert } from '../../shared/ui/Alert';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
@@ -55,20 +56,16 @@ function QuestionRow({
         <span className="qx-row-title">{question.title}</span>
         <span className="chips">
           {question.state !== 'open' && (
-            <span className={`badge qx-state-${question.state}`}>
-              {STATE_LABELS[question.state]}
-            </span>
+            <Badge className={`qx-state-${question.state}`}>{STATE_LABELS[question.state]}</Badge>
           )}
-          {question.ready && <span className="badge waiting">Ready</span>}
+          {question.ready && <Badge tone="waiting">Ready</Badge>}
           {question.waitingOn.length > 0 && (
-            <span className="badge">
-              waits on {question.waitingOn.map((w) => w.key).join(', ')}
-            </span>
+            <Badge>waits on {question.waitingOn.map((w) => w.key).join(', ')}</Badge>
           )}
           {question.researched && (
-            <span className="badge">
+            <Badge>
               {question.optionCount === 1 ? '1 option' : `${String(question.optionCount)} options`}
-            </span>
+            </Badge>
           )}
           {question.tickets.map((ticket) => (
             <span key={ticket.key} className="tag">
@@ -204,7 +201,7 @@ export function QuestionsPage() {
             >
               <span aria-hidden="true">&rsaquo;</span>
               <span className="qx-vertical">Questions</span>
-              <span className="badge">{shown.length}</span>
+              <Badge>{shown.length}</Badge>
             </button>
           )}
           <section className="qx-list" aria-label="Question list" hidden={!listOpen}>

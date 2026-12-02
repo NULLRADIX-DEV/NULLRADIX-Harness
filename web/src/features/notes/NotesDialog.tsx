@@ -1,4 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
+import { IconButton } from '../../shared/ui/IconButton';
 import { useId, useRef, useState, type SubmitEvent } from 'react';
 import { ApiProblemError, type SimilarNote } from '../../shared/api/errors';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
@@ -213,16 +215,14 @@ export function NotesDialog({
     >
       <div className="db-notes-head">
         <h2 id={titleId}>Notes on {board.name}</h2>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close notes"
+        <IconButton
+          icon="close"
+          label="Close notes"
+          variant="ghost"
           onClick={() => {
             leave(onClose);
           }}
-        >
-          x
-        </button>
+        />
       </div>
       {leaving && (
         <DiscardPrompt
@@ -309,15 +309,14 @@ export function NotesDialog({
                   </Button>
                 )}
                 {each.state !== 'open' && each.ticketKey && (
-                  <button
-                    type="button"
-                    className="link-btn"
+                  <Button
+                    className="link"
                     onClick={() => {
                       if (each.ticketKey) open(each.ticketKey);
                     }}
                   >
                     already {each.ticketKey}
-                  </button>
+                  </Button>
                 )}
               </li>
             ))}
@@ -354,42 +353,37 @@ export function NotesDialog({
           <li key={note.number} className="db-note">
             <div className="chips">
               <span className="tag mono">#{note.number}</span>
-              {note.state === 'open' && <span className="badge waiting">open</span>}
+              {note.state === 'open' && <Badge tone="waiting">open</Badge>}
               {note.state === 'promoted' && note.ticketKey && (
-                <span className="badge">
+                <Badge>
                   promoted to{' '}
-                  <button
-                    type="button"
-                    className="link-btn"
+                  <Button
+                    className="link"
                     onClick={() => {
                       if (note.ticketKey) open(note.ticketKey);
                     }}
                   >
                     {note.ticketKey}
-                  </button>
-                </span>
+                  </Button>
+                </Badge>
               )}
-              {note.state === 'dropped' && (
-                <span className="badge blocked">dropped: {note.reason}</span>
-              )}
+              {note.state === 'dropped' && <Badge tone="blocked">dropped: {note.reason}</Badge>}
               {note.source && (
-                <button
-                  type="button"
-                  className="link-btn"
+                <Button
+                  className="link"
                   onClick={() => {
                     if (note.source) open(note.source);
                   }}
                 >
                   from {note.source}
-                </button>
+                </Button>
               )}
               {note.seenCount > 1 && (
-                <span
-                  className="badge"
+                <Badge
                   title={note.seenIn.length > 0 ? `also at ${note.seenIn.join(', ')}` : undefined}
                 >
                   seen {note.seenCount} times
-                </span>
+                </Badge>
               )}
               {note.labels.map((label) => (
                 <span key={label} className="tag">

@@ -5,7 +5,7 @@ import { BOARD_ID, board, boardServer, cardOf, entry, ticket } from '../../test/
 import { choose } from '../../test/select';
 import { FakeEventSource } from '../../test/eventSource';
 import { statusDto } from '../../test/dispatcherFixture';
-import { json } from '../../test/fakeApi';
+import { json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
 import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
@@ -445,6 +445,27 @@ describe('BoardPage', () => {
       `POST /api/v1/projects/${board().projectId}/boards/${BOARD_ID}/tickets`,
     );
     expect(await requests.at(-1)?.clone().json()).toMatchObject({ allowDuplicate: true });
+  });
+
+  it('shows a field problem under its field and keeps the form message for the rest', async () => {
+    const { api } = boardServer();
+    api.set(`POST /api/v1/projects/${board().projectId}/boards/${BOARD_ID}/tickets`, () =>
+      problem(422, 'validation', 'The ticket is invalid.', [
+        { field: 'title', message: 'The title is too long.' },
+      ]),
+    );
+    renderApp('/board');
+    await screen.findByText('Show the board');
+    await userEvent.click(screen.getByRole('button', { name: 'New ticket' }));
+    const form = dialog();
+    await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Long');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
+
+    const title = form.getByRole('textbox', { name: 'Title' });
+    expect(await form.findByText('The title is too long.')).toBeInTheDocument();
+    expect(title).toHaveAttribute('aria-invalid', 'true');
+    expect(title).toHaveAccessibleDescription('The title is too long.');
+    expect(form.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('asks before it discards the input of a new ticket', async () => {

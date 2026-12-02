@@ -109,7 +109,7 @@ describe('SessionDetailPage', () => {
     const todos = screen.getByRole('region', { name: 'Todos' });
     expect(within(todos).getByText('Write tests')).toBeInTheDocument();
 
-    const transcript = await screen.findByLabelText('Transcript');
+    const transcript = await screen.findByLabelText('Transcript', { selector: '.tx-scroll' });
     await within(transcript).findByText('Please fix the login');
     expect(within(transcript).getByText('Please fix the login')).toBeInTheDocument();
     expect(within(transcript).getByText('Thought for 2 s')).toBeInTheDocument();

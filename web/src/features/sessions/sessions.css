@@ -114,14 +114,7 @@
 }
 
 .sd-tabs {
-  display: flex;
-  gap: var(--space-2);
   margin: var(--space-4) 0 var(--space-3);
-}
-
-.sd-tabs .btn.on {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 .tx-wrap {

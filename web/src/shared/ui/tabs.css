@@ -1,0 +1,42 @@
+.tabs {
+  position: relative;
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs-tab {
+  flex: none;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast);
+}
+
+.tabs-tab:hover {
+  color: var(--text);
+}
+
+.tabs-tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tabs-indicator {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: var(--tab-width);
+  height: 2px;
+  background: var(--accent);
+  transform: translateX(var(--tab-left));
+  transition:
+    transform var(--duration-base) var(--ease-out),
+    width var(--duration-base) var(--ease-out);
+}

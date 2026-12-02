@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { IconButton } from '../../shared/ui/IconButton';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -260,19 +261,14 @@ export function DependencyGraphDialog({
             }}
           />
           <div className="dep-graph-zoom" role="group" aria-label="Zoom">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Zoom out"
-              title="Zoom out"
+            <IconButton
+              icon="zoomOut"
+              label="Zoom out"
+              variant="ghost"
               onClick={() => {
                 zoomCentered(1 / ZOOM_STEP);
               }}
-            >
-              <Icon>
-                <path d="M5 12h14" />
-              </Icon>
-            </button>
+            />
             <button
               type="button"
               className="dep-graph-zoom-value"
@@ -282,72 +278,35 @@ export function DependencyGraphDialog({
             >
               {Math.round(view.scale * 100)} %
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Zoom in"
-              title="Zoom in"
+            <IconButton
+              icon="zoomIn"
+              label="Zoom in"
+              variant="ghost"
               onClick={() => {
                 zoomCentered(ZOOM_STEP);
               }}
-            >
-              <Icon>
-                <path d="M12 5v14" />
-                <path d="M5 12h14" />
-              </Icon>
-            </button>
-            <button type="button" className="icon-btn" aria-label="Fit" title="Fit" onClick={fit}>
-              <Icon>
-                <path d="M8 3H5a2 2 0 0 0-2 2v3" />
-                <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
-                <path d="M3 16v3a2 2 0 0 0 2 2h3" />
-                <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
-              </Icon>
-            </button>
+            />
+            <IconButton icon="fit" label="Fit" variant="ghost" onClick={fit} />
           </div>
-          <button
-            type="button"
-            className={showLegend ? 'icon-btn on' : 'icon-btn'}
+          <IconButton
+            icon="legend"
+            label="Legend"
+            variant="ghost"
+            className={showLegend ? 'on' : ''}
             aria-pressed={showLegend}
-            aria-label="Legend"
-            title="Legend"
             onClick={() => {
               setShowLegend((shown) => !shown);
             }}
-          >
-            <Icon size={18}>
-              <path d="M10 6h10" />
-              <path d="M10 12h10" />
-              <path d="M10 18h10" />
-              <path d="M4 6h1M4 12h1M4 18h1" />
-            </Icon>
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Reload"
-            title="Reload"
+          />
+          <IconButton
+            icon="refresh"
+            label="Reload"
+            variant="ghost"
             onClick={() => {
               void query.refetch();
             }}
-          >
-            <Icon size={18}>
-              <path d="M21 12a9 9 0 1 1-2.6-6.4" />
-              <path d="M21 3v6h-6" />
-            </Icon>
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close"
-            title="Close"
-            onClick={onClose}
-          >
-            <Icon size={18}>
-              <path d="M18 6 6 18" />
-              <path d="M6 6l12 12" />
-            </Icon>
-          </button>
+          />
+          <IconButton icon="close" label="Close" variant="ghost" onClick={onClose} />
         </div>
       </header>
       {showLegend && <Legend />}

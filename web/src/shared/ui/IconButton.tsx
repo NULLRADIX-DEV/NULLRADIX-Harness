@@ -1,7 +1,20 @@
 import type { ButtonProps } from '@nullradix/theme-sdk';
 import { Button } from './Button';
 import { Tooltip } from './Tooltip';
-import { AddIcon, EditIcon, RemoveIcon, StrokeIcon } from './icons';
+import {
+  AddIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  EditIcon,
+  FitIcon,
+  LegendIcon,
+  RemoveIcon,
+  StarIcon,
+  StrokeIcon,
+  ZoomOutIcon,
+} from './icons';
 
 const icons = {
   add: <AddIcon />,
@@ -12,6 +25,15 @@ const icons = {
     </StrokeIcon>
   ),
   remove: <RemoveIcon />,
+  close: <CloseIcon />,
+  up: <ArrowUpIcon />,
+  down: <ArrowDownIcon />,
+  chevronDown: <ChevronDownIcon />,
+  star: <StarIcon />,
+  zoomIn: <AddIcon />,
+  zoomOut: <ZoomOutIcon />,
+  fit: <FitIcon />,
+  legend: <LegendIcon />,
   refresh: (
     <StrokeIcon>
       <path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 13-3.7L20 10M4 14l2.4 4.7A8 8 0 0 0 19.4 15" />

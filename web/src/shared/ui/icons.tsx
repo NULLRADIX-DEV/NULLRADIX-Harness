@@ -115,3 +115,75 @@ export function SearchIcon() {
     </LineIcon>
   );
 }
+
+export function CloseIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </StrokeIcon>
+  );
+}
+
+export function ChevronDownIcon() {
+  return (
+    <StrokeIcon>
+      <path d="m6 9 6 6 6-6" />
+    </StrokeIcon>
+  );
+}
+
+export function ChevronRightIcon() {
+  return (
+    <StrokeIcon>
+      <path d="m9 6 6 6-6 6" />
+    </StrokeIcon>
+  );
+}
+
+export function ArrowUpIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M12 19V5m-6 6 6-6 6 6" />
+    </StrokeIcon>
+  );
+}
+
+export function ArrowDownIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M12 5v14m-6-6 6 6 6-6" />
+    </StrokeIcon>
+  );
+}
+
+export function StarIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z" />
+    </StrokeIcon>
+  );
+}
+
+export function ZoomOutIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M5 12h14" />
+    </StrokeIcon>
+  );
+}
+
+export function FitIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
+    </StrokeIcon>
+  );
+}
+
+export function LegendIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M10 6h10M10 12h10M10 18h10M4 6h1M4 12h1M4 18h1" />
+    </StrokeIcon>
+  );
+}
