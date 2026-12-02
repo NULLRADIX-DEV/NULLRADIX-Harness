@@ -43,6 +43,7 @@ struct ScriptedSource {
     active: AtomicUsize,
     most_active: AtomicUsize,
     failing: Mutex<bool>,
+    packages: Mutex<Vec<CodePackage>>,
 }
 
 impl ScriptedSource {
@@ -58,6 +59,10 @@ impl ScriptedSource {
             active: AtomicUsize::new(0),
             most_active: AtomicUsize::new(0),
             failing: Mutex::new(false),
+            packages: Mutex::new(vec![CodePackage {
+                dir: String::new(),
+                name: "arches".to_owned(),
+            }]),
         });
         (source, receiver)
     }
@@ -136,10 +141,7 @@ impl CodeSource for ScriptedSource {
                     size: content.len() as u64,
                 })
                 .collect(),
-            packages: vec![CodePackage {
-                dir: String::new(),
-                name: "arches".to_owned(),
-            }],
+            packages: self.packages.lock().unwrap().clone(),
             skipped: 2,
         })
     }
@@ -521,6 +523,22 @@ async fn a_second_trigger_leaves_a_repository_to_the_run_that_holds_it() {
 struct Flaky {
     inner: Arc<Store>,
     fail_matching: Mutex<bool>,
+    /// Saving an index as finished fails while set.
+    fail_finish: Mutex<bool>,
+    largest_removal: AtomicUsize,
+    matching_threads: Mutex<Vec<std::thread::ThreadId>>,
+}
+
+impl Flaky {
+    fn over(inner: &Arc<Store>) -> Arc<Self> {
+        Arc::new(Self {
+            inner: inner.clone(),
+            fail_matching: Mutex::new(false),
+            fail_finish: Mutex::new(false),
+            largest_removal: AtomicUsize::new(0),
+            matching_threads: Mutex::new(Vec::new()),
+        })
+    }
 }
 
 #[async_trait]
@@ -534,6 +552,9 @@ impl CodeIndexRepository for Flaky {
     }
 
     async fn save(&self, next: &CodeIndex, expected: Version) -> Result<bool, AppError> {
+        if next.state() == IndexState::Idle && *self.fail_finish.lock().unwrap() {
+            return Err(AppError::unavailable("flaky", "the database went away"));
+        }
         self.inner.save(next, expected).await
     }
 
@@ -551,6 +572,8 @@ impl CodeIndexRepository for Flaky {
         removed: &[String],
         files: &[IndexedFile],
     ) -> Result<Vec<String>, AppError> {
+        self.largest_removal
+            .fetch_max(removed.len(), Ordering::SeqCst);
         self.inner.replace_files(index, removed, files).await
     }
 
@@ -571,6 +594,10 @@ impl CodeIndexRepository for Flaky {
     }
 
     async fn set_targets(&self, targets: &[EdgeTarget]) -> Result<(), AppError> {
+        self.matching_threads
+            .lock()
+            .unwrap()
+            .push(std::thread::current().id());
         self.inner.set_targets(targets).await
     }
 
@@ -606,10 +633,8 @@ impl CodeIndexRepository for Flaky {
 #[tokio::test]
 async fn a_run_that_failed_while_matching_is_finished_by_the_next_one_with_no_file_changed() {
     let mut h = harness().await;
-    let flaky = Arc::new(Flaky {
-        inner: h.store.clone(),
-        fail_matching: Mutex::new(true),
-    });
+    let flaky = Flaky::over(&h.store);
+    *flaky.fail_matching.lock().unwrap() = true;
     h.service = Arc::new(CodeMapService::new(CodeMapParts {
         indexes: flaky.clone(),
         checkouts: h.store.clone(),
@@ -1016,4 +1041,127 @@ async fn this_repository_can_be_indexed() {
         .unwrap()
         .len();
     println!("database bytes: {size}");
+}
+
+async fn with_flaky(h: &mut Harness) -> Arc<Flaky> {
+    let flaky = Flaky::over(&h.store);
+    h.service = Arc::new(CodeMapService::new(CodeMapParts {
+        indexes: flaky.clone(),
+        checkouts: h.store.clone(),
+        source: h.source.clone(),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: h.runner,
+        shutdown: h.shutdown.clone(),
+        check_every: Duration::from_hours(1),
+    }));
+    flaky
+}
+
+#[tokio::test]
+async fn a_run_that_cannot_record_its_end_does_not_leave_the_index_indexing() {
+    let mut h = harness().await;
+    let flaky = with_flaky(&mut h).await;
+    let repository = arches(&h).await;
+    *flaky.fail_finish.lock().unwrap() = true;
+    let error = h.service.index(repository).await.unwrap_err();
+    assert_eq!(error.code(), "flaky");
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Failed));
+    *flaky.fail_finish.lock().unwrap() = false;
+    // not Busy: the next trigger indexes
+    h.indexed(repository).await;
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Idle));
+}
+
+#[tokio::test]
+async fn matching_references_runs_off_the_async_runtime() {
+    let mut h = harness().await;
+    let flaky = with_flaky(&mut h).await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    let here = std::thread::current().id();
+    let threads = flaky.matching_threads.lock().unwrap().clone();
+    assert!(!threads.is_empty());
+    assert!(threads.iter().all(|thread| *thread != here));
+}
+
+#[tokio::test]
+async fn files_that_vanished_are_removed_in_parts() {
+    let mut h = harness().await;
+    let flaky = with_flaky(&mut h).await;
+    for number in 0..450 {
+        h.source
+            .set(ROOT, &format!("src/f{number}.rs"), "pub fn f() {}\n");
+    }
+    let repository = h.repository("arches", ROOT).await;
+    h.indexed(repository).await;
+    assert_eq!(flaky.largest_removal.load(Ordering::SeqCst), 0);
+    h.source.files.lock().unwrap().clear();
+    let report = h.indexed(repository).await;
+    assert_eq!(report.removed, 450);
+    assert_eq!(report.counts.files, 0);
+    let largest = flaky.largest_removal.load(Ordering::SeqCst);
+    assert!(largest > 0 && largest < 450, "{largest}");
+}
+
+#[tokio::test]
+async fn a_renamed_or_added_package_names_the_rust_files_again() {
+    let h = harness().await;
+    h.source.set(ROOT, "src/a.rs", "pub fn top() {}\n");
+    h.source
+        .set(ROOT, "web/b.ts", "export function view() {}\n");
+    let repository = h.repository("arches", ROOT).await;
+    h.indexed(repository).await;
+    h.symbol(repository, "arches::a::top").await;
+    assert_eq!(h.indexed(repository).await.parsed, 0);
+
+    *h.source.packages.lock().unwrap() = vec![CodePackage {
+        dir: String::new(),
+        name: "renamed".to_owned(),
+    }];
+    let renamed = h.indexed(repository).await;
+    assert_eq!(
+        (renamed.parsed, renamed.unchanged),
+        (1, 1),
+        "only the Rust file"
+    );
+    h.symbol(repository, "renamed::a::top").await;
+    let old = SymbolQuery::parse("arches::a", Vec::new(), None).unwrap();
+    assert!(
+        h.service
+            .find_symbols(repository, &old)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // a Cargo.toml nearer to the file takes it over
+    h.source.packages.lock().unwrap().push(CodePackage {
+        dir: "src".to_owned(),
+        name: "inner".to_owned(),
+    });
+    assert_eq!(h.indexed(repository).await.parsed, 1);
+    h.symbol(repository, "inner::a::top").await;
+}
+
+#[tokio::test]
+async fn a_failed_run_is_tried_again_at_a_later_check_with_a_growing_pause() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    *h.source.failing.lock().unwrap() = true;
+    // check 1 queues it, the run fails; check 2 is inside the pause, check 3 is not
+    assert_eq!(h.service.queue_moved().await, vec![repository]);
+    assert!(h.service.index(repository).await.is_err());
+    assert!(h.service.queue_moved().await.is_empty());
+    assert_eq!(h.service.queue_moved().await, vec![repository]);
+    assert!(h.service.index(repository).await.is_err());
+    // the second failure waits longer: checks 4 to 6 pass over it
+    for _ in 0..3 {
+        assert!(h.service.queue_moved().await.is_empty());
+    }
+    assert_eq!(h.service.queue_moved().await, vec![repository]);
+    *h.source.failing.lock().unwrap() = false;
+    h.indexed(repository).await;
+    // done: no more retries once the head is the one indexed
+    assert!(h.service.queue_moved().await.is_empty());
 }

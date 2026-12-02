@@ -222,6 +222,7 @@ pub struct CodeMapService {
     check_every: Duration,
     pending: Mutex<BTreeSet<Id<Repository>>>,
     fingerprints: Mutex<HashMap<Id<Repository>, String>>,
+    retries: Mutex<Retries>,
     wake: Notify,
 }
 
@@ -231,6 +232,17 @@ impl std::fmt::Debug for CodeMapService {
     }
 }
 
+/// Checks passed and the repositories whose last run failed, with when to try again.
+#[derive(Default)]
+struct Retries {
+    ticks: u64,
+    /// Failures in a row and the check before which the repository is left alone.
+    failed: HashMap<Id<Repository>, (u32, u64)>,
+}
+
+/// Checks a failing repository waits at most before it is tried again.
+const BACKOFF_MAX: u64 = 120;
+
 /// What one indexing run has done so far.
 struct Pass {
     report: IndexReport,
@@ -238,6 +250,8 @@ struct Pass {
     old_names: BTreeSet<String>,
     new_names: BTreeSet<String>,
     changed: bool,
+    /// The state of the checkout the run started from.
+    fingerprint: Option<String>,
 }
 
 /// What reading one file came to.
@@ -265,6 +279,7 @@ impl CodeMapService {
             check_every: parts.check_every,
             pending: Mutex::new(BTreeSet::new()),
             fingerprints: Mutex::new(HashMap::new()),
+            retries: Mutex::new(Retries::default()),
             wake: Notify::new(),
         }
     }
@@ -335,41 +350,67 @@ impl CodeMapService {
         if !self.indexes.save(&claimed, stored.version()).await? {
             return Ok(IndexOutcome::Busy);
         }
-        if stored.is_elsewhere(&root) {
-            self.indexes.forget_files(claimed.id()).await?;
-        }
-        let complete = stored.state() == IndexState::Idle && !stored.is_elsewhere(&root);
-        let outcome = self.run(&claimed, &root, repository, complete).await;
-        match outcome {
-            Ok(report) => {
+        let elsewhere = stored.is_elsewhere(&root);
+        let complete = stored.state() == IndexState::Idle && !elsewhere;
+        let outcome = self
+            .run(&claimed, &root, repository, complete, elsewhere)
+            .await;
+        let error = match outcome {
+            Ok((report, fingerprint)) => {
                 let finished =
                     claimed.finished(report.commit.as_deref(), report.counts, self.clock.now());
-                self.settle(&finished, claimed.version()).await?;
-                tracing::info!(
-                    %repository,
-                    parsed = report.parsed,
-                    unchanged = report.unchanged,
-                    removed = report.removed,
-                    skipped = report.skipped,
-                    files = report.counts.files,
-                    symbols = report.counts.symbols,
-                    edges = report.counts.edges,
-                    "code map updated"
-                );
-                Ok(IndexOutcome::Indexed(report))
-            }
-            Err(error) => {
-                let counts = self
-                    .indexes
-                    .counts(claimed.id())
-                    .await
-                    .unwrap_or_else(|_| claimed.counts());
-                let failed = claimed.failed(&error.to_string(), counts, self.clock.now());
-                if let Err(second) = self.settle(&failed, claimed.version()).await {
-                    tracing::warn!(%second, "cannot record the failed indexing");
+                match self.settle(&finished, claimed.version()).await {
+                    Ok(()) => {
+                        self.succeeded(repository, fingerprint);
+                        tracing::info!(
+                            %repository,
+                            parsed = report.parsed,
+                            unchanged = report.unchanged,
+                            removed = report.removed,
+                            skipped = report.skipped,
+                            files = report.counts.files,
+                            symbols = report.counts.symbols,
+                            edges = report.counts.edges,
+                            "code map updated"
+                        );
+                        return Ok(IndexOutcome::Indexed(report));
+                    }
+                    Err(error) => error,
                 }
-                Err(error)
             }
+            Err(error) => error,
+        };
+        self.failed(&claimed, repository, &error).await;
+        Err(error)
+    }
+
+    /// Every way out of a claimed run ends here or in `finished`, so no index stays indexing.
+    async fn failed(&self, claimed: &CodeIndex, repository: Id<Repository>, error: &AppError) {
+        let counts = self
+            .indexes
+            .counts(claimed.id())
+            .await
+            .unwrap_or_else(|_| claimed.counts());
+        let failed = claimed.failed(&error.to_string(), counts, self.clock.now());
+        if let Err(second) = self.settle(&failed, claimed.version()).await {
+            tracing::warn!(%second, "cannot record the failed indexing");
+        }
+        // forgetting the state it was seen at makes the next check try again, after a pause
+        self.fingerprints.lock().remove(&repository);
+        let mut retries = self.retries.lock();
+        let attempts = retries
+            .failed
+            .get(&repository)
+            .map_or(0, |(attempts, _)| *attempts);
+        let pause = (2_u64 << attempts.min(6)).min(BACKOFF_MAX);
+        let next = retries.ticks + pause;
+        retries.failed.insert(repository, (attempts + 1, next));
+    }
+
+    fn succeeded(&self, repository: Id<Repository>, fingerprint: Option<String>) {
+        self.retries.lock().failed.remove(&repository);
+        if let Some(fingerprint) = fingerprint {
+            self.fingerprints.lock().insert(repository, fingerprint);
         }
     }
 
@@ -390,7 +431,11 @@ impl CodeMapService {
         root: &str,
         repository: Id<Repository>,
         complete: bool,
-    ) -> Result<IndexReport, AppError> {
+        elsewhere: bool,
+    ) -> Result<(IndexReport, Option<String>), AppError> {
+        if elsewhere {
+            self.indexes.forget_files(index.id()).await?;
+        }
         let root_path = PathBuf::from(root);
         let head = self.read_head(&root_path, repository).await?;
         let folder = root_path.clone();
@@ -414,6 +459,7 @@ impl CodeMapService {
             .collect();
         vanished.sort_unstable();
         let mut pass = Pass {
+            fingerprint: head.as_ref().map(|head| head.fingerprint.clone()),
             report: IndexReport {
                 skipped: scan.skipped,
                 commit: head.and_then(|head| head.commit),
@@ -425,23 +471,21 @@ impl CodeMapService {
         };
         if !vanished.is_empty() {
             pass.report.removed = vanished.len();
-            let dropped = self
-                .indexes
-                .replace_files(index.id(), &vanished, &[])
-                .await?;
-            pass.old_names.extend(dropped);
+            // one write at a time stays short, so a branch switch does not hold the writer
+            for part in vanished.chunks(CHUNK) {
+                let dropped = self.indexes.replace_files(index.id(), part, &[]).await?;
+                pass.old_names.extend(dropped);
+            }
         }
+        let package_key = Arc::new(package_key(&scan.packages));
         let packages = Arc::new(scan.packages);
         let known = Arc::new(known);
         for chunk in scan.files.chunks(CHUNK) {
             if self.shutdown.is_cancelled() {
-                return Err(AppError::unavailable(
-                    "code-index-stopped",
-                    "the daemon stopped before the indexing finished",
-                ));
+                return Err(stopped());
             }
             let processed = self
-                .process(&root_path, chunk.to_vec(), &packages, &known)
+                .process(&root_path, chunk.to_vec(), &packages, &package_key, &known)
                 .await?;
             self.take_in(index.id(), processed, &known, &mut pass)
                 .await?;
@@ -458,10 +502,10 @@ impl CodeMapService {
             skipped: pass.report.skipped,
             ..self.indexes.counts(index.id()).await?
         };
-        Ok(pass.report)
+        Ok((pass.report, pass.fingerprint))
     }
 
-    /// The state of the checkout; the repository is noted as seen at that state.
+    /// The state of the checkout.
     async fn read_head(
         &self,
         root: &Path,
@@ -472,12 +516,7 @@ impl CodeMapService {
             .await
             .map_err(AppError::internal)?;
         match head {
-            Ok(head) => {
-                self.fingerprints
-                    .lock()
-                    .insert(repository, head.fingerprint.clone());
-                Ok(Some(head))
-            }
+            Ok(head) => Ok(Some(head)),
             Err(error) => {
                 tracing::debug!(%repository, %error, "cannot read the state of the checkout");
                 Ok(None)
@@ -528,27 +567,34 @@ impl CodeMapService {
         root: &Path,
         files: Vec<SourceFile>,
         packages: &Arc<Vec<CodePackage>>,
+        package_key: &Arc<String>,
         known: &Arc<HashMap<String, String>>,
     ) -> Result<Vec<Processed>, AppError> {
         let (source, parser) = (Arc::clone(&self.source), Arc::clone(&self.parser));
         let (root, packages, known) = (root.to_path_buf(), Arc::clone(packages), Arc::clone(known));
-        task::spawn_blocking(move || {
-            files
-                .into_iter()
-                .map(|file| {
-                    read_and_parse(
-                        source.as_ref(),
-                        parser.as_ref(),
-                        &root,
-                        &packages,
-                        &known,
-                        file,
-                    )
-                })
-                .collect()
+        let (key, shutdown) = (Arc::clone(package_key), self.shutdown.clone());
+        let processed = task::spawn_blocking(move || {
+            let mut processed = Vec::with_capacity(files.len());
+            for file in files {
+                // a stop is seen between files, not only between chunks
+                if shutdown.is_cancelled() {
+                    return None;
+                }
+                processed.push(read_and_parse(
+                    source.as_ref(),
+                    parser.as_ref(),
+                    &root,
+                    &packages,
+                    &key,
+                    &known,
+                    file,
+                ));
+            }
+            Some(processed)
         })
         .await
-        .map_err(AppError::internal)
+        .map_err(AppError::internal)?;
+        processed.ok_or_else(stopped)
     }
 
     /// Matches every reference still without a target; how many found one.
@@ -557,29 +603,36 @@ impl CodeMapService {
             self.indexes.release_by_name(index, touched).await?;
         }
         let symbols = self.indexes.symbols(index).await?;
-        let matcher = Resolver::new(&symbols);
-        let mut after = None;
-        let mut linked = 0;
-        loop {
-            let page = self.indexes.unresolved(index, after, RESOLVE_PAGE).await?;
-            let Some(last) = page.last() else {
-                break;
-            };
-            after = Some(last.id);
-            let found: Vec<EdgeTarget> = matcher
-                .resolve_all(&page)
-                .into_iter()
-                .filter(|target| target.target.is_some())
-                .collect();
-            linked += found.len();
-            if !found.is_empty() {
-                self.indexes.set_targets(&found).await?;
+        let indexes = Arc::clone(&self.indexes);
+        let runtime = tokio::runtime::Handle::current();
+        // the matching is CPU work over every symbol, so it runs off the async runtime
+        task::spawn_blocking(move || {
+            let matcher = Resolver::new(&symbols);
+            let mut after = None;
+            let mut linked = 0;
+            loop {
+                let page = runtime.block_on(indexes.unresolved(index, after, RESOLVE_PAGE))?;
+                let Some(last) = page.last() else {
+                    break;
+                };
+                after = Some(last.id);
+                let found: Vec<EdgeTarget> = matcher
+                    .resolve_all(&page)
+                    .into_iter()
+                    .filter(|target| target.target.is_some())
+                    .collect();
+                linked += found.len();
+                if !found.is_empty() {
+                    runtime.block_on(indexes.set_targets(&found))?;
+                }
+                if page.len() < RESOLVE_PAGE as usize {
+                    break;
+                }
             }
-            if page.len() < RESOLVE_PAGE as usize {
-                break;
-            }
-        }
-        Ok(linked)
+            Ok(linked)
+        })
+        .await
+        .map_err(AppError::internal)?
     }
 
     /// Queues the repositories whose checkout moved since they were last indexed; the ones queued.
@@ -592,7 +645,21 @@ impl CodeMapService {
             }
         };
         let mut queued = Vec::new();
+        let ticks = {
+            let mut retries = self.retries.lock();
+            retries.ticks += 1;
+            retries.ticks
+        };
         for (repository, root) in roots {
+            let waiting = self
+                .retries
+                .lock()
+                .failed
+                .get(&repository)
+                .is_some_and(|(_, next)| ticks < *next);
+            if waiting {
+                continue;
+            }
             let source = Arc::clone(&self.source);
             let state = task::spawn_blocking(move || source.head(Path::new(&root))).await;
             let Ok(Ok(head)) = state else {
@@ -694,12 +761,41 @@ impl CodeMapService {
     }
 }
 
+fn stopped() -> AppError {
+    AppError::unavailable(
+        "code-index-stopped",
+        "the daemon stopped before the indexing finished",
+    )
+}
+
+/// The packages as one text, so a change of any of them shows in the hash of Rust files.
+fn package_key(packages: &[CodePackage]) -> String {
+    let mut entries: Vec<String> = packages
+        .iter()
+        .map(|package| format!("{}={}", package.dir, package.name))
+        .collect();
+    entries.sort_unstable();
+    entries.join("\n")
+}
+
+/// What a file is stored under: its content, and for Rust the packages its names depend on.
+fn content_hash(language: CodeLanguage, bytes: &[u8], package_key: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(bytes);
+    if language == CodeLanguage::Rust {
+        digest.update(b"\0");
+        digest.update(package_key.as_bytes());
+    }
+    hex(&digest.finalize())
+}
+
 /// One file: hashed, and parsed when its hash is new.
 fn read_and_parse(
     source: &dyn CodeSource,
     parser: &dyn CodeParser,
     root: &Path,
     packages: &[CodePackage],
+    package_key: &str,
     known: &HashMap<String, String>,
     file: SourceFile,
 ) -> Processed {
@@ -719,7 +815,7 @@ fn read_and_parse(
             };
         }
     };
-    let hash = hex(&Sha256::digest(&bytes));
+    let hash = content_hash(file.language, &bytes, package_key);
     if known.get(&file.path) == Some(&hash) {
         return Processed::Unchanged;
     }
@@ -840,6 +936,7 @@ mod tests {
             &Empty,
             Path::new("/root"),
             &[],
+            "",
             known,
             file(path),
         )
@@ -847,7 +944,7 @@ mod tests {
 
     #[test]
     fn a_file_with_a_known_hash_is_not_parsed_again() {
-        let hash = hex(&Sha256::digest(b"fn a() {}"));
+        let hash = content_hash(CodeLanguage::Rust, b"fn a() {}", "");
         let known = HashMap::from([("a.rs".to_owned(), hash)]);
         assert!(matches!(
             read(b"fn a() {}", &known, "a.rs"),
@@ -878,5 +975,23 @@ mod tests {
             read(b"fail", &known, "a.rs"),
             Processed::Dropped { skipped: true, .. }
         ));
+    }
+
+    #[test]
+    fn only_the_hash_of_rust_files_depends_on_the_packages() {
+        let bytes = b"fn a() {}";
+        let rust = |key: &str| content_hash(CodeLanguage::Rust, bytes, key);
+        let script = |key: &str| content_hash(CodeLanguage::Tsx, bytes, key);
+        assert_ne!(rust("a"), rust("b"));
+        assert_eq!(script("a"), script("b"));
+        assert_eq!(script("a"), hex(&Sha256::digest(bytes)));
+        let package = |dir: &str, name: &str| CodePackage {
+            dir: dir.to_owned(),
+            name: name.to_owned(),
+        };
+        let one = [package("a", "x"), package("b", "y")];
+        let swapped = [package("b", "y"), package("a", "x")];
+        assert_eq!(package_key(&one), package_key(&swapped));
+        assert_ne!(package_key(&one), package_key(&one[..1]));
     }
 }
