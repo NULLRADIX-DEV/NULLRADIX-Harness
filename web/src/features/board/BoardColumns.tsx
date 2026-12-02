@@ -21,17 +21,20 @@ import { COLUMNS, COLUMN_LABELS, byColumn } from '../tickets/labels';
 import { cardsQuery, type Column, type TicketCard as Card } from '../tickets/queries';
 import { useActiveWork, type ActiveWork } from '../runs/activeWork';
 import { Alert } from '../../shared/ui/Alert';
+import { PlainButton } from '../../shared/ui/Button';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { TicketCard } from './TicketCard';
+import { filterCards, isFiltering, type BoardFilter } from './boardFilter';
+import { useFoldedColumns } from './foldedColumns';
 
 export const WAITING_HINT =
   'Waiting follows from open dependencies; it changes when they are done.';
 
 /** Columns with more cards than this render only the cards in view; crossing it swaps the list. */
 export const WINDOWED_FROM = 40;
-/** Columns that start folded away; their count stays in the head. */
-const FOLDED: ReadonlySet<Column> = new Set(['done', 'not-needed']);
+/** Columns that can fold away; their count stays in the head. */
+const FOLDABLE: ReadonlySet<Column> = new Set(['done', 'not-needed']);
 /** A first guess of a card's height before it is measured. */
 const CARD_ESTIMATE = 112;
 /** Themes alternate cards with nth-child by 2 and by 3; positions repeat after 6. */
@@ -186,20 +189,27 @@ function WindowedCards({
 function BoardColumn({
   column,
   cards,
+  total,
+  folded,
+  onFold,
   openKey,
   onOpen,
   work,
 }: {
   column: Column;
   cards: readonly Card[];
+  // all cards of the column; differs from `cards` while a filter is on
+  total: number;
+  folded: boolean;
+  onFold: () => void;
   openKey: string | null;
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
 }) {
   // state, not a ref: the list below mounts once the column is in the page
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
-  const foldable = FOLDED.has(column);
-  const [folded, setFolded] = useState(foldable);
+  const foldable = FOLDABLE.has(column);
+  const narrowed = total !== cards.length;
   const listId = useId();
   const locked = column === 'waiting';
   const name = COLUMN_LABELS[column];
@@ -217,23 +227,25 @@ function BoardColumn({
       <div className="column-head">
         <span className="column-dot" aria-hidden="true" />
         <h2>{name}</h2>
-        <span className="count">{cards.length}</span>
+        <span className="count">
+          {narrowed ? `${String(cards.length)} of ${String(total)}` : cards.length}
+        </span>
         {foldable && cards.length > 0 && (
           <button
             type="button"
             className="db-column-fold"
             aria-expanded={!folded}
             aria-controls={listId}
-            onClick={() => {
-              setFolded(!folded);
-            }}
+            onClick={onFold}
           >
             {folded ? `Show ${String(cards.length)}` : 'Hide'}
           </button>
         )}
       </div>
       <div id={listId} className="db-column-body" hidden={!shown}>
-        {cards.length === 0 && <EmptyState className="column-empty" title="No tickets" />}
+        {cards.length === 0 && (
+          <EmptyState className="column-empty" title={narrowed ? 'No matches' : 'No tickets'} />
+        )}
         {shown &&
           cards.length > 0 &&
           (cards.length > WINDOWED_FROM ? (
@@ -260,13 +272,20 @@ export function BoardColumns({
   board,
   openKey,
   onOpen,
+  filter,
+  onClearFilter,
 }: {
   board: Board;
   openKey: string | null;
   onOpen: (key: string) => void;
+  filter: BoardFilter;
+  onClearFilter: () => void;
 }) {
   const { status, data, refetch } = useQuery(cardsQuery(board.id));
   const { byTicket } = useActiveWork();
+  const [foldedColumns, toggleFold] = useFoldedColumns(board.id);
+  const all = useMemo(() => (data ? byColumn(data) : null), [data]);
+  const shown = useMemo(() => (data ? byColumn(filterCards(data, filter)) : null), [data, filter]);
   if (status === 'pending') {
     return (
       <SkeletonGroup label="tickets" className="columns db-columns">
@@ -298,14 +317,29 @@ export function BoardColumns({
       />
     );
   }
-  const columns = byColumn(data);
+  const empty =
+    isFiltering(filter) && data.length > 0 && COLUMNS.every((c) => !shown?.get(c)?.length);
+  if (empty) {
+    return (
+      <EmptyState
+        className="db-filter-empty"
+        title="No tickets match these filters"
+        action={<PlainButton onClick={onClearFilter}>Clear filters</PlainButton>}
+      />
+    );
+  }
   return (
     <div className="columns db-columns">
       {COLUMNS.map((column) => (
         <BoardColumn
           key={column}
           column={column}
-          cards={columns.get(column) ?? []}
+          cards={shown?.get(column) ?? []}
+          total={all?.get(column)?.length ?? 0}
+          folded={foldedColumns.has(column)}
+          onFold={() => {
+            toggleFold(column);
+          }}
           openKey={openKey}
           onOpen={onOpen}
           work={byTicket}
