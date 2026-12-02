@@ -118,6 +118,8 @@ pub fn run() -> Result<(), tauri::Error> {
                 .title("NULLRADIX")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(720.0, 480.0)
+                // WebView2 blocks HTML5 drag and drop while this handler is on
+                .disable_drag_drop_handler()
                 .visible(false)
                 .on_navigation(move |url| allow(&guard, url))
                 .on_page_load(move |window, payload| {
