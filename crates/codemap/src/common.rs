@@ -1,0 +1,297 @@
+//! What the language extractors share: the collected symbols and references, and tree walking.
+
+use std::collections::HashSet;
+
+use nullradix_domain::{
+    DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, ParsedEdge, ParsedFile, ParsedSymbol,
+    QUALIFIED_NAME_MAX, SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolKind,
+    clamp_chars,
+};
+use tree_sitter::Node;
+
+/// Bytes of a header looked at when a signature is cut out of the source.
+const HEADER_SCAN: usize = 2000;
+
+type EdgeKey = (usize, EdgeKind, String, Option<String>);
+
+/// What a definition is made of before it is added.
+pub(crate) struct NewSymbol<'a, 't> {
+    pub kind: SymbolKind,
+    pub name: &'a str,
+    pub qualified: String,
+    pub parent: Option<usize>,
+    pub node: Node<'t>,
+    /// Where the signature ends, usually where the body starts.
+    pub header_end: Option<usize>,
+    pub doc: String,
+}
+
+/// Collects the symbols and references of one file within the limits of a file.
+pub(crate) struct Sink<'s> {
+    source: &'s str,
+    symbols: Vec<ParsedSymbol>,
+    edges: Vec<ParsedEdge>,
+    seen: HashSet<EdgeKey>,
+    truncated: bool,
+}
+
+impl<'s> Sink<'s> {
+    pub(crate) fn new(source: &'s str) -> Self {
+        Self {
+            source,
+            symbols: Vec::new(),
+            edges: Vec::new(),
+            seen: HashSet::new(),
+            truncated: false,
+        }
+    }
+
+    pub(crate) fn text(&self, node: Node<'_>) -> &'s str {
+        self.source.get(node.byte_range()).unwrap_or("")
+    }
+
+    pub(crate) fn qualified(&self, symbol: usize) -> &str {
+        self.symbols
+            .get(symbol)
+            .map_or("", |symbol| symbol.qualified_name.as_str())
+    }
+
+    /// The symbol, or none when the file holds as many as it may.
+    pub(crate) fn add_symbol(&mut self, new: NewSymbol<'_, '_>) -> Option<usize> {
+        if self.symbols.len() >= SYMBOLS_PER_FILE_MAX {
+            self.truncated = true;
+            return None;
+        }
+        let NewSymbol {
+            kind,
+            name,
+            qualified,
+            parent,
+            node,
+            header_end,
+            doc,
+        } = new;
+        let start = node.start_byte();
+        let end = header_end.unwrap_or_else(|| node.end_byte()).max(start);
+        let signature = self.header(start, end);
+        let start_line = line_of(node.start_position().row);
+        let end_line = line_of(node.end_position().row).max(start_line);
+        self.symbols.push(ParsedSymbol {
+            kind,
+            name: clamp_chars(name, SYMBOL_NAME_MAX),
+            qualified_name: clamp_chars(&qualified, QUALIFIED_NAME_MAX),
+            parent,
+            start_line,
+            end_line,
+            signature,
+            doc: clamp_chars(doc.trim(), DOC_LINE_MAX),
+        });
+        Some(self.symbols.len() - 1)
+    }
+
+    /// The source from `start` to `end` on one line, cut to the longest signature.
+    fn header(&self, start: usize, end: usize) -> String {
+        let end = end
+            .min(start.saturating_add(HEADER_SCAN))
+            .min(self.source.len());
+        let end = self.source.floor_char_boundary(end);
+        let text = self.source.get(start..end).unwrap_or("");
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+            if line.chars().count() > SIGNATURE_MAX {
+                break;
+            }
+        }
+        clamp_chars(line.trim_end_matches(['{', ' ', '=']), SIGNATURE_MAX)
+    }
+
+    /// A reference; the same reference of the same symbol is kept once, at its first line.
+    pub(crate) fn add_edge(
+        &mut self,
+        from: usize,
+        kind: EdgeKind,
+        name: &str,
+        path: Option<String>,
+        line: u32,
+    ) {
+        if name.is_empty() {
+            return;
+        }
+        let name = clamp_chars(name, SYMBOL_NAME_MAX);
+        let path = path.map(|path| clamp_chars(&path, QUALIFIED_NAME_MAX));
+        if self.edges.len() >= EDGES_PER_FILE_MAX {
+            self.truncated = true;
+            return;
+        }
+        if self.seen.insert((from, kind, name.clone(), path.clone())) {
+            self.edges.push(ParsedEdge {
+                from,
+                kind,
+                target_name: name,
+                target_path: path,
+                line,
+            });
+        }
+    }
+
+    pub(crate) fn finish(self) -> ParsedFile {
+        ParsedFile {
+            symbols: self.symbols,
+            edges: self.edges,
+            truncated: self.truncated,
+        }
+    }
+}
+
+pub(crate) fn line_of(row: usize) -> u32 {
+    u32::try_from(row + 1).unwrap_or(u32::MAX)
+}
+
+pub(crate) fn line_at(node: Node<'_>) -> u32 {
+    line_of(node.start_position().row)
+}
+
+/// What a visit decides for the nodes below it.
+pub(crate) enum Next<'t, C> {
+    Skip,
+    /// Every child, with this context.
+    Children(C),
+    /// These nodes only.
+    Nodes(Vec<(Node<'t>, C)>),
+}
+
+pub(crate) trait Visit<'t> {
+    type Ctx: Copy;
+
+    fn visit(&mut self, node: Node<'t>, ctx: Self::Ctx) -> Next<'t, Self::Ctx>;
+}
+
+/// Visits a tree in source order without recursion, so no input can exhaust the stack.
+pub(crate) fn walk<'t, V: Visit<'t>>(visitor: &mut V, root: Node<'t>, ctx: V::Ctx) {
+    let mut stack = vec![(root, ctx)];
+    while let Some((node, ctx)) = stack.pop() {
+        match visitor.visit(node, ctx) {
+            Next::Skip => {}
+            Next::Children(child_ctx) => {
+                let mut cursor = node.walk();
+                let children: Vec<Node<'t>> = node.children(&mut cursor).collect();
+                stack.extend(children.into_iter().rev().map(|child| (child, child_ctx)));
+            }
+            Next::Nodes(nodes) => stack.extend(nodes.into_iter().rev()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tree_sitter::Parser;
+
+    use super::*;
+
+    fn parsed(code: &str) -> tree_sitter::Tree {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .unwrap();
+        parser.parse(code, None).unwrap()
+    }
+
+    #[test]
+    fn symbols_stop_at_the_limit_of_a_file_and_say_so() {
+        let code = "fn a() {}";
+        let tree = parsed(code);
+        let node = tree.root_node().child(0).unwrap();
+        let mut sink = Sink::new(code);
+        for _ in 0..SYMBOLS_PER_FILE_MAX {
+            let added = sink.add_symbol(NewSymbol {
+                kind: SymbolKind::Function,
+                name: "a",
+                qualified: "a".to_owned(),
+                parent: None,
+                node,
+                header_end: None,
+                doc: String::new(),
+            });
+            assert!(added.is_some());
+        }
+        let refused = sink.add_symbol(NewSymbol {
+            kind: SymbolKind::Function,
+            name: "a",
+            qualified: "a".to_owned(),
+            parent: None,
+            node,
+            header_end: None,
+            doc: String::new(),
+        });
+        assert!(refused.is_none());
+        let file = sink.finish();
+        assert!(file.truncated);
+        assert_eq!(file.symbols.len(), SYMBOLS_PER_FILE_MAX);
+        assert_eq!(file.validate(), Ok(()));
+    }
+
+    #[test]
+    fn references_stop_at_the_limit_and_repeats_count_once() {
+        let mut sink = Sink::new("");
+        sink.add_edge(0, EdgeKind::Calls, "a", None, 1);
+        sink.add_edge(0, EdgeKind::Calls, "a", None, 9);
+        sink.add_edge(0, EdgeKind::Calls, "", None, 9);
+        sink.add_edge(0, EdgeKind::Calls, "a", Some("m::a".to_owned()), 2);
+        for number in 0..EDGES_PER_FILE_MAX {
+            sink.add_edge(0, EdgeKind::UsesType, &format!("t{number}"), None, 1);
+        }
+        let file = sink.finish();
+        assert!(file.truncated);
+        assert_eq!(file.edges.len(), EDGES_PER_FILE_MAX);
+        assert_eq!(file.edges[0].line, 1);
+        assert_eq!(file.edges[1].target_path.as_deref(), Some("m::a"));
+    }
+
+    #[test]
+    fn signatures_are_one_line_and_cut_to_their_bound() {
+        let long = format!("fn a({}) {{}}", "x: u8, ".repeat(100));
+        let tree = parsed(&long);
+        let node = tree.root_node().child(0).unwrap();
+        let body = node.child_by_field_name("body").unwrap().start_byte();
+        let mut sink = Sink::new(&long);
+        sink.add_symbol(NewSymbol {
+            kind: SymbolKind::Function,
+            name: "a",
+            qualified: "a".to_owned(),
+            parent: None,
+            node,
+            header_end: Some(body),
+            doc: "  Does it.  ".to_owned(),
+        });
+        let file = sink.finish();
+        let symbol = &file.symbols[0];
+        assert_eq!(symbol.signature.chars().count(), 300);
+        assert!(symbol.signature.starts_with("fn a(x: u8, x: u8"));
+        assert_eq!(symbol.doc, "Does it.");
+        assert_eq!(file.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_deep_tree_is_walked_without_recursion() {
+        struct Count(usize);
+
+        impl<'t> Visit<'t> for Count {
+            type Ctx = ();
+
+            fn visit(&mut self, _: Node<'t>, (): ()) -> Next<'t, ()> {
+                self.0 += 1;
+                Next::Children(())
+            }
+        }
+
+        let code = format!("fn a() {{ {}1{} }}", "(".repeat(2000), ")".repeat(2000));
+        let tree = parsed(&code);
+        let mut count = Count(0);
+        walk(&mut count, tree.root_node(), ());
+        assert!(count.0 > 4000);
+    }
+}
