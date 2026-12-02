@@ -65,6 +65,21 @@ describe('Toast', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('keeps a toast with an action longer so the action can be reached', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    setup({ message: 'Moved', action: { label: 'Undo', onAction: () => undefined } });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    act(() => {
+      vi.advanceTimersByTime(7_900);
+    });
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
   it('pauses while hovered', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

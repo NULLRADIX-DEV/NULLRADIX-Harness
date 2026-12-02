@@ -33,9 +33,11 @@ import { useShortcut } from '../palette/shortcuts';
 import { QuickAdd, canQuickAdd } from './QuickAdd';
 import { TicketCard } from './TicketCard';
 import { compileFilter, filterCards, isFiltering, type BoardFilter } from './boardFilter';
-import { canDrop } from './dragRules';
 import { dragStore } from './dragStore';
 import { useFoldedColumns } from './foldedColumns';
+import { BulkBar } from './BulkBar';
+import { selection, useClearSelectionOn } from './selectionStore';
+import { useBulk } from './useBulk';
 import { useCardMove } from './useCardMove';
 
 export const WAITING_HINT =
@@ -58,6 +60,8 @@ interface CardsProps {
   work: ReadonlyMap<string, ActiveWork>;
   fresh: string | null;
   onMove: (card: Card, target: Column) => void;
+  onPick: (card: Card, mode: 'toggle' | 'range') => void;
+  groupOf: (card: Card) => readonly Card[];
 }
 
 function itemOf(card: Card, index: number, total: number) {
@@ -92,7 +96,7 @@ function placed(items: readonly VirtualItem[]) {
 }
 
 // A short column: every card is in the page.
-function AllCards({ cards, label, onOpen, work, fresh, onMove }: CardsProps) {
+function AllCards({ cards, label, onOpen, work, fresh, onMove, onPick, groupOf }: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
       <Filler />
@@ -104,6 +108,8 @@ function AllCards({ cards, label, onOpen, work, fresh, onMove }: CardsProps) {
           work={work.get(card.key)}
           fresh={card.key === fresh}
           onMove={onMove}
+          onPick={onPick}
+          groupOf={groupOf}
           {...itemOf(card, index, cards.length)}
         />
       ))}
@@ -120,6 +126,8 @@ function WindowedCards({
   work,
   fresh,
   onMove,
+  onPick,
+  groupOf,
   scroller,
 }: CardsProps & { scroller: HTMLElement }) {
   const list = useRef<HTMLDivElement>(null);
@@ -192,6 +200,8 @@ function WindowedCards({
               work={work.get(card.key)}
               fresh={card.key === fresh}
               onMove={onMove}
+              onPick={onPick}
+              groupOf={groupOf}
               {...itemOf(card, item.index, cards.length)}
               ref={virtualizer.measureElement}
               data-index={item.index}
@@ -219,6 +229,7 @@ function BoardColumn({
   onMore,
   onMove,
   onDrop,
+  groupOf,
 }: {
   board: Board;
   column: Column;
@@ -234,7 +245,8 @@ function BoardColumn({
   onCreated: (ticket: Ticket) => void;
   onMore: (prefill: TicketPrefill) => void;
   onMove: (card: Card, target: Column) => void;
-  onDrop: (card: Card, target: Column) => void;
+  onDrop: (card: Card, target: Column, group: readonly Card[]) => void;
+  groupOf: (card: Card) => readonly Card[];
 }) {
   // state, not a ref: the list below mounts once the column is in the page
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -244,6 +256,14 @@ function BoardColumn({
     setScroller(node);
   }, []);
   const [adding, setAdding] = useState(false);
+  const order = useMemo(() => cards.map((card) => card.key), [cards]);
+  const onPick = useCallback(
+    (card: Card, mode: 'toggle' | 'range') => {
+      if (mode === 'range') selection.range(card.key, order);
+      else selection.toggle(card.key);
+    },
+    [order],
+  );
   const foldable = FOLDABLE.has(column);
   const narrowed = total !== cards.length;
   const listId = useId();
@@ -264,9 +284,8 @@ function BoardColumn({
     return dragStore.subscribe(apply);
   }, [scroller, column]);
   function onDragOver(event: DragEvent<HTMLElement>) {
-    const card = dragStore.current();
-    if (card === null) return;
-    if (canDrop(card, column)) {
+    if (dragStore.current() === null) return;
+    if (dragStore.accepts(column)) {
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       dragStore.hover(column);
@@ -281,9 +300,11 @@ function BoardColumn({
     const card = dragStore.current();
     if (card === null) return;
     event.preventDefault();
+    const accepted = dragStore.accepts(column);
+    const group = dragStore.group();
     // the source card can unmount before its dragend
     dragStore.end();
-    if (canDrop(card, column)) onDrop(card, column);
+    if (accepted) onDrop(card, column, group);
   }
   return (
     <section
@@ -359,6 +380,8 @@ function BoardColumn({
                 work={work}
                 fresh={fresh}
                 onMove={onMove}
+                onPick={onPick}
+                groupOf={groupOf}
                 scroller={scroller}
               />
             )
@@ -371,6 +394,8 @@ function BoardColumn({
               work={work}
               fresh={fresh}
               onMove={onMove}
+              onPick={onPick}
+              groupOf={groupOf}
             />
           ))}
       </div>
@@ -399,6 +424,7 @@ export function BoardColumns({
   const [fresh, setFresh] = useState<string | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const move = useCardMove(board.id, onOpen);
+  const bulk = useBulk(board.id);
   useShortcut({
     keys: '',
     label: 'Move the focused card to the next or previous column',
@@ -422,8 +448,21 @@ export function BoardColumns({
       if (!moved) refocus.current = null;
     });
   }
-  function drop(card: Card, target: Column) {
-    void move(card, target);
+  function drop(card: Card, target: Column, group: readonly Card[]) {
+    if (group.length > 1) {
+      void bulk.moveTo(
+        group.map((each) => each.key),
+        target,
+      );
+    } else {
+      void move(card, target);
+    }
+  }
+  // dragging a selected card takes the whole selection when it sits in one column
+  function groupOf(card: Card): readonly Card[] {
+    const chosen = (data ?? []).filter((other) => selection.has(other.key));
+    const together = chosen.length > 1 && chosen.every((other) => other.column === card.column);
+    return selection.has(card.key) && together ? chosen : [card];
   }
   function created(ticket: Ticket) {
     setFresh(ticket.key);
@@ -447,6 +486,31 @@ export function BoardColumns({
   }
   const { byTicket } = useActiveWork();
   const [foldedColumns, toggleFold] = useFoldedColumns(board.id);
+  useClearSelectionOn(`${board.id}:${JSON.stringify(filter)}`);
+  useEffect(() => {
+    if (data) selection.retain(new Set(data.map((card) => card.key)));
+  }, [data]);
+  useShortcut({
+    keys: 'x',
+    label: 'Select the focused card',
+    group: 'Board',
+    run: () => {
+      const key = document.activeElement?.closest<HTMLElement>('[data-key]')?.dataset['key'];
+      if (key !== undefined) selection.toggle(key);
+    },
+  });
+  useShortcut({
+    keys: '',
+    label: 'Add cards to the selection',
+    group: 'Board',
+    shown: ['Ctrl', 'Click'],
+  });
+  useShortcut({
+    keys: '',
+    label: 'Select a range in a column',
+    group: 'Board',
+    shown: ['Shift', 'Click'],
+  });
   const all = useMemo(() => (data ? byColumn(data) : null), [data]);
   const shown = useMemo(() => (data ? byColumn(filterCards(data, filter)) : null), [data, filter]);
   if (status === 'pending') {
@@ -509,6 +573,7 @@ export function BoardColumns({
           onMore={onMore}
           onMove={moveByKey}
           onDrop={drop}
+          groupOf={groupOf}
           cards={shown?.get(column) ?? []}
           total={all?.get(column)?.length ?? 0}
           folded={foldedColumns.has(column)}
@@ -520,6 +585,7 @@ export function BoardColumns({
           work={byTicket}
         />
       ))}
+      <BulkBar boardId={board.id} cards={data} />
     </div>
   );
 }

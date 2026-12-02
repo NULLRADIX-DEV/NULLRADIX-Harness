@@ -1,0 +1,97 @@
+/* The bar of actions on the selected cards, floating at the bottom of the window */
+.db-bulkbar {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-4);
+  z-index: var(--z-popover);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--space-4));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--elevation-3);
+  transform: translateX(-50%);
+  animation: db-bulk-in var(--duration-base) var(--ease-out);
+}
+
+.db-bulk-count {
+  margin-right: var(--space-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.db-bulk-menu {
+  position: relative;
+}
+
+.db-bulk-popup {
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: var(--space-2);
+  box-shadow: var(--elevation-3);
+}
+
+.db-bulk-label {
+  flex-direction: row;
+  align-items: center;
+  min-width: 240px;
+}
+
+.db-bulk-label input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Toasts rise above the bar while it shows */
+body:has(.db-bulkbar) .toast-stack {
+  bottom: calc(var(--space-4) + 72px);
+}
+
+/* Selected cards: an accent outline and a check in the corner */
+.db-card.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.db-card-check {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg);
+  pointer-events: none;
+}
+
+.db-card-check svg {
+  width: 14px;
+  height: 14px;
+}
+
+@keyframes db-bulk-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, var(--space-3));
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-bulkbar {
+    animation: none;
+  }
+}

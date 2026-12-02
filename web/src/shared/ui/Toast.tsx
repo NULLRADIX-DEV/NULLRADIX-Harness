@@ -29,6 +29,8 @@ interface ToastItem extends ToastOptions {
 
 const MAX_VISIBLE = 3;
 const DEFAULT_DURATION = 5000;
+// Toasts with an action such as Undo stay longer, so the action can be reached
+const ACTION_DURATION = 8000;
 
 type ToastFn = (options: ToastOptions) => void;
 
@@ -46,7 +48,8 @@ export function inToast(event: Event): boolean {
 }
 
 function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) {
-  const { message, tone = 'neutral', action, duration = DEFAULT_DURATION } = item;
+  const { message, tone = 'neutral', action } = item;
+  const duration = item.duration ?? (action ? ACTION_DURATION : DEFAULT_DURATION);
   const [paused, setPaused] = useState(false);
   const sticky = tone === 'danger';
   const expire = useEffectEvent(onClose);

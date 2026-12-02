@@ -1,4 +1,4 @@
-import { useId, type DragEvent, type KeyboardEvent } from 'react';
+import { useId, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
@@ -10,6 +10,8 @@ import { PRIORITY_LABELS } from '../tickets/labels';
 import type { Column, Priority, TicketCard as Card } from '../tickets/queries';
 import { stepTarget } from './dragRules';
 import { dragStore } from './dragStore';
+import { CheckIcon } from '../../shared/ui/icons';
+import { selection, useIsSelected } from './selectionStore';
 
 function StepsProgress({ done, total }: { done: number; total: number }) {
   return (
@@ -92,15 +94,20 @@ export function TicketCard({
   work,
   fresh = false,
   onMove,
+  onPick,
+  groupOf,
   ...host
 }: {
   ticket: Card;
   onOpen: (key: string) => void;
   onMove?: ((card: Card, target: Column) => void) | undefined;
+  onPick?: ((card: Card, mode: 'toggle' | 'range') => void) | undefined;
+  groupOf?: ((card: Card) => readonly Card[]) | undefined;
   work?: ActiveWork | undefined;
   fresh?: boolean;
 } & Omit<HostAttributes, 'as'>) {
   const id = useId();
+  const selected = useIsSelected(ticket.key);
   const status = leadingStatus(ticket);
   const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
   const hasFooter =
@@ -113,12 +120,13 @@ export function TicketCard({
     ...(work ? [`${id}-running`] : []),
     ...(status ? [`${id}-status`] : []),
     ...(hasFooter ? [`${id}-footer`] : []),
+    ...(selected ? [`${id}-selected`] : []),
   ].join(' ');
   function onDragStart(event: DragEvent<HTMLElement>) {
     const node = event.currentTarget;
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', ticket.key);
-    dragStore.start(ticket);
+    dragStore.start(ticket, groupOf?.(ticket));
     // after the browser took the drag image, so the ghost keeps the flat look
     setTimeout(() => {
       node.dataset['dragging'] = 'true';
@@ -135,10 +143,20 @@ export function TicketCard({
     const target = stepTarget(ticket, event.key === 'ArrowRight' ? 1 : -1);
     if (target !== null) onMove(ticket, target);
   }
+  function onOpenClick(event: MouseEvent<HTMLButtonElement>) {
+    const mode = event.ctrlKey || event.metaKey ? 'toggle' : event.shiftKey ? 'range' : null;
+    if (mode !== null && onPick) {
+      onPick(ticket, mode);
+      return;
+    }
+    selection.clear();
+    onOpen(ticket.key);
+  }
   return (
     <CardFrame
       {...host}
       as="article"
+      data-selected={selected ? 'true' : undefined}
       aria-roledescription="draggable card"
       draggable={onMove !== undefined}
       onDragStart={onMove ? onDragStart : undefined}
@@ -148,6 +166,7 @@ export function TicketCard({
         'card db-card',
         ticket.waiting && 'is-waiting',
         work && 'is-running',
+        selected && 'is-selected',
         fresh && 'is-fresh',
       ]
         .filter(Boolean)
@@ -158,9 +177,11 @@ export function TicketCard({
         className="db-card-open"
         aria-labelledby={`${id}-key ${id}-title`}
         aria-describedby={description || undefined}
-        onClick={() => {
-          onOpen(ticket.key);
+        onMouseDown={(event) => {
+          // a range click would select text
+          if (event.shiftKey) event.preventDefault();
         }}
+        onClick={onOpenClick}
       >
         <span className="card-top card-heading">
           <span className="card-id" id={`${id}-key`}>
@@ -214,6 +235,12 @@ export function TicketCard({
           </span>
         )}
       </button>
+      {selected && (
+        <span className="db-card-check" id={`${id}-selected`}>
+          <CheckIcon />
+          <span className="visually-hidden">Selected</span>
+        </span>
+      )}
     </CardFrame>
   );
 }

@@ -2,13 +2,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../shared/ui/Toast';
 import { COLUMN_LABELS } from '../tickets/labels';
 import {
-  ticketKeys,
   ticketQuery,
   useMoveTicket,
   type Column,
   type TicketCard,
   type TicketStatus,
 } from '../tickets/queries';
+import { cardCache } from './cardCache';
 import { canDrop, statusOf } from './dragRules';
 import { ticketProblem } from './messages';
 
@@ -17,17 +17,7 @@ export function useCardMove(boardId: string, onOpen: (key: string) => void) {
   const queryClient = useQueryClient();
   const { mutateAsync } = useMoveTicket();
   const toast = useToast();
-  const listKey = ticketKeys.list(boardId);
-
-  function cardOf(key: string) {
-    return queryClient.getQueryData<TicketCard[]>(listKey)?.find((card) => card.key === key);
-  }
-
-  function put(card: TicketCard) {
-    queryClient.setQueryData<TicketCard[]>(listKey, (cards) =>
-      cards?.map((other) => (other.key === card.key ? card : other)),
-    );
-  }
+  const { listKey, cardOf, put } = cardCache(queryClient, boardId);
 
   async function apply(key: string, status: TicketStatus, undoing: boolean): Promise<boolean> {
     const card = cardOf(key);
