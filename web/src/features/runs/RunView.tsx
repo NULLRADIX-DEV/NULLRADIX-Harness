@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { useNow } from '../../shared/lib/useNow';
+import { ChevronDownIcon } from '../../shared/ui/icons';
 import { isActive, type Run } from './queries';
 import { RunBody } from './RunBody';
 import { RunHead } from './RunHead';
@@ -20,7 +21,9 @@ export function RunView({ run, defaultOpen = false }: { run: Run; defaultOpen?: 
           setOpen((current) => !current);
         }}
       >
-        <span aria-hidden="true">{open ? '\u25be' : '\u25b8'}</span>
+        <span className="run-card-caret" data-open={open}>
+          <ChevronDownIcon />
+        </span>
         <RunHead run={run} now={now} />
       </button>
       <div id={bodyId} hidden={!open}>

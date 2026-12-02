@@ -1,4 +1,6 @@
 import { useState, type ReactNode, type SubmitEvent } from 'react';
+import { Badge } from '../../shared/ui/Badge';
+import { IconButton } from '../../shared/ui/IconButton';
 import { Link } from 'react-router';
 import { Button } from '../../shared/ui/Button';
 import { Combobox } from '../../shared/ui/Combobox';
@@ -96,16 +98,13 @@ function RemoveButton({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      className="icon-btn qx-remove"
-      aria-label={`Remove ${target}`}
-      title={`Remove ${target}`}
+    <IconButton
+      icon="close"
+      label={`Remove ${target}`}
+      variant="ghost"
       disabled={busy}
       onClick={onClick}
-    >
-      &times;
-    </button>
+    />
   );
 }
 
@@ -196,7 +195,7 @@ export function QuestionRail({
         >
           <span aria-hidden="true">&lsaquo;</span>
           <span className="qx-vertical">Links</span>
-          {held > 0 && <span className="badge waiting">{held}</span>}
+          {held > 0 && <Badge tone="waiting">{held}</Badge>}
         </button>
       </aside>
     );

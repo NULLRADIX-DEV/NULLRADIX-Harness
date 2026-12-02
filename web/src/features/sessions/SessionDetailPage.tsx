@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { sessionRunQuery } from '../runs/dispatchQueries';
@@ -12,6 +13,7 @@ import { SessionStateBadge } from './SessionStateBadge';
 import { TranscriptView } from './TranscriptView';
 import { useTranscript } from './transcript';
 import { useNow } from '../../shared/lib/useNow';
+import { Tabs } from '../../shared/ui/Tabs';
 import { Panel } from '../../shared/ui/Panel';
 
 type Tab = 'transcript' | 'changes' | 'run';
@@ -131,7 +133,7 @@ function Detail({
     <>
       <div className="sd-kicker">
         <FavoriteStar sessionId={session.id} />
-        <span className="badge">{CLIENT_LABELS[detail.client]}</span>
+        <Badge>{CLIENT_LABELS[detail.client]}</Badge>
         <SessionStateBadge state={session.displayState} />
         <span className="mono muted" title={session.id}>
           {session.id.slice(0, 8)}
@@ -140,23 +142,14 @@ function Detail({
       <h1 className="page-title">{sessionTitle(session)}</h1>
       <Facts detail={detail} now={now} />
       <Todos detail={detail} />
-      <div role="tablist" aria-label="Session detail" className="sd-tabs">
-        {tabs.map((name) => (
-          <button
-            key={name}
-            type="button"
-            role="tab"
-            aria-selected={shown === name}
-            className={shown === name ? 'btn small on' : 'btn small'}
-            onClick={() => {
-              setTab(name);
-            }}
-          >
-            {TAB_LABELS[name]}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel" className="sd-panel">
+      <Tabs
+        label="Session detail"
+        tabs={tabs.map((id) => ({ id, label: TAB_LABELS[id] }))}
+        value={shown}
+        onChange={setTab}
+        className="sd-tabs"
+        panelClassName="sd-panel"
+      >
         {shown === 'transcript' && (
           <TranscriptView
             transcript={transcript}
@@ -166,7 +159,7 @@ function Detail({
         )}
         {shown === 'changes' && <ChangesView sessionId={sessionId} />}
         {shown === 'run' && run && <RunView run={run} defaultOpen />}
-      </div>
+      </Tabs>
     </>
   );
 }

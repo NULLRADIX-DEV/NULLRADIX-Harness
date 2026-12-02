@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../../shared/ui/Badge';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { useNow } from '../../shared/lib/useNow';
 import { dayLabel } from '../board/TicketHistory';
@@ -63,7 +64,7 @@ function OptionCard({ option }: { option: QuestionOption }) {
     <>
       <span className="qx-option-head">
         <strong>{option.key}</strong> {option.title}
-        {option.recommended && <span className="badge waiting">Recommended</span>}
+        {option.recommended && <Badge tone="waiting">Recommended</Badge>}
       </span>
       <span className="qx-option-text">{option.text}</span>
       {(option.pros.length > 0 || option.cons.length > 0) && (
@@ -349,8 +350,8 @@ export function QuestionDetail({
       <Panel as="article" className="panel qx-detail" aria-label={`Question ${question.key}`}>
         <header className="qx-detail-head">
           <span className="card-id">{question.key}</span>
-          <span className={`badge qx-state-${question.state}`}>{STATE_LABELS[question.state]}</span>
-          {question.ready && <span className="badge waiting">Ready</span>}
+          <Badge className={`qx-state-${question.state}`}>{STATE_LABELS[question.state]}</Badge>
+          {question.ready && <Badge tone="waiting">Ready</Badge>}
           {!editing && (
             <IconButton
               icon="edit"

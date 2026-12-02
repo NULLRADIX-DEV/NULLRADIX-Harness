@@ -122,9 +122,7 @@ describe('Toast', () => {
       </ToastProvider>,
     );
     await user.click(screen.getByRole('button', { name: 'Many' }));
-    const shown = screen
-      .getAllByRole('status')
-      .map((node) => node.textContent.replace(String.fromCharCode(0xd7), ''));
+    const shown = screen.getAllByRole('status').map((node) => node.textContent);
     expect(shown).toEqual(['four', 'three', 'two']);
   });
 });

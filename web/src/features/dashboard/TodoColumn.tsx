@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { ChevronDownIcon } from '../../shared/ui/icons';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { FormError } from '../../shared/ui/FormError';
@@ -140,7 +141,7 @@ export function TodoColumn({ boardId, now }: { boardId: string | null; now: numb
                   <span className="todo-label">{group.label}</span>
                   <span className="mono todo-count">{rows.length}</span>
                   <span className="todo-chevron" aria-hidden="true">
-                    &#9662;
+                    <ChevronDownIcon />
                   </span>
                 </button>
                 {open &&

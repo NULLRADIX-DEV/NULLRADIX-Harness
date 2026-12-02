@@ -228,6 +228,22 @@ input[type='file']::file-selector-button {
   background: var(--surface-alt);
 }
 
+.btn.link,
+.btn.link:hover:where(:not(:disabled, [aria-disabled='true'])) {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  box-shadow: none;
+  color: var(--accent);
+  font: inherit;
+}
+
+.btn.link:hover:where(:not(:disabled, [aria-disabled='true'])) {
+  text-decoration: underline;
+}
+
 .btn:disabled,
 .btn[aria-disabled='true'] {
   opacity: 0.5;
@@ -873,6 +889,16 @@ input[type='file']::file-selector-button {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.run-card-caret {
+  display: inline-flex;
+  color: var(--muted);
+  transition: transform var(--duration-fast);
+}
+
+.run-card-caret[data-open='false'] {
+  transform: rotate(-90deg);
 }
 
 .run-card-head:hover {

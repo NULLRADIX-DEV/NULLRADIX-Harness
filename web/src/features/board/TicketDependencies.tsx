@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { CloseIcon } from '../../shared/ui/icons';
 import { useState } from 'react';
 import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DependencyPicker } from '../dependencies/DependencyPicker';
@@ -135,7 +136,7 @@ export function TicketDependencies({
                       void actions.save({ dependsOnRemove: [key] });
                     }}
                   >
-                    &times;
+                    <CloseIcon />
                   </button>
                 )}
               </span>

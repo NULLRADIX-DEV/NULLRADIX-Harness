@@ -1,0 +1,44 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.badge.sm {
+  padding: 0 var(--space-1);
+  line-height: 16px;
+}
+
+.badge.accent {
+  background: var(--status-bg);
+  color: var(--status-fg);
+}
+
+.badge.ok {
+  background: var(--running-bg);
+  color: var(--running-fg);
+}
+
+.badge.waiting {
+  background: var(--waiting-bg);
+  color: var(--waiting-fg);
+}
+
+.badge.blocked {
+  background: var(--blocked-bg);
+  color: var(--blocked-fg);
+}
+
+.badge.danger {
+  background: var(--danger);
+  color: var(--on-accent);
+  font-weight: 600;
+}

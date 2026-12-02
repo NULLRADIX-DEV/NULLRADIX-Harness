@@ -1,10 +1,11 @@
 import { useId } from 'react';
+import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
 import { waitsForReview } from '../review/reason';
 import { PRIORITY_LABELS } from '../tickets/labels';
-import type { TicketCard as Card } from '../tickets/queries';
+import type { Priority, TicketCard as Card } from '../tickets/queries';
 
 function StepsProgress({ done, total }: { done: number; total: number }) {
   return (
@@ -31,23 +32,30 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
   );
 }
 
+const PRIORITY_TONE: Record<Priority, BadgeTone> = {
+  urgent: 'danger',
+  high: 'blocked',
+  normal: 'neutral',
+  low: 'neutral',
+};
+
 function leadingStatus(ticket: Card) {
   if (ticket.status === 'done' || ticket.status === 'not-needed') return null;
   if (waitsForReview(ticket.status, ticket.blockedReason)) {
-    return { kind: 'review', label: 'Review needed', hook: 'badge blocked' };
+    return { kind: 'review', label: 'Review needed', tone: 'blocked' as const };
   }
   if (ticket.status === 'blocked') {
     return {
       kind: 'blocked',
       label: 'Blocked',
-      hook: 'badge blocked',
+      tone: 'blocked' as const,
       detail: ticket.blockedReason?.trim(),
     };
   }
   if (ticket.waiting) {
     return {
       kind: 'waiting',
-      hook: 'badge waiting',
+      tone: 'waiting' as const,
       label: ticket.dependsOpen.length
         ? `waits on ${ticket.dependsOpen.join(', ')}`
         : 'Waiting on dependencies',
@@ -57,12 +65,12 @@ function leadingStatus(ticket: Card) {
     return {
       kind: 'question',
       label: 'Question open',
-      hook: 'badge waiting',
+      tone: 'waiting' as const,
       detail: ticket.openQuestions.join(', '),
     };
   }
   if (ticket.needsPlanning && ticket.status !== 'in-planning') {
-    return { kind: 'planning', label: 'Needs planning', hook: 'badge waiting' };
+    return { kind: 'planning', label: 'Needs planning', tone: 'waiting' as const };
   }
   return null;
 }
@@ -123,7 +131,9 @@ export function TicketCard({
                   : `card-status card-status-${status.kind}`
               }
             >
-              <strong className={status.hook}>{status.label}</strong>
+              <Badge as="strong" tone={status.tone}>
+                {status.label}
+              </Badge>
               {status.detail && (
                 <span className="card-status-detail" title={status.detail}>
                   {status.detail}
@@ -136,15 +146,13 @@ export function TicketCard({
           <span className="card-footer" id={`${id}-footer`}>
             <span className="chips card-labels">
               {ticket.priority !== 'normal' && (
-                <span className={`badge prio-${ticket.priority}`}>
+                <Badge tone={PRIORITY_TONE[ticket.priority]} className={`prio-${ticket.priority}`}>
                   {PRIORITY_LABELS[ticket.priority]}
-                </span>
+                </Badge>
               )}
-              {ticket.assignee && <span className="badge">@{ticket.assignee}</span>}
+              {ticket.assignee && <Badge>@{ticket.assignee}</Badge>}
               {attachments.map(({ field, label }) => (
-                <span className="badge" key={field}>
-                  {label}
-                </span>
+                <Badge key={field}>{label}</Badge>
               ))}
               {ticket.labels.map((label) => (
                 <span key={label} className="tag">
