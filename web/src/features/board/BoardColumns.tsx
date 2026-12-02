@@ -19,6 +19,9 @@ import {
 import type { Board } from '../boards/queries';
 import { COLUMNS, COLUMN_LABELS, byColumn } from '../tickets/labels';
 import { cardsQuery, type Column, type TicketCard as Card } from '../tickets/queries';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { TicketCard } from './TicketCard';
 
 export const WAITING_HINT =
@@ -223,7 +226,7 @@ function BoardColumn({
         )}
       </div>
       <div id={listId} className="db-column-body" hidden={!shown}>
-        {cards.length === 0 && <div className="column-empty">No tickets</div>}
+        {cards.length === 0 && <EmptyState className="column-empty" title="No tickets" />}
         {shown &&
           cards.length > 0 &&
           (cards.length > WINDOWED_FROM ? (
@@ -254,9 +257,38 @@ export function BoardColumns({
   openKey: string | null;
   onOpen: (key: string) => void;
 }) {
-  const { status, data } = useQuery(cardsQuery(board.id));
-  if (status === 'pending') return <p className="muted">Loading tickets...</p>;
-  if (status === 'error') return <p className="form-error">Could not load the tickets.</p>;
+  const { status, data, refetch } = useQuery(cardsQuery(board.id));
+  if (status === 'pending') {
+    return (
+      <SkeletonGroup label="tickets" className="columns db-columns">
+        {COLUMNS.map((column) => (
+          <section key={column} className="column db-column" data-status={column}>
+            <div className="column-head">
+              <span className="column-dot" aria-hidden="true" />
+              <h2>{COLUMN_LABELS[column]}</h2>
+            </div>
+            <div className="db-column-body">
+              <div className="db-cards">
+                <Skeleton variant="card" />
+                <Skeleton variant="card" />
+              </div>
+            </div>
+          </section>
+        ))}
+      </SkeletonGroup>
+    );
+  }
+  if (status === 'error') {
+    return (
+      <Alert
+        tone="danger"
+        title="Could not load the tickets."
+        onRetry={() => {
+          void refetch();
+        }}
+      />
+    );
+  }
   const columns = byColumn(data);
   return (
     <div className="columns db-columns">

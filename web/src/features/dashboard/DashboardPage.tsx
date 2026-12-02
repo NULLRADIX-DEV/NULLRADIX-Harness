@@ -1,7 +1,8 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useSearchParams } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
-import { FormError } from '../../shared/ui/FormError';
 import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
 import { dispatcherConfigQuery } from '../dispatcher/queries';
@@ -251,8 +252,26 @@ export function DashboardPage({ today }: { today?: Date }) {
         boardId={filter.boardId}
         failedRunsTo={{ search: failedRunsSearch.toString(), hash: runsHash }}
       />
-      {stats.status === 'pending' && <p className="muted">Loading the statistics...</p>}
-      {error !== null && <FormError message={error} />}
+      {stats.status === 'pending' && (
+        <SkeletonGroup label="the statistics" className="skeleton-stack">
+          <div className="kpi-grid">
+            <Skeleton variant="block" height="72px" />
+            <Skeleton variant="block" height="72px" />
+            <Skeleton variant="block" height="72px" />
+            <Skeleton variant="block" height="72px" />
+          </div>
+          <Skeleton variant="block" height="240px" />
+        </SkeletonGroup>
+      )}
+      {error !== null && (
+        <Alert
+          tone="danger"
+          title={error}
+          onRetry={() => {
+            void stats.refetch();
+          }}
+        />
+      )}
       <div
         aria-busy={stats.isPlaceholderData}
         className={`dash-body${stats.isPlaceholderData ? ' dash-stale' : ''}`}

@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { SNIPPET_LABEL } from './labels';
 import { useSectionLabel } from '../settings/sectionContext';
 import { useState } from 'react';
@@ -230,8 +233,27 @@ export function SnippetsSection() {
           }}
         />
       </div>
-      {snippets.isError && <FormError message="Could not load the snippets." />}
-      {snippets.data && items.length === 0 && <p className="muted">No snippets yet.</p>}
+      {snippets.isPending && (
+        <SkeletonGroup label="snippets" className="skeleton-stack">
+          <Skeleton variant="block" height="56px" />
+          <Skeleton variant="block" height="56px" />
+        </SkeletonGroup>
+      )}
+      {snippets.isError && (
+        <Alert
+          tone="danger"
+          title="Could not load the snippets."
+          onRetry={() => {
+            void snippets.refetch();
+          }}
+        />
+      )}
+      {snippets.data && items.length === 0 && (
+        <EmptyState
+          title="No snippets yet."
+          hint="A snippet adds your own style rules to the interface."
+        />
+      )}
       {items.length > 0 && (
         <ul className="snippet-list record-list" aria-label="Snippets">
           {items.map((item) => (

@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Button } from '../../shared/ui/Button';
@@ -233,12 +236,31 @@ export function QuestionsPage() {
                 );
               })}
             </div>
-            {list.status === 'pending' && <p className="muted">Loading questions...</p>}
-            {list.status === 'error' && <p className="form-error">Could not load the questions.</p>}
+            {list.status === 'pending' && (
+              <SkeletonGroup label="questions" className="skeleton-stack">
+                <Skeleton variant="block" height="56px" />
+                <Skeleton variant="block" height="56px" />
+                <Skeleton variant="block" height="56px" />
+              </SkeletonGroup>
+            )}
+            {list.status === 'error' && (
+              <Alert
+                tone="danger"
+                title="Could not load the questions."
+                onRetry={() => {
+                  void list.refetch();
+                }}
+              />
+            )}
             {list.data && shown.length === 0 && (
-              <p className="muted">
-                {filtering ? 'No questions match these filters.' : 'No questions here.'}
-              </p>
+              <EmptyState
+                title={filtering ? 'No questions match these filters.' : 'No questions here.'}
+                hint={
+                  filtering
+                    ? 'Clear a filter to see more.'
+                    : 'Open questions of the dispatcher show up here.'
+                }
+              />
             )}
             {shown.length > 0 && (
               <ul className="qx-rows">

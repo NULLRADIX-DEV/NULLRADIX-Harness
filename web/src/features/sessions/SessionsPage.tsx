@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import {
@@ -171,7 +174,9 @@ function Sessions({ reported }: { reported: Session[] }) {
           </p>
         </div>
       ) : (
-        groups.length === 0 && <p className="muted">No sessions in these states.</p>
+        groups.length === 0 && (
+          <EmptyState title="No sessions in these states." hint="Try another state filter." />
+        )
       )}
       {groups.map((group) => (
         <Group key={group.ticket?.key ?? 'loose'} group={group} now={now} />
@@ -182,12 +187,27 @@ function Sessions({ reported }: { reported: Session[] }) {
 
 // Claude Code sessions grouped by ticket; the change feed keeps the list current.
 export function SessionsPage() {
-  const { status, data } = useQuery(sessionsQuery());
+  const sessionList = useQuery(sessionsQuery());
+  const { status, data } = sessionList;
   return (
     <div className="page">
       <h1 className="page-title">Sessions</h1>
-      {status === 'pending' && <p className="muted">Loading sessions...</p>}
-      {status === 'error' && <p className="form-error">Could not load the sessions.</p>}
+      {status === 'pending' && (
+        <SkeletonGroup label="sessions" className="skeleton-stack">
+          <Skeleton variant="block" height="72px" />
+          <Skeleton variant="block" height="72px" />
+          <Skeleton variant="block" height="72px" />
+        </SkeletonGroup>
+      )}
+      {status === 'error' && (
+        <Alert
+          tone="danger"
+          title="Could not load the sessions."
+          onRetry={() => {
+            void sessionList.refetch();
+          }}
+        />
+      )}
       {status === 'success' && <Sessions reported={data} />}
     </div>
   );

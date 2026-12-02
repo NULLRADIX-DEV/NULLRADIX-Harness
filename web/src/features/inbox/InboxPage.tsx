@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
@@ -304,8 +306,22 @@ export function InboxPage() {
           message={problemMessage(reset.error, ORDER_MESSAGES, 'Could not reset the order.') ?? ''}
         />
       )}
-      {inbox.status === 'pending' && <p className="muted">Loading the inbox...</p>}
-      {inbox.status === 'error' && <p className="form-error">Could not load the inbox.</p>}
+      {inbox.status === 'pending' && (
+        <SkeletonGroup label="the inbox" className="skeleton-stack">
+          <Skeleton variant="block" height="64px" />
+          <Skeleton variant="block" height="64px" />
+          <Skeleton variant="block" height="64px" />
+        </SkeletonGroup>
+      )}
+      {inbox.status === 'error' && (
+        <Alert
+          tone="danger"
+          title="Could not load the inbox."
+          onRetry={() => {
+            void inbox.refetch();
+          }}
+        />
+      )}
       {data && shown.length === 0 && (
         <div className="state empty">
           {filtering ? (

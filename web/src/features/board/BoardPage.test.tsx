@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { BOARD_ID, board, boardServer, entry, ticket } from '../../test/boardServer';
+import { BOARD_ID, board, boardServer, cardOf, entry, ticket } from '../../test/boardServer';
 import { choose } from '../../test/select';
 import { FakeEventSource } from '../../test/eventSource';
 import { statusDto } from '../../test/dispatcherFixture';
@@ -205,6 +205,22 @@ describe('BoardPage', () => {
     renderApp('/board');
     expect(await screen.findByText('No board yet')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New ticket' })).toBeDisabled();
+  });
+
+  it('offers a retry after the tickets failed to load', async () => {
+    const { api } = boardServer({ entries: [entry(ticket({ title: 'Back again' }))] });
+    let failing = true;
+    api.set('GET /api/v1/cards', () =>
+      failing
+        ? json(500, { title: 'broken' })
+        : json(200, { items: [cardOf(ticket({ title: 'Back again' }))] }),
+    );
+    renderApp('/board');
+    expect(await screen.findByText('Could not load the tickets.')).toBeInTheDocument();
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Back again')).toBeInTheDocument();
+    expect(screen.queryByText('Could not load the tickets.')).toBeNull();
   });
 
   it('remembers the chosen board', async () => {
