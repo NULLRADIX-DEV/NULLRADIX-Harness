@@ -323,14 +323,13 @@ fn a_ref_that_leaves_the_git_folder_is_not_followed() {
 }
 
 #[test]
-fn a_gitdir_that_leaves_the_checkout_is_not_followed() {
+fn a_gitdir_on_another_machine_or_a_device_is_not_followed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("repo");
     write(dir.path(), "elsewhere/HEAD", COMMIT);
     write(&root, "meta/HEAD", COMMIT);
     let source = FsCodeSource::default();
     for target in [
-        "../elsewhere",
         "//server/share/meta",
         r"\\server\share\meta",
         "//./pipe/meta",
@@ -422,4 +421,71 @@ fn a_manifest_is_read_up_to_a_bound() {
     );
     let scan = FsCodeSource::default().scan(dir.path()).unwrap();
     assert!(scan.packages.is_empty(), "the name sits past the bound");
+}
+
+#[test]
+fn a_relative_gitdir_may_climb_out_of_the_checkout_like_a_submodule() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "super/.git/modules/sub/HEAD", COMMIT);
+    write(
+        dir.path(),
+        "super/sub/.git",
+        "gitdir: ../.git/modules/sub
+",
+    );
+    let head = FsCodeSource::default()
+        .head(&dir.path().join("super").join("sub"))
+        .unwrap();
+    assert_eq!(head.commit.as_deref(), Some(COMMIT));
+    // a target that does not exist is no git folder
+    write(
+        dir.path(),
+        "super/lost/.git",
+        "gitdir: ../.git/modules/lost
+",
+    );
+    assert!(
+        FsCodeSource::default()
+            .head(&dir.path().join("super").join("lost"))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_linked_worktree_reads_its_branch_from_the_common_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "main/.git/refs/heads/feature", COMMIT);
+    write(
+        dir.path(),
+        "main/.git/worktrees/w/HEAD",
+        "ref: refs/heads/feature
+",
+    );
+    write(
+        dir.path(),
+        "main/.git/worktrees/w/commondir",
+        "../..
+",
+    );
+    write(
+        dir.path(),
+        "linked/.git",
+        "gitdir: ../main/.git/worktrees/w
+",
+    );
+    let head = FsCodeSource::default()
+        .head(&dir.path().join("linked"))
+        .unwrap();
+    assert_eq!(head.commit.as_deref(), Some(COMMIT));
+    // a commondir on another machine is not followed
+    write(
+        dir.path(),
+        "main/.git/worktrees/w/commondir",
+        "//server/share/.git
+",
+    );
+    let head = FsCodeSource::default()
+        .head(&dir.path().join("linked"))
+        .unwrap();
+    assert_eq!(head.commit, None);
 }

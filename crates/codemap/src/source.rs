@@ -247,7 +247,8 @@ impl CodeSource for FsCodeSource {
         let git = self
             .git_dir(root)
             .ok_or_else(|| failure(root, "not a git checkout"))?;
-        let commit = commit_of(&git);
+        let common = self.common_dir(&git);
+        let commit = commit_of(&git, common.as_deref());
         let index = fs::symlink_metadata(git.join("index")).ok();
         let stamp = index
             .as_ref()
@@ -290,7 +291,26 @@ fn stays_inside(path: &str) -> bool {
         && !path.contains(['\\', ':'])
 }
 
+/// `path` made real, without the `\\?\` of a verbatim path on Windows.
+fn real_local(path: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(path).ok()?;
+    let text = real.to_string_lossy().into_owned();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with(r"UNC\") => Some(PathBuf::from(rest)),
+        _ => Some(real),
+    }
+}
+
 impl FsCodeSource {
+    /// A folder a git file names, made real and kept off other machines and devices.
+    fn followed(&self, base: &Path, target: &str) -> Option<PathBuf> {
+        if self.shares.refuses(target) {
+            return None;
+        }
+        let real = real_local(&base.join(target))?;
+        (!self.shares.refuses(&real.to_string_lossy())).then_some(real)
+    }
+
     /// The folder the git data of a checkout lives in.
     fn git_dir(&self, root: &Path) -> Option<PathBuf> {
         let dot = root.join(".git");
@@ -299,19 +319,14 @@ impl FsCodeSource {
             return Some(dot);
         }
         let pointer = read_plain(&dot, GIT_LINE_MAX)?;
-        let target = pointer.trim().strip_prefix("gitdir:")?.trim();
-        if self.shares.refuses(target) {
-            return None;
-        }
-        let path = Path::new(target);
-        if path.is_absolute() {
-            return Some(path.to_path_buf());
-        }
-        // a relative target stays inside the checkout
-        let inside = path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)));
-        inside.then(|| root.join(path))
+        // a relative target may climb, as submodules and relative worktrees do
+        self.followed(root, pointer.trim().strip_prefix("gitdir:")?.trim())
+    }
+
+    /// The folder holding the refs of a linked worktree, when `git` is one.
+    fn common_dir(&self, git: &Path) -> Option<PathBuf> {
+        let pointer = read_plain(&git.join("commondir"), GIT_LINE_MAX)?;
+        self.followed(git, pointer.trim())
     }
 }
 
@@ -320,7 +335,7 @@ fn is_hash(text: &str) -> bool {
 }
 
 /// The commit `HEAD` points at, without asking git.
-fn commit_of(git: &Path) -> Option<String> {
+fn commit_of(git: &Path, common: Option<&Path>) -> Option<String> {
     let head = read_plain(&git.join("HEAD"), GIT_LINE_MAX)?;
     let head = head.trim();
     let Some(reference) = head.strip_prefix("ref:").map(str::trim) else {
@@ -330,13 +345,19 @@ fn commit_of(git: &Path) -> Option<String> {
     if !reference.starts_with("refs/") || !stays_inside(reference) {
         return None;
     }
-    if let Some(loose) = read_plain(&git.join(reference), GIT_LINE_MAX) {
-        let loose = loose.trim();
-        return is_hash(loose).then(|| loose.to_owned());
+    // a linked worktree keeps its refs with the main repository
+    let places: Vec<&Path> = std::iter::once(git).chain(common).collect();
+    for place in &places {
+        if let Some(loose) = read_plain(&place.join(reference), GIT_LINE_MAX) {
+            let loose = loose.trim();
+            return is_hash(loose).then(|| loose.to_owned());
+        }
     }
-    let packed = read_plain(&git.join("packed-refs"), PACKED_REFS_MAX)?;
-    packed.lines().find_map(|line| {
-        let (hash, name) = line.split_once(' ')?;
-        (name == reference && is_hash(hash)).then(|| hash.to_owned())
+    places.iter().find_map(|place| {
+        let packed = read_plain(&place.join("packed-refs"), PACKED_REFS_MAX)?;
+        packed.lines().find_map(|line| {
+            let (hash, name) = line.split_once(' ')?;
+            (name == reference && is_hash(hash)).then(|| hash.to_owned())
+        })
     })
 }
