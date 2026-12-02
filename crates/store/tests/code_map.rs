@@ -1165,3 +1165,19 @@ async fn a_failed_run_is_tried_again_at_a_later_check_with_a_growing_pause() {
     // done: no more retries once the head is the one indexed
     assert!(h.service.queue_moved().await.is_empty());
 }
+
+#[tokio::test]
+async fn a_repository_resting_after_a_failure_is_tried_again_at_once_when_its_checkout_moves() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    *h.source.failing.lock().unwrap() = true;
+    assert_eq!(h.service.queue_moved().await, vec![repository]);
+    assert!(h.service.index(repository).await.is_err());
+    assert!(h.service.queue_moved().await.is_empty(), "still resting");
+    h.source.move_head(ROOT, "second");
+    assert_eq!(
+        h.service.queue_moved().await,
+        vec![repository],
+        "a moved head ends the rest"
+    );
+}

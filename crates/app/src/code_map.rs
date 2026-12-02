@@ -223,6 +223,8 @@ pub struct CodeMapService {
     pending: Mutex<BTreeSet<Id<Repository>>>,
     fingerprints: Mutex<HashMap<Id<Repository>, String>>,
     retries: Mutex<Retries>,
+    /// The state of the checkout each running or failed run started from.
+    started: Mutex<HashMap<Id<Repository>, String>>,
     wake: Notify,
 }
 
@@ -236,8 +238,17 @@ impl std::fmt::Debug for CodeMapService {
 #[derive(Default)]
 struct Retries {
     ticks: u64,
-    /// Failures in a row and the check before which the repository is left alone.
-    failed: HashMap<Id<Repository>, (u32, u64)>,
+    failed: HashMap<Id<Repository>, Failure>,
+}
+
+/// A repository whose last runs failed.
+struct Failure {
+    /// Failures in a row.
+    attempts: u32,
+    /// The check before which the repository is left alone, unless its checkout moved.
+    next: u64,
+    /// The state of the checkout the failed run started from.
+    at: Option<String>,
 }
 
 /// Checks a failing repository waits at most before it is tried again.
@@ -280,6 +291,7 @@ impl CodeMapService {
             pending: Mutex::new(BTreeSet::new()),
             fingerprints: Mutex::new(HashMap::new()),
             retries: Mutex::new(Retries::default()),
+            started: Mutex::new(HashMap::new()),
             wake: Notify::new(),
         }
     }
@@ -401,10 +413,18 @@ impl CodeMapService {
         let attempts = retries
             .failed
             .get(&repository)
-            .map_or(0, |(attempts, _)| *attempts);
+            .map_or(0, |failure| failure.attempts);
         let pause = (2_u64 << attempts.min(6)).min(BACKOFF_MAX);
         let next = retries.ticks + pause;
-        retries.failed.insert(repository, (attempts + 1, next));
+        let at = self.started.lock().get(&repository).cloned();
+        retries.failed.insert(
+            repository,
+            Failure {
+                attempts: attempts + 1,
+                next,
+                at,
+            },
+        );
     }
 
     fn succeeded(&self, repository: Id<Repository>, fingerprint: Option<String>) {
@@ -515,8 +535,14 @@ impl CodeMapService {
         let head = task::spawn_blocking(move || source.head(&folder))
             .await
             .map_err(AppError::internal)?;
+        self.started.lock().remove(&repository);
         match head {
-            Ok(head) => Ok(Some(head)),
+            Ok(head) => {
+                self.started
+                    .lock()
+                    .insert(repository, head.fingerprint.clone());
+                Ok(Some(head))
+            }
             Err(error) => {
                 tracing::debug!(%repository, %error, "cannot read the state of the checkout");
                 Ok(None)
@@ -651,20 +677,27 @@ impl CodeMapService {
             retries.ticks
         };
         for (repository, root) in roots {
-            let waiting = self
-                .retries
-                .lock()
-                .failed
-                .get(&repository)
-                .is_some_and(|(_, next)| ticks < *next);
-            if waiting {
-                continue;
-            }
             let source = Arc::clone(&self.source);
             let state = task::spawn_blocking(move || source.head(Path::new(&root))).await;
             let Ok(Ok(head)) = state else {
                 continue;
             };
+            // a failing repository rests, unless its checkout moved since the failed run
+            let waiting = self
+                .retries
+                .lock()
+                .failed
+                .get(&repository)
+                .is_some_and(|failure| {
+                    ticks < failure.next
+                        && failure
+                            .at
+                            .as_deref()
+                            .is_none_or(|at| at == head.fingerprint.as_str())
+                });
+            if waiting {
+                continue;
+            }
             let seen = self.fingerprints.lock().get(&repository).cloned();
             if seen.as_deref() != Some(head.fingerprint.as_str()) {
                 self.request(repository);
