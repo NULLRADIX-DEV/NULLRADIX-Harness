@@ -88,11 +88,13 @@ export function TicketCard({
   ticket,
   onOpen,
   work,
+  fresh = false,
   ...host
 }: {
   ticket: Card;
   onOpen: (key: string) => void;
   work?: ActiveWork | undefined;
+  fresh?: boolean;
 } & Omit<HostAttributes, 'as'>) {
   const id = useId();
   const status = leadingStatus(ticket);
@@ -112,7 +114,12 @@ export function TicketCard({
     <CardFrame
       {...host}
       as="article"
-      className={['card db-card', ticket.waiting && 'is-waiting', work && 'is-running']
+      className={[
+        'card db-card',
+        ticket.waiting && 'is-waiting',
+        work && 'is-running',
+        fresh && 'is-fresh',
+      ]
         .filter(Boolean)
         .join(' ')}
     >

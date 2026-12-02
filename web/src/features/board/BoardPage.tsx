@@ -16,7 +16,7 @@ import { BoardMenu } from './BoardMenu';
 import { BoardPicker } from './BoardPicker';
 import { pickBoard } from './boardChoice';
 import { chooseBoardId, useBoardChoice } from './useBoardChoice';
-import { NewTicketDialog } from './NewTicketDialog';
+import { NewTicketDialog, type TicketPrefill } from './NewTicketDialog';
 import { TicketPanel } from './TicketPanel';
 import { columnNeighbours } from './columnNeighbours';
 import './board.css';
@@ -79,6 +79,7 @@ export function BoardPage() {
   }
   const choice = linkedBoard ?? visiting ?? stored;
   const [creating, setCreating] = useState(false);
+  const [prefill, setPrefill] = useState<TicketPrefill | null>(null);
   const [dialog, setDialog] = useState<BoardDialogState | null>(null);
   const [managing, setManaging] = useState(false);
   // the first board replaces the button of its dialog
@@ -138,6 +139,7 @@ export function BoardPage() {
   const shownBoard = useRef(boardId);
   const leaveBoard = useEffectEvent(() => {
     setCreating(false);
+    setPrefill(null);
     setDialog(null);
     setNoting(false);
     setGraphing(false);
@@ -282,16 +284,24 @@ export function BoardPage() {
           onClearFilter={() => {
             setFilter(NO_FILTER);
           }}
+          onMore={(next) => {
+            setNotice(null);
+            setPrefill(next);
+            setCreating(true);
+          }}
         />
       )}
       {creating && board && (
         <NewTicketDialog
           board={board}
+          prefill={prefill}
           onClose={() => {
             setCreating(false);
+            setPrefill(null);
           }}
           onCreated={(ticket) => {
             setCreating(false);
+            setPrefill(null);
             setNotice(`${ticket.key} created.`);
           }}
         />

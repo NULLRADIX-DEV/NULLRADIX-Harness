@@ -18,14 +18,18 @@ import {
 } from 'react';
 import type { Board } from '../boards/queries';
 import { COLUMNS, COLUMN_LABELS, byColumn } from '../tickets/labels';
-import { cardsQuery, type Column, type TicketCard as Card } from '../tickets/queries';
+import { cardsQuery, type Column, type Ticket, type TicketCard as Card } from '../tickets/queries';
 import { useActiveWork, type ActiveWork } from '../runs/activeWork';
 import { Alert } from '../../shared/ui/Alert';
 import { PlainButton } from '../../shared/ui/Button';
 import { EmptyState } from '../../shared/ui/EmptyState';
+import { AddIcon } from '../../shared/ui/icons';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
+import { useToast } from '../../shared/ui/Toast';
+import type { TicketPrefill } from './NewTicketDialog';
+import { QuickAdd, canQuickAdd } from './QuickAdd';
 import { TicketCard } from './TicketCard';
-import { filterCards, isFiltering, type BoardFilter } from './boardFilter';
+import { compileFilter, filterCards, isFiltering, type BoardFilter } from './boardFilter';
 import { useFoldedColumns } from './foldedColumns';
 
 export const WAITING_HINT =
@@ -46,6 +50,7 @@ interface CardsProps {
   openKey: string | null;
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
+  fresh: string | null;
 }
 
 function itemOf(card: Card, index: number, total: number) {
@@ -80,7 +85,7 @@ function placed(items: readonly VirtualItem[]) {
 }
 
 // A short column: every card is in the page.
-function AllCards({ cards, label, onOpen, work }: CardsProps) {
+function AllCards({ cards, label, onOpen, work, fresh }: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
       <Filler />
@@ -90,6 +95,7 @@ function AllCards({ cards, label, onOpen, work }: CardsProps) {
           ticket={card}
           onOpen={onOpen}
           work={work.get(card.key)}
+          fresh={card.key === fresh}
           {...itemOf(card, index, cards.length)}
         />
       ))}
@@ -104,6 +110,7 @@ function WindowedCards({
   openKey,
   onOpen,
   work,
+  fresh,
   scroller,
 }: CardsProps & { scroller: HTMLElement }) {
   const list = useRef<HTMLDivElement>(null);
@@ -174,6 +181,7 @@ function WindowedCards({
               ticket={card}
               onOpen={onOpen}
               work={work.get(card.key)}
+              fresh={card.key === fresh}
               {...itemOf(card, item.index, cards.length)}
               ref={virtualizer.measureElement}
               data-index={item.index}
@@ -187,6 +195,7 @@ function WindowedCards({
 }
 
 function BoardColumn({
+  board,
   column,
   cards,
   total,
@@ -195,7 +204,11 @@ function BoardColumn({
   openKey,
   onOpen,
   work,
+  fresh,
+  onCreated,
+  onMore,
 }: {
+  board: Board;
   column: Column;
   cards: readonly Card[];
   // all cards of the column; differs from `cards` while a filter is on
@@ -205,9 +218,13 @@ function BoardColumn({
   openKey: string | null;
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
+  fresh: string | null;
+  onCreated: (ticket: Ticket) => void;
+  onMore: (prefill: TicketPrefill) => void;
 }) {
   // state, not a ref: the list below mounts once the column is in the page
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const [adding, setAdding] = useState(false);
   const foldable = FOLDABLE.has(column);
   const narrowed = total !== cards.length;
   const listId = useId();
@@ -242,6 +259,34 @@ function BoardColumn({
           </button>
         )}
       </div>
+      {!adding && canQuickAdd(column) && shown && (
+        <button
+          type="button"
+          className="db-column-add"
+          aria-label={`Add ticket to ${name}`}
+          aria-expanded={false}
+          onClick={() => {
+            setAdding(true);
+          }}
+        >
+          <AddIcon />
+          <span aria-hidden="true">Add ticket</span>
+        </button>
+      )}
+      {adding && canQuickAdd(column) && (
+        <QuickAdd
+          board={board}
+          column={column}
+          onClose={() => {
+            setAdding(false);
+          }}
+          onMore={(title) => {
+            setAdding(false);
+            onMore({ title, status: column });
+          }}
+          onCreated={onCreated}
+        />
+      )}
       <div id={listId} className="db-column-body" hidden={!shown}>
         {cards.length === 0 && (
           <EmptyState className="column-empty" title={narrowed ? 'No matches' : 'No tickets'} />
@@ -256,11 +301,19 @@ function BoardColumn({
                 openKey={openKey}
                 onOpen={onOpen}
                 work={work}
+                fresh={fresh}
                 scroller={scroller}
               />
             )
           ) : (
-            <AllCards cards={cards} label={label} openKey={openKey} onOpen={onOpen} work={work} />
+            <AllCards
+              cards={cards}
+              label={label}
+              openKey={openKey}
+              onOpen={onOpen}
+              work={work}
+              fresh={fresh}
+            />
           ))}
       </div>
     </section>
@@ -274,14 +327,38 @@ export function BoardColumns({
   onOpen,
   filter,
   onClearFilter,
+  onMore,
 }: {
   board: Board;
   openKey: string | null;
   onOpen: (key: string) => void;
   filter: BoardFilter;
   onClearFilter: () => void;
+  onMore: (prefill: TicketPrefill) => void;
 }) {
   const { status, data, refetch } = useQuery(cardsQuery(board.id));
+  const toast = useToast();
+  const [fresh, setFresh] = useState<string | null>(null);
+  function created(ticket: Ticket) {
+    setFresh(ticket.key);
+    const matches = compileFilter(filter);
+    if (matches === null || matches(ticket)) {
+      toast({
+        message: `${ticket.key} created`,
+        action: {
+          label: 'Open',
+          onAction: () => {
+            onOpen(ticket.key);
+          },
+        },
+      });
+      return;
+    }
+    toast({
+      message: `${ticket.key} created - hidden by filter`,
+      action: { label: 'Show', onAction: onClearFilter },
+    });
+  }
   const { byTicket } = useActiveWork();
   const [foldedColumns, toggleFold] = useFoldedColumns(board.id);
   const all = useMemo(() => (data ? byColumn(data) : null), [data]);
@@ -333,7 +410,11 @@ export function BoardColumns({
       {COLUMNS.map((column) => (
         <BoardColumn
           key={column}
+          board={board}
           column={column}
+          fresh={fresh}
+          onCreated={created}
+          onMore={onMore}
           cards={shown?.get(column) ?? []}
           total={all?.get(column)?.length ?? 0}
           folded={foldedColumns.has(column)}
