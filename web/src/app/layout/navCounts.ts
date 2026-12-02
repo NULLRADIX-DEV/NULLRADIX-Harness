@@ -14,7 +14,7 @@ type Inbox = Awaited<ReturnType<NonNullable<ReturnType<typeof inboxQuery>['query
 const totalOf = (inbox: Inbox): number => inbox.total;
 const questionsOf = (inbox: Inbox): number => inbox.counts.question;
 
-// Waiting entries behind a nav item: inbox and questions from one live request, proposals of memory.
+// Waiting entries behind a nav item: inbox and questions from one request, memory proposals.
 export function useNavCount(id: NavItem['id']): number {
   const counted = id === 'inbox' || id === 'questions';
   const count = useQuery({

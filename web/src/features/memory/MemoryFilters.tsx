@@ -37,7 +37,7 @@ function useTyped(value: string, commit: (next: string) => void): [string, (next
   return [text, setText];
 }
 
-// Search words, kind, board and tag inside an area; the address holds them, so another view can share the bar.
+// Search words, kind, board and tag inside an area; the address holds them for other views.
 export function MemoryFilters({
   filter,
   onChange,
