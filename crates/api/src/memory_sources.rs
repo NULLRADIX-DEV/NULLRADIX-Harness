@@ -433,7 +433,7 @@ pub(crate) async fn export_memory(
 }
 
 /// Why an import body was not taken: a refusal of the daemon, or a body broken off.
-enum BodyFailure {
+pub(crate) enum BodyFailure {
     Refused(ApiError),
     Broken,
 }
@@ -483,23 +483,16 @@ pub(crate) async fn import_memory(
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
     body: Body,
-) -> Result<Json<MemoryImportDto>, Response> {
-    let person = actor(&state, context, &headers)
-        .await
-        .map_err(|error| ApiError::from(error).into_response())?;
+) -> Result<Json<MemoryImportDto>, BodyFailure> {
+    let refused = |error| BodyFailure::Refused(ApiError::from(error));
+    let person = actor(&state, context, &headers).await.map_err(refused)?;
     if let Err(error) = person.require_person("importing memory entries") {
         // the refused body is read and dropped, so a large one does not cut the answer off
         let _ = read_body(body, IMPORT_MAX, false).await;
-        return Err(ApiError::from(error).into_response());
+        return Err(refused(error));
     }
-    let bytes = read_body(body, IMPORT_MAX, true)
-        .await
-        .map_err(IntoResponse::into_response)?;
-    let report = state
-        .memory
-        .import(&person, bytes)
-        .await
-        .map_err(|error| ApiError::from(error).into_response())?;
+    let bytes = read_body(body, IMPORT_MAX, true).await?;
+    let report = state.memory.import(&person, bytes).await.map_err(refused)?;
     Ok(Json(report.into()))
 }
 
