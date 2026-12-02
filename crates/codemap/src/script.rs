@@ -716,10 +716,10 @@ impl Extractor<'_> {
                 declarator
                     .children(&mut parts)
                     .filter(|part| Some(part.id()) != name.map(|name| name.id()))
-                    .map(|part| (part, inner)),
+                    .map(|part| (part, inner, declarator)),
             );
         }
-        Next::Nodes(nodes)
+        Next::Within(nodes)
     }
 
     fn named<'t>(&mut self, node: Node<'t>, ctx: Ctx, kind: SymbolKind) -> Next<'t, Ctx> {

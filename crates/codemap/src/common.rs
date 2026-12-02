@@ -163,6 +163,8 @@ pub(crate) enum Next<'t, C> {
     Children(C),
     /// These nodes only.
     Nodes(Vec<(Node<'t>, C)>),
+    /// Nodes from further down, each with the node it stands below.
+    Within(Vec<(Node<'t>, C, Node<'t>)>),
 }
 
 pub(crate) trait Visit<'t> {
@@ -204,6 +206,14 @@ pub(crate) fn walk<'t, V: Visit<'t>>(
                         .into_iter()
                         .rev()
                         .map(|child| (child, child_ctx, Some(node))),
+                );
+            }
+            Next::Within(nodes) => {
+                stack.extend(
+                    nodes
+                        .into_iter()
+                        .rev()
+                        .map(|(child, ctx, parent)| (child, ctx, Some(parent))),
                 );
             }
             Next::Nodes(nodes) => {
@@ -350,6 +360,31 @@ mod tests {
             count.0 <= CLOCK_EVERY,
             "stopped at the first look at the clock"
         );
+    }
+
+    #[test]
+    fn nodes_from_further_down_are_told_the_node_they_stand_below() {
+        struct Grandchildren(Vec<Option<String>>);
+
+        impl<'t> Visit<'t> for Grandchildren {
+            type Ctx = ();
+
+            fn visit(&mut self, node: Node<'t>, (): (), parent: Option<Node<'t>>) -> Next<'t, ()> {
+                if parent.is_none() {
+                    let function = node.child(0).unwrap();
+                    let name = function.child_by_field_name("name").unwrap();
+                    return Next::Within(vec![(name, (), function)]);
+                }
+                self.0.push(parent.map(|parent| parent.kind().to_owned()));
+                Next::Skip
+            }
+        }
+
+        let tree = parsed("fn a() {}");
+        let mut seen = Grandchildren(Vec::new());
+        let far = Instant::now() + std::time::Duration::from_secs(600);
+        walk(&mut seen, tree.root_node(), (), far);
+        assert_eq!(seen.0, vec![Some("function_item".to_owned())]);
     }
 
     #[test]
