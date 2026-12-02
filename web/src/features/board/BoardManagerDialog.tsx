@@ -5,7 +5,7 @@ import { IconButton } from '../../shared/ui/IconButton';
 import { boardsQuery, type Board } from '../boards/queries';
 import { projectsQuery, type Project } from '../projects/queries';
 import { BoardDialogs, type BoardDialogState } from './BoardDialogs';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { NewProjectDialog } from './NewProjectDialog';
 
 function summary(boards: readonly Board[]): string {
@@ -128,7 +128,7 @@ export function BoardManagerDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <Modal
+      <Dialog
         labelledBy={titleId}
         className="panel db-modal"
         onEscape={onClose}
@@ -179,7 +179,7 @@ export function BoardManagerDialog({ onClose }: { onClose: () => void }) {
             }}
           />
         ))}
-      </Modal>
+      </Dialog>
       <BoardDialogs
         state={dialog}
         boards={boards.data ?? []}

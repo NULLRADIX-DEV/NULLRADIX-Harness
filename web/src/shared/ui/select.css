@@ -76,6 +76,7 @@
   border-radius: var(--radius-control);
   background: var(--surface);
   box-shadow: var(--elevation-3);
+  animation: select-in var(--duration-fast) var(--ease-out);
   color: var(--text);
   font-size: var(--text-ui);
   font-weight: 400;
@@ -127,5 +128,12 @@
 @media (forced-colors: active) {
   .select-option.is-active {
     outline: 1px solid Highlight;
+  }
+}
+
+@keyframes select-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
   }
 }

@@ -15,7 +15,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { Modal } from '../../features/board/Modal';
+import { Dialog } from './Dialog';
 import { mockMatchMedia } from '../../test/matchMedia';
 import { renderThemed } from '../../test/renderThemed';
 import { START_OVERLAY_ID } from '../lib/startOverlay';
@@ -274,7 +274,7 @@ describe('Progress', () => {
 describe('Dialog', () => {
   function open(slots: ThemeSlots, onEscape = vi.fn()) {
     return renderThemed(
-      <Modal
+      <Dialog
         labelledBy="title"
         role="alertdialog"
         className="panel db-modal"
@@ -283,7 +283,7 @@ describe('Dialog', () => {
       >
         <strong id="title">Sure?</strong>
         <button type="button">Yes</button>
-      </Modal>,
+      </Dialog>,
       theme(slots),
     );
   }

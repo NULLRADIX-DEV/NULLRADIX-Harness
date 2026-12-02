@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 import type { components } from '../../shared/api/client';
 import { Button } from '../../shared/ui/Button';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { questionRunsQuery, ticketRunsQuery } from '../runs/dispatchQueries';
 import { RunView } from '../runs/RunView';
 
@@ -25,7 +25,7 @@ export function RunDialog({
   const runs = aboutQuestion ? questionRuns : ticketRuns;
   const found = runs.data?.find((candidate) => candidate.id === run.id) ?? null;
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       onEscape={onClose}
       onSubmit={(event) => {
@@ -41,6 +41,6 @@ export function RunDialog({
       {runs.isError && <p className="form-error">Could not load the run.</p>}
       {runs.isSuccess && found === null && <p className="muted">The run is gone.</p>}
       {found !== null && <RunView run={found} defaultOpen />}
-    </Modal>
+    </Dialog>
   );
 }

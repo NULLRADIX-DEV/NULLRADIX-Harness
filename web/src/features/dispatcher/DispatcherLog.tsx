@@ -6,7 +6,7 @@ import { Select } from '../../shared/ui/Select';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Combobox } from '../../shared/ui/Combobox';
 import { FormError } from '../../shared/ui/FormError';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { useEveryKeyChoices } from '../knownValues/queries';
 import { logQuery, type LogFilter, type LogLevel } from './overviewQueries';
 
@@ -31,7 +31,7 @@ export function DispatcherLog({ onClose }: { onClose: () => void }) {
   const lines = log.data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       onEscape={onClose}
       onSubmit={(event) => {
@@ -113,6 +113,6 @@ export function DispatcherLog({ onClose }: { onClose: () => void }) {
           {log.isFetchingNextPage ? 'Loading...' : 'Older lines'}
         </Button>
       )}
-    </Modal>
+    </Dialog>
   );
 }

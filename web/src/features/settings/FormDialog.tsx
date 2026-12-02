@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { Button, PlainButton } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import '../board/board.css';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { useUnsavedChanges } from './unsaved';
 import './settings.css';
 
@@ -65,7 +65,7 @@ export function FormDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       {...(hint === undefined ? {} : { describedBy: hintId })}
       role={danger ? 'alertdialog' : 'dialog'}
@@ -116,6 +116,6 @@ export function FormDialog({
           </Action>
         </div>
       )}
-    </Modal>
+    </Dialog>
   );
 }

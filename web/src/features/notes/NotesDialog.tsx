@@ -3,7 +3,7 @@ import { useId, useRef, useState, type SubmitEvent } from 'react';
 import { ApiProblemError, type SimilarNote } from '../../shared/api/errors';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import type { Board } from '../boards/queries';
 import { splitList } from '../tickets/labels';
 import {
@@ -199,7 +199,7 @@ export function NotesDialog({
   const loadError = notes.isError ? 'Could not load the notes.' : null;
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       className="panel db-modal db-notes-dialog"
       onSubmit={submit}
@@ -483,6 +483,6 @@ export function NotesDialog({
           </li>
         ))}
       </ul>
-    </Modal>
+    </Dialog>
   );
 }

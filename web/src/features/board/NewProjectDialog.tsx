@@ -5,7 +5,7 @@ import { KEY_PATTERN } from '../projects/limits';
 import { ProjectKeyField, ProjectKeyHint, ProjectNameField } from '../projects/ProjectFields';
 import { useCreateProject, type Project } from '../projects/queries';
 import { projectFormProblem, projectKeyProblem, projectNameProblem } from './boardMessages';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 
 // A project of its own; the boards follow.
 export function NewProjectDialog({
@@ -29,7 +29,7 @@ export function NewProjectDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       className="panel db-dialog"
       onSubmit={submit}
@@ -52,6 +52,6 @@ export function NewProjectDialog({
           Cancel
         </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

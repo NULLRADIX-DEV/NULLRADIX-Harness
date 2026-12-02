@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { COLUMN_LABELS } from '../tickets/labels';
 import type { Column } from '../tickets/queries';
 import { GraphCanvas } from './GraphCanvas';
@@ -191,13 +191,14 @@ export function DependencyGraphDialog({
     query.status === 'error' ? problemMessage(query.error, {}, 'Could not load the graph.') : null;
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       onEscape={onClose}
       onSubmit={(event) => {
         event.preventDefault();
         find();
       }}
+      size="lg"
       className="panel db-modal diagram-viewer dep-graph-dialog"
     >
       <header className="dep-graph-head">
@@ -389,6 +390,6 @@ export function DependencyGraphDialog({
           />
         )}
       </div>
-    </Modal>
+    </Dialog>
   );
 }

@@ -16,7 +16,7 @@ import {
   projectKeyProblem,
   projectNameProblem,
 } from './boardMessages';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 
 // Project choice for a project made together with the board.
 export const NEW_PROJECT = 'new-project';
@@ -76,7 +76,7 @@ export function NewBoardDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       className="panel db-dialog"
       onSubmit={submit}
@@ -152,6 +152,6 @@ export function NewBoardDialog({
           Cancel
         </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

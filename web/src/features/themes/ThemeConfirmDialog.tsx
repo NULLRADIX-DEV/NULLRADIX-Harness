@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { ApiProblemError, type Confirmation } from '../../shared/api/errors';
 import '../board/board.css';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 
 export const CONFIRMATION_CODE = 'theme-confirmation-required';
 
@@ -36,7 +36,7 @@ export function ThemeConfirmDialog({
   const descriptionId = useId();
   const update = facts.update;
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       describedBy={descriptionId}
       role="alertdialog"
@@ -88,6 +88,6 @@ export function ThemeConfirmDialog({
           {update ? 'Update' : 'Install'}
         </button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

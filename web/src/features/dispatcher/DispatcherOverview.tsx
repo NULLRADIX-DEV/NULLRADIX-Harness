@@ -5,7 +5,7 @@ import type { components } from '../../shared/api/client';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { DispatcherLog } from './DispatcherLog';
 import { dispatcherKeys } from './queries';
 import { RunDialog } from './RunDialog';
@@ -353,7 +353,7 @@ export function DispatcherOverview({
 
   return (
     <>
-      <Modal
+      <Dialog
         labelledBy={titleId}
         onEscape={onClose}
         onSubmit={(event) => {
@@ -495,7 +495,7 @@ export function DispatcherOverview({
             <Planned overview={overview} onLeave={onClose} />
           </div>
         )}
-      </Modal>
+      </Dialog>
       {showLog && (
         <DispatcherLog
           onClose={() => {

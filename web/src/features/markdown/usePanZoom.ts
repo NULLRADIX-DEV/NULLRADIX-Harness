@@ -35,8 +35,12 @@ export function usePanZoom(content: Size, options: PanZoomOptions = {}) {
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
 
   const box = useCallback(() => {
-    const rect = stage.current?.getBoundingClientRect();
-    return { w: rect?.width ?? 0, h: rect?.height ?? 0 };
+    // layout size: an ancestor transform (dialog enter) must not skew the fit
+    const node = stage.current;
+    const rect = node?.getBoundingClientRect();
+    const w = node?.offsetWidth ?? 0;
+    const h = node?.offsetHeight ?? 0;
+    return { w: w > 0 ? w : (rect?.width ?? 0), h: h > 0 ? h : (rect?.height ?? 0) };
   }, []);
   const fit = useCallback(() => {
     setView(fitView(content, box(), undefined, limits));

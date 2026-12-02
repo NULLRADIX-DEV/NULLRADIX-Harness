@@ -5,7 +5,7 @@ import { FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
 import { Combobox } from '../../shared/ui/Combobox';
 import { useKeyChoices, useQuestionTagChoices } from '../knownValues/queries';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { splitList } from '../tickets/labels';
 import { problemField, questionProblem } from './messages';
 import { useCreateQuestion, type QuestionDetail } from './queries';
@@ -79,7 +79,7 @@ export function AskQuestionDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       onSubmit={submit}
       onBackdrop={cancel}
@@ -180,6 +180,6 @@ export function AskQuestionDialog({
           </Button>
         </div>
       )}
-    </Modal>
+    </Dialog>
   );
 }

@@ -7,7 +7,7 @@ import { useDeleteBoard } from '../boards/manage';
 import type { Board } from '../boards/queries';
 import { cardsQuery } from '../tickets/queries';
 import { deleteBoardProblem, ticketCount } from './boardMessages';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 
 // Deleting a board deletes its tickets; open ones only after the person ticks them off.
 export function DeleteBoardDialog({
@@ -43,7 +43,7 @@ export function DeleteBoardDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       describedBy={bodyId}
       role="alertdialog"
@@ -87,6 +87,6 @@ export function DeleteBoardDialog({
           Cancel
         </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

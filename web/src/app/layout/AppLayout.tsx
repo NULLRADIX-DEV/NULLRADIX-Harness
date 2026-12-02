@@ -3,7 +3,7 @@ import { Fragment, useCallback, useState, type ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { UsageMeter } from '../../features/accounts/UsageMeter';
 import { BoardSwitcher } from '../../features/board/BoardSwitcher';
-import { isModalOpen } from '../../features/board/Modal';
+import { isModalOpen } from '../../shared/ui/Dialog';
 import { DaemonStatus } from '../../features/daemon/DaemonStatus';
 import { LateCommandFailure, LateFailureProvider } from '../../features/dispatcher/lateFailure';
 import { CommandPalette } from '../../features/palette/CommandPalette';

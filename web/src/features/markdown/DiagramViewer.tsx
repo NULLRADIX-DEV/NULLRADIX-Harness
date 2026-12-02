@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { Button } from '../../shared/ui/Button';
 import { ZOOM_STEP } from './diagramView';
 import { usePanZoom } from './usePanZoom';
@@ -41,7 +41,7 @@ export function DiagramViewer({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       onEscape={onClose}
       onSubmit={(event) => {
@@ -107,6 +107,6 @@ export function DiagramViewer({
           />
         </div>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

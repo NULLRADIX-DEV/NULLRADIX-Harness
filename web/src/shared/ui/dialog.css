@@ -1,0 +1,47 @@
+.db-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal) + 1);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 48px var(--space-4);
+  overflow-y: auto;
+  background: var(--backdrop);
+  animation: dialog-backdrop-in var(--duration-base) var(--ease-out);
+}
+
+/* Centered; a dialog taller than the window starts at the top and the backdrop scrolls */
+.db-modal-backdrop > * {
+  margin-block: auto;
+  animation: dialog-in var(--duration-base) var(--ease-out);
+}
+
+.db-modal {
+  width: min(640px, 100%);
+}
+
+.db-modal-backdrop > .panel {
+  box-shadow: var(--elevation-3);
+}
+
+.db-modal[data-size='sm'] {
+  width: min(480px, 100%);
+}
+
+.db-modal[data-size='lg'] {
+  width: min(1400px, 100%);
+}
+
+@keyframes dialog-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}

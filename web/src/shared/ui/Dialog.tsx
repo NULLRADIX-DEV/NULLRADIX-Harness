@@ -8,8 +8,9 @@ import {
   type SubmitEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { PlainButton } from '../../shared/ui/Button';
-import { useSlotted } from '../../shared/ui/useSlotted';
+import { PlainButton } from './Button';
+import { useSlotted } from './useSlotted';
+import './dialog.css';
 
 const FOCUSABLE = [
   'a[href]',
@@ -32,12 +33,13 @@ export function isModalOpen(): boolean {
   return document.querySelector(MODALS) !== null;
 }
 
-export interface ModalProps {
+export interface DialogProps {
   labelledBy: string;
   describedBy?: string;
   role?: 'dialog' | 'alertdialog';
   onEscape: () => void;
   onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
+  size?: 'sm' | 'md' | 'lg';
   className?: string;
   // The inside never goes through the slot Dialog of a theme.
   plain?: boolean;
@@ -48,20 +50,21 @@ export interface ModalProps {
   children: ReactNode;
 }
 
-// Modal form over the page: focus moves in on open, stays inside on Tab and returns on close.
-export function Modal({
+// Dialog form over the page: focus moves in on open, stays inside on Tab and returns on close.
+export function Dialog({
   labelledBy,
   describedBy,
   role = 'dialog',
   onEscape,
   onSubmit,
+  size = 'md',
   className = 'panel db-modal',
   plain = false,
   onBackdrop = onEscape,
   backdropDirty = false,
   backdropPending = false,
   children,
-}: ModalProps) {
+}: DialogProps) {
   const ref = useRef<HTMLFormElement>(null);
   // read while rendering: a field with autofocus inside takes the focus before any effect runs
   const [opener] = useState(() => document.activeElement);
@@ -155,6 +158,7 @@ export function Modal({
         aria-describedby={describedBy}
         tabIndex={-1}
         className={className}
+        data-size={size}
         data-slot={replaced ? 'Dialog' : undefined}
         onKeyDown={onKeyDown}
         onSubmit={(event) => {
@@ -172,7 +176,7 @@ export function Modal({
     <>
       {dialog}
       {confirming && (
-        <Modal
+        <Dialog
           labelledBy={confirmTitle}
           role="alertdialog"
           className="panel db-dialog"
@@ -192,7 +196,7 @@ export function Modal({
               Keep editing
             </PlainButton>
           </div>
-        </Modal>
+        </Dialog>
       )}
     </>
   );
