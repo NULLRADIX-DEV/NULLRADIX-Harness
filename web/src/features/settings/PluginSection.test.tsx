@@ -215,16 +215,44 @@ describe('PluginSection', () => {
     expect(await panel.findByText('Nothing was installed.')).toBeInTheDocument();
   });
 
-  it('asks for a confirmation and refuses tokens in words', async () => {
-    fakeApi({
+  it('shows the confirmation panel to an unconfirmed session and installs after it', async () => {
+    let elevatedUntil: number | null = null;
+    const api = fakeApi({
+      'GET /api/v1/auth/me': () => json(200, { kind: 'session', elevatedUntil }),
+      'POST /api/v1/auth/step-up': () => {
+        elevatedUntil = Date.now() + 600_000;
+        return json(200, { elevatedUntil });
+      },
       [STATUS]: () => json(200, status(account())),
-      [INSTALL]: () => problem(403, 'step-up-required', 'needs a confirmation first'),
+      [INSTALL]: () =>
+        elevatedUntil === null
+          ? problem(403, 'step-up-required', 'needs a confirmation first')
+          : json(200, result('installed')),
     });
     const panel = await section();
+    expect(await panel.findByLabelText('Confirmation code')).toBeInTheDocument();
+    expect(panel.queryByText(/Then save again/)).not.toBeInTheDocument();
     await userEvent.click(await panel.findByRole('button', { name: 'Install plugin' }));
-    expect(
-      await panel.findByText(/Installing the plugin needs a confirmation./),
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(api.requests(INSTALL)).toHaveLength(1);
+    });
+    await userEvent.type(panel.getByLabelText('Confirmation code'), 'ABC123');
+    await userEvent.click(panel.getByRole('button', { name: 'Confirm' }));
+    expect(await panel.findByText('Confirmed - install now.')).toBeInTheDocument();
+    expect(panel.queryByLabelText('Confirmation code')).not.toBeInTheDocument();
+    await userEvent.click(panel.getByRole('button', { name: 'Install plugin' }));
+    expect(await screen.findByText('Plugin installed in 1 account.')).toBeInTheDocument();
+  });
+
+  it('shows no panel to a confirmed session', async () => {
+    fakeApi({
+      'GET /api/v1/auth/me': () =>
+        json(200, { kind: 'session', elevatedUntil: Date.now() + 600_000 }),
+      [STATUS]: () => json(200, status(account())),
+    });
+    const panel = await section();
+    await panel.findByRole('button', { name: 'Install plugin' });
+    expect(panel.queryByLabelText('Confirmation code')).not.toBeInTheDocument();
   });
 
   it('says so when the state cannot be read', async () => {

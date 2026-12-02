@@ -137,7 +137,14 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     title: 'Claude plugin',
     hint: 'Install or repair the NULLRADIX plugin in the Claude folders of your accounts.',
     icon: 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5',
-    keywords: [...Object.values(PLUGIN_LABEL), 'Claude Code', 'hooks', 'marketplace'],
+    keywords: [
+      ...Object.values(PLUGIN_LABEL),
+      'Claude Code',
+      'hooks',
+      'marketplace',
+      STEP_UP_LABEL,
+      STEP_UP_CODE_LABEL,
+    ],
     Component: PluginSection,
   },
   {
