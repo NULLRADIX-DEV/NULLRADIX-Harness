@@ -1,0 +1,436 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { json, problem } from '../../test/fakeApi';
+import {
+  BOARD_ID,
+  DETAIL,
+  ENTRY_ID,
+  LIST,
+  OTHER_ID,
+  entry,
+  memoryServer,
+  page,
+  summary,
+} from '../../test/memoryServer';
+import { renderApp } from '../../test/renderApp';
+import { choose } from '../../test/select';
+
+// the list requests, not the count of proposals the page asks for as well
+function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
+  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '50');
+}
+
+function params(request: Request | undefined): URLSearchParams {
+  return new URL(request?.url ?? 'http://localhost/').searchParams;
+}
+
+describe('MemoryPage list', () => {
+  it('shows kind, scope, tags, always, source and the excerpt of each entry', async () => {
+    const api = memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            scope: 'project',
+            projectKey: 'ARC',
+            tags: ['tooling', 'js'],
+            always: true,
+          }),
+          summary({
+            id: OTHER_ID,
+            title: 'Keep PRs small',
+            kind: 'experience',
+            scope: 'board',
+            projectKey: 'ARC',
+            boardId: BOARD_ID,
+            origin: 'agent',
+            proposedBy: 'run:abc',
+            excerpt: 'Small PRs merge faster.',
+          }),
+        ]),
+    });
+    renderApp('/memory');
+
+    const first = within(await screen.findByRole('button', { name: /Use pnpm/ }));
+    expect(first.getByText('Rule')).toBeInTheDocument();
+    expect(first.getByText('Always')).toBeInTheDocument();
+    expect(first.getByText('ARC')).toBeInTheDocument();
+    expect(first.getByText('Person')).toBeInTheDocument();
+    expect(first.getByText('tooling')).toBeInTheDocument();
+    expect(first.getByText('Run pnpm install before anything else.')).toBeInTheDocument();
+    const second = within(screen.getByRole('button', { name: /Keep PRs small/ }));
+    expect(second.getByText('Agent (run:abc)')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(second.getByText('ARC / Main')).toBeInTheDocument();
+    });
+    const sent = params(listRequests(api)[0]);
+    expect(sent.get('state')).toBe('active');
+    expect(sent.get('scope')).toBe('global');
+  });
+
+  it('renders the hits of a search as marks and the rest as plain text', async () => {
+    const api = memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([summary({ snippet: 'Run \u0002pnpm\u0003 <b>now</b> and \u0002pnpm\u0003 later' })]),
+    });
+    const { container } = renderApp('/memory?q=pnpm');
+
+    expect(await screen.findByText('<b>now</b>', { exact: false })).toBeInTheDocument();
+    const marks = Array.from(container.querySelectorAll('mark')).map((mark) => mark.textContent);
+    expect(marks).toEqual(['pnpm', 'pnpm']);
+    expect(container.querySelector('b')).toBeNull();
+    expect(params(listRequests(api)[0]).get('q')).toBe('pnpm');
+  });
+
+  it('keeps the filters in the address and sends them to the daemon', async () => {
+    const api = memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+    await screen.findByRole('button', { name: /Use pnpm/ });
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search memory' }), 'pnpm');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('q=pnpm');
+    });
+    await choose(screen.getByRole('combobox', { name: 'Kind' }), 'Rule');
+    await user.click(screen.getByRole('tab', { name: 'Archived' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('state=archived');
+    });
+    expect(router.state.location.search).toContain('kind=rule');
+
+    await waitFor(() => {
+      const sent = params(listRequests(api).at(-1));
+      expect(sent.get('state')).toBe('archived');
+      expect(sent.get('kind')).toBe('rule');
+      expect(sent.get('q')).toBe('pnpm');
+    });
+  });
+
+  it('starts from the address: kind, tag, project and board', async () => {
+    const api = memoryServer();
+    renderApp(`/memory?kind=decision&tag=ci&project=ARC&board=${BOARD_ID}&state=proposed`);
+
+    await screen.findByRole('button', { name: /Use pnpm/ });
+    const sent = params(listRequests(api)[0]);
+    expect(sent.get('kind')).toBe('decision');
+    expect(sent.get('tag')).toBe('ci');
+    // a board narrows its project: the daemon takes one of the two
+    expect(sent.get('board')).toBe(BOARD_ID);
+    expect(sent.has('project')).toBe(false);
+    expect(sent.has('scope')).toBe(false);
+    expect(sent.get('state')).toBe('proposed');
+    expect(screen.getByRole('tab', { name: /Proposed/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('pages on with the cursor of the daemon, not by counting entries', async () => {
+    const api = memoryServer({
+      [`GET ${LIST}`]: (request) =>
+        params(request).get('before') === 'cursor-1'
+          ? page([summary(), summary({ id: OTHER_ID, title: 'Keep PRs small' })])
+          : page([summary()], 'cursor-1'),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    await screen.findByRole('button', { name: /Use pnpm/ });
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+
+    expect(await screen.findByRole('button', { name: /Keep PRs small/ })).toBeInTheDocument();
+    const sent = listRequests(api).map((request) => params(request).get('before'));
+    expect(sent).toContain('cursor-1');
+    // an entry on both pages is listed once
+    expect(screen.getAllByRole('button', { name: /Use pnpm/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  });
+
+  it('says why the list failed and tries again', async () => {
+    let failing = true;
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        failing ? problem(422, 'memory-query-invalid', 'the query is too long') : page([summary()]),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('the query is too long');
+    failing = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: /Use pnpm/ })).toBeInTheDocument();
+  });
+
+  it('says so when nothing is there', async () => {
+    memoryServer({ [`GET ${LIST}`]: () => page([]) });
+    renderApp('/memory');
+    expect(await screen.findByText('No active entries.')).toBeInTheDocument();
+  });
+
+  it('counts the proposals in the Proposed tab', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: (request) =>
+        params(request).get('state') === 'proposed'
+          ? page([summary({ state: 'proposed' }), summary({ id: OTHER_ID, state: 'proposed' })])
+          : page([summary()]),
+    });
+    renderApp('/memory');
+    expect(await screen.findByRole('tab', { name: 'Proposed 2' })).toBeInTheDocument();
+  });
+});
+
+describe('MemoryPage entry', () => {
+  it('opens an entry with its Markdown body and goes to it from the address', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: /Use pnpm/ }));
+    const detail = within(await screen.findByRole('article', { name: /Use pnpm/ }));
+    expect(await detail.findByText('pnpm', { selector: 'strong' })).toBeInTheDocument();
+    expect(router.state.location.search).toContain(`entry=${ENTRY_ID}`);
+
+    await user.click(detail.getByRole('button', { name: 'Close the entry' }));
+    expect(router.state.location.search).not.toContain('entry=');
+  });
+
+  it('confirms a proposal with a note', async () => {
+    const api = memoryServer({
+      [`GET ${DETAIL}`]: () => json(200, entry({ state: 'proposed', origin: 'agent' })),
+      [`POST ${DETAIL}/confirm`]: () => json(200, entry({ version: 4 })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?state=proposed&entry=${ENTRY_ID}`);
+
+    const detail = within(await screen.findByRole('article', { name: /Use pnpm/ }));
+    await user.type(await detail.findByRole('textbox', { name: 'Note (optional)' }), 'fits');
+    await user.click(detail.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText('Entry confirmed')).toBeInTheDocument();
+    const [sent] = api.requests(`POST ${DETAIL}/confirm`);
+    expect(await sent?.json()).toEqual({ version: 3, note: 'fits' });
+  });
+
+  it('rejects a proposal without a note', async () => {
+    const api = memoryServer({
+      [`GET ${DETAIL}`]: () => json(200, entry({ state: 'proposed', origin: 'agent' })),
+      [`POST ${DETAIL}/reject`]: () => json(200, entry({ state: 'rejected', version: 4 })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?state=proposed&entry=${ENTRY_ID}`);
+
+    const detail = within(await screen.findByRole('article', { name: /Use pnpm/ }));
+    await user.click(await detail.findByRole('button', { name: 'Reject' }));
+
+    expect(await screen.findByText('Entry rejected')).toBeInTheDocument();
+    const [sent] = api.requests(`POST ${DETAIL}/reject`);
+    expect(await sent?.json()).toEqual({ version: 3 });
+  });
+
+  it('archives with an Undo that restores', async () => {
+    const api = memoryServer({
+      [`POST ${DETAIL}/archive`]: () => json(200, entry({ state: 'archived', version: 4 })),
+      [`POST ${DETAIL}/restore`]: () => json(200, entry({ version: 5 })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Archive' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+
+    await waitFor(() => {
+      expect(api.requests(`POST ${DETAIL}/restore`)).toHaveLength(1);
+    });
+    const [sent] = api.requests(`POST ${DETAIL}/restore`);
+    expect(await sent?.json()).toEqual({ version: 4 });
+  });
+
+  it('restores an archived entry', async () => {
+    const api = memoryServer({
+      [`GET ${DETAIL}`]: () => json(200, entry({ state: 'archived' })),
+      [`POST ${DETAIL}/restore`]: () => json(200, entry({ version: 4 })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?state=archived&entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText('Entry restored')).toBeInTheDocument();
+    expect(api.requests(`POST ${DETAIL}/restore`)).toHaveLength(1);
+  });
+
+  it('deletes only after the confirmation dialog', async () => {
+    const api = memoryServer({
+      [`DELETE ${DETAIL}`]: () => new Response(null, { status: 204 }),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Delete the entry' }));
+    expect(api.requests(`DELETE ${DETAIL}`)).toHaveLength(0);
+    await user.click(dialog.getByRole('button', { name: 'Delete entry' }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('entry=');
+    });
+    const [sent] = api.requests(`DELETE ${DETAIL}`);
+    expect(params(sent).get('version')).toBe('3');
+  });
+
+  it('shows the message of a refused action', async () => {
+    memoryServer({
+      [`POST ${DETAIL}/archive`]: () => problem(409, 'version-conflict', 'the entry changed'),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Archive' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This entry changed in the meantime',
+    );
+  });
+
+  it('offers no edit for a rejected entry', async () => {
+    memoryServer({ [`GET ${DETAIL}`]: () => json(200, entry({ state: 'rejected' })) });
+    renderApp(`/memory?state=rejected&entry=${ENTRY_ID}`);
+
+    await screen.findByRole('heading', { name: 'Use pnpm' });
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+});
+
+describe('MemoryPage edit', () => {
+  it('sends only the changed fields with the version', async () => {
+    const api = memoryServer({
+      [`PATCH ${DETAIL}`]: () => json(200, entry({ title: 'Use pnpm 9', version: 4 })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const form = within(await screen.findByRole('form', { name: 'Edit the entry' }));
+    const title = form.getByRole('textbox', { name: 'Title' });
+    await user.clear(title);
+    await user.type(title, 'Use pnpm 9');
+    await user.click(form.getByRole('checkbox', { name: /Always/ }));
+    await user.click(form.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('form', { name: 'Edit the entry' })).not.toBeInTheDocument();
+    });
+    const [sent] = api.requests(`PATCH ${DETAIL}`);
+    expect(await sent?.json()).toEqual({ title: 'Use pnpm 9', always: true, version: 3 });
+  });
+
+  it('asks to reload after a version conflict and shows the newer text', async () => {
+    let current = entry();
+    const api = memoryServer({
+      [`GET ${DETAIL}`]: () => json(200, current),
+      [`PATCH ${DETAIL}`]: () => {
+        current = entry({ title: 'Changed elsewhere', version: 4 });
+        return problem(409, 'version-conflict', 'the entry changed');
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const form = within(await screen.findByRole('form', { name: 'Edit the entry' }));
+    const title = form.getByRole('textbox', { name: 'Title' });
+    await user.clear(title);
+    await user.type(title, 'My title');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+
+    expect(await form.findByRole('alert')).toHaveTextContent('This entry changed in the meantime');
+    await waitFor(() => {
+      expect(form.getByRole('button', { name: 'Reload' })).toBeEnabled();
+    });
+    await user.click(form.getByRole('button', { name: 'Reload' }));
+
+    expect(form.getByRole('textbox', { name: 'Title' })).toHaveValue('Changed elsewhere');
+    expect(form.queryByRole('alert')).not.toBeInTheDocument();
+    const [sent] = api.requests(`PATCH ${DETAIL}`);
+    expect(await sent?.json()).toEqual({ title: 'My title', version: 3 });
+  });
+
+  it('puts a refusal under the field it names', async () => {
+    memoryServer({
+      [`PATCH ${DETAIL}`]: () =>
+        problem(422, 'memory-tags-invalid', 'bad tag', [
+          { field: 'tags', message: 'the tag "A B" has a space' },
+        ]),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const form = within(await screen.findByRole('form', { name: 'Edit the entry' }));
+    const tags = form.getByRole('textbox', { name: 'Tags' });
+    await user.clear(tags);
+    await user.type(tags, 'A B');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(tags).toHaveAccessibleDescription('the tag "A B" has a space');
+    });
+    expect(tags).toBeInvalid();
+    expect(form.getByRole('textbox', { name: 'Title' })).toBeValid();
+  });
+});
+
+describe('MemoryPage create', () => {
+  it('maps a 422 to its field, then creates and opens the entry', async () => {
+    let refuse = true;
+    const api = memoryServer({
+      [`POST ${LIST}`]: () =>
+        refuse
+          ? problem(422, 'memory-body-invalid', 'body empty', [
+              { field: 'body', message: 'the body must not be empty' },
+            ])
+          : json(201, entry()),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: 'New entry' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New memory entry' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'Use pnpm');
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+
+    const body = dialog.getByRole('textbox', { name: /Body/ });
+    await waitFor(() => {
+      expect(body).toHaveAccessibleDescription('the body must not be empty');
+    });
+    expect(dialog.getByRole('textbox', { name: 'Title' })).toBeValid();
+
+    refuse = false;
+    await user.type(body, 'Run pnpm.');
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).toContain(`entry=${ENTRY_ID}`);
+    });
+    expect(screen.queryByRole('dialog', { name: 'New memory entry' })).not.toBeInTheDocument();
+    const sent = api.requests(`POST ${LIST}`);
+    expect(await sent[1]?.json()).toEqual({
+      kind: 'knowledge',
+      title: 'Use pnpm',
+      body: 'Run pnpm.',
+      tags: [],
+      always: false,
+      scope: 'global',
+    });
+  });
+
+  it('asks before the typed input is thrown away', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: 'New entry' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New memory entry' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'Draft');
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(await dialog.findByRole('alertdialog', { name: 'Discard input' })).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});

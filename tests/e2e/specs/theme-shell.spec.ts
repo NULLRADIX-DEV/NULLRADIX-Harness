@@ -90,6 +90,7 @@ test('a theme replaces the shell and the dashboard, and safe mode brings the app
     'Inbox',
     'Dashboard',
     'Questions',
+    'Memory',
     'Sessions',
     'Settings',
   ]);

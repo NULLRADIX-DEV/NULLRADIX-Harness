@@ -133,6 +133,7 @@ describe('searchEntries', () => {
       'Inbox',
       'Dashboard',
       'Questions',
+      'Memory',
       'Sessions',
       'Settings',
     ]);
