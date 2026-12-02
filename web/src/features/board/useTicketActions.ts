@@ -1,4 +1,6 @@
-import { useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useToast } from '../../shared/ui/Toast';
+import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
 import {
   useAddComment,
   useAddStep,
@@ -9,6 +11,7 @@ import {
   useRemoveStep,
   useUpdateTicket,
   type StepChange,
+  type Priority,
   type Ticket,
   type TicketChange,
   type TicketStatus,
@@ -25,6 +28,7 @@ export interface TicketActions {
   conflict: (label: string) => void;
   save: (change: TicketChange) => Promise<boolean>;
   move: (status: TicketStatus, acceptance?: string) => Promise<boolean>;
+  setPriority: (priority: Priority) => Promise<boolean>;
   remove: () => Promise<boolean>;
   addStep: (text: string, detail?: string) => Promise<boolean>;
   changeStep: (id: string, change: StepChange) => Promise<boolean>;
@@ -46,11 +50,20 @@ export function useTicketActions(
   const removeOne = useRemoveStep();
   const moveOne = useMoveStep();
   const addComment = useAddComment();
+  const toast = useToast();
+  // Undo runs the newest actions, which hold the version after the change.
+  const latest = useRef<TicketActions | null>(null);
   const [failed, setFailed] = useState<{ error: unknown; saving: boolean } | null>(null);
   const { key, version } = ticket;
   const saving = [update, moveTicket, add, change, removeOne, moveOne, addComment].some(
     (mutation) => mutation.isPending,
   );
+
+  async function undo(work: (now: TicketActions) => Promise<boolean>) {
+    const now = latest.current;
+    const undone = now !== null && (await work(now));
+    if (!undone) toast({ message: `Could not undo the change of ${key}.`, tone: 'danger' });
+  }
 
   async function run(work: () => Promise<unknown>, saving = true): Promise<boolean> {
     setFailed(null);
@@ -63,7 +76,7 @@ export function useTicketActions(
     }
   }
 
-  return {
+  const actions: TicketActions = {
     busy: saving || deleteTicket.isPending,
     saving,
     saveFailed: failed?.saving ?? false,
@@ -79,16 +92,40 @@ export function useTicketActions(
       });
       return save;
     },
-    move: (status, acceptance) =>
-      run(() =>
+    async move(status, acceptance) {
+      const previous = ticket.status;
+      const moved = await run(() =>
         moveTicket.mutateAsync({
           key,
           version,
           status,
           ...(acceptance === undefined ? {} : { acceptance }),
         }),
-      ),
-    remove: () => run(() => deleteTicket.mutateAsync({ key, version }), false),
+      );
+      if (moved) {
+        toast({
+          message: `${key} moved to ${COLUMN_LABELS[status]}`,
+          action: { label: 'Undo', onAction: () => void undo((now) => now.move(previous)) },
+        });
+      }
+      return moved;
+    },
+    async setPriority(priority) {
+      const previous = ticket.priority;
+      const saved = await actions.save({ priority });
+      if (saved) {
+        toast({
+          message: `${key} priority set to ${PRIORITY_LABELS[priority]}`,
+          action: { label: 'Undo', onAction: () => void undo((now) => now.setPriority(previous)) },
+        });
+      }
+      return saved;
+    },
+    async remove() {
+      const removed = await run(() => deleteTicket.mutateAsync({ key, version }), false);
+      if (removed) toast({ message: `${key} deleted` });
+      return removed;
+    },
     addStep: (text, detail) =>
       run(() => add.mutateAsync({ key, text, ...(detail === undefined ? {} : { detail }) })),
     changeStep: (id, fields) => run(() => change.mutateAsync({ key, id, change: fields })),
@@ -96,4 +133,8 @@ export function useTicketActions(
     moveStep: (id, to, expectText) => run(() => moveOne.mutateAsync({ key, id, to, expectText })),
     comment: (body) => run(() => addComment.mutateAsync({ key, body })),
   };
+  useEffect(() => {
+    latest.current = actions;
+  });
+  return actions;
 }

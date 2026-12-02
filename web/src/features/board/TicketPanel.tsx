@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { FormError } from '../../shared/ui/FormError';
 import { inSelectList } from '../../shared/ui/Select';
+import { inToast } from '../../shared/ui/Toast';
 import { LeaveDialog } from '../settings/LeaveDialog';
 import { UnsavedContext, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
@@ -379,7 +380,10 @@ export function TicketPanel({
     let pressedOutside = false;
     let previous: HTMLElement | null = null;
     const outside = (event: Event) =>
-      !event.composedPath().includes(node) && !isModalOpen() && !inSelectList(event);
+      !event.composedPath().includes(node) &&
+      !isModalOpen() &&
+      !inSelectList(event) &&
+      !inToast(event);
     const press = (event: PointerEvent) => {
       pressedOutside = event.isPrimary && event.button === 0 && outside(event);
       if (event.composedPath().includes(node)) setCloseWhenSaved(null);

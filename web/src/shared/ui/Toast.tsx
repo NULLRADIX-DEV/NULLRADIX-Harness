@@ -1,0 +1,133 @@
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { PlainButton } from './Button';
+import './toast.css';
+
+export type ToastTone = 'neutral' | 'success' | 'danger';
+
+export interface ToastOptions {
+  message: string;
+  tone?: ToastTone;
+  action?: { label: string; onAction: () => void };
+  // Milliseconds; danger toasts stay until closed.
+  duration?: number;
+}
+
+interface ToastItem extends ToastOptions {
+  id: number;
+}
+
+const MAX_VISIBLE = 3;
+const DEFAULT_DURATION = 5000;
+
+type ToastFn = (options: ToastOptions) => void;
+
+const ToastContext = createContext<ToastFn>(() => undefined);
+
+export function useToast(): ToastFn {
+  return use(ToastContext);
+}
+
+// Whether an event came from a toast, which belongs to no panel or dialog under it.
+export function inToast(event: Event): boolean {
+  return event
+    .composedPath()
+    .some((node) => node instanceof HTMLElement && node.classList.contains('toast-stack'));
+}
+
+function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) {
+  const { message, tone = 'neutral', action, duration = DEFAULT_DURATION } = item;
+  const [paused, setPaused] = useState(false);
+  const sticky = tone === 'danger';
+  const expire = useEffectEvent(onClose);
+
+  useEffect(() => {
+    if (sticky || paused) return;
+    const timer = window.setTimeout(expire, duration);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [sticky, paused, duration]);
+
+  return (
+    <div
+      className="toast"
+      data-tone={tone}
+      role={tone === 'danger' ? 'alert' : 'status'}
+      onMouseEnter={() => {
+        setPaused(true);
+      }}
+      onMouseLeave={() => {
+        setPaused(false);
+      }}
+      onFocus={() => {
+        setPaused(true);
+      }}
+      onBlur={() => {
+        setPaused(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <span className="toast-message">{message}</span>
+      {action && (
+        <PlainButton
+          variant="ghost"
+          className="toast-action"
+          onClick={() => {
+            action.onAction();
+            onClose();
+          }}
+        >
+          {action.label}
+        </PlainButton>
+      )}
+      <PlainButton variant="ghost" className="toast-close" aria-label="Dismiss" onClick={onClose}>
+        &times;
+      </PlainButton>
+    </div>
+  );
+}
+
+// Transient results at the bottom of the window; mount once.
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const next = useRef(0);
+  const toast = useCallback<ToastFn>((options) => {
+    next.current += 1;
+    const item = { ...options, id: next.current };
+    setItems((current) => [...current, item].slice(-MAX_VISIBLE));
+  }, []);
+  const remove = useCallback((id: number) => {
+    setItems((current) => current.filter((item) => item.id !== id));
+  }, []);
+  const stack = useMemo(() => [...items].reverse(), [items]);
+  return (
+    <ToastContext value={toast}>
+      {children}
+      <div className="toast-stack">
+        {stack.map((item) => (
+          <ToastCard
+            key={item.id}
+            item={item}
+            onClose={() => {
+              remove(item.id);
+            }}
+          />
+        ))}
+      </div>
+    </ToastContext>
+  );
+}
