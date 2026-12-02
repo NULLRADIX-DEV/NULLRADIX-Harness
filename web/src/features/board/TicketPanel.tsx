@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useBlocker } from 'react-router';
 import { IconButton } from '../../shared/ui/IconButton';
 import {
   useCallback,
@@ -17,6 +18,7 @@ import { inToast, useToast } from '../../shared/ui/Toast';
 import { LeaveDialog } from '../settings/LeaveDialog';
 import { UnsavedContext, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
+import { TICKET_PARAM } from './BoardPage';
 import { AcceptanceDialog } from './AcceptanceDialog';
 import { isModalOpen } from '../../shared/ui/Dialog';
 import { loadProblem, ticketProblem } from './messages';
@@ -324,6 +326,13 @@ export function TicketPanel({
     else inlineDrafts.current.delete(reporter);
     setHasDrafts(drafts.current.size > 0 || inlineDrafts.current.size > 0);
   }, []);
+  // set while a confirmed leave navigates, so the blocker does not ask again
+  const confirmed = useRef(false);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (confirmed.current || drafts.current.size === 0) return false;
+    const next = new URLSearchParams(nextLocation.search).get(TICKET_PARAM);
+    return next !== ticketKey || nextLocation.pathname !== currentLocation.pathname;
+  });
   const unsaved = useMemo<UnsavedApi>(
     () => ({
       report(reporter, dirty) {
@@ -348,6 +357,26 @@ export function TicketPanel({
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
+
+  useEffect(() => {
+    if (!hasDrafts) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [hasDrafts]);
+
+  function unguarded(leave: () => void) {
+    confirmed.current = true;
+    try {
+      leave();
+    } finally {
+      confirmed.current = false;
+    }
+  }
 
   function leaveTicket(leave: () => void) {
     if (drafts.current.size > 0) {
@@ -388,6 +417,8 @@ export function TicketPanel({
 
   const dismissOutside = useEffectEvent((event: MouseEvent, previous: HTMLElement | null) => {
     if (drafts.current.size > 0) {
+      // a link goes on to the navigation guard
+      if (event.target instanceof Element && event.target.closest('a[href]')) return;
       event.preventDefault();
       event.stopPropagation();
       previous?.focus();
@@ -484,7 +515,9 @@ export function TicketPanel({
               detail={data}
               loadError={status === 'error' ? loadProblem(error) : null}
               onClose={close}
-              onDeleted={onClose}
+              onDeleted={() => {
+                unguarded(onClose);
+              }}
               pendingSave={pendingSave}
               hasDrafts={hasDrafts}
               onOpen={(key) => {
@@ -507,17 +540,29 @@ export function TicketPanel({
           )}
         </InlineDraftContext>
       </UnsavedContext>
-      {leaving && (
+      {blocker.state === 'blocked' ? (
         <LeaveDialog
-          message={leaving.message}
+          message={DISCARD_TICKET}
           onStay={() => {
-            setLeaving(null);
+            blocker.reset();
           }}
           onLeave={() => {
-            setLeaving(null);
-            leaving.leave();
+            blocker.proceed();
           }}
         />
+      ) : (
+        leaving && (
+          <LeaveDialog
+            message={leaving.message}
+            onStay={() => {
+              setLeaving(null);
+            }}
+            onLeave={() => {
+              setLeaving(null);
+              unguarded(leaving.leave);
+            }}
+          />
+        )
       )}
     </aside>
   );
