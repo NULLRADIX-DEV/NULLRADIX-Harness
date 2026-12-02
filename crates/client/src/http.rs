@@ -2169,6 +2169,12 @@ mod tests {
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 nullradix_app::autostart::NoAutostart,
             ))),
+            plugin: Arc::new(nullradix_app::plugin::PluginService::new(
+                Arc::new(nullradix_app::plugin::NoPlugin),
+                store.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            )),
             customizations: customization_service(&store, &signal),
             snippets: Arc::new(nullradix_app::snippets::SnippetService::new(
                 store.clone(),

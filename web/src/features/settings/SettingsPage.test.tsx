@@ -21,6 +21,7 @@ const PANELS: Record<string, string[]> = {
   snippets: ['CSS snippets'],
   projects: ['Projects'],
   accounts: ['Accounts'],
+  plugin: ['Claude plugin'],
   backups: ['Backups'],
   customizations: ['Customizations'],
   dispatcher: ['Dispatcher'],

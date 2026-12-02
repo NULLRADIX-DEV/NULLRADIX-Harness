@@ -63,6 +63,25 @@ async function shown(section: SettingsSectionDef): Promise<HTMLElement> {
     renderApp('/settings#dispatcher');
     await screen.findByRole('form', { name: 'Dispatcher configuration' });
     await screen.findByRole('group', { name: 'Kind of run', hidden: true });
+  } else if (section.id === 'plugin') {
+    fakeApi({
+      'GET /api/v1/plugin': () =>
+        json(200, {
+          daemonVersion: '0.9.0',
+          stagedVersion: null,
+          accounts: [
+            {
+              name: 'Private',
+              folder: '/home/me/.claude',
+              installedVersion: null,
+              state: 'not-installed',
+              problem: null,
+            },
+          ],
+        }),
+    });
+    renderApp('/settings#plugin');
+    await screen.findByRole('button', { name: 'Install plugin' });
   } else if (section.id === 'backups') {
     fakeApi({
       'GET /api/v1/backups': () =>

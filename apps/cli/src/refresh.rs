@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use anyhow::Context;
-use nullradix_api::AccountDto;
+use nullradix_api::{AccountDto, CustomizationDto};
+use nullradix_app::AppError;
+use nullradix_app::accounts::AccountService;
+use nullradix_app::customizations::CustomizationService;
+use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_os::Paths;
 
 use crate::claude::{ClaudeCli, SystemClaude};
@@ -133,6 +137,26 @@ pub(crate) struct Inputs {
     pub(crate) customs: Vec<Custom>,
     /// The `claude.command` of the dispatcher configuration.
     pub(crate) claude_command: String,
+}
+
+impl Inputs {
+    /// Reads the lists from the services; staging without the customizations would drop them.
+    pub(crate) async fn read(
+        accounts: &AccountService,
+        customizations: &CustomizationService,
+        dispatcher: &DispatcherConfigService,
+    ) -> Result<Self, AppError> {
+        let (accounts, lines, configuration) =
+            tokio::try_join!(accounts.list(), customizations.list(), dispatcher.get())?;
+        Ok(Self {
+            accounts: accounts.into_iter().map(AccountDto::from).collect(),
+            customs: lines
+                .iter()
+                .filter_map(|line| Custom::of(&CustomizationDto::from(line)))
+                .collect(),
+            claude_command: configuration.config.claude.command,
+        })
+    }
 }
 
 /// What the background job owns; it outlives the caller.

@@ -133,6 +133,20 @@ fn report(target: &Target, outcome: Outcome, problem: Option<String>) -> TargetR
     }
 }
 
+/// What installing into one folder would do; asks nobody and changes nothing.
+pub(crate) fn preview(target: &Target, profile: Profile, staged: &Staged) -> TargetReport {
+    let installed = installed_version(&target.dir, &profile.plugin_id());
+    let current = installed.as_deref() == Some(staged.version.as_str());
+    let outcome = if current && !staged.changed() {
+        Outcome::UpToDate
+    } else if installed.is_some() {
+        Outcome::WouldUpdate
+    } else {
+        Outcome::WouldInstall
+    };
+    report(target, outcome, None)
+}
+
 /// What installing into one folder does, or would do with `dry_run`.
 pub(crate) fn install_into(
     claude: &dyn ClaudeCli,
@@ -145,16 +159,8 @@ pub(crate) fn install_into(
     let id = profile.plugin_id();
     let installed = installed_version(&target.dir, &id);
     let current = installed.as_deref() == Some(staged.version.as_str());
-    if current && !staged.changed() {
-        return report(target, Outcome::UpToDate, None);
-    }
-    if dry_run {
-        let outcome = if installed.is_some() {
-            Outcome::WouldUpdate
-        } else {
-            Outcome::WouldInstall
-        };
-        return report(target, outcome, None);
+    if dry_run || (current && !staged.changed()) {
+        return preview(target, profile, staged);
     }
     let dir = Some(target.dir.as_path());
     let market = profile.marketplace_name();
@@ -209,7 +215,7 @@ pub(crate) fn install_into(
     if fresh {
         // init turns the plugin on per project; it costs nothing elsewhere
         let off = claude.run(dir, &["plugin", "disable", &id, "--scope", "user"]);
-        if !off.ok {
+        if !off.ok && !already_disabled(&off.text, &id) {
             return failed(
                 target,
                 format!(
@@ -221,6 +227,13 @@ pub(crate) fn install_into(
         return report(target, Outcome::Installed, None);
     }
     report(target, Outcome::Updated, None)
+}
+
+/// Claude refuses to disable a plugin twice; for our purpose that is the state we want.
+fn already_disabled(text: &str, id: &str) -> bool {
+    text.contains(&format!(
+        "Plugin \"{id}\" is already disabled at user scope"
+    ))
 }
 
 /// Case and separators do not tell two paths apart on systems ignoring them.
@@ -247,8 +260,8 @@ fn other_install(id: &str, market: &str, dir: &Path) -> String {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Summary {
     dry_run: bool,
-    plugin: Staged,
-    targets: Vec<TargetReport>,
+    pub(crate) plugin: Staged,
+    pub(crate) targets: Vec<TargetReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
 }
@@ -405,7 +418,9 @@ pub(crate) fn run(
         customs: &customs,
         dry_run: args.dry_run,
     };
-    let summary = locked_install(&claude, targets, note, &plan)?;
+    let summary = locked_install(&claude, targets, note, &plan, || {
+        println!("waiting for the daemon's plugin refresh");
+    })?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
@@ -434,19 +449,18 @@ pub(crate) struct Plan<'a> {
     pub(crate) dry_run: bool,
 }
 
-/// Installs under the staging lock, as the daemon's plugin refresh does.
+/// Installs under the staging lock; `on_wait` runs if another install holds it.
 pub(crate) fn locked_install(
     claude: &dyn ClaudeCli,
     targets: Targets,
     note: Option<String>,
     plan: &Plan<'_>,
+    on_wait: impl FnOnce(),
 ) -> anyhow::Result<Summary> {
     let _lock = if plan.dry_run {
         None
     } else {
-        Some(plugin::lock(&plan.paths.data, || {
-            println!("waiting for the daemon's plugin refresh");
-        })?)
+        Some(plugin::lock(&plan.paths.data, on_wait)?)
     };
     install(claude, targets, note, plan)
 }
@@ -506,6 +520,8 @@ pub(crate) mod testing {
         /// Version written instead of the served one, as an older install would keep.
         pub(crate) keeps: Option<&'static str>,
         pub(crate) broken: Vec<&'static str>,
+        /// What a failing call starting with the first text answers.
+        pub(crate) says: Vec<(&'static str, &'static str)>,
     }
 
     impl FakeClaude {
@@ -533,7 +549,14 @@ pub(crate) mod testing {
             let call = args.join(" ");
             let ok = !self.broken.iter().any(|prefix| call.starts_with(prefix));
             let mut text = String::new();
-            if call == "plugin marketplace list" {
+            if !ok
+                && let Some((_, said)) = self
+                    .says
+                    .iter()
+                    .find(|(prefix, _)| call.starts_with(prefix))
+            {
+                (*said).clone_into(&mut text);
+            } else if call == "plugin marketplace list" {
                 text.clone_from(&self.listing.borrow());
             } else if call.starts_with("plugin marketplace add") {
                 *self.root.borrow_mut() = Some(PathBuf::from(args[3]));
@@ -834,6 +857,91 @@ mod tests {
         assert!(problem.contains("user scope"), "{problem}");
     }
 
+    const ALREADY_OFF: &str = "x Failed to disable plugin \"nullradix@nullradix-local\": Plugin \"nullradix@nullradix-local\" is already disabled at user scope";
+
+    #[test]
+    fn a_plugin_already_off_at_user_scope_is_installed_not_failed() {
+        let (temp, paths, binary) = setup();
+        let claude = FakeClaude {
+            broken: vec!["plugin disable"],
+            says: vec![("plugin disable", ALREADY_OFF)],
+            ..FakeClaude::default()
+        };
+        let targets = vec![target("Private", temp.path().join("a"))];
+        let summary = run_install(&claude, targets, &paths, &binary, false);
+        assert_eq!(summary.targets[0].outcome, Outcome::Installed);
+        assert_eq!(summary.targets[0].problem, None);
+    }
+
+    #[test]
+    fn only_the_already_off_answer_counts_as_a_successful_switch() {
+        let (temp, paths, binary) = setup();
+        let other = [
+            "x Failed to disable plugin \"nullradix@nullradix-local\": permission denied",
+            "Plugin \"another@plugin\" is already disabled at user scope",
+            "",
+        ];
+        for (index, answer) in other.into_iter().enumerate() {
+            let claude = FakeClaude {
+                broken: vec!["plugin disable"],
+                says: vec![("plugin disable", answer)],
+                ..FakeClaude::default()
+            };
+            let targets = vec![target("Work", temp.path().join(format!("w{index}")))];
+            let summary = run_install(&claude, targets, &paths, &binary, false);
+            assert_eq!(summary.targets[0].outcome, Outcome::Failed, "{answer}");
+        }
+    }
+
+    #[test]
+    fn a_preview_names_what_an_install_would_do_without_asking_claude() {
+        let (temp, paths, binary) = setup();
+        let work = temp.path().join("work");
+        let staged = plugin::stage(
+            &plugin::marketplace_dir(&paths.data),
+            Profile::Release,
+            &binary,
+            None,
+            &[],
+            1,
+            false,
+        )
+        .unwrap();
+        let folder = target("Work", work.clone());
+        let would = preview(
+            &folder,
+            Profile::Release,
+            &Staged {
+                written: 0,
+                removed: 0,
+                binary_copied: false,
+                ..staged.clone()
+            },
+        );
+        assert_eq!(would.outcome, Outcome::WouldInstall);
+        mark_installed(&work, "0.0.1");
+        let none = Staged {
+            written: 0,
+            removed: 0,
+            binary_copied: false,
+            ..staged.clone()
+        };
+        assert_eq!(
+            preview(&folder, Profile::Release, &none).outcome,
+            Outcome::WouldUpdate
+        );
+        mark_installed(&work, &staged.version);
+        assert_eq!(
+            preview(&folder, Profile::Release, &none).outcome,
+            Outcome::UpToDate
+        );
+        let changed = Staged { written: 1, ..none };
+        assert_eq!(
+            preview(&folder, Profile::Release, &changed).outcome,
+            Outcome::WouldUpdate
+        );
+    }
+
     #[test]
     fn a_data_path_with_shell_characters_reaches_claude_unchanged() {
         let temp = tempfile::tempdir().unwrap();
@@ -988,7 +1096,7 @@ Connection: close
                 found: vec![target("Work", work)],
                 rejected: Vec::new(),
             };
-            locked_install(&claude, targets, None, &plan).unwrap();
+            locked_install(&claude, targets, None, &plan, || {}).unwrap();
         });
         entered_rx.recv().unwrap();
 

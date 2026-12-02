@@ -5026,6 +5026,113 @@
         }
       }
     },
+    "/api/v1/plugin": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "plugin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`plugin-install-failed`: the state cannot be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`claude-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugin/install": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "install_plugin",
+        "responses": {
+          "200": {
+            "description": "Every account was tried; failed ones say why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`plugin-install-running`: another install is running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`plugin-install-failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`claude-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects": {
       "get": {
         "tags": [
@@ -18701,6 +18808,129 @@
           }
         },
         "additionalProperties": false
+      },
+      "PluginAccountDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "folder",
+          "state"
+        ],
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "Claude config folder of the account."
+          },
+          "installedVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Version Claude has installed; none when the account has no plugin."
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the folder cannot be used."
+          },
+          "state": {
+            "$ref": "#/components/schemas/PluginAccountStateDto"
+          }
+        }
+      },
+      "PluginAccountResultDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "folder",
+          "outcome"
+        ],
+        "properties": {
+          "folder": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/PluginOutcomeDto"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the install failed."
+          }
+        }
+      },
+      "PluginAccountStateDto": {
+        "type": "string",
+        "enum": [
+          "not-installed",
+          "outdated",
+          "current",
+          "failed"
+        ]
+      },
+      "PluginDto": {
+        "type": "object",
+        "required": [
+          "daemonVersion",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginAccountDto"
+            }
+          },
+          "daemonVersion": {
+            "type": "string",
+            "description": "Version of this program."
+          },
+          "stagedVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Version of the plugin laid out for Claude; none before the first install."
+          }
+        }
+      },
+      "PluginInstallDto": {
+        "type": "object",
+        "required": [
+          "version",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginAccountResultDto"
+            }
+          },
+          "version": {
+            "type": "string",
+            "description": "Version of the plugin laid out for Claude."
+          }
+        }
+      },
+      "PluginOutcomeDto": {
+        "type": "string",
+        "enum": [
+          "installed",
+          "updated",
+          "up-to-date",
+          "failed"
+        ]
       },
       "PreviewPrompt": {
         "type": "object",
