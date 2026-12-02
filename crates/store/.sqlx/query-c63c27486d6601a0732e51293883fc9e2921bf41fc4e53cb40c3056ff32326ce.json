@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE memory_sources\n             SET kind = ?, path = ?, scope = ?, project_id = ?, board_id = ?, updated_at = ?,\n                 version = ?\n             WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "c63c27486d6601a0732e51293883fc9e2921bf41fc4e53cb40c3056ff32326ce"
+}

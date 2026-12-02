@@ -44,6 +44,7 @@ pub enum EntityDto {
     Customization,
     Snippet,
     Memory,
+    MemorySource,
     DispatcherConfig,
     DispatcherState,
 }
@@ -70,6 +71,7 @@ impl From<Entity> for EntityDto {
             Entity::Customization => Self::Customization,
             Entity::Snippet => Self::Snippet,
             Entity::Memory => Self::Memory,
+            Entity::MemorySource => Self::MemorySource,
             Entity::DispatcherConfig => Self::DispatcherConfig,
             Entity::DispatcherState => Self::DispatcherState,
         }

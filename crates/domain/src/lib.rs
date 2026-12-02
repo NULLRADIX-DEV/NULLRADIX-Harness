@@ -21,6 +21,7 @@ mod id;
 mod image;
 mod inbox;
 mod memory;
+mod memory_source;
 mod merge;
 mod merge_session;
 mod network_path;
@@ -130,6 +131,12 @@ pub use memory::{
     MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, Validity,
     memory_body, memory_denied_tools, memory_note, memory_proposer, memory_section, memory_tags,
     memory_title, memory_tools,
+};
+pub use memory_source::{
+    EntrySource, FolderRules, MemorySource, MemorySourceChanges, MemorySourceKind,
+    MemorySourceRecord, SOURCE_ERROR_MAX, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
+    SOURCE_GONE_NOTE, SOURCE_PATH_MAX, SourceEntry, SourceError, SourceFrontMatter, content_hash,
+    parse_source_file, source_error_text, source_path,
 };
 pub use merge::{
     HOLD_FILES_MAX, HOLD_NOTICE_MINUTES, HoldKind, MERGE_PROBLEM_MAX, MERGE_REASON_MAX, MergeJob,

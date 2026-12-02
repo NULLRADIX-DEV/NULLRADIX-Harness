@@ -35,6 +35,9 @@ use nullradix_app::inbox::InboxService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::memory::MemoryService;
+use nullradix_app::memory_sources::{
+    MemorySourceService, SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
+};
 use nullradix_app::notes::NoteService;
 use nullradix_app::notifier::{NoNotifier, Notifier};
 use nullradix_app::plugin::PluginService;
@@ -335,6 +338,7 @@ async fn serve(
     let (favorites, sessions) = start_sessions(&store, &runners, &signal);
     let hooks = start_hooks(config, &store, &sessions, &shutdown);
     let memory = memory_service(&store, &signal);
+    let memory_sources = memory_source_service(&store, &memory, &signal);
     let dispatcher_prompts =
         dispatcher_prompt_service(&dispatcher_config, &board, &memory, &dispatch_runs);
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
@@ -362,6 +366,8 @@ async fn serve(
         tracing::warn!(%error, "cannot record the outcome of the restore");
     }
     let schedule = spawn_schedule(backups.clone(), shutdown.clone());
+    let source_schedule =
+        spawn_source_schedule(memory_sources.clone(), shutdown.clone(), SYNC_INTERVAL);
     let limits = Limits::default();
     let state = ApiState {
         auth,
@@ -426,6 +432,7 @@ async fn serve(
         snippets,
         backups: backups.clone(),
         memory,
+        memory_sources,
         changes: Arc::new(store.clone()),
         signal,
         shutdown: shutdown.clone(),
@@ -457,6 +464,9 @@ async fn serve(
     dispatching.stop().await;
     if schedule.await.is_err() {
         tracing::warn!("the backup schedule ended badly");
+    }
+    if source_schedule.await.is_err() {
+        tracing::warn!("the memory source schedule ended badly");
     }
     // the store is still open: a restore a stop dropped is recorded before the round ends
     let waiting = match backups.take_restore().await {
@@ -669,6 +679,22 @@ fn memory_service(store: &Store, signal: &ChangeSignal) -> Arc<MemoryService> {
         Arc::new(store.clone()),
         Arc::new(store.clone()),
         Arc::new(store.clone()),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ))
+}
+
+fn memory_source_service(
+    store: &Store,
+    memory: &Arc<MemoryService>,
+    signal: &ChangeSignal,
+) -> Arc<MemorySourceService> {
+    Arc::new(MemorySourceService::new(
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        memory.clone(),
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),
         signal.clone(),

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     Board, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryOrigin,
-    MemoryQuery, MemoryScope, MemoryState, Project, SectionEntry, Timestamp, Validity, Version,
-    memory_body, memory_note, memory_section, memory_tags, memory_title,
+    MemoryQuery, MemoryScope, MemorySource, MemoryState, Project, SectionEntry, Timestamp,
+    Validity, Version, memory_body, memory_note, memory_section, memory_tags, memory_title,
 };
 use uuid::Uuid;
 
@@ -14,6 +14,10 @@ use crate::auth::decision_needs_person;
 use crate::boards::BoardRepository;
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
+
+mod transfer;
+
+pub use transfer::{IMPORT_MAX, ImportReport, import_too_large};
 
 /// Entries one page holds at most.
 pub const MEMORY_PAGE_MAX: u32 = 500;
@@ -46,6 +50,14 @@ pub trait MemoryWrite: Send {
         expected: Version,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
+    /// The entry of the file `path` of a source; none when the file has none yet.
+    async fn source_entry(
+        &mut self,
+        source: Id<MemorySource>,
+        path: &str,
+    ) -> Result<Option<MemoryEntry>, AppError>;
+    /// Whether the source still exists; a sync of a deleted source stops.
+    async fn source_exists(&mut self, source: Id<MemorySource>) -> Result<bool, AppError>;
     async fn commit(self: Box<Self>) -> Result<(), AppError>;
 }
 
@@ -191,6 +203,16 @@ pub struct MemoryPage {
     pub next: Option<MemoryCursor>,
 }
 
+/// What a sync knows of the entry of one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFileState {
+    pub entry: Id<MemoryEntry>,
+    /// Relative to the source, `/` between folders.
+    pub path: String,
+    pub hash: String,
+    pub state: MemoryState,
+}
+
 #[async_trait]
 pub trait MemoryRepository: Send + Sync {
     async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError>;
@@ -204,6 +226,13 @@ pub trait MemoryRepository: Send + Sync {
         board: Option<Id<Board>>,
         now: Timestamp,
     ) -> Result<Vec<MemoryView>, AppError>;
+    /// What the store holds of every file entry of a source.
+    async fn source_files(
+        &self,
+        source: Id<MemorySource>,
+    ) -> Result<Vec<SourceFileState>, AppError>;
+    /// Every entry that is not rejected, oldest first, for the Markdown export.
+    async fn export_entries(&self) -> Result<Vec<MemoryView>, AppError>;
 }
 
 /// Who writes: the person, or an agent whose writes are proposals.
@@ -881,6 +910,18 @@ mod tests {
             Ok(Some(self.0.change(id, ChangeOp::Delete)))
         }
 
+        async fn source_entry(
+            &mut self,
+            _source: Id<MemorySource>,
+            _path: &str,
+        ) -> Result<Option<MemoryEntry>, AppError> {
+            unreachable!()
+        }
+
+        async fn source_exists(&mut self, _source: Id<MemorySource>) -> Result<bool, AppError> {
+            unreachable!()
+        }
+
         async fn commit(self: Box<Self>) -> Result<(), AppError> {
             let mut entries = self.0.entries.lock();
             for entry in self.1 {
@@ -972,6 +1013,17 @@ mod tests {
                     project_key: Some(String::from("ARC")),
                 })
                 .collect())
+        }
+
+        async fn source_files(
+            &self,
+            _source: Id<MemorySource>,
+        ) -> Result<Vec<SourceFileState>, AppError> {
+            unreachable!()
+        }
+
+        async fn export_entries(&self) -> Result<Vec<MemoryView>, AppError> {
+            unreachable!()
         }
     }
 

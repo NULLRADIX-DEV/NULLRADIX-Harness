@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE memory_sources\n             SET last_synced_at = COALESCE(?, last_synced_at), last_error = ?\n             WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "7a1f0a2d2e4150bd0039e6a632b70bc6f8508c310837ca0e3c69fa0424462c06"
+}

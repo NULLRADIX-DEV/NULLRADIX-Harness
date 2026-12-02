@@ -7,6 +7,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
+use crate::memory_source::{EntrySource, SOURCE_GONE_NOTE, SourceEntry};
 use crate::{Board, DEFAULT_ALLOWED_TOOLS, Id, Project, RunKind, Timestamp, Version, utf16_len};
 
 const MEMORY_TITLE_MAX: usize = 200;
@@ -89,6 +90,10 @@ impl MemoryState {
 pub enum MemoryOrigin {
     Person,
     Agent,
+    /// A file of a sync source.
+    File,
+    /// A Markdown import.
+    Import,
 }
 
 impl MemoryOrigin {
@@ -171,7 +176,7 @@ pub enum MemoryError {
     InvalidKind(String),
     #[error("state {0} is invalid; allowed: proposed, active, rejected, archived")]
     InvalidState(String),
-    #[error("origin {0} is invalid; allowed: person, agent")]
+    #[error("origin {0} is invalid; allowed: person, agent, file, import")]
     InvalidOrigin(String),
     #[error("scope {0} is invalid; allowed: global, project, board")]
     InvalidScope(String),
@@ -241,7 +246,7 @@ fn unreadable(text: &str) -> bool {
 }
 
 /// Format characters, line separators and the other characters drawn as nothing.
-fn hidden(letter: char) -> bool {
+pub(crate) fn hidden(letter: char) -> bool {
     letter.general_category() == GeneralCategory::Format
         || matches!(
             letter,
@@ -443,6 +448,8 @@ pub struct MemoryRecord {
     pub origin: MemoryOrigin,
     /// `run:<id>` or `session:<id>` for proposals.
     pub proposed_by: Option<String>,
+    /// The file of a sync source; none once the source is deleted.
+    pub source: Option<EntrySource>,
     pub validity: Validity,
     pub decided_at: Option<Timestamp>,
     pub decision_note: Option<String>,
@@ -485,6 +492,7 @@ impl MemoryEntry {
             always: draft.always,
             origin,
             proposed_by: None,
+            source: None,
             validity: draft.validity,
             decided_at: None,
             decision_note: None,
@@ -507,6 +515,25 @@ impl MemoryEntry {
         let mut entry = Self::new(id, draft, state, MemoryOrigin::Agent, now);
         entry.0.proposed_by = Some(proposer);
         entry
+    }
+
+    /// An entry bound to a file of a sync source: in force at once.
+    #[must_use]
+    pub fn from_file(
+        id: Id<Self>,
+        draft: MemoryDraft,
+        source: EntrySource,
+        now: Timestamp,
+    ) -> Self {
+        let mut entry = Self::new(id, draft, MemoryState::Active, MemoryOrigin::File, now);
+        entry.0.source = Some(source);
+        entry
+    }
+
+    /// An entry from a Markdown import: in force at once.
+    #[must_use]
+    pub fn imported(id: Id<Self>, draft: MemoryDraft, now: Timestamp) -> Self {
+        Self::new(id, draft, MemoryState::Active, MemoryOrigin::Import, now)
     }
 
     #[must_use]
@@ -602,7 +629,50 @@ impl MemoryEntry {
         }
         let mut record = self.0.clone();
         record.state = MemoryState::Active;
+        // a restore by the person ends the sync's claim on the entry
+        record.decision_note = record.decision_note.filter(|note| note != SOURCE_GONE_NOTE);
         Ok(Self::touched(record, now))
+    }
+
+    /// Whether a sync archived the entry because its file left the source.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        self.0.state == MemoryState::Archived
+            && self.0.decision_note.as_deref() == Some(SOURCE_GONE_NOTE)
+    }
+
+    /// The entry a sync archives when its file is gone; none when it is not active.
+    #[must_use]
+    pub fn gone(&self, now: Timestamp) -> Option<Self> {
+        if self.0.state != MemoryState::Active {
+            return None;
+        }
+        let mut record = self.0.clone();
+        record.state = MemoryState::Archived;
+        record.decision_note = Some(String::from(SOURCE_GONE_NOTE));
+        Some(Self::touched(record, now))
+    }
+
+    /// The entry after a sync read its file: a changed `hash` replaces title and body and
+    /// keeps tags, always, scope and kind; a returning file makes a gone entry active again.
+    #[must_use]
+    pub fn synced(&self, file: &SourceEntry, hash: &str, now: Timestamp) -> Self {
+        let mut record = self.0.clone();
+        if let Some(source) = record.source.as_mut()
+            && source.hash != hash
+        {
+            record.title.clone_from(&file.title);
+            record.body.clone_from(&file.body);
+            hash.clone_into(&mut source.hash);
+        }
+        if self.is_gone() {
+            record.state = MemoryState::Active;
+            record.decision_note = None;
+        }
+        if record == self.0 {
+            return self.clone();
+        }
+        Self::touched(record, now)
     }
 
     /// Whether agents see the entry at `now`: active and within its validity.
@@ -1416,5 +1486,125 @@ mod tests {
         assert!(!text.contains("Title: Small experience"), "{text}");
         assert!(text.contains("- Second rule ("), "{text}");
         assert!(text.contains("- Small experience ("), "{text}");
+    }
+
+    fn file_entry(hash: &str) -> MemoryEntry {
+        let source = EntrySource {
+            source: id(7),
+            path: String::from("a.md"),
+            hash: hash.to_owned(),
+        };
+        let mut draft = draft(MemoryKind::Doc, "Old title", false);
+        draft.body = String::from("Old body");
+        MemoryEntry::from_file(id(1), draft, source, at(10))
+    }
+
+    fn file(title: &str, body: &str) -> SourceEntry {
+        SourceEntry {
+            kind: MemoryKind::Rule,
+            title: title.to_owned(),
+            body: body.to_owned(),
+            always: false,
+        }
+    }
+
+    #[test]
+    fn a_file_entry_is_active_and_bound_to_its_file() {
+        let entry = file_entry("h1");
+        let record = entry.record();
+        assert_eq!(record.state, MemoryState::Active);
+        assert_eq!(record.origin, MemoryOrigin::File);
+        assert_eq!(record.source.as_ref().unwrap().hash, "h1");
+        assert_eq!(MemoryOrigin::parse("file"), Ok(MemoryOrigin::File));
+        assert_eq!(MemoryOrigin::parse("import"), Ok(MemoryOrigin::Import));
+    }
+
+    #[test]
+    fn an_imported_entry_is_active_with_the_origin_import() {
+        let entry = MemoryEntry::imported(id(2), draft(MemoryKind::Rule, "T", false), at(5));
+        assert_eq!(entry.record().state, MemoryState::Active);
+        assert_eq!(entry.record().origin, MemoryOrigin::Import);
+        assert!(entry.record().source.is_none());
+    }
+
+    #[test]
+    fn a_changed_hash_replaces_title_and_body_and_keeps_what_the_person_set() {
+        let entry = file_entry("h1");
+        let tagged = entry
+            .edited(
+                MemoryChanges {
+                    tags: Some(vec![String::from("mine")]),
+                    always: Some(true),
+                    kind: Some(MemoryKind::Constraint),
+                    scope: Some(MemoryScope::Project(id(9))),
+                    ..MemoryChanges::default()
+                },
+                at(20),
+            )
+            .unwrap();
+        let synced = tagged.synced(&file("New title", "New body"), "h2", at(30));
+        let record = synced.record();
+        assert_eq!(record.title, "New title");
+        assert_eq!(record.body, "New body");
+        assert_eq!(record.source.as_ref().unwrap().hash, "h2");
+        assert_eq!(record.tags, ["mine"]);
+        assert!(record.always);
+        assert_eq!(record.kind, MemoryKind::Constraint);
+        assert_eq!(record.scope, MemoryScope::Project(id(9)));
+        assert_eq!(record.version, tagged.record().version.next());
+    }
+
+    #[test]
+    fn an_unchanged_hash_leaves_the_entry_alone() {
+        let entry = file_entry("h1");
+        let edited = entry
+            .edited(
+                MemoryChanges {
+                    title: Some(String::from("My own title")),
+                    ..MemoryChanges::default()
+                },
+                at(20),
+            )
+            .unwrap();
+        let synced = edited.synced(&file("Other", "Other body"), "h1", at(30));
+        assert_eq!(synced, edited);
+    }
+
+    #[test]
+    fn a_gone_file_archives_the_entry_and_a_returning_file_revives_it() {
+        let entry = file_entry("h1");
+        let gone = entry.gone(at(20)).unwrap();
+        assert_eq!(gone.record().state, MemoryState::Archived);
+        assert!(gone.is_gone());
+        assert!(gone.gone(at(21)).is_none());
+        let back = gone.synced(&file("Old title", "Old body"), "h1", at(30));
+        assert_eq!(back.record().state, MemoryState::Active);
+        assert_eq!(back.record().decision_note, None);
+        assert!(!back.is_gone());
+        let changed = gone.synced(&file("Fresh", "Fresh body"), "h3", at(30));
+        assert_eq!(changed.record().state, MemoryState::Active);
+        assert_eq!(changed.record().title, "Fresh");
+    }
+
+    #[test]
+    fn an_entry_the_person_archived_stays_archived_while_its_file_is_there() {
+        let archived = file_entry("h1").archived(at(20)).unwrap();
+        assert!(!archived.is_gone());
+        assert_eq!(
+            archived.synced(&file("Old title", "Old body"), "h1", at(30)),
+            archived
+        );
+        let changed = archived.synced(&file("Fresh", "Fresh body"), "h2", at(30));
+        assert_eq!(changed.record().state, MemoryState::Archived);
+        assert_eq!(changed.record().title, "Fresh");
+    }
+
+    #[test]
+    fn restoring_a_gone_entry_ends_the_claim_of_the_sync() {
+        let gone = file_entry("h1").gone(at(20)).unwrap();
+        let restored = gone.restored(at(30)).unwrap();
+        assert_eq!(restored.record().decision_note, None);
+        let archived_again = restored.archived(at(40)).unwrap();
+        assert!(!archived_again.is_gone());
     }
 }

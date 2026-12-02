@@ -70,6 +70,10 @@ impl From<MemoryState> for MemoryStateDto {
 pub enum MemoryOriginDto {
     Person,
     Agent,
+    /// A file of a sync source.
+    File,
+    /// A Markdown import.
+    Import,
 }
 
 impl From<MemoryOrigin> for MemoryOriginDto {
@@ -77,6 +81,8 @@ impl From<MemoryOrigin> for MemoryOriginDto {
         match origin {
             MemoryOrigin::Person => Self::Person,
             MemoryOrigin::Agent => Self::Agent,
+            MemoryOrigin::File => Self::File,
+            MemoryOrigin::Import => Self::Import,
         }
     }
 }

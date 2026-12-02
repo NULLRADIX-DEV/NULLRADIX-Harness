@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO memory_sources (id, kind, path, scope, project_id, board_id,\n                 created_at, updated_at, version)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "b7de2a30504a21b008e8ca4ff48d1db1744f350c811121825fbf8035a9bb2500"
+}

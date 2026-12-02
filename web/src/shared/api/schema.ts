@@ -838,6 +838,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export_memory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["import_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/rpc": {
         parameters: {
             query?: never;
@@ -848,6 +880,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["mcp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_memory_sources"];
+        put?: never;
+        post: operations["create_memory_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_memory_source"];
+        options?: never;
+        head?: never;
+        patch: operations["update_memory_source"];
+        trace?: never;
+    };
+    "/api/v1/memory/sources/{id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sync_memory_source"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3068,6 +3148,17 @@ export interface components {
             /** Format: int64 */
             validUntil?: number | null;
         };
+        /** @description A new source; a `claude-md` source makes an always rule. */
+        CreateMemorySource: {
+            /** @description Board id, for board scopes. */
+            board?: string | null;
+            kind: components["schemas"]["MemorySourceKindDto"];
+            /** @description Absolute path on this computer, at most 4096 characters; network paths are refused. */
+            path: string;
+            /** @description Project id or key, for project scopes. */
+            project?: string | null;
+            scope?: components["schemas"]["MemoryScopeDto"] | null;
+        };
         /** @description A new note: a self-explaining title and optional details. */
         CreateNote: {
             /** @description Name to note it under, such as `claude`; the acting person when left out. */
@@ -3436,7 +3527,7 @@ export interface components {
             elevatedUntil: number;
         };
         /** @enum {string} */
-        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "dispatcher-config" | "dispatcher-state";
+        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state";
         EvidenceDto: {
             /** Format: int64 */
             hits: number;
@@ -3855,6 +3946,20 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        /** @description What an import did with the entries of the document. */
+        MemoryImportDto: {
+            /** Format: int64 */
+            added: number;
+            /**
+             * Format: int64
+             * @description Damaged or invalid blocks, and blocks naming a rejected entry.
+             */
+            skipped: number;
+            /** Format: int64 */
+            unchanged: number;
+            /** Format: int64 */
+            updated: number;
+        };
         /** @enum {string} */
         MemoryKindDto: "rule" | "constraint" | "decision" | "knowledge" | "doc" | "experience";
         MemoryList: {
@@ -3865,9 +3970,38 @@ export interface components {
             next?: string | null;
         };
         /** @enum {string} */
-        MemoryOriginDto: "person" | "agent";
+        MemoryOriginDto: "person" | "agent" | "file" | "import";
         /** @enum {string} */
         MemoryScopeDto: "global" | "project" | "board";
+        /** @description A file or folder whose Markdown files become entries; timestamps are Unix milliseconds. */
+        MemorySourceDto: {
+            /** Format: uuid */
+            boardId?: string | null;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MemorySourceKindDto"];
+            /** @description What the last sync could not do; none when it went through. */
+            lastError?: string | null;
+            /** Format: int64 */
+            lastSyncedAt?: number | null;
+            path: string;
+            /** Format: uuid */
+            projectId?: string | null;
+            projectKey?: string | null;
+            /** @description Where new entries of the source apply. */
+            scope: components["schemas"]["MemoryScopeDto"];
+            /** Format: int64 */
+            updatedAt: number;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @enum {string} */
+        MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory";
+        MemorySourceList: {
+            items: components["schemas"]["MemorySourceDto"][];
+        };
         /** @enum {string} */
         MemoryStateDto: "proposed" | "active" | "rejected" | "archived";
         /** @description An entry in a list: the start of its body instead of all of it. */
@@ -3899,6 +4033,33 @@ export interface components {
             validUntil?: number | null;
             /** Format: int64 */
             version: number;
+        };
+        /** @description What a sync did, with the source as it is afterwards. */
+        MemorySyncDto: {
+            /** Format: int64 */
+            added: number;
+            /**
+             * Format: int64
+             * @description Entries archived because their file left the source.
+             */
+            archived: number;
+            /**
+             * Format: int64
+             * @description Archived entries whose file came back.
+             */
+            restored: number;
+            /**
+             * Format: int64
+             * @description Files too large, not text or not valid entries.
+             */
+            skipped: number;
+            source: components["schemas"]["MemorySourceDto"];
+            /** @description The walk hit a limit: the rest is ignored and nothing was archived. */
+            truncated: boolean;
+            /** Format: int64 */
+            unchanged: number;
+            /** Format: int64 */
+            updated: number;
         };
         /** @description A state change without further input. */
         MemoryVersion: {
@@ -5635,6 +5796,18 @@ export interface components {
             tags?: string[] | null;
             title?: string | null;
             validity?: components["schemas"]["ValidityDto"] | null;
+            /**
+             * Format: int64
+             * @description Version the change is based on.
+             */
+            version: number;
+        };
+        UpdateMemorySource: {
+            board?: string | null;
+            kind?: components["schemas"]["MemorySourceKindDto"] | null;
+            path?: string | null;
+            project?: string | null;
+            scope?: components["schemas"]["MemoryScopeDto"] | null;
             /**
              * Format: int64
              * @description Version the change is based on.
@@ -8922,6 +9095,93 @@ export interface operations {
             };
         };
     };
+    export_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every entry that is not rejected as one Markdown document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    import_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description An export document of at most 8 MiB */
+        requestBody: {
+            content: {
+                "text/markdown": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryImportDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-import-too-large` or `memory-import-invalid` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     mcp: {
         parameters: {
             query?: never;
@@ -8980,6 +9240,294 @@ export interface operations {
             };
             /** @description `mcp-message-too-large`: more than 1 MiB */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_memory_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySourceList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_memory_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMemorySource"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    /** @description URL of the source */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySourceDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-source-exists`: another source has the path */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad kind, path or scope */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_memory_source: {
+        parameters: {
+            query: {
+                /** @description Version the deletion is based on. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the source. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted; the entries made from it stay */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_memory_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the source. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemorySource"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySourceDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, or `memory-source-exists` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sync_memory_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the source. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sync went through, or the source's last error says why not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySyncDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-sync-running`: this source is being synced right now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

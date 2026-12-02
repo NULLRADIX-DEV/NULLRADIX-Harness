@@ -1,0 +1,1014 @@
+// one file fewer than the cap holds: the sync is whole again
+#![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
+
+mod common;
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use async_trait::async_trait;
+use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::memory::{
+    MemoryActor, MemoryPatch, MemoryRepository, MemoryService, ScopeInput, SourceFileState,
+};
+use nullradix_app::memory_sources::{
+    FileListing, FileText, MemorySourceService, SourceFiles, SourceInput, SourcePatch,
+    SourceProblem, SourceView, SyncOutcome,
+};
+use nullradix_app::projects::ProjectService;
+use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
+use nullradix_domain::{
+    Board, FolderRules, Id, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemoryState,
+    Project, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX, SOURCE_GONE_NOTE, Version,
+};
+use nullradix_store::Store;
+use tokio::sync::Notify;
+
+struct Fixture {
+    memory: Arc<MemoryService>,
+    sources: Arc<MemorySourceService>,
+    store: Arc<Store>,
+    project: Id<Project>,
+    board: Id<Board>,
+    raw: sqlx::SqlitePool,
+    signal: ChangeSignal,
+    _dir: tempfile::TempDir,
+}
+
+/// Reads through the store, but the first read waits until the test lets it go.
+struct Gated {
+    inner: Arc<Store>,
+    armed: AtomicBool,
+    entered: Notify,
+    release: Notify,
+}
+
+impl Gated {
+    fn new(inner: Arc<Store>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            armed: AtomicBool::new(false),
+            entered: Notify::new(),
+            release: Notify::new(),
+        })
+    }
+}
+
+#[async_trait]
+impl SourceFiles for Gated {
+    async fn list(
+        &self,
+        path: &str,
+        rules: Option<FolderRules>,
+    ) -> Result<FileListing, SourceProblem> {
+        SourceFiles::list(self.inner.as_ref(), path, rules).await
+    }
+
+    async fn read(
+        &self,
+        path: &str,
+        rules: Option<FolderRules>,
+        relative: &str,
+    ) -> Result<FileText, AppError> {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        SourceFiles::read(self.inner.as_ref(), path, rules, relative).await
+    }
+}
+
+fn sources_over(
+    store: &Arc<Store>,
+    memory: &Arc<MemoryService>,
+    signal: &ChangeSignal,
+    files: Arc<dyn SourceFiles>,
+) -> Arc<MemorySourceService> {
+    Arc::new(MemorySourceService::new(
+        store.clone(),
+        store.clone(),
+        files,
+        memory.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ))
+}
+
+impl Fixture {
+    fn over(&self, files: Arc<dyn SourceFiles>) -> Arc<MemorySourceService> {
+        sources_over(&self.store, &self.memory, &self.signal, files)
+    }
+}
+
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nullradix.db");
+    let store = Arc::new(Store::open(&path).await.unwrap());
+    let raw = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .busy_timeout(std::time::Duration::from_mins(1)),
+        )
+        .await
+        .unwrap();
+    let signal = ChangeSignal::new();
+    let projects = ProjectService::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    );
+    let boards = BoardService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        common::runners(&store, &signal).await,
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    );
+    let person = local_person(store.as_ref(), "anna", &UuidV7Generator, &SystemClock)
+        .await
+        .unwrap();
+    let project = projects.create("ARC", "Arc").await.unwrap();
+    let board = boards.create(project.id(), "Main", &person).await.unwrap();
+    let memory = Arc::new(MemoryService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ));
+    Fixture {
+        sources: sources_over(&store, &memory, &signal, store.clone()),
+        memory,
+        store,
+        project: project.id(),
+        board: board.board.id(),
+        raw,
+        signal,
+        _dir: dir,
+    }
+}
+
+const PERSON: MemoryActor = MemoryActor::Person;
+
+fn write(root: &Path, relative: &str, text: &str) {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn global() -> ScopeInput {
+    ScopeInput {
+        scope: String::from("global"),
+        ..ScopeInput::default()
+    }
+}
+
+fn input(kind: &str, path: &Path) -> SourceInput {
+    SourceInput {
+        kind: kind.to_owned(),
+        path: path.to_str().unwrap().to_owned(),
+        scope: global(),
+    }
+}
+
+async fn add(fx: &Fixture, kind: &str, path: &Path) -> SourceView {
+    fx.sources
+        .create(&PERSON, &input(kind, path))
+        .await
+        .unwrap()
+}
+
+async fn sync(fx: &Fixture, source: &SourceView) -> SyncOutcome {
+    fx.sources
+        .sync(&PERSON, &source.source.id().to_string())
+        .await
+        .unwrap()
+}
+
+async fn entry(fx: &Fixture, source: &SourceView, relative: &str) -> MemoryRecord {
+    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    write
+        .source_entry(source.source.id(), relative)
+        .await
+        .unwrap()
+        .unwrap()
+        .record()
+        .clone()
+}
+
+async fn files(fx: &Fixture) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM memory_entries WHERE origin = 'file'")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap()
+}
+
+async fn detached(fx: &Fixture) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memory_entries WHERE origin = 'file' AND source_id IS NULL",
+    )
+    .fetch_one(&fx.raw)
+    .await
+    .unwrap()
+}
+
+async fn in_state(fx: &Fixture, state: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM memory_entries WHERE state = ?")
+        .bind(state)
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap()
+}
+
+async fn patch(fx: &Fixture, record: &MemoryRecord, patch: MemoryPatch) -> MemoryRecord {
+    fx.memory
+        .update(&PERSON, &record.id.to_string(), &patch, record.version)
+        .await
+        .unwrap()
+        .entry
+        .record()
+        .clone()
+}
+
+#[tokio::test]
+async fn a_doc_repo_becomes_doc_entries_without_git_and_node_modules() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# Alpha\nText\n");
+    write(dir.path(), "sub/b.md", "no heading\n");
+    write(dir.path(), ".git/c.md", "git\n");
+    write(dir.path(), "node_modules/d.md", "pkg\n");
+    write(dir.path(), "notes.txt", "text\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.added, 2);
+    assert_eq!(outcome.report.skipped, 0);
+    assert_eq!(outcome.source.source.record().last_error, None);
+    assert!(outcome.source.source.record().last_synced_at.is_some());
+    let a = entry(&fx, &source, "a.md").await;
+    assert_eq!(a.title, "Alpha");
+    assert_eq!(a.body, "# Alpha\nText\n");
+    assert_eq!(a.kind, MemoryKind::Doc);
+    assert_eq!(a.origin, MemoryOrigin::File);
+    assert_eq!(a.state, MemoryState::Active);
+    assert!(!a.always);
+    assert_eq!(a.source.as_ref().unwrap().hash.len(), 64);
+    assert_eq!(entry(&fx, &source, "sub/b.md").await.title, "b");
+    assert_eq!(files(&fx).await, 2);
+    let again = sync(&fx, &source).await;
+    assert_eq!(again.report.unchanged, 2);
+    assert_eq!(again.report.added + again.report.updated, 0);
+    assert_eq!(entry(&fx, &source, "a.md").await.version, a.version);
+}
+
+#[tokio::test]
+async fn a_changed_file_replaces_title_and_body_but_keeps_what_the_person_set() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# Old\nold body\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let before = entry(&fx, &source, "a.md").await;
+    let edited = patch(
+        &fx,
+        &before,
+        MemoryPatch {
+            tags: Some(vec![String::from("mine")]),
+            always: Some(true),
+            kind: Some(String::from("rule")),
+            scope: Some(ScopeInput {
+                scope: String::from("project"),
+                project: Some(String::from("ARC")),
+                board: None,
+            }),
+            ..MemoryPatch::default()
+        },
+    )
+    .await;
+    write(dir.path(), "a.md", "# New\nnew body\n");
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.updated, 1);
+    let after = entry(&fx, &source, "a.md").await;
+    assert_eq!(after.title, "New");
+    assert_eq!(after.body, "# New\nnew body\n");
+    assert_ne!(
+        after.source.as_ref().unwrap().hash,
+        before.source.unwrap().hash
+    );
+    assert_eq!(after.tags, ["mine"]);
+    assert!(after.always);
+    assert_eq!(after.kind, MemoryKind::Rule);
+    assert_eq!(after.scope, MemoryScope::Project(fx.project));
+    assert_eq!(after.version, edited.version.next());
+}
+
+#[tokio::test]
+async fn a_vanished_file_archives_its_entry_and_a_returning_file_revives_it() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\nbody\n");
+    write(dir.path(), "b.md", "# B\nbody\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    let gone = sync(&fx, &source).await;
+    assert_eq!(gone.report.archived, 1);
+    assert_eq!(gone.report.unchanged, 1);
+    let archived = entry(&fx, &source, "a.md").await;
+    assert_eq!(archived.state, MemoryState::Archived);
+    assert_eq!(archived.decision_note.as_deref(), Some(SOURCE_GONE_NOTE));
+    assert_eq!(entry(&fx, &source, "b.md").await.state, MemoryState::Active);
+    let still = sync(&fx, &source).await;
+    assert_eq!(still.report.archived, 0);
+    write(dir.path(), "a.md", "# A\nbody\n");
+    let back = sync(&fx, &source).await;
+    assert_eq!(back.report.restored, 1);
+    assert_eq!(back.report.updated, 0);
+    let revived = entry(&fx, &source, "a.md").await;
+    assert_eq!(revived.state, MemoryState::Active);
+    assert_eq!(revived.decision_note, None);
+}
+
+#[tokio::test]
+async fn an_entry_the_person_archived_stays_archived_while_its_file_is_there() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\nbody\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let record = entry(&fx, &source, "a.md").await;
+    fx.memory
+        .archive(&PERSON, &record.id.to_string(), record.version)
+        .await
+        .unwrap();
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.restored + outcome.report.updated, 0);
+    assert_eq!(
+        entry(&fx, &source, "a.md").await.state,
+        MemoryState::Archived
+    );
+    write(dir.path(), "a.md", "# A\nchanged\n");
+    sync(&fx, &source).await;
+    let after = entry(&fx, &source, "a.md").await;
+    assert_eq!(after.state, MemoryState::Archived);
+    assert_eq!(after.body, "# A\nchanged\n");
+}
+
+#[tokio::test]
+async fn a_claude_md_makes_an_always_rule_that_the_person_may_switch_off() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "CLAUDE.md", "# Project rules\nBe kind.\n");
+    let path = dir.path().join("CLAUDE.md");
+    let source = add(&fx, "claude-md", &path).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.added, 1);
+    let rule = entry(&fx, &source, "CLAUDE.md").await;
+    assert_eq!(rule.kind, MemoryKind::Rule);
+    assert_eq!(rule.title, "Project rules");
+    assert!(rule.always);
+    patch(
+        &fx,
+        &rule,
+        MemoryPatch {
+            always: Some(false),
+            ..MemoryPatch::default()
+        },
+    )
+    .await;
+    write(dir.path(), "CLAUDE.md", "# Project rules\nBe kinder.\n");
+    sync(&fx, &source).await;
+    let after = entry(&fx, &source, "CLAUDE.md").await;
+    assert!(!after.always);
+    assert_eq!(after.body, "# Project rules\nBe kinder.\n");
+    fs::remove_file(&path).unwrap();
+    let gone = sync(&fx, &source).await;
+    assert_eq!(gone.report.archived, 1);
+}
+
+#[tokio::test]
+async fn claude_memory_reads_memory_folders_skips_indexes_and_maps_types() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("projects");
+    write(&root, "proj1/memory/MEMORY.md", "# Index\n- [a](a.md)\n");
+    write(
+        &root,
+        "proj1/memory/a.md",
+        "---\nname: User likes tests\ntype: user\n---\nlikes tests\n",
+    );
+    write(
+        &root,
+        "proj1/memory/b.md",
+        "---\nname: Be terse\ntype: feedback\n---\nterse\n",
+    );
+    write(
+        &root,
+        "proj2/memory/c.md",
+        "---\nname: Ticket board\ntype: reference\n---\nsee board\n",
+    );
+    write(&root, "proj2/session.md", "# not a memory file\n");
+    let source = add(&fx, "claude-memory", &root).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.added, 3);
+    let kinds = [
+        (
+            "proj1/memory/a.md",
+            MemoryKind::Knowledge,
+            "User likes tests",
+        ),
+        ("proj1/memory/b.md", MemoryKind::Experience, "Be terse"),
+        ("proj2/memory/c.md", MemoryKind::Doc, "Ticket board"),
+    ];
+    for (path, kind, title) in kinds {
+        let record = entry(&fx, &source, path).await;
+        assert_eq!(record.kind, kind, "{path}");
+        assert_eq!(record.title, title);
+    }
+    let one = root.join("proj1").join("memory");
+    let narrow = add(&fx, "claude-memory", &one).await;
+    assert_eq!(sync(&fx, &narrow).await.report.added, 2);
+}
+
+#[tokio::test]
+async fn more_than_the_file_cap_stops_the_sync_and_archives_nothing() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..=SOURCE_FILES_MAX {
+        write(dir.path(), &format!("f{n:04}.md"), &format!("text {n}\n"));
+    }
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let outcome = sync(&fx, &source).await;
+    assert!(outcome.report.truncated);
+    assert_eq!(outcome.report.added, SOURCE_FILES_MAX as u64);
+    assert_eq!(files(&fx).await, i64::try_from(SOURCE_FILES_MAX).unwrap());
+    let warning = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(warning.contains("2000"), "{warning}");
+    // one file fewer than the cap holds: the sync is whole again
+    fs::remove_file(dir.path().join("f2000.md")).unwrap();
+    let whole = sync(&fx, &source).await;
+    assert!(!whole.report.truncated);
+    assert_eq!(whole.report.unchanged, SOURCE_FILES_MAX as u64);
+    assert_eq!(whole.source.source.record().last_error, None);
+}
+
+#[tokio::test]
+async fn a_truncated_walk_never_archives_entries() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..SOURCE_FILES_MAX {
+        write(dir.path(), &format!("f{n:04}.md"), "x\n");
+    }
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    // 2000 files stay, 5 new ones sort first: the last five fall off the end
+    for n in 0..5 {
+        write(dir.path(), &format!("a{n}.md"), "new\n");
+    }
+    let outcome = sync(&fx, &source).await;
+    assert!(outcome.report.truncated);
+    assert_eq!(outcome.report.archived, 0);
+    assert_eq!(in_state(&fx, "archived").await, 0);
+}
+
+#[tokio::test]
+async fn a_file_over_256_kib_is_skipped_and_counted_and_one_at_the_limit_is_read() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let filler = |size: usize| format!("# T\n{}", "x".repeat(size - 4));
+    write(dir.path(), "fits.md", &filler(SOURCE_FILE_BYTES_MAX));
+    write(dir.path(), "big.md", &filler(SOURCE_FILE_BYTES_MAX + 1));
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.added, 1);
+    assert_eq!(outcome.report.skipped, 1);
+    assert_eq!(files(&fx).await, 1);
+    let warning = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(warning.contains("1 files skipped"), "{warning}");
+    // a file that grows past the limit keeps its entry as it was
+    let before = entry(&fx, &source, "fits.md").await;
+    write(dir.path(), "fits.md", &filler(SOURCE_FILE_BYTES_MAX + 1));
+    let grown = sync(&fx, &source).await;
+    assert_eq!(grown.report.skipped, 2);
+    assert_eq!(grown.report.archived, 0);
+    assert_eq!(entry(&fx, &source, "fits.md").await, before);
+}
+
+#[tokio::test]
+async fn files_failing_the_entry_rules_are_skipped_and_counted() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "ok.md", "# Fine\n");
+    write(dir.path(), "control.md", "bell \u{7} inside\n");
+    write(dir.path(), "blank.md", "  \n\n");
+    fs::write(dir.path().join("binary.md"), [0xff_u8, 0xfe, 0x00]).unwrap();
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.added, 1);
+    assert_eq!(outcome.report.skipped, 3);
+}
+
+#[tokio::test]
+async fn a_missing_folder_leaves_an_error_and_archives_nothing() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "docs/a.md", "# A\n");
+    let docs = dir.path().join("docs");
+    let source = add(&fx, "doc-repo", &docs).await;
+    let first = sync(&fx, &source).await;
+    let synced_at = first.source.source.record().last_synced_at;
+    assert!(synced_at.is_some());
+    fs::remove_dir_all(&docs).unwrap();
+    let failed = sync(&fx, &source).await;
+    assert_eq!(failed.report.archived, 0);
+    let record = failed.source.source.record();
+    assert!(
+        record
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("does not exist")
+    );
+    assert_eq!(record.last_synced_at, synced_at);
+    assert_eq!(entry(&fx, &source, "a.md").await.state, MemoryState::Active);
+    write(dir.path(), "docs/a.md", "# A\n");
+    let healed = sync(&fx, &source).await;
+    assert_eq!(healed.source.source.record().last_error, None);
+}
+
+#[tokio::test]
+async fn a_folder_given_as_the_one_file_and_a_file_given_as_a_folder_say_so() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    let as_file = add(&fx, "claude-md", dir.path()).await;
+    let outcome = sync(&fx, &as_file).await;
+    let error = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(error.contains("not a file"), "{error}");
+    let as_folder = add(&fx, "doc-repo", &dir.path().join("a.md")).await;
+    let outcome = sync(&fx, &as_folder).await;
+    let error = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(error.contains("not a folder"), "{error}");
+}
+
+#[tokio::test]
+async fn sources_validate_their_input_and_refuse_a_second_one_for_a_path() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    for (kind, path, field, code) in [
+        (
+            "doc-repo",
+            "relative/docs",
+            "path",
+            "memory-source-path-invalid",
+        ),
+        (
+            "doc-repo",
+            "\\\\server\\share\\docs",
+            "path",
+            "memory-source-path-invalid",
+        ),
+        (
+            "doc-repo",
+            "//server/share/docs",
+            "path",
+            "memory-source-path-invalid",
+        ),
+        ("doc-repo", "", "path", "memory-source-path-invalid"),
+        ("zip", "/srv/docs", "kind", "memory-source-kind-invalid"),
+    ] {
+        let error = fx
+            .sources
+            .create(
+                &PERSON,
+                &SourceInput {
+                    kind: kind.to_owned(),
+                    path: path.to_owned(),
+                    scope: global(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), code, "{path}");
+        assert_eq!(error.fields()[0].field, field);
+    }
+    let long = format!("/{}", "a".repeat(4096));
+    let error = fx
+        .sources
+        .create(
+            &PERSON,
+            &SourceInput {
+                kind: String::from("doc-repo"),
+                path: long,
+                scope: global(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "memory-source-path-invalid");
+    let first = add(&fx, "doc-repo", dir.path()).await;
+    let twice = fx
+        .sources
+        .create(&PERSON, &input("claude-memory", dir.path()))
+        .await
+        .unwrap_err();
+    assert_eq!(twice.code(), "memory-source-exists");
+    assert_eq!(first.source.record().version, Version::INITIAL);
+    assert_eq!(fx.sources.list(&PERSON).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn sources_take_project_and_board_scopes_by_key_and_id() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = input("doc-repo", &dir.path().join("p"));
+    project.scope = ScopeInput {
+        scope: String::from("project"),
+        project: Some(String::from("arc")),
+        board: None,
+    };
+    let scoped = fx.sources.create(&PERSON, &project).await.unwrap();
+    assert_eq!(
+        scoped.source.record().scope,
+        MemoryScope::Project(fx.project)
+    );
+    assert_eq!(scoped.project_key.as_deref(), Some("ARC"));
+    let mut board = input("doc-repo", &dir.path().join("b"));
+    board.scope = ScopeInput {
+        scope: String::from("board"),
+        project: None,
+        board: Some(fx.board.to_string()),
+    };
+    let on_board = fx.sources.create(&PERSON, &board).await.unwrap();
+    assert_eq!(
+        on_board.source.record().scope,
+        MemoryScope::Board {
+            project: fx.project,
+            board: fx.board
+        }
+    );
+    let mut unknown = input("doc-repo", &dir.path().join("u"));
+    unknown.scope = ScopeInput {
+        scope: String::from("project"),
+        project: Some(String::from("NOPE")),
+        board: None,
+    };
+    assert_eq!(
+        fx.sources
+            .create(&PERSON, &unknown)
+            .await
+            .unwrap_err()
+            .code(),
+        "memory-scope-invalid"
+    );
+    assert_eq!(fx.sources.list(&PERSON).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn new_entries_of_a_source_take_its_scope() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    let mut scoped = input("doc-repo", dir.path());
+    scoped.scope = ScopeInput {
+        scope: String::from("project"),
+        project: Some(String::from("ARC")),
+        board: None,
+    };
+    let source = fx.sources.create(&PERSON, &scoped).await.unwrap();
+    sync(&fx, &source).await;
+    assert_eq!(
+        entry(&fx, &source, "a.md").await.scope,
+        MemoryScope::Project(fx.project)
+    );
+}
+
+#[tokio::test]
+async fn editing_and_deleting_a_source_are_guarded_by_its_version() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let id = source.source.id().to_string();
+    let version = source.source.record().version;
+    sync(&fx, &source).await;
+    // the sync's own bookkeeping never makes the person's version stale
+    let moved = fx
+        .sources
+        .update(
+            &PERSON,
+            &id,
+            &SourcePatch {
+                kind: Some(String::from("claude-memory")),
+                ..SourcePatch::default()
+            },
+            version,
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.source.record().kind.as_str(), "claude-memory");
+    assert_eq!(moved.source.record().version, version.next());
+    let stale = fx
+        .sources
+        .update(&PERSON, &id, &SourcePatch::default(), version)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "version-conflict");
+    let stale_delete = fx.sources.delete(&PERSON, &id, version).await.unwrap_err();
+    assert_eq!(stale_delete.code(), "version-conflict");
+    let other = tempfile::tempdir().unwrap();
+    let second = add(&fx, "doc-repo", other.path()).await;
+    let clash = fx
+        .sources
+        .update(
+            &PERSON,
+            &second.source.id().to_string(),
+            &SourcePatch {
+                path: Some(dir.path().to_str().unwrap().to_owned()),
+                ..SourcePatch::default()
+            },
+            second.source.record().version,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(clash.code(), "memory-source-exists");
+    let missing = fx
+        .sources
+        .sync(&PERSON, "00000000-0000-0000-0000-000000000099")
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), "memory-source-not-found");
+}
+
+#[tokio::test]
+async fn deleting_a_source_keeps_its_entries_as_plain_entries() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\nbody\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let id = source.source.id().to_string();
+    fx.sources
+        .delete(&PERSON, &id, source.source.record().version)
+        .await
+        .unwrap();
+    assert_eq!(detached(&fx).await, 1);
+    assert_eq!(fx.sources.list(&PERSON).await.unwrap().len(), 0);
+    let again = fx.sources.delete(&PERSON, &id, Version::INITIAL).await;
+    assert_eq!(again.unwrap_err().code(), "memory-source-not-found");
+    // a new source for the same folder starts over
+    let fresh = add(&fx, "doc-repo", dir.path()).await;
+    assert_eq!(sync(&fx, &fresh).await.report.added, 1);
+}
+
+#[tokio::test]
+async fn agents_may_not_touch_sources_sync_export_or_import() {
+    let fx = fixture().await;
+    let agent = MemoryActor::Agent {
+        proposer: Some(String::from("run:r1")),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let id = "00000000-0000-0000-0000-000000000001";
+    let denied = [
+        fx.sources.list(&agent).await.map(|_| ()),
+        fx.sources
+            .create(&agent, &input("doc-repo", dir.path()))
+            .await
+            .map(|_| ()),
+        fx.sources
+            .update(&agent, id, &SourcePatch::default(), Version::INITIAL)
+            .await
+            .map(|_| ()),
+        fx.sources.delete(&agent, id, Version::INITIAL).await,
+        fx.sources.sync(&agent, id).await.map(|_| ()),
+        fx.memory.export(&agent).await.map(|_| ()),
+        fx.memory.import(&agent, Vec::new()).await.map(|_| ()),
+    ];
+    for result in denied {
+        assert_eq!(result.unwrap_err().code(), "decision-needs-person");
+    }
+    assert_eq!(fx.sources.list(&PERSON).await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn an_edit_during_a_sync_keeps_the_persons_fields_and_the_files_text() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# Old\nold\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let before = entry(&fx, &source, "a.md").await;
+    write(dir.path(), "a.md", "# New\nnew\n");
+    let gate = Gated::new(fx.store.clone());
+    let slow = fx.over(gate.clone());
+    gate.armed.store(true, Ordering::SeqCst);
+    let id = source.source.id().to_string();
+    let running = {
+        let slow = slow.clone();
+        let id = id.clone();
+        tokio::spawn(async move { slow.sync(&PERSON, &id).await })
+    };
+    gate.entered.notified().await;
+    // the sync has listed the file and holds its snapshot; the person edits now
+    let edited = patch(
+        &fx,
+        &before,
+        MemoryPatch {
+            tags: Some(vec![String::from("mine")]),
+            always: Some(true),
+            ..MemoryPatch::default()
+        },
+    )
+    .await;
+    let busy = slow.sync(&PERSON, &id).await.unwrap_err();
+    assert_eq!(busy.code(), "memory-sync-running");
+    gate.release.notify_one();
+    let outcome = running.await.unwrap().unwrap();
+    assert_eq!(outcome.report.updated, 1);
+    let after = entry(&fx, &source, "a.md").await;
+    assert_eq!(after.title, "New");
+    assert_eq!(after.body, "# New\nnew\n");
+    assert_eq!(after.tags, ["mine"]);
+    assert!(after.always);
+    assert_eq!(after.version, edited.version.next());
+    // the run is over: the source may be synced again
+    assert_eq!(slow.sync(&PERSON, &id).await.unwrap().report.unchanged, 1);
+}
+
+#[tokio::test]
+async fn an_archive_during_a_sync_survives_a_changed_file() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# Old\nold\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let before = entry(&fx, &source, "a.md").await;
+    write(dir.path(), "a.md", "# New\nnew\n");
+    let gate = Gated::new(fx.store.clone());
+    let slow = fx.over(gate.clone());
+    gate.armed.store(true, Ordering::SeqCst);
+    let id = source.source.id().to_string();
+    let running = {
+        let slow = slow.clone();
+        tokio::spawn(async move { slow.sync(&PERSON, &id).await })
+    };
+    gate.entered.notified().await;
+    fx.memory
+        .archive(&PERSON, &before.id.to_string(), before.version)
+        .await
+        .unwrap();
+    gate.release.notify_one();
+    running.await.unwrap().unwrap();
+    let after = entry(&fx, &source, "a.md").await;
+    assert_eq!(after.state, MemoryState::Archived);
+    assert_eq!(after.decision_note, None);
+    assert_eq!(after.body, "# New\nnew\n");
+}
+
+#[tokio::test]
+async fn an_edit_during_a_sync_survives_the_archiving_of_a_vanished_file() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    write(dir.path(), "b.md", "# B\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let a = entry(&fx, &source, "a.md").await;
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    write(dir.path(), "b.md", "# B changed\n");
+    let gate = Gated::new(fx.store.clone());
+    let slow = fx.over(gate.clone());
+    gate.armed.store(true, Ordering::SeqCst);
+    let id = source.source.id().to_string();
+    let running = {
+        let slow = slow.clone();
+        tokio::spawn(async move { slow.sync(&PERSON, &id).await })
+    };
+    gate.entered.notified().await;
+    patch(
+        &fx,
+        &a,
+        MemoryPatch {
+            tags: Some(vec![String::from("kept")]),
+            ..MemoryPatch::default()
+        },
+    )
+    .await;
+    gate.release.notify_one();
+    let outcome = running.await.unwrap().unwrap();
+    assert_eq!(outcome.report.archived, 1);
+    let after = entry(&fx, &source, "a.md").await;
+    assert_eq!(after.state, MemoryState::Archived);
+    assert_eq!(after.tags, ["kept"]);
+    assert_eq!(after.version, a.version.next().next());
+}
+
+#[tokio::test]
+async fn a_person_archiving_before_the_sync_archives_leaves_no_marker() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    write(dir.path(), "b.md", "# B\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let a = entry(&fx, &source, "a.md").await;
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    write(dir.path(), "b.md", "# B changed\n");
+    let gate = Gated::new(fx.store.clone());
+    let slow = fx.over(gate.clone());
+    gate.armed.store(true, Ordering::SeqCst);
+    let id = source.source.id().to_string();
+    let running = {
+        let slow = slow.clone();
+        tokio::spawn(async move { slow.sync(&PERSON, &id).await })
+    };
+    gate.entered.notified().await;
+    fx.memory
+        .archive(&PERSON, &a.id.to_string(), a.version)
+        .await
+        .unwrap();
+    gate.release.notify_one();
+    let outcome = running.await.unwrap().unwrap();
+    assert_eq!(outcome.report.archived, 0);
+    let after = entry(&fx, &source, "a.md").await;
+    assert_eq!(after.state, MemoryState::Archived);
+    assert_eq!(after.decision_note, None);
+    // the file comes back: the person's archive holds
+    write(dir.path(), "a.md", "# A\n");
+    let back = sync(&fx, &source).await;
+    assert_eq!(back.report.restored, 0);
+    assert_eq!(
+        entry(&fx, &source, "a.md").await.state,
+        MemoryState::Archived
+    );
+}
+
+#[tokio::test]
+async fn deleting_the_source_during_a_sync_stops_it_without_writing_entries() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let gate = Gated::new(fx.store.clone());
+    let slow = fx.over(gate.clone());
+    gate.armed.store(true, Ordering::SeqCst);
+    let id = source.source.id().to_string();
+    let running = {
+        let slow = slow.clone();
+        let id = id.clone();
+        tokio::spawn(async move { slow.sync(&PERSON, &id).await })
+    };
+    gate.entered.notified().await;
+    fx.sources
+        .delete(&PERSON, &id, source.source.record().version)
+        .await
+        .unwrap();
+    gate.release.notify_one();
+    let error = running.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "memory-source-not-found");
+    assert_eq!(files(&fx).await, 0);
+}
+
+#[tokio::test]
+async fn sync_all_syncs_every_source_and_skips_none_that_fail() {
+    let fx = fixture().await;
+    let good = tempfile::tempdir().unwrap();
+    write(good.path(), "a.md", "# A\n");
+    let gone = tempfile::tempdir().unwrap();
+    let missing = gone.path().join("missing");
+    add(&fx, "doc-repo", &missing).await;
+    let source = add(&fx, "doc-repo", good.path()).await;
+    fx.sources.sync_all().await;
+    assert_eq!(entry(&fx, &source, "a.md").await.state, MemoryState::Active);
+    let sources = fx.sources.list(&PERSON).await.unwrap();
+    assert!(
+        sources
+            .iter()
+            .any(|view| view.source.record().last_error.is_some())
+    );
+}
+
+#[tokio::test]
+async fn the_store_lists_what_it_holds_of_a_sources_files() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    let files: Vec<SourceFileState> =
+        MemoryRepository::source_files(fx.store.as_ref(), source.source.id())
+            .await
+            .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "a.md");
+    assert_eq!(files[0].state, MemoryState::Active);
+}
