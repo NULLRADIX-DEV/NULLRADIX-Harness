@@ -492,6 +492,14 @@
   border-radius: var(--radius-panel) 0 0 var(--radius-panel);
   background: var(--surface);
   box-shadow: var(--elevation-3);
+  animation: panel-in var(--duration-base) var(--ease-out);
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
 }
 
 /* Head: close on the left, key and version small above the title; never scrolls */
