@@ -177,7 +177,7 @@ async fn settle_copy(path: &Path) -> Result<(), StoreError> {
 async fn leave_out_code_map(path: &Path) -> Result<(), StoreError> {
     let options = SqliteConnectOptions::new()
         .filename(path)
-        .foreign_keys(true)
+        .foreign_keys(false)
         .busy_timeout(BUSY_TIMEOUT);
     let mut connection = SqliteConnection::connect_with(&options).await?;
     let emptied = empty_code_map(&mut connection).await;
@@ -197,10 +197,33 @@ async fn empty_code_map(connection: &mut SqliteConnection) -> Result<(), sqlx::E
     if present == 0 {
         return Ok(());
     }
-    // the files, symbols, edges and search entries go with their index
-    sqlx::query("DELETE FROM code_indexes")
-        .execute(&mut *connection)
+    // row by row the cascades and the search triggers take long; the trigger is put back as it was
+    let trigger: Option<String> = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'code_symbols_ad'",
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    let mut tx = connection.begin().await?;
+    sqlx::query("DROP TRIGGER IF EXISTS code_symbols_ad")
+        .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM code_edges")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO code_symbol_search (code_symbol_search) VALUES ('delete-all')")
+        .execute(&mut *tx)
+        .await?;
+    for table in ["code_symbols", "code_files", "code_indexes"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(sql) = trigger {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     sqlx::query("VACUUM").execute(&mut *connection).await?;
     Ok(())
 }
@@ -1185,6 +1208,20 @@ mod tests {
             assert_eq!(rows, 0, "{table}");
         }
         assert_eq!(project_keys(&copy.reader).await, ["ARC"]);
+        // the search index is whole and still kept by its trigger
+        sqlx::query(
+            "INSERT INTO code_symbol_search (code_symbol_search) VALUES ('integrity-check')",
+        )
+        .execute(&copy.writer)
+        .await
+        .unwrap();
+        let trigger: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'code_symbols_ad'",
+        )
+        .fetch_one(&copy.reader)
+        .await
+        .unwrap();
+        assert_eq!(trigger, 1);
         copy.close().await;
         // the live database keeps its map
         let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM code_symbols")
@@ -1212,5 +1249,36 @@ mod tests {
         assert_eq!(index.state(), nullradix_domain::IndexState::Idle);
         assert_eq!(index.counts().files, 0);
         restored.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_a_database_before_the_code_map_is_taken_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nullradix.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .unwrap();
+        MIGRATOR.run_to(20_261_201_000_000, &pool).await.unwrap();
+        pool.close().await;
+        let old = Store::open_unmigrated(&path).await.unwrap().unwrap();
+        write_project(&old, "OLD").await;
+        let folder = dir.path().join("backups");
+        let file = name(BackupReason::Manual);
+        let verdict = old.snapshot(&folder, &file).await.unwrap();
+        assert!(matches!(verdict, Verdict::Usable { behind: true, .. }));
+        let copy = Store::open_unmigrated(&folder.join(&file))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(project_keys(&copy.reader).await, ["OLD"]);
+        copy.close().await;
+        old.close().await;
     }
 }
