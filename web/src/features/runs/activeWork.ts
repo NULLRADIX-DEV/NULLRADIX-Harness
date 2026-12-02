@@ -91,11 +91,23 @@ export interface ActiveWorkState {
   pending: boolean;
 }
 
-// Reads the shared run and session lists; call it once per view, not per card.
+function runWork(runs: readonly Run[]): ActiveWork[] {
+  return runs.flatMap(fromRun);
+}
+
+function sessionWork(sessions: readonly Session[]): ActiveWork[] {
+  return sessions.flatMap(fromSession);
+}
+
+// Once per view; it re-renders only when the work changes, not on every session event.
 export function useActiveWork(): ActiveWorkState {
-  const runs = useQuery(runsQuery());
-  const sessions = useQuery(sessionsQuery());
-  const items = useMemo(() => activeWorkOf(runs.data, sessions.data), [runs.data, sessions.data]);
+  const runs = useQuery({ ...runsQuery(), select: runWork });
+  const sessions = useQuery({ ...sessionsQuery(), select: sessionWork });
+  const items = useMemo(
+    () =>
+      [...(runs.data ?? []), ...(sessions.data ?? [])].sort((a, b) => b.startedAt - a.startedAt),
+    [runs.data, sessions.data],
+  );
   const byTicket = useMemo(() => newestPerTicket(items), [items]);
   return { items, byTicket, pending: runs.isPending || sessions.isPending };
 }

@@ -1,10 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../app/queryClient';
 import { fakeApi, json } from '../../test/fakeApi';
 import { activeSession, dispatchRun } from '../../test/runFixtures';
+import { sessionsQuery } from '../sessions/queries';
 import { activeWorkOf, formatElapsed, newestPerTicket, useActiveWork } from './activeWork';
 
 const ACTIVE = dispatchRun({ status: 'running', startedAt: 10_000, finishedAt: null });
@@ -96,5 +97,36 @@ describe('useActiveWork', () => {
     expect(result.current.byTicket.get('ARC-0001')?.source).toBe('run');
     expect(api.requests('GET /api/v1/runs')).toHaveLength(1);
     expect(api.requests('GET /api/v1/sessions')).toHaveLength(1);
+  });
+
+  it('does not render again when a session changes nothing about the work', async () => {
+    const session = activeSession({ startedAt: 1, lastEventAt: 10 });
+    fakeApi({
+      'GET /api/v1/runs': () => json(200, { items: [ACTIVE] }),
+      'GET /api/v1/sessions': () => json(200, { items: [session] }),
+    });
+    const client = createQueryClient({ retry: false });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    let renders = 0;
+    const { result } = renderHook(
+      () => {
+        renders += 1;
+        return useActiveWork();
+      },
+      { wrapper },
+    );
+    await waitFor(() => {
+      expect(result.current.pending).toBe(false);
+    });
+    const before = { renders, byTicket: result.current.byTicket };
+    await act(async () => {
+      client.setQueryData(sessionsQuery().queryKey, [{ ...session, lastEventAt: 20 }]);
+      // the query cache tells its observers on a later tick
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(renders).toBe(before.renders);
+    expect(result.current.byTicket).toBe(before.byTicket);
   });
 });
