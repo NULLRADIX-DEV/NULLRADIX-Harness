@@ -1,5 +1,6 @@
 #![allow(
     clippy::assert_is_empty,
+    clippy::expect_used,
     clippy::unwrap_used,
     clippy::panic,
     reason = "integration tests fail loudly"
@@ -11,17 +12,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
+use nullradix_app::AppError;
 use nullradix_app::code_map::{
     CodeIndexRepository, CodeMapParts, CodeMapService, CodeSource, HeadState, IndexOutcome,
-    IndexReport, SourceError, SourceFile, SourceScan,
+    IndexReport, SourceError, SourceFile, SourceScan, StoredFile,
 };
 use nullradix_app::repositories::{CheckoutRepository, RunnerRepository};
 use nullradix_app::{ChangeSignal, ErrorKind, SystemClock};
 use nullradix_codemap::{FsCodeSource, TreeSitterParser};
 use nullradix_domain::{
-    Checkout, CheckoutPath, CodeIndex, CodeLanguage, CodePackage, DepsQuery, Direction, EdgeKind,
-    Id, IndexState, Repository, RepositoryName, Resolution, Runner, RunnerName, RunnerOs,
-    SymbolQuery, Timestamp,
+    Checkout, CheckoutPath, CodeIndex, CodeIndexId, CodeLanguage, CodePackage, Dependency,
+    DepsQuery, Direction, EdgeId, EdgeKind, EdgeTarget, EdgeToResolve, FoundSymbol, Id,
+    IndexCounts, IndexState, IndexedFile, NewCodeIndex, Repository, RepositoryName, Resolution,
+    Runner, RunnerName, RunnerOs, SymbolQuery, SymbolRef, Timestamp, Version,
 };
 use nullradix_store::Store;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -272,15 +276,28 @@ impl Harness {
             .id
     }
 
-    /// Yields to the runtime until `done` holds.
+    /// Yields to the runtime until `done` holds; a run that never gets there fails the test.
     async fn until<F, Fut>(&self, mut done: F)
     where
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = bool>,
     {
-        while !done().await {
-            tokio::task::yield_now().await;
-        }
+        let waiting = async {
+            while !done().await {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(GIVE_UP, waiting)
+            .await
+            .expect("the condition never held");
+    }
+
+    /// The root of the next scan that starts.
+    async fn next_scan(&mut self) -> String {
+        tokio::time::timeout(GIVE_UP, self.entered.recv())
+            .await
+            .expect("no scan started")
+            .unwrap()
     }
 
     async fn state_of(&self, repository: Id<Repository>) -> Option<IndexState> {
@@ -293,6 +310,8 @@ impl Harness {
 }
 
 const ROOT: &str = "/work/arches";
+/// How long a test waits for something that should happen at once.
+const GIVE_UP: Duration = Duration::from_secs(120);
 
 const A: &str = "use crate::b;\nuse crate::b::*;\npub fn top() { b::mid(); helper_unique(); }\n";
 const B: &str = "pub fn mid() { leaf(); }\nfn leaf() {}\npub fn helper_unique() {}\n";
@@ -475,12 +494,13 @@ async fn a_second_trigger_leaves_a_repository_to_the_run_that_holds_it() {
         async move { service.index(repository).await.unwrap() }
     });
     // the first run holds the repository and waits inside the scan
-    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    assert_eq!(h.next_scan().await, ROOT);
     assert_eq!(h.state_of(repository).await, Some(IndexState::Indexing));
-    assert_eq!(
-        h.service.index(repository).await.unwrap(),
-        IndexOutcome::Busy
-    );
+    // a second run would sit in the held scan, so it only gets a short while
+    let second = tokio::time::timeout(Duration::from_secs(10), h.service.index(repository))
+        .await
+        .expect("the second trigger went into the scan");
+    assert_eq!(second.unwrap(), IndexOutcome::Busy);
     assert_eq!(
         h.source.scans().len(),
         1,
@@ -495,6 +515,125 @@ async fn a_second_trigger_leaves_a_repository_to_the_run_that_holds_it() {
         IndexOutcome::Indexed(_)
     ));
     assert_eq!(h.source.scans().len(), 2);
+}
+
+/// The store, with matching references failing while `fail_matching` is set.
+struct Flaky {
+    inner: Arc<Store>,
+    fail_matching: Mutex<bool>,
+}
+
+#[async_trait]
+impl CodeIndexRepository for Flaky {
+    async fn find(&self, repository: Id<Repository>) -> Result<Option<CodeIndex>, AppError> {
+        CodeIndexRepository::find(self.inner.as_ref(), repository).await
+    }
+
+    async fn ensure(&self, new: &NewCodeIndex) -> Result<CodeIndex, AppError> {
+        CodeIndexRepository::ensure(self.inner.as_ref(), new).await
+    }
+
+    async fn save(&self, next: &CodeIndex, expected: Version) -> Result<bool, AppError> {
+        self.inner.save(next, expected).await
+    }
+
+    async fn forget_files(&self, index: CodeIndexId) -> Result<(), AppError> {
+        self.inner.forget_files(index).await
+    }
+
+    async fn files(&self, index: CodeIndexId) -> Result<Vec<StoredFile>, AppError> {
+        self.inner.files(index).await
+    }
+
+    async fn replace_files(
+        &self,
+        index: CodeIndexId,
+        removed: &[String],
+        files: &[IndexedFile],
+    ) -> Result<Vec<String>, AppError> {
+        self.inner.replace_files(index, removed, files).await
+    }
+
+    async fn symbols(&self, index: CodeIndexId) -> Result<Vec<SymbolRef>, AppError> {
+        if *self.fail_matching.lock().unwrap() {
+            return Err(AppError::unavailable("flaky", "the database went away"));
+        }
+        self.inner.symbols(index).await
+    }
+
+    async fn unresolved(
+        &self,
+        index: CodeIndexId,
+        after: Option<EdgeId>,
+        limit: u32,
+    ) -> Result<Vec<EdgeToResolve>, AppError> {
+        self.inner.unresolved(index, after, limit).await
+    }
+
+    async fn set_targets(&self, targets: &[EdgeTarget]) -> Result<(), AppError> {
+        self.inner.set_targets(targets).await
+    }
+
+    async fn release_by_name(&self, index: CodeIndexId, names: &[String]) -> Result<u64, AppError> {
+        self.inner.release_by_name(index, names).await
+    }
+
+    async fn counts(&self, index: CodeIndexId) -> Result<IndexCounts, AppError> {
+        self.inner.counts(index).await
+    }
+
+    async fn interrupted(&self, now: Timestamp) -> Result<u64, AppError> {
+        self.inner.interrupted(now).await
+    }
+
+    async fn find_symbols(
+        &self,
+        index: CodeIndexId,
+        query: &SymbolQuery,
+    ) -> Result<Vec<FoundSymbol>, AppError> {
+        self.inner.find_symbols(index, query).await
+    }
+
+    async fn dependencies(
+        &self,
+        index: CodeIndexId,
+        query: &DepsQuery,
+    ) -> Result<Vec<Dependency>, AppError> {
+        self.inner.dependencies(index, query).await
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_failed_while_matching_is_finished_by_the_next_one_with_no_file_changed() {
+    let mut h = harness().await;
+    let flaky = Arc::new(Flaky {
+        inner: h.store.clone(),
+        fail_matching: Mutex::new(true),
+    });
+    h.service = Arc::new(CodeMapService::new(CodeMapParts {
+        indexes: flaky.clone(),
+        checkouts: h.store.clone(),
+        source: h.source.clone(),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: h.runner,
+        shutdown: h.shutdown.clone(),
+        check_every: Duration::from_hours(1),
+    }));
+    let repository = arches(&h).await;
+    let error = h.service.index(repository).await.unwrap_err();
+    assert_eq!(error.code(), "flaky");
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Failed));
+    assert_eq!(h.target(repository, "arches::a::top", "mid").await, None);
+
+    *flaky.fail_matching.lock().unwrap() = false;
+    let again = h.indexed(repository).await;
+    assert_eq!((again.parsed, again.unchanged), (0, 2), "no file changed");
+    assert!(again.resolved > 0);
+    assert_eq!(
+        h.target(repository, "arches::a::top", "mid").await,
+        Some(("arches::b::mid".to_owned(), Resolution::Exact))
+    );
 }
 
 #[tokio::test]
@@ -607,7 +746,7 @@ async fn the_worker_indexes_every_checkout_at_start_and_stops_on_shutdown() {
     let mut h = harness().await;
     let repository = arches(&h).await;
     let worker = spawn_worker(&h);
-    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    assert_eq!(h.next_scan().await, ROOT);
     h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
         .await;
     h.shutdown.cancel();
@@ -627,7 +766,7 @@ async fn the_worker_resets_indexing_a_gone_daemon_left_behind() {
     assert!(h.store.save(&held, stale.version()).await.unwrap());
     let worker = spawn_worker(&h);
     // without the reset the stale claim would keep every run out
-    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    assert_eq!(h.next_scan().await, ROOT);
     h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
         .await;
     h.shutdown.cancel();
@@ -645,7 +784,7 @@ async fn the_worker_indexes_a_checkout_added_later() {
     assert!(h.source.scans().is_empty());
     h.source.set("/work/other", "src/o.rs", "pub fn o() {}\n");
     let repository = h.repository("other", "/work/other").await;
-    assert_eq!(h.entered.recv().await.unwrap(), "/work/other");
+    assert_eq!(h.next_scan().await, "/work/other");
     h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
         .await;
     h.shutdown.cancel();
@@ -674,7 +813,7 @@ async fn only_checkouts_whose_head_or_git_index_moved_are_queued_by_a_check() {
         let service = h.service.clone();
         async move { service.index(other).await.unwrap() }
     });
-    assert_eq!(h.entered.recv().await.unwrap(), "/work/other");
+    assert_eq!(h.next_scan().await, "/work/other");
     h.source.move_head("/work/other", "third");
     h.source.release_scans();
     running.await.unwrap();
@@ -686,11 +825,11 @@ async fn the_worker_checks_for_moved_checkouts_every_interval() {
     let mut h = harness_checking(Duration::from_millis(5)).await;
     let repository = arches(&h).await;
     let worker = spawn_worker(&h);
-    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    assert_eq!(h.next_scan().await, ROOT);
     h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
         .await;
     h.source.move_head(ROOT, "second");
-    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    assert_eq!(h.next_scan().await, ROOT);
     h.shutdown.cancel();
     worker.await.unwrap();
 }
@@ -704,7 +843,7 @@ async fn requests_are_served_one_repository_at_a_time() {
     h.source.hold_scans();
     let worker = spawn_worker(&h);
     // the first repository is in its scan; the second waits behind it
-    let started = h.entered.recv().await.unwrap();
+    let started = h.next_scan().await;
     h.service.request(second);
     for _ in 0..200 {
         tokio::task::yield_now().await;
