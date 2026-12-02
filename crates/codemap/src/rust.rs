@@ -188,8 +188,7 @@ impl<'s> Extractor<'s> {
         Some(reversed)
     }
 
-    /// Reads the names each module declares and the `use` items it brings in; false when the
-    /// deadline passed first.
+    /// Reads what each module declares and imports; false when the deadline passed first.
     fn scan(&mut self, root: Node<'_>, module: &str, deadline: Instant) -> bool {
         // the module of a node is the index of its path in `modules`
         let mut modules = vec![module.to_owned()];
@@ -197,7 +196,7 @@ impl<'s> Extractor<'s> {
         let mut handled = 0_usize;
         while let Some((node, current)) = stack.pop() {
             handled += 1;
-            if handled % CLOCK_EVERY == 0 && Instant::now() >= deadline {
+            if handled.is_multiple_of(CLOCK_EVERY) && Instant::now() >= deadline {
                 return false;
             }
             let mut inner = current;

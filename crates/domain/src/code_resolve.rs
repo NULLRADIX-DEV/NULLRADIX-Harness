@@ -89,10 +89,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The target of a reference: the symbol at its path, else the only symbol of its name.
-    ///
-    /// A path that names nothing falls back to the name only when its module exists, as with
-    /// a re-export; a reference with no receiver or path names only methods.
+    /// The symbol at the path of a reference, else the only fitting one of its name.
     #[must_use]
     pub fn resolve(
         &self,

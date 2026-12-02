@@ -1043,7 +1043,7 @@ async fn this_repository_can_be_indexed() {
     println!("database bytes: {size}");
 }
 
-async fn with_flaky(h: &mut Harness) -> Arc<Flaky> {
+fn with_flaky(h: &mut Harness) -> Arc<Flaky> {
     let flaky = Flaky::over(&h.store);
     h.service = Arc::new(CodeMapService::new(CodeMapParts {
         indexes: flaky.clone(),
@@ -1061,7 +1061,7 @@ async fn with_flaky(h: &mut Harness) -> Arc<Flaky> {
 #[tokio::test]
 async fn a_run_that_cannot_record_its_end_does_not_leave_the_index_indexing() {
     let mut h = harness().await;
-    let flaky = with_flaky(&mut h).await;
+    let flaky = with_flaky(&mut h);
     let repository = arches(&h).await;
     *flaky.fail_finish.lock().unwrap() = true;
     let error = h.service.index(repository).await.unwrap_err();
@@ -1076,7 +1076,7 @@ async fn a_run_that_cannot_record_its_end_does_not_leave_the_index_indexing() {
 #[tokio::test]
 async fn matching_references_runs_off_the_async_runtime() {
     let mut h = harness().await;
-    let flaky = with_flaky(&mut h).await;
+    let flaky = with_flaky(&mut h);
     let repository = arches(&h).await;
     h.indexed(repository).await;
     let here = std::thread::current().id();
@@ -1088,7 +1088,7 @@ async fn matching_references_runs_off_the_async_runtime() {
 #[tokio::test]
 async fn files_that_vanished_are_removed_in_parts() {
     let mut h = harness().await;
-    let flaky = with_flaky(&mut h).await;
+    let flaky = with_flaky(&mut h);
     for number in 0..450 {
         h.source
             .set(ROOT, &format!("src/f{number}.rs"), "pub fn f() {}\n");

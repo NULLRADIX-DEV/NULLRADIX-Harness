@@ -152,7 +152,7 @@ impl CodeSource for FsCodeSource {
     fn scan(&self, root: &Path) -> Result<SourceScan, SourceError> {
         self.guard(root)?;
         fs::metadata(root).map_err(|error| failure(root, error))?;
-        let walked = root.to_path_buf();
+        let base = root.to_path_buf();
         let walker = WalkBuilder::new(root)
             .follow_links(false)
             .require_git(false)
@@ -166,7 +166,7 @@ impl CodeSource for FsCodeSource {
                     && entry
                         .file_name()
                         .to_str()
-                        .is_some_and(|name| skipped_folder(&walked, entry.path(), name)))
+                        .is_some_and(|name| skipped_folder(&base, entry.path(), name)))
             })
             .build();
         let mut scan = SourceScan::default();

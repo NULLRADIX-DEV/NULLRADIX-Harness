@@ -359,9 +359,8 @@ impl BackupFiles for Store {
             return Err(database(error));
         }
         match leave_out_code_map(&partial).await {
-            Ok(()) => {}
             // a damaged copy is for the check below to report
-            Err(StoreError::Database(sqlx::Error::Database(_))) => {}
+            Ok(()) | Err(StoreError::Database(sqlx::Error::Database(_))) => {}
             Err(error) => {
                 let leftover = partial.clone();
                 blocking(move || remove_if_present(&leftover)).await?;

@@ -776,8 +776,7 @@ async fn both_directions_at_depth_two_keep_what_leaves_apart_from_what_arrives()
             )
         })
         .collect();
-    // step two out follows leaf's calls, step two in follows the callers of top and other;
-    // top's calls (mid) and leaf's callers (mid) are not reached by walking the wrong way
+    // step two out follows leaf's calls and step two in the callers of top and other
     assert_eq!(
         steps,
         vec![

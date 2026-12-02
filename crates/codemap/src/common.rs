@@ -180,8 +180,7 @@ pub(crate) trait Visit<'t> {
 /// Nodes handled between two looks at the clock.
 pub(crate) const CLOCK_EVERY: usize = 256;
 
-/// Visits a tree in source order without recursion, so no input can exhaust the stack; false
-/// when the deadline passed first.
+/// Visits a tree in source order without recursion; false when the deadline passed first.
 pub(crate) fn walk<'t, V: Visit<'t>>(
     visitor: &mut V,
     root: Node<'t>,
@@ -192,7 +191,7 @@ pub(crate) fn walk<'t, V: Visit<'t>>(
     let mut handled = 0_usize;
     while let Some((node, ctx, parent)) = stack.pop() {
         handled += 1;
-        if handled % CLOCK_EVERY == 0 && Instant::now() >= deadline {
+        if handled.is_multiple_of(CLOCK_EVERY) && Instant::now() >= deadline {
             return false;
         }
         match visitor.visit(node, ctx, parent) {

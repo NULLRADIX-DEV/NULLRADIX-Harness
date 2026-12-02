@@ -298,7 +298,7 @@ async fn serve(
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
     let board = start_board(&store, &runners, &signal).await?;
-    let code_map = start_code_map(config, &store, &runners, &signal, &shutdown);
+    let mut code_map = start_code_map(config, &store, &runners, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
         &store,
         runner,
@@ -458,10 +458,12 @@ async fn serve(
         }
     };
     dispatching.stop().await;
-    if tokio::time::timeout(SHUTDOWN_GRACE, code_map)
+    if tokio::time::timeout(SHUTDOWN_GRACE, &mut code_map)
         .await
         .is_err()
     {
+        // it must not touch the store once the store closes
+        code_map.abort();
         tracing::warn!("the code map did not stop in time");
     }
     if schedule.await.is_err() {
