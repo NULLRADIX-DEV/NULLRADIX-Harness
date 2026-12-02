@@ -285,7 +285,7 @@ export function BoardPage() {
         />
       )}
       {board && (
-        <div className="db-filter-row">
+        <div className="db-toolbar-row">
           <BoardFilterBar filter={filter} cards={cards.data} onChange={setFilter} />
           <Segmented
             label="Card density"

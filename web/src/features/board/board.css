@@ -1275,13 +1275,20 @@
 
 .db-filter-text:focus-within {
   border-color: var(--accent);
+  background: var(--surface-alt);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.db-filter-text input {
+/* The field draws the box; the input inside stays plain in every state */
+.db-filter-text input,
+.db-filter-text input:is(:hover, :focus, :focus-visible) {
   width: 220px;
+  min-height: 0;
+  padding-inline: 0;
   border: 0;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -1616,13 +1623,13 @@ button.card-prio:focus-visible {
 }
 
 /* Filters on the left, the density switch on the right */
-.db-filter-row {
+.db-toolbar-row {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
 }
 
-.db-filter-row > :first-child {
+.db-toolbar-row > :first-child {
   flex: 1;
   min-width: 0;
 }
