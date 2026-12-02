@@ -1,0 +1,4 @@
+.update-notes {
+  max-height: 50vh;
+  overflow-y: auto;
+}

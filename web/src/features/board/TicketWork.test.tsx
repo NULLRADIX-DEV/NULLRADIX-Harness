@@ -130,7 +130,9 @@ describe('TicketWork', () => {
     await userEvent.click(
       work.getByRole('button', { name: 'Show the worktree in the file manager' }),
     );
-    expect(invoke.mock.calls).toEqual([
+    // the app shell asks its own commands on the side
+    const opened = invoke.mock.calls.filter(([command]) => command === 'open_worktree');
+    expect(opened).toEqual([
       ['open_worktree', { ticket: KEY, target: 'code' }],
       ['open_worktree', { ticket: KEY, target: 'terminal' }],
       ['open_worktree', { ticket: KEY, target: 'folder' }],

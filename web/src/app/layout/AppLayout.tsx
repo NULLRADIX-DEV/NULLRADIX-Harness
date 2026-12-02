@@ -8,6 +8,7 @@ import { DaemonStatus } from '../../features/daemon/DaemonStatus';
 import { LateCommandFailure, LateFailureProvider } from '../../features/dispatcher/lateFailure';
 import { CommandPalette } from '../../features/palette/CommandPalette';
 import { RecentTracker, ThisTicketProvider } from '../../features/palette/ThisTicket';
+import { UpdateNotice } from '../../features/updates/UpdateNotice';
 import { PaletteButton } from '../../features/palette/PaletteButton';
 import { OpenPaletteContext, usePaletteShortcut } from '../../features/palette/shortcut';
 import { SlotThemeContext } from '../../shared/ui/useSlot';
@@ -97,6 +98,7 @@ export function AppLayout() {
           </ThisTicketProvider>
           <LateCommandFailure />
           <ChangeAnnouncer />
+          <UpdateNotice />
         </NullradixThemeHost>
       </OpenPaletteContext>
     </LateFailureProvider>
