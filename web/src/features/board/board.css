@@ -1635,3 +1635,169 @@ button.badge.card-prio {
   line-height: 20px;
   cursor: pointer;
 }
+
+/* The labels of a card as one button; the plus shows on hover and focus */
+.card-label-edit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.card-label-edit .tag {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-label-edit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.card-label-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  opacity: 0;
+}
+
+.card:hover .card-label-add,
+.card:focus-within .card-label-add,
+.card-label-edit[aria-expanded='true'] .card-label-add {
+  opacity: 1;
+}
+
+.card-label-edit:hover .card-label-add {
+  background: var(--idle-bg);
+}
+
+.card-label-edit.is-floating {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+}
+
+.db-columns[data-density='compact'] .card-label-edit .tag {
+  padding-block: 0;
+}
+
+.db-label-pop {
+  position: fixed;
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 220px;
+  max-width: calc(100vw - 8px);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--elevation-2);
+  animation: select-in var(--duration-fast) var(--ease-out);
+  color: var(--text);
+  font-size: var(--text-ui);
+}
+
+.db-label-filter {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-input);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.db-label-filter:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.db-label-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.db-label-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.db-label-option:hover,
+.db-label-option:focus-visible {
+  outline: none;
+  background: var(--idle-bg);
+}
+
+.db-label-option:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.db-label-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--on-accent);
+}
+
+.db-label-option[aria-selected='true'] .db-label-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.db-label-check svg {
+  width: 12px;
+  height: 12px;
+}
+
+.db-label-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-label-hint {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}

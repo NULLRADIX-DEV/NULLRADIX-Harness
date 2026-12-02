@@ -41,3 +41,30 @@ test('a card is renamed and re-prioritised in place and the board goes compact a
   await density.getByRole('radio', { name: 'Comfortable' }).click();
   await expect(page.locator('.db-columns')).toHaveAttribute('data-density', 'comfortable');
 });
+
+test('a label is added from the card and is still a chip after a reload', async ({
+  page,
+  daemon,
+}) => {
+  const seed = await seedProject(daemon);
+  const tickets = `/api/v1/projects/${seed.projectId}/boards/${seed.boardId}/tickets`;
+  await daemon.api('POST', tickets, { title: 'Label in place', needsPlanning: false });
+  await page.goto('/board');
+  const card = page.getByRole('region', { name: 'Backlog' }).locator('[data-key="ARC-0001"]');
+  await card.hover();
+  await card.getByRole('button', { name: 'Add a label' }).click();
+  await page.getByRole('textbox', { name: 'Filter or add a label' }).fill('fresh');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('ARC-0001 labels updated').first()).toBeVisible();
+  await expect(card.getByText('fresh')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.reload();
+  await expect(
+    page
+      .getByRole('region', { name: 'Backlog' })
+      .locator('[data-key="ARC-0001"]')
+      .getByText('fresh'),
+  ).toBeVisible();
+});

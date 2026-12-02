@@ -113,7 +113,9 @@ describe('dragging cards', () => {
 
   it('moves the focused card with Shift+Arrow and keeps focus on it', async () => {
     const { card } = await setup();
-    within(card).getByRole('button').focus();
+    within(card)
+      .getByRole('button', { name: /Drag me/ })
+      .focus();
     await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
     await toasted('ARC-0001 moved to In planning');
     await inColumn('In planning');

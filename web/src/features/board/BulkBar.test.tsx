@@ -49,10 +49,12 @@ describe('bulk actions', () => {
     select('Card 1');
     expect(card('Card 1')).toHaveAttribute('data-selected', 'true');
     expect(card('Card 2')).not.toHaveAttribute('data-selected');
-    fireEvent.click(within(card('Card 3')).getByRole('button'), { shiftKey: true });
+    fireEvent.click(within(card('Card 3')).getByRole('button', { name: /Card 3/ }), {
+      shiftKey: true,
+    });
     expect(screen.getByRole('toolbar')).toHaveTextContent('3 selected');
     expect(card('Card 4')).not.toHaveAttribute('data-selected');
-    await userEvent.click(within(card('Card 4')).getByRole('button'));
+    await userEvent.click(within(card('Card 4')).getByRole('button', { name: /Card 4/ }));
     expect(card('Card 1')).not.toHaveAttribute('data-selected');
     expect(screen.queryByRole('toolbar')).toBeNull();
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
@@ -60,7 +62,9 @@ describe('bulk actions', () => {
 
   it('toggles the focused card with X and clears with Escape', async () => {
     await setup();
-    within(card('Card 2')).getByRole('button').focus();
+    within(card('Card 2'))
+      .getByRole('button', { name: /Card 2/ })
+      .focus();
     await userEvent.keyboard('x');
     expect(card('Card 2')).toHaveAttribute('data-selected', 'true');
     expect(screen.getByRole('toolbar', { name: 'Bulk actions' })).toHaveTextContent('1 selected');

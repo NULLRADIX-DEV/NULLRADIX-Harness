@@ -13,6 +13,8 @@ import { ticketProblem } from './messages';
 export interface CardEdit {
   rename: (card: TicketCard, title: string) => Promise<boolean>;
   setPriority: (card: TicketCard, priority: Priority) => Promise<boolean>;
+  setLabels: (card: TicketCard, labels: readonly string[]) => Promise<boolean>;
+  knownLabels: () => string[];
 }
 
 // Changes of one field right on a card, with the panel's update, version and Undo toast.
@@ -20,7 +22,7 @@ export function useCardEdit(boardId: string): CardEdit {
   const queryClient = useQueryClient();
   const { mutateAsync } = useUpdateTicket();
   const toast = useToast();
-  const { cardOf, put } = cardCache(queryClient, boardId);
+  const { cardOf, put, listKey } = cardCache(queryClient, boardId);
 
   async function save(card: TicketCard, change: TicketChange, undoing = false): Promise<boolean> {
     const current = cardOf(card.key) ?? card;
@@ -30,6 +32,7 @@ export function useCardEdit(boardId: string): CardEdit {
         ...(cardOf(card.key) ?? current),
         title: ticket.title,
         priority: ticket.priority,
+        labels: ticket.labels,
         version: ticket.version,
       });
       return true;
@@ -61,7 +64,28 @@ export function useCardEdit(boardId: string): CardEdit {
     return saved;
   }
 
+  async function setLabels(card: TicketCard, labels: readonly string[], undoing = false) {
+    const previous = (cardOf(card.key) ?? card).labels;
+    const saved = await save(card, { labels: [...labels] }, undoing);
+    if (saved) {
+      toast({
+        message: `${card.key} labels updated`,
+        action: {
+          label: 'Undo',
+          onAction: () => {
+            void setLabels(card, previous, true);
+          },
+        },
+      });
+    }
+    return saved;
+  }
+
   return {
+    knownLabels: () => [
+      ...new Set((queryClient.getQueryData<TicketCard[]>(listKey) ?? []).flatMap((c) => c.labels)),
+    ],
+    setLabels: (card, labels) => setLabels(card, labels),
     rename: (card, title) => save(card, { title }),
     setPriority: (card, priority) => setPriority(card, priority),
   };
