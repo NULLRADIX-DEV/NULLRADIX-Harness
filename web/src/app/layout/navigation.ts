@@ -4,6 +4,7 @@ import {
   BoardIcon,
   DashboardIcon,
   InboxIcon,
+  MemoryIcon,
   QuestionsIcon,
   SessionsIcon,
   SettingsIcon,
@@ -21,6 +22,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'inbox', path: '/inbox', label: 'Inbox', Icon: InboxIcon },
   { id: 'dashboard', path: '/dashboard', label: 'Dashboard', Icon: DashboardIcon },
   { id: 'questions', path: '/questions', label: 'Questions', Icon: QuestionsIcon },
+  { id: 'memory', path: '/memory', label: 'Memory', Icon: MemoryIcon },
   { id: 'sessions', path: '/sessions', label: 'Sessions', Icon: SessionsIcon },
   { id: 'settings', path: '/settings', label: 'Settings', Icon: SettingsIcon },
 ];

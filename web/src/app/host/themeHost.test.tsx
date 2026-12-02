@@ -88,6 +88,7 @@ describe('nav', () => {
       { id: 'inbox', label: 'Inbox', href: '/inbox', active: false },
       { id: 'dashboard', label: 'Dashboard', href: '/dashboard', active: false },
       { id: 'questions', label: 'Questions', href: '/questions', active: false },
+      { id: 'memory', label: 'Memory', href: '/memory', active: false },
       { id: 'sessions', label: 'Sessions', href: '/sessions', active: true },
       { id: 'settings', label: 'Settings', href: '/settings', active: false },
     ]);

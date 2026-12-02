@@ -1,0 +1,379 @@
+import { useQuery } from '@tanstack/react-query';
+import { useId, useState, type SubmitEvent } from 'react';
+import { ApiProblemError } from '../../shared/api/errors';
+import { Alert } from '../../shared/ui/Alert';
+import { Badge } from '../../shared/ui/Badge';
+import { Button } from '../../shared/ui/Button';
+import { Dialog } from '../../shared/ui/Dialog';
+import { FormError } from '../../shared/ui/FormError';
+import { IconButton } from '../../shared/ui/IconButton';
+import { Input } from '../../shared/ui/Input';
+import { Panel } from '../../shared/ui/Panel';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
+import { useToast } from '../../shared/ui/Toast';
+import { MarkdownView } from '../markdown/MarkdownView';
+import { KIND_LABELS, STATE_LABELS } from './filter';
+import { MemoryEditForm } from './MemoryEditForm';
+import { memoryProblem } from './messages';
+import {
+  memoryQuery,
+  useArchiveMemory,
+  useConfirmMemory,
+  useDeleteMemory,
+  useRejectMemory,
+  useRestoreMemory,
+  type Memory,
+} from './queries';
+import { sourceLabel, STATE_TONES } from './row';
+import { useScopeLabel } from './useScopeLabel';
+
+const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function DeleteDialog({
+  memory,
+  busy,
+  error,
+  onDelete,
+  onClose,
+}: {
+  memory: Memory;
+  busy: boolean;
+  error: string | null;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const bodyId = useId();
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!busy) onDelete();
+  }
+  return (
+    <Dialog
+      labelledBy={titleId}
+      describedBy={bodyId}
+      role="alertdialog"
+      className="panel db-dialog"
+      onSubmit={submit}
+      onEscape={onClose}
+    >
+      <h2 id={titleId}>Delete the entry</h2>
+      <p id={bodyId}>Delete &quot;{memory.title}&quot; for good? This cannot be undone.</p>
+      <FormError message={error} />
+      <div className="actions">
+        <Button type="submit" variant="danger" disabled={busy}>
+          Delete entry
+        </Button>
+        <Button type="button" autoFocus onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+function Facts({ memory }: { memory: Memory }) {
+  const scopeLabel = useScopeLabel();
+  return (
+    <dl className="mem-facts">
+      <dt>Source</dt>
+      <dd>{sourceLabel(memory)}</dd>
+      <dt>Scope</dt>
+      <dd>{scopeLabel(memory)}</dd>
+      {(memory.validFrom != null || memory.validUntil != null) && (
+        <>
+          <dt>Valid</dt>
+          <dd>
+            {memory.validFrom != null && `from ${TIME.format(memory.validFrom)} `}
+            {memory.validUntil != null && `until ${TIME.format(memory.validUntil)}`}
+          </dd>
+        </>
+      )}
+      {memory.decidedAt != null && (
+        <>
+          <dt>Decided</dt>
+          <dd>
+            {TIME.format(memory.decidedAt)}
+            {memory.decisionNote != null && memory.decisionNote !== '' && (
+              <> - {memory.decisionNote}</>
+            )}
+          </dd>
+        </>
+      )}
+      <dt>Changed</dt>
+      <dd>{TIME.format(memory.updatedAt)}</dd>
+    </dl>
+  );
+}
+
+// The buttons that fit the state of the entry; a reversible change offers Undo.
+function Actions({ memory, onGone }: { memory: Memory; onGone: () => void }) {
+  const toast = useToast();
+  const noteId = useId();
+  const [note, setNote] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const confirm = useConfirmMemory();
+  const reject = useRejectMemory();
+  const archive = useArchiveMemory();
+  const restore = useRestoreMemory();
+  const remove = useDeleteMemory();
+  const busy =
+    confirm.isPending ||
+    reject.isPending ||
+    archive.isPending ||
+    restore.isPending ||
+    remove.isPending;
+  const fail = (cause: unknown) => {
+    setError(memoryProblem(cause, 'Could not change the entry.'));
+  };
+  const version = memory.version;
+  const trimmed = note.trim();
+  const decision =
+    trimmed === '' ? { id: memory.id, version } : { id: memory.id, version, note: trimmed };
+
+  function run(action: () => void) {
+    setError(null);
+    action();
+  }
+
+  function undoArchive(restoredVersion: number) {
+    restore.mutate(
+      { id: memory.id, version: restoredVersion },
+      {
+        onError: (cause) => {
+          toast({
+            tone: 'danger',
+            message: memoryProblem(cause, 'Could not restore the entry.') ?? 'Could not restore.',
+          });
+        },
+      },
+    );
+  }
+
+  return (
+    <div className="mem-actions">
+      {memory.state === 'proposed' && (
+        <label className="field" htmlFor={noteId}>
+          <span>Note (optional)</span>
+          <Input id={noteId} value={note} onChange={setNote} disabled={busy} />
+        </label>
+      )}
+      <div className="actions">
+        {memory.state === 'proposed' && (
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                run(() => {
+                  confirm.mutate(decision, {
+                    onSuccess: () => {
+                      toast({ message: 'Entry confirmed' });
+                    },
+                    onError: fail,
+                  });
+                });
+              }}
+            >
+              Confirm
+            </Button>
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                run(() => {
+                  reject.mutate(decision, {
+                    onSuccess: () => {
+                      toast({ message: 'Entry rejected' });
+                    },
+                    onError: fail,
+                  });
+                });
+              }}
+            >
+              Reject
+            </Button>
+          </>
+        )}
+        {memory.state === 'active' && (
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              run(() => {
+                archive.mutate(
+                  { id: memory.id, version },
+                  {
+                    onSuccess: (archived) => {
+                      toast({
+                        message: 'Entry archived',
+                        action: {
+                          label: 'Undo',
+                          onAction: () => {
+                            undoArchive(archived.version);
+                          },
+                        },
+                      });
+                    },
+                    onError: fail,
+                  },
+                );
+              });
+            }}
+          >
+            Archive
+          </Button>
+        )}
+        {memory.state === 'archived' && (
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              run(() => {
+                restore.mutate(
+                  { id: memory.id, version },
+                  {
+                    onSuccess: () => {
+                      toast({ message: 'Entry restored' });
+                    },
+                    onError: fail,
+                  },
+                );
+              });
+            }}
+          >
+            Restore
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="danger"
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setDeleting(true);
+          }}
+        >
+          Delete
+        </Button>
+      </div>
+      {!deleting && <FormError message={error} />}
+      {deleting && (
+        <DeleteDialog
+          memory={memory}
+          busy={remove.isPending}
+          error={error}
+          onClose={() => {
+            setDeleting(false);
+          }}
+          onDelete={() => {
+            setError(null);
+            remove.mutate(
+              { id: memory.id, version },
+              {
+                onSuccess: () => {
+                  setDeleting(false);
+                  toast({ message: 'Entry deleted' });
+                  onGone();
+                },
+                onError: fail,
+              },
+            );
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// One entry with its Markdown body, its facts and the actions of its state; `onClose` leaves it.
+export function MemoryDetail({ id, onClose }: { id: string; onClose: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const entry = useQuery(memoryQuery(id));
+  if (entry.status === 'pending') {
+    return (
+      <SkeletonGroup label="entry" className="skeleton-stack">
+        <Skeleton variant="block" height="32px" />
+        <Skeleton variant="block" height="160px" />
+      </SkeletonGroup>
+    );
+  }
+  // a failed refetch keeps the entry shown, with an open draft and its conflict choice
+  if (entry.data === undefined) {
+    const gone = entry.error instanceof ApiProblemError && entry.error.status === 404;
+    return (
+      <Alert
+        tone="danger"
+        title={memoryProblem(entry.error, 'Could not load the entry.') ?? 'Could not load.'}
+        {...(gone
+          ? {}
+          : {
+              onRetry: () => {
+                void entry.refetch();
+              },
+            })}
+      >
+        <Button type="button" onClick={onClose}>
+          Close
+        </Button>
+      </Alert>
+    );
+  }
+  const memory = entry.data;
+  const stale = entry.isRefetchError
+    ? memoryProblem(entry.error, 'Could not load the newest version.')
+    : null;
+  return (
+    <Panel as="article" className="panel mem-detail" aria-label={`Memory entry ${memory.title}`}>
+      <header className="mem-detail-head">
+        <Badge>{KIND_LABELS[memory.kind]}</Badge>
+        <Badge tone={STATE_TONES[memory.state]}>{STATE_LABELS[memory.state]}</Badge>
+        {memory.always && <Badge tone="accent">Always</Badge>}
+        <span className="mem-head-actions">
+          {!editing && memory.state !== 'rejected' && (
+            <IconButton
+              icon="edit"
+              label="Edit"
+              type="button"
+              onClick={() => {
+                setEditing(true);
+              }}
+            />
+          )}
+          <IconButton icon="close" label="Close the entry" type="button" onClick={onClose} />
+        </span>
+      </header>
+      {stale !== null && (
+        <p className="muted" role="status">
+          {stale}
+        </p>
+      )}
+      {editing ? (
+        <MemoryEditForm
+          memory={memory}
+          onDone={() => {
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <>
+          <h2 className="mem-title">{memory.title}</h2>
+          <Facts memory={memory} />
+          {memory.tags.length > 0 && (
+            <span className="chips">
+              {memory.tags.map((tag) => (
+                <span key={tag} className="tag">
+                  {tag}
+                </span>
+              ))}
+            </span>
+          )}
+          <MarkdownView source={memory.body} diagramTitle={memory.title} />
+          <Actions memory={memory} onGone={onClose} />
+        </>
+      )}
+    </Panel>
+  );
+}

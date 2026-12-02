@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from 'react-router';
 import { BoardPage } from '../features/board/BoardPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { InboxPage } from '../features/inbox/InboxPage';
+import { MemoryPage } from '../features/memory/MemoryPage';
 import { OpenLinkPage } from '../features/open/OpenLinkPage';
 import { QuestionsPage } from '../features/questions/QuestionsPage';
 import { SessionDetailPage } from '../features/sessions/SessionDetailPage';
@@ -27,6 +28,7 @@ export const routes: RouteObject[] = [
         ),
       },
       { path: 'questions', element: <QuestionsPage /> },
+      { path: 'memory', element: <MemoryPage /> },
       { path: 'sessions', element: <SessionsPage /> },
       { path: 'sessions/:sessionId', element: <SessionDetailPage /> },
       { path: 'settings', element: <SettingsPage /> },

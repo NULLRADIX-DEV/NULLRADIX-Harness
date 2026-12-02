@@ -1,0 +1,93 @@
+import type { MemoryKind, MemoryState } from './queries';
+
+export const STATES: readonly MemoryState[] = ['active', 'proposed', 'archived', 'rejected'];
+
+export const STATE_LABELS: Readonly<Record<MemoryState, string>> = {
+  active: 'Active',
+  proposed: 'Proposed',
+  archived: 'Archived',
+  rejected: 'Rejected',
+};
+
+export const KINDS: readonly MemoryKind[] = [
+  'rule',
+  'constraint',
+  'decision',
+  'knowledge',
+  'doc',
+  'experience',
+];
+
+export const KIND_LABELS: Readonly<Record<MemoryKind, string>> = {
+  rule: 'Rule',
+  constraint: 'Constraint',
+  decision: 'Decision',
+  knowledge: 'Knowledge',
+  doc: 'Doc',
+  experience: 'Experience',
+};
+
+// What the page filters on; all of it lives in the address.
+export interface MemoryFilter {
+  q: string;
+  state: MemoryState;
+  kind: '' | MemoryKind;
+  // the area: empty for General (scope global), else the key of a project
+  project: string;
+  // a board of that project narrows the area; empty for the whole project
+  board: string;
+  tag: string;
+}
+
+export const NO_FILTER: MemoryFilter = {
+  q: '',
+  state: 'active',
+  kind: '',
+  project: '',
+  board: '',
+  tag: '',
+};
+
+// Parameters of the address that are not filters, such as the open entry.
+export const ENTRY_PARAM = 'entry';
+
+function isState(value: string | null): value is MemoryState {
+  return STATES.some((state) => state === value);
+}
+
+function isKind(value: string | null): value is MemoryKind {
+  return KINDS.some((kind) => kind === value);
+}
+
+export function readFilter(params: URLSearchParams): MemoryFilter {
+  const state = params.get('state');
+  const kind = params.get('kind');
+  const project = params.get('project') ?? '';
+  return {
+    q: params.get('q') ?? '',
+    state: isState(state) ? state : 'active',
+    kind: isKind(kind) ? kind : '',
+    project,
+    // a board only means something inside a project
+    board: project === '' ? '' : (params.get('board') ?? ''),
+    tag: params.get('tag') ?? '',
+  };
+}
+
+// The filter written over the filter parameters; every other parameter stays.
+export function writeFilter(params: URLSearchParams, filter: MemoryFilter): URLSearchParams {
+  const next = new URLSearchParams(params);
+  for (const name of ['q', 'state', 'kind', 'tag', 'project', 'board']) next.delete(name);
+  if (filter.q !== '') next.set('q', filter.q);
+  if (filter.state !== 'active') next.set('state', filter.state);
+  if (filter.kind !== '') next.set('kind', filter.kind);
+  if (filter.tag !== '') next.set('tag', filter.tag);
+  if (filter.project !== '') next.set('project', filter.project);
+  if (filter.project !== '' && filter.board !== '') next.set('board', filter.board);
+  return next;
+}
+
+// Whether anything beside the area and the state narrows the list.
+export function isFiltering(filter: MemoryFilter): boolean {
+  return filter.q.trim() !== '' || filter.kind !== '' || filter.board !== '' || filter.tag !== '';
+}
