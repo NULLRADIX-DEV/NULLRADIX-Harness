@@ -11,7 +11,7 @@ use tree_sitter::{Language, ParseOptions, ParseState, Parser};
 use crate::{rust, script};
 
 /// How long one file may take before it is given up on.
-const PARSE_TIMEOUT: Duration = Duration::from_secs(10);
+const PARSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 thread_local! {
     static PARSER: RefCell<Parser> = RefCell::new(Parser::new());

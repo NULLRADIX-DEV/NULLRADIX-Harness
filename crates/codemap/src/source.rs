@@ -107,8 +107,27 @@ fn looks_generated(path: &str, start: &[u8]) -> bool {
     GENERATED_MARKERS.iter().any(|marker| head.contains(marker))
 }
 
+/// Whether a folder holds build output or dependencies; `bin` below a `src` holds sources.
+fn skipped_folder(root: &Path, path: &Path, name: &str) -> bool {
+    if !SKIPPED_FOLDERS.contains(&name) {
+        return false;
+    }
+    if name != "bin" {
+        return true;
+    }
+    let inside_src = path
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::parent)
+        .is_some_and(|parent| parent.components().any(|part| part.as_os_str() == "src"));
+    !inside_src
+}
+
+/// Bytes of a Cargo.toml read.
+const MANIFEST_MAX: u64 = 1024 * 1024;
+
 fn package_of(root: &Path, relative: &str) -> Option<CodePackage> {
-    let text = fs::read_to_string(root.join(relative)).ok()?;
+    let text = read_plain(&root.join(relative), MANIFEST_MAX)?;
     let table: toml::Table = text.parse().ok()?;
     let name = table.get("package")?.get("name")?.as_str()?;
     let dir = relative
@@ -133,20 +152,21 @@ impl CodeSource for FsCodeSource {
     fn scan(&self, root: &Path) -> Result<SourceScan, SourceError> {
         self.guard(root)?;
         fs::metadata(root).map_err(|error| failure(root, error))?;
+        let walked = root.to_path_buf();
         let walker = WalkBuilder::new(root)
             .follow_links(false)
             .require_git(false)
             .git_global(false)
             .parents(false)
             .sort_by_file_path(Ord::cmp)
-            .filter_entry(|entry| {
+            .filter_entry(move |entry| {
                 let folder = entry.file_type().is_some_and(|kind| kind.is_dir());
                 !(folder
                     && entry.depth() > 0
                     && entry
                         .file_name()
                         .to_str()
-                        .is_some_and(|name| SKIPPED_FOLDERS.contains(&name)))
+                        .is_some_and(|name| skipped_folder(&walked, entry.path(), name)))
             })
             .build();
         let mut scan = SourceScan::default();
@@ -224,9 +244,11 @@ impl CodeSource for FsCodeSource {
 
     fn head(&self, root: &Path) -> Result<HeadState, SourceError> {
         self.guard(root)?;
-        let git = git_dir(root).ok_or_else(|| failure(root, "not a git checkout"))?;
+        let git = self
+            .git_dir(root)
+            .ok_or_else(|| failure(root, "not a git checkout"))?;
         let commit = commit_of(&git);
-        let index = fs::metadata(git.join("index")).ok();
+        let index = fs::symlink_metadata(git.join("index")).ok();
         let stamp = index
             .as_ref()
             .and_then(|meta| meta.modified().ok())
@@ -240,20 +262,57 @@ impl CodeSource for FsCodeSource {
     }
 }
 
-/// The folder the git data of a checkout lives in.
-fn git_dir(root: &Path) -> Option<PathBuf> {
-    let dot = root.join(".git");
-    if dot.is_dir() {
-        return Some(dot);
+/// Bytes of a `HEAD`, a ref or a `.git` file read; they hold one short line.
+const GIT_LINE_MAX: u64 = 4096;
+/// Bytes of `packed-refs` read.
+const PACKED_REFS_MAX: u64 = 8 * 1024 * 1024;
+
+/// A plain file's text up to `max` bytes; links, folders and devices are not read.
+fn read_plain(path: &Path, max: u64) -> Option<String> {
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
     }
-    let pointer = fs::read_to_string(&dot).ok()?;
-    let target = pointer.trim().strip_prefix("gitdir:")?.trim();
-    let target = Path::new(target);
-    Some(if target.is_absolute() {
-        target.to_path_buf()
-    } else {
-        root.join(target)
-    })
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(max)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Whether `path` is made of plain names only, so joining it stays below its base.
+fn stays_inside(path: &str) -> bool {
+    !path.is_empty()
+        && Path::new(path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        && !path.contains(['\\', ':'])
+}
+
+impl FsCodeSource {
+    /// The folder the git data of a checkout lives in.
+    fn git_dir(&self, root: &Path) -> Option<PathBuf> {
+        let dot = root.join(".git");
+        let kind = fs::symlink_metadata(&dot).ok()?;
+        if kind.is_dir() {
+            return Some(dot);
+        }
+        let pointer = read_plain(&dot, GIT_LINE_MAX)?;
+        let target = pointer.trim().strip_prefix("gitdir:")?.trim();
+        if self.shares.refuses(target) {
+            return None;
+        }
+        let path = Path::new(target);
+        if path.is_absolute() {
+            return Some(path.to_path_buf());
+        }
+        // a relative target stays inside the checkout
+        let inside = path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)));
+        inside.then(|| root.join(path))
+    }
 }
 
 fn is_hash(text: &str) -> bool {
@@ -262,16 +321,20 @@ fn is_hash(text: &str) -> bool {
 
 /// The commit `HEAD` points at, without asking git.
 fn commit_of(git: &Path) -> Option<String> {
-    let head = fs::read_to_string(git.join("HEAD")).ok()?;
+    let head = read_plain(&git.join("HEAD"), GIT_LINE_MAX)?;
     let head = head.trim();
     let Some(reference) = head.strip_prefix("ref:").map(str::trim) else {
         return is_hash(head).then(|| head.to_owned());
     };
-    if let Ok(loose) = fs::read_to_string(git.join(reference)) {
+    // only names below refs/ are followed, never a path that leaves the git folder
+    if !reference.starts_with("refs/") || !stays_inside(reference) {
+        return None;
+    }
+    if let Some(loose) = read_plain(&git.join(reference), GIT_LINE_MAX) {
         let loose = loose.trim();
         return is_hash(loose).then(|| loose.to_owned());
     }
-    let packed = fs::read_to_string(git.join("packed-refs")).ok()?;
+    let packed = read_plain(&git.join("packed-refs"), PACKED_REFS_MAX)?;
     packed.lines().find_map(|line| {
         let (hash, name) = line.split_once(' ')?;
         (name == reference && is_hash(hash)).then(|| hash.to_owned())

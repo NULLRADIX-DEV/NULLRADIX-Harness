@@ -224,8 +224,8 @@ fn the_git_index_moves_the_fingerprint() {
 fn a_gitdir_file_points_to_the_real_git_folder() {
     let dir = tempfile::tempdir().unwrap();
     let commit = "0123456789abcdef0123456789abcdef01234567";
-    write(dir.path(), "meta/HEAD", &format!("{commit}\n"));
-    write(dir.path(), "work/.git", "gitdir: ../meta\n");
+    write(dir.path(), "work/meta/HEAD", &format!("{commit}\n"));
+    write(dir.path(), "work/.git", "gitdir: meta\n");
     let head = FsCodeSource::default()
         .head(&dir.path().join("work"))
         .unwrap();
@@ -255,4 +255,171 @@ fn a_checkout_on_another_machine_is_refused_unless_its_host_is_listed() {
         .unwrap_err()
         .to_string();
     assert!(!message.contains("another machine"), "{message}");
+}
+
+/// Makes a link to `target`; a junction on Windows, which needs no special right.
+fn link(target: &Path, at: &Path) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, at);
+    #[cfg(windows)]
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(at)
+        .arg(target)
+        .output()
+        .map(|output| output.status)
+        .and_then(|status| {
+            status
+                .success()
+                .then_some(())
+                .ok_or_else(|| std::io::Error::other("mklink failed"))
+        });
+    made.is_ok()
+}
+
+#[test]
+fn a_folder_link_out_of_the_checkout_is_not_walked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    write(&root, "src/a.rs", "fn a() {}");
+    write(dir.path(), "outside/secret.rs", "fn secret() {}");
+    // a folder link always works, as a junction on Windows; this cannot pass by skipping
+    assert!(
+        link(&dir.path().join("outside"), &root.join("linked")),
+        "no folder link possible"
+    );
+    let scan = FsCodeSource::default().scan(&root).unwrap();
+    assert_eq!(paths(&scan), vec!["src/a.rs"]);
+}
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn head_of(root: &Path) -> Option<String> {
+    FsCodeSource::default().head(root).unwrap().commit
+}
+
+#[test]
+fn a_ref_that_leaves_the_git_folder_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    write(dir.path(), "outside.txt", COMMIT);
+    write(&root, ".git/refs/heads/main", COMMIT);
+    for reference in [
+        "../../outside.txt".to_owned(),
+        "refs/../../../outside.txt".to_owned(),
+        dir.path()
+            .join("outside.txt")
+            .to_string_lossy()
+            .into_owned(),
+        r"refs\..\..\..\outside.txt".to_owned(),
+        "//server/share/refs/heads/main".to_owned(),
+        "heads/main".to_owned(),
+    ] {
+        write(&root, ".git/HEAD", &format!("ref: {reference}\n"));
+        assert_eq!(head_of(&root), None, "{reference}");
+    }
+    write(&root, ".git/HEAD", "ref: refs/heads/main\n");
+    assert_eq!(head_of(&root).as_deref(), Some(COMMIT));
+}
+
+#[test]
+fn a_gitdir_that_leaves_the_checkout_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    write(dir.path(), "elsewhere/HEAD", COMMIT);
+    write(&root, "meta/HEAD", COMMIT);
+    let source = FsCodeSource::default();
+    for target in [
+        "../elsewhere",
+        "//server/share/meta",
+        r"\\server\share\meta",
+        "//./pipe/meta",
+    ] {
+        write(&root, ".git", &format!("gitdir: {target}\n"));
+        assert!(source.head(&root).is_err(), "{target}");
+    }
+    // inside the checkout, and absolute on this machine, both work
+    write(&root, ".git", "gitdir: meta\n");
+    assert_eq!(source.head(&root).unwrap().commit.as_deref(), Some(COMMIT));
+    let absolute = dir.path().join("elsewhere").to_string_lossy().into_owned();
+    write(&root, ".git", &format!("gitdir: {absolute}\n"));
+    assert_eq!(source.head(&root).unwrap().commit.as_deref(), Some(COMMIT));
+}
+
+#[test]
+fn git_files_are_read_up_to_a_bound_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, ".git/HEAD", "ref: refs/heads/main\n");
+    // the commit sits behind more blanks than a line of git ever holds
+    write(
+        root,
+        ".git/refs/heads/main",
+        &format!("{}{COMMIT}", " ".repeat(5000)),
+    );
+    assert_eq!(head_of(root), None);
+    std::fs::remove_file(root.join(".git/refs/heads/main")).unwrap();
+    let filler = "# ".repeat(5 * 1024 * 1024);
+    write(
+        root,
+        ".git/packed-refs",
+        &format!("{filler}\n{COMMIT} refs/heads/main\n"),
+    );
+    assert_eq!(head_of(root), None, "behind the bound of packed-refs");
+    write(root, ".git/HEAD", &format!("{}{COMMIT}", " ".repeat(5000)));
+    assert_eq!(head_of(root), None);
+}
+
+#[test]
+fn git_files_that_are_links_or_folders_are_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    write(dir.path(), "real/HEAD", COMMIT);
+    write(&root, ".git/refs/heads/main/inner", "x");
+    write(&root, ".git/HEAD", "ref: refs/heads/main\n");
+    // a ref that is a folder is no commit
+    assert_eq!(head_of(&root), None);
+    std::fs::remove_file(root.join(".git/HEAD")).unwrap();
+    // a folder link where HEAD should be; a junction on Windows
+    assert!(
+        link(&dir.path().join("real"), &root.join(".git").join("HEAD")),
+        "no folder link possible"
+    );
+    assert_eq!(head_of(&root), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_head_that_is_a_link_to_a_device_does_not_stall_the_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", dir.path().join(".git/HEAD")).unwrap();
+    assert_eq!(head_of(dir.path()), None);
+}
+
+#[test]
+fn bin_folders_below_a_src_folder_hold_sources_and_others_hold_build_output() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "src/bin/tool.rs", "fn main() {}");
+    write(dir.path(), "crates/app/src/bin/other.rs", "fn main() {}");
+    write(dir.path(), "bin/built.rs", "fn built() {}");
+    write(dir.path(), "crates/app/bin/built.rs", "fn built() {}");
+    let scan = FsCodeSource::default().scan(dir.path()).unwrap();
+    assert_eq!(
+        paths(&scan),
+        vec!["crates/app/src/bin/other.rs", "src/bin/tool.rs"]
+    );
+}
+
+#[test]
+fn a_manifest_is_read_up_to_a_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let filler = "# padding\n".repeat(120_000);
+    write(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{filler}[package]\nname = \"late\"\n"),
+    );
+    let scan = FsCodeSource::default().scan(dir.path()).unwrap();
+    assert!(scan.packages.is_empty(), "the name sits past the bound");
 }
