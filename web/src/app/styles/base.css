@@ -69,13 +69,13 @@ button {
 input:not([type='checkbox'], [type='radio'], [type='file']),
 textarea {
   min-height: var(--control-height);
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--line-input);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
-  font-size: 14px;
-  box-shadow: 0 1px 2px var(--shadow-faint);
+  font-size: var(--text-base);
+  box-shadow: var(--elevation-1);
 }
 
 input::placeholder,
@@ -86,9 +86,9 @@ textarea::placeholder {
 textarea {
   width: 100%;
   min-height: 96px;
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-3);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 input:not([type='checkbox'], [type='radio'], [type='file']):focus,
@@ -117,7 +117,7 @@ textarea:focus {
 
 ::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--scrollbar-thumb) padding-box;
 }
 
@@ -143,14 +143,14 @@ input[type='radio'] {
 
 input[type='file'] {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 /* The native picker button; it cannot carry the class of the buttons */
 input[type='file']::file-selector-button {
   min-height: var(--control-height);
-  margin-right: 12px;
-  padding: 0 14px;
+  margin-right: var(--space-3);
+  padding: 0 var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -164,8 +164,8 @@ input[type='file']::file-selector-button {
 .check {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -185,20 +185,20 @@ input[type='file']::file-selector-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: var(--control-height);
-  padding: 0 14px;
+  padding: 0 var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-ui);
   font-weight: 500;
   cursor: pointer;
-  box-shadow: 0 1px 2px var(--shadow-faint);
+  box-shadow: var(--elevation-1);
   transition:
-    background 0.12s,
-    border-color 0.12s;
+    background var(--duration-fast),
+    border-color var(--duration-fast);
 }
 
 .btn:hover:where(:not(:disabled, [aria-disabled='true'])) {
@@ -256,8 +256,8 @@ input[type='file']::file-selector-button {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--muted);
 }
@@ -279,8 +279,8 @@ input[type='file']::file-selector-button {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 20px 0 16px;
+  gap: var(--space-5);
+  padding: var(--space-5) 0 var(--space-4);
   background: var(--sidebar-bg);
   border-right: 1px solid var(--line);
   transition:
@@ -300,21 +300,21 @@ input[type='file']::file-selector-button {
 }
 
 .shell-sidebar :is(.nav-label, kbd) {
-  transition: opacity 0.16s ease 0.08s;
+  transition: opacity var(--duration-base) var(--ease-out) var(--duration-fast);
 }
 
 /* Labels and key hints fade; the names stay for screen readers */
 .shell-sidebar.collapsed :is(.nav-label, kbd) {
   opacity: 0;
-  transition: opacity 0.1s ease;
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 /* Collapsed, the icon under the pointer or the keyboard grows and gets bolder */
 .shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg {
   transform-origin: center;
   transition:
-    stroke-width 0.18s ease,
-    transform 0.22s ease;
+    stroke-width var(--duration-base) ease,
+    transform 0.22s var(--ease-out);
 }
 
 .shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) {
@@ -325,7 +325,7 @@ input[type='file']::file-selector-button {
   stroke-width: 2.75px;
   transform: scale(1.18);
   transition:
-    stroke-width 0.18s ease,
+    stroke-width var(--duration-base) ease,
     transform 0.34s var(--ease-spring);
 }
 
@@ -354,13 +354,13 @@ input[type='file']::file-selector-button {
 .shell-dock {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .dock-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   min-height: 44px;
   padding-inline: var(--nav-item-padding);
 }
@@ -377,7 +377,7 @@ input[type='file']::file-selector-button {
   overflow: hidden;
   white-space: nowrap;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -395,15 +395,15 @@ input[type='file']::file-selector-button {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-block: 4px;
+  gap: var(--space-half);
+  padding-block: var(--space-1);
   overflow-y: auto;
 }
 
 .shell-actions {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .shell-foot {
@@ -416,7 +416,7 @@ input[type='file']::file-selector-button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  gap: var(--space-3);
   width: 100%;
   min-height: 44px;
   padding: 0 var(--nav-item-padding);
@@ -425,14 +425,14 @@ input[type='file']::file-selector-button {
   background: none;
   box-shadow: none;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 500;
-  transition: color 0.15s ease;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
 .nav a .nav-icon,
 .shell-sidebar .btn.ghost svg {
-  transition: stroke-width 0.15s ease;
+  transition: stroke-width var(--duration-fast) var(--ease-out);
 }
 
 .nav a:hover,
@@ -478,9 +478,9 @@ input[type='file']::file-selector-button {
 .live {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--ok-fg);
-  font-size: 13px;
+  font-size: var(--text-ui);
   font-weight: 500;
 }
 
@@ -504,7 +504,7 @@ input[type='file']::file-selector-button {
 }
 
 .live.incompatible .dot {
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--warn);
   box-shadow: 0 0 0 3px var(--waiting-bg);
 }
@@ -516,7 +516,7 @@ input[type='file']::file-selector-button {
 
 .shell-status .live {
   display: block;
-  padding: 4px;
+  padding: var(--space-1);
   border: 0;
   border-radius: 50%;
   background: none;
@@ -533,17 +533,17 @@ input[type='file']::file-selector-button {
   position: absolute;
   left: 0;
   top: calc(100% + 6px);
-  z-index: 20;
-  padding: 4px 8px;
-  border-radius: 6px;
+  z-index: var(--z-popover);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
   background: var(--text);
   color: var(--surface);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.12s;
+  transition: opacity var(--duration-fast);
 }
 
 .shell-status .live:is(:hover, :focus-visible) + .live-text {
@@ -554,7 +554,7 @@ input[type='file']::file-selector-button {
 .page {
   max-width: var(--page-width);
   margin: 0;
-  padding: 36px var(--gutter) 64px;
+  padding: var(--space-7) var(--gutter) 64px;
 }
 
 .page.narrow {
@@ -562,18 +562,18 @@ input[type='file']::file-selector-button {
 }
 
 .page-title {
-  margin: 0 0 20px;
+  margin: 0 0 var(--space-5);
 }
 
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 24px;
+  gap: var(--space-4);
+  padding: var(--space-6);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
-  box-shadow: 0 1px 2px var(--shadow-faint);
+  box-shadow: var(--elevation-1);
 }
 
 /* The panel gap spaces its parts: no margins of their own, an empty list takes no room */
@@ -589,14 +589,14 @@ input[type='file']::file-selector-button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 48px 16px;
+  gap: var(--space-2);
+  padding: 48px var(--space-4);
   text-align: center;
 }
 
 .state.empty {
-  gap: 12px;
-  padding: 40px 24px;
+  gap: var(--space-3);
+  padding: var(--space-8) var(--space-6);
   border: 1.5px dashed var(--line-dashed);
   border-radius: var(--radius-panel);
   color: var(--muted);
@@ -608,7 +608,7 @@ input[type='file']::file-selector-button {
 
 .state.empty h2 {
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--text-lg);
 }
 
 .state.empty p {
@@ -620,16 +620,16 @@ input[type='file']::file-selector-button {
 .menu {
   position: absolute;
   left: 0;
-  z-index: 10;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 160px;
-  padding: 6px;
-  margin-top: 4px;
+  padding: var(--space-2);
+  margin-top: var(--space-1);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .menu.align-end {
@@ -638,7 +638,7 @@ input[type='file']::file-selector-button {
 }
 
 .page-section {
-  margin-top: 24px;
+  margin-top: var(--space-6);
 }
 
 .btn.danger {
@@ -655,18 +655,18 @@ input[type='file']::file-selector-button {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .field-hint {
-  margin: 6px 0 0;
-  font-size: 12px;
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
 }
 
 .form-error {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   color: var(--blocked-fg);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 /* Projects in settings: create form on top, one row per project */
@@ -683,18 +683,18 @@ input[type='file']::file-selector-button {
 .project-key {
   flex: none;
   min-width: 64px;
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: var(--space-half) var(--space-2);
+  border-radius: var(--radius-sm);
   background: var(--idle-bg);
   color: var(--idle-fg);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   text-align: center;
 }
 
 .project-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 /* Runs on the dashboard: one row per run, the chosen run's output below */
@@ -710,10 +710,10 @@ input[type='file']::file-selector-button {
 .run-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   width: 100%;
   min-height: var(--control-height);
-  padding: 10px 6px;
+  padding: var(--space-3) var(--space-2);
   border: 0;
   border-bottom: 1px solid var(--line-soft);
   background: none;
@@ -741,22 +741,22 @@ input[type='file']::file-selector-button {
 
 .run-meta {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .run-meta > span + span::before {
   content: '\00b7';
-  margin: 0 6px;
+  margin: 0 var(--space-2);
 }
 
 .run-status {
   flex: none;
   min-width: 84px;
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: var(--space-half) var(--space-2);
+  border-radius: var(--radius-sm);
   background: var(--idle-bg);
   color: var(--idle-fg);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   text-align: center;
 }
@@ -786,26 +786,26 @@ input[type='file']::file-selector-button {
 .run-output {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 8px;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
 }
 
 .run-output-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .run-output-head h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-lg);
   overflow-wrap: anywhere;
 }
 
 .run-output-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   margin-left: auto;
 }
 
@@ -813,13 +813,13 @@ input[type='file']::file-selector-button {
   min-height: 120px;
   max-height: 420px;
   margin: 0;
-  padding: 12px 14px;
+  padding: var(--space-3) var(--space-4);
   overflow: auto;
   border-radius: var(--radius-control);
   background: var(--code-bg);
   color: var(--code-fg);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -852,7 +852,7 @@ input[type='file']::file-selector-button {
 .run-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .run-card {
@@ -863,10 +863,10 @@ input[type='file']::file-selector-button {
 .run-card-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   width: 100%;
   min-height: var(--control-height);
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 0;
   background: none;
   color: var(--text);
@@ -889,36 +889,36 @@ input[type='file']::file-selector-button {
 
 .run-facts {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .run-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 4px 12px 12px;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3) var(--space-3);
 }
 
 .run-body h4 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 .run-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .run-chips li {
-  padding: 0 8px;
-  border-radius: 999px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
   background: var(--idle-bg);
   color: var(--idle-fg);
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 20px;
 }
 
@@ -929,37 +929,37 @@ input[type='file']::file-selector-button {
 
 .run-prompt pre,
 .run-step pre {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .run-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .run-steps {
   max-height: 420px;
-  margin: 6px 0 0;
-  padding: 10px 12px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3) var(--space-3);
   overflow: auto;
   border-radius: var(--radius-control);
   background: var(--code-bg);
   color: var(--code-fg);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   list-style: none;
 }
 
 .run-step {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 1px 0;
 }
 
@@ -984,8 +984,8 @@ input[type='file']::file-selector-button {
 }
 
 .run-checks ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
 }
 
 .run-check-fail > .mono {
@@ -994,19 +994,19 @@ input[type='file']::file-selector-button {
 
 .run-denied ul,
 .run-usage ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
 }
 
 .run-usage p {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
 }
 
 .run-thumbs {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 6px 0 0;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -1034,9 +1034,9 @@ input[type='file']::file-selector-button {
 .run-shot-large {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   align-items: flex-start;
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .run-shot-large img {
@@ -1050,7 +1050,7 @@ input[type='file']::file-selector-button {
   place-items: center;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 24px var(--gutter);
+  padding: var(--space-6) var(--gutter);
 }
 
 .gate-card {
@@ -1059,7 +1059,7 @@ input[type='file']::file-selector-button {
 }
 
 .gate-card h1 {
-  font-size: 22px;
+  font-size: var(--text-xl);
 }
 
 .gate-card p {
@@ -1068,16 +1068,16 @@ input[type='file']::file-selector-button {
 
 .gate-command {
   margin: 0;
-  padding: 12px 14px;
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-control);
   background: var(--code-bg);
   color: var(--code-fg);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 .gate-hint {
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 600px) {
@@ -1099,8 +1099,8 @@ input[type='file']::file-selector-button {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 10px 4px;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-1);
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
