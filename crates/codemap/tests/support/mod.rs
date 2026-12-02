@@ -82,7 +82,7 @@ pub(crate) fn edge(name: &str, path: Option<&str>) -> (String, Option<String>) {
 /// Several files parsed and their references resolved against each other.
 pub(crate) struct Mapped {
     symbols: Vec<SymbolRef>,
-    edges: Vec<(String, EdgeKind, String, Option<String>)>,
+    edges: Vec<(CodeLanguage, String, EdgeKind, String, Option<String>)>,
 }
 
 pub(crate) fn map(files: &[(&str, &str)]) -> Mapped {
@@ -90,17 +90,20 @@ pub(crate) fn map(files: &[(&str, &str)]) -> Mapped {
     let mut edges = Vec::new();
     for (path, code) in files {
         let parsed = parse(path, code);
+        let language = CodeLanguage::of_path(path).unwrap();
         let first = symbols.len();
         for symbol in &parsed.symbols {
             symbols.push(SymbolRef {
                 id: SymbolId::new(i64::try_from(symbols.len()).unwrap() + 1),
                 kind: symbol.kind,
+                language,
                 name: symbol.name.clone(),
                 qualified_name: symbol.qualified_name.clone(),
             });
         }
         for edge in &parsed.edges {
             edges.push((
+                language,
                 symbols[first + edge.from].qualified_name.clone(),
                 edge.kind,
                 edge.target_name.clone(),
@@ -120,15 +123,15 @@ impl Mapped {
         name: &str,
     ) -> Option<(String, Resolution)> {
         let resolver = Resolver::new(&self.symbols);
-        let (_, _, name, path) = self
+        let (language, _, _, name, path) = self
             .edges
             .iter()
-            .find(|(owner, edge_kind, target, _)| {
+            .find(|(_, owner, edge_kind, target, _)| {
                 owner == from && *edge_kind == kind && target == name
             })
             .unwrap_or_else(|| panic!("no {kind:?} reference to {name} from {from}"));
         resolver
-            .resolve(kind, name, path.as_deref())
+            .resolve(*language, kind, name, path.as_deref())
             .map(|(id, how)| {
                 let found = self.symbols.iter().find(|symbol| symbol.id == id).unwrap();
                 (found.qualified_name.clone(), how)

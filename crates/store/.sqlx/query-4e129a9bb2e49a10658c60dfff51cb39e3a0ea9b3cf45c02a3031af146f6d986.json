@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.id AS \"id!: i64\", s.kind, s.name, s.qualified_name\n               FROM code_symbols s JOIN code_files f ON f.id = s.file_id\n               WHERE f.index_id = ?",
+  "query": "SELECT s.id AS \"id!: i64\", s.kind, f.language, s.name, s.qualified_name\n               FROM code_symbols s JOIN code_files f ON f.id = s.file_id\n               WHERE f.index_id = ?",
   "describe": {
     "columns": [
       {
@@ -26,8 +26,19 @@
         }
       },
       {
-        "name": "name",
+        "name": "language",
         "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_files",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "qualified_name",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -55,8 +66,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "a9896631808e30a18135c93bdec01395e87476c52ea1686c1b5aa0c7ac1d96ee"
+  "hash": "4e129a9bb2e49a10658c60dfff51cb39e3a0ea9b3cf45c02a3031af146f6d986"
 }

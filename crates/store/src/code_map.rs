@@ -4,10 +4,10 @@ use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::code_map::{CodeIndexRepository, StoredFile};
 use nullradix_domain::{
-    CodeIndex, CodeIndexId, CodeIndexRecord, Dependency, DepsQuery, Direction, EdgeId, EdgeKind,
-    EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState, IndexedFile, NewCodeIndex,
-    Repository, Resolution, SymbolId, SymbolKind, SymbolQuery, SymbolRef, SymbolSite, Timestamp,
-    Version,
+    CodeIndex, CodeIndexId, CodeIndexRecord, CodeLanguage, Dependency, DepsQuery, Direction,
+    EdgeId, EdgeKind, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState,
+    IndexedFile, NewCodeIndex, Repository, Resolution, SymbolId, SymbolKind, SymbolQuery,
+    SymbolRef, SymbolSite, Timestamp, Version,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection};
 use uuid::Uuid;
@@ -194,10 +194,14 @@ async fn insert_file(
     if !edges.is_empty() {
         let edges = serde_json::Value::Array(edges).to_string();
         sqlx::query!(
-            "INSERT INTO code_edges (index_id, from_symbol, target_name, target_path, kind, line)
+            "INSERT INTO code_edges (index_id, from_symbol, target_name, target_path, kind, line,
+                                     external)
              SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'),
                     json_extract(value, '$[2]'), json_extract(value, '$[3]'),
-                    json_extract(value, '$[4]')
+                    json_extract(value, '$[4]'),
+                    -- a path in the name and none beside it can never match a symbol
+                    json_extract(value, '$[2]') IS NULL
+                      AND instr(json_extract(value, '$[1]'), '::') > 0
              FROM json_each(?2)",
             index,
             edges,
@@ -607,8 +611,10 @@ impl CodeIndexRepository for Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        // the sequence only grows, so an id of a dropped symbol is never given again
         let mut next_symbol = sqlx::query_scalar!(
-            r#"SELECT coalesce(max(id), 0) + 1 AS "next!: i64" FROM code_symbols"#
+            r#"SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'code_symbols'), 0) + 1
+               AS "next!: i64""#
         )
         .fetch_one(&mut *tx)
         .await
@@ -625,7 +631,7 @@ impl CodeIndexRepository for Store {
     async fn symbols(&self, index: CodeIndexId) -> Result<Vec<SymbolRef>, AppError> {
         let index = index.value();
         let rows = sqlx::query!(
-            r#"SELECT s.id AS "id!: i64", s.kind, s.name, s.qualified_name
+            r#"SELECT s.id AS "id!: i64", s.kind, f.language, s.name, s.qualified_name
                FROM code_symbols s JOIN code_files f ON f.id = s.file_id
                WHERE f.index_id = ?"#,
             index
@@ -638,6 +644,10 @@ impl CodeIndexRepository for Store {
                 Ok(SymbolRef {
                     id: SymbolId::new(row.id),
                     kind: SymbolKind::parse(&row.kind).map_err(|_| corrupt("symbol kind"))?,
+                    language: row
+                        .language
+                        .parse::<CodeLanguage>()
+                        .map_err(|_| corrupt("language"))?,
                     name: row.name,
                     qualified_name: row.qualified_name,
                 })
@@ -656,10 +666,12 @@ impl CodeIndexRepository for Store {
         let after = after.map_or(0, EdgeId::value);
         let limit = i64::from(limit);
         let rows = sqlx::query!(
-            r#"SELECT id AS "id!: i64", kind, target_name, target_path
-               FROM code_edges INDEXED BY ix_code_edges_open
-               WHERE index_id = ? AND to_symbol IS NULL AND id > ?
-               ORDER BY id LIMIT ?"#,
+            r#"SELECT e.id AS "id!: i64", e.kind, f.language, e.target_name, e.target_path
+               FROM code_edges e INDEXED BY ix_code_edges_open
+               JOIN code_symbols s ON s.id = e.from_symbol
+               JOIN code_files f ON f.id = s.file_id
+               WHERE e.index_id = ? AND e.to_symbol IS NULL AND e.external = 0 AND e.id > ?
+               ORDER BY e.id LIMIT ?"#,
             index,
             after,
             limit,
@@ -672,6 +684,10 @@ impl CodeIndexRepository for Store {
                 Ok(EdgeToResolve {
                     id: EdgeId::new(row.id),
                     kind: EdgeKind::parse(&row.kind).map_err(|_| corrupt("edge kind"))?,
+                    language: row
+                        .language
+                        .parse::<CodeLanguage>()
+                        .map_err(|_| corrupt("language"))?,
                     target_name: row.target_name,
                     target_path: row.target_path,
                 })

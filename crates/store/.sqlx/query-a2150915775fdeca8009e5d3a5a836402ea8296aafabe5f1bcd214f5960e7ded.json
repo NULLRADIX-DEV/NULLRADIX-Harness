@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\", kind, target_name, target_path\n               FROM code_edges INDEXED BY ix_code_edges_open\n               WHERE index_id = ? AND to_symbol IS NULL AND id > ?\n               ORDER BY id LIMIT ?",
+  "query": "SELECT e.id AS \"id!: i64\", e.kind, f.language, e.target_name, e.target_path\n               FROM code_edges e INDEXED BY ix_code_edges_open\n               JOIN code_symbols s ON s.id = e.from_symbol\n               JOIN code_files f ON f.id = s.file_id\n               WHERE e.index_id = ? AND e.to_symbol IS NULL AND e.external = 0 AND e.id > ?\n               ORDER BY e.id LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -26,8 +26,19 @@
         }
       },
       {
-        "name": "target_name",
+        "name": "language",
         "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_files",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "target_name",
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "target_path",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -55,8 +66,9 @@
       false,
       false,
       false,
+      false,
       true
     ]
   },
-  "hash": "c285858c66ef2e7b0132487d134a489d4478b52a4284843e2736d0cc854a492b"
+  "hash": "a2150915775fdeca8009e5d3a5a836402ea8296aafabe5f1bcd214f5960e7ded"
 }

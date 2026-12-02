@@ -27,8 +27,9 @@ CREATE TABLE code_files (
   UNIQUE (index_id, path)
 ) STRICT;
 
+-- ids are never handed out again: tools and notes hold them across reindexing
 CREATE TABLE code_symbols (
-  id             INTEGER PRIMARY KEY,
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
   file_id        INTEGER NOT NULL REFERENCES code_files (id) ON DELETE CASCADE,
   -- a file's symbols go with the file; a chain of cascades would stop at the trigger depth
   parent_id      INTEGER REFERENCES code_symbols (id) ON DELETE SET NULL,
@@ -46,8 +47,6 @@ CREATE TABLE code_symbols (
 
 CREATE INDEX ix_code_symbols_file ON code_symbols (file_id);
 CREATE INDEX ix_code_symbols_parent ON code_symbols (parent_id) WHERE parent_id IS NOT NULL;
-CREATE INDEX ix_code_symbols_name ON code_symbols (name);
-CREATE INDEX ix_code_symbols_qualified ON code_symbols (qualified_name);
 
 -- an edge keeps the name and path it was written with, so it can be matched again later
 CREATE TABLE code_edges (
@@ -60,13 +59,16 @@ CREATE TABLE code_edges (
   kind        TEXT NOT NULL CHECK (kind IN ('imports', 'calls', 'extends', 'implements', 'uses-type')),
   line        INTEGER NOT NULL CHECK (line >= 1),
   -- only meaningful while to_symbol is set
-  resolution  TEXT CHECK (resolution IN ('exact', 'by-name'))
+  resolution  TEXT CHECK (resolution IN ('exact', 'by-name')),
+  -- set when only a symbol of another repository can be meant, so it is never matched
+  external    INTEGER NOT NULL DEFAULT 0 CHECK (external IN (0, 1))
 ) STRICT;
 
 CREATE INDEX ix_code_edges_from ON code_edges (from_symbol, kind);
 CREATE INDEX ix_code_edges_to ON code_edges (to_symbol, kind) WHERE to_symbol IS NOT NULL;
 CREATE INDEX ix_code_edges_index ON code_edges (index_id);
-CREATE INDEX ix_code_edges_open ON code_edges (index_id, id) WHERE to_symbol IS NULL;
+CREATE INDEX ix_code_edges_open ON code_edges (index_id, id)
+  WHERE to_symbol IS NULL AND external = 0;
 CREATE INDEX ix_code_edges_by_name ON code_edges (index_id, target_name) WHERE resolution = 'by-name';
 
 CREATE VIRTUAL TABLE code_symbol_search USING fts5(

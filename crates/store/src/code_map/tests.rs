@@ -494,7 +494,7 @@ async fn by_name_references_are_released_so_they_can_be_matched_again() {
             vec![
                 symbol(SymbolKind::Module, module, &format!("app::{module}"), None),
                 symbol(
-                    SymbolKind::Function,
+                    SymbolKind::Method,
                     "helper",
                     &format!("app::{module}::helper"),
                     Some(0),
@@ -631,20 +631,12 @@ async fn the_lookups_the_tools_make_use_their_indexes() {
             "ix_code_edges_to",
         ),
         (
-            "SELECT id FROM code_symbols WHERE name = 'x'",
-            "ix_code_symbols_name",
-        ),
-        (
-            "SELECT id FROM code_symbols WHERE qualified_name = 'x'",
-            "ix_code_symbols_qualified",
-        ),
-        (
             "SELECT id FROM code_symbols WHERE parent_id = 1",
             "ix_code_symbols_parent",
         ),
         (
             "SELECT id FROM code_edges INDEXED BY ix_code_edges_open
-             WHERE index_id = 1 AND to_symbol IS NULL AND id > 5 ORDER BY id LIMIT 10",
+             WHERE index_id = 1 AND to_symbol IS NULL AND external = 0 AND id > 5 ORDER BY id LIMIT 10",
             "ix_code_edges_open",
         ),
         (
@@ -699,4 +691,70 @@ async fn a_file_with_a_very_deep_symbol_chain_can_be_replaced_and_removed() {
         .await
         .unwrap();
     assert_eq!(store.counts(index).await.unwrap().symbols, 0);
+}
+
+#[tokio::test]
+async fn ids_of_dropped_symbols_are_never_given_to_others() {
+    let (store, index) = loaded().await;
+    let before: Vec<_> = store.symbols(index).await.unwrap();
+    let highest = before.iter().map(|symbol| symbol.id).max().unwrap();
+    // the file holding the highest ids is the one replaced
+    let again = chain().pop().unwrap();
+    store.replace_files(index, &[], &[again]).await.unwrap();
+    let after = store.symbols(index).await.unwrap();
+    let fresh: Vec<_> = after
+        .iter()
+        .filter(|symbol| symbol.qualified_name.starts_with("app::c"))
+        .map(|symbol| symbol.id)
+        .collect();
+    assert_eq!(fresh.len(), 2);
+    assert!(
+        fresh.iter().all(|id| *id > highest),
+        "{fresh:?} > {highest:?}"
+    );
+    // and after the file is gone altogether the next file does not slip under either
+    store
+        .replace_files(index, &["c.rs".to_owned()], &[])
+        .await
+        .unwrap();
+    store
+        .replace_files(index, &[], &[chain().pop().unwrap()])
+        .await
+        .unwrap();
+    let last = store.symbols(index).await.unwrap();
+    let newest = last
+        .iter()
+        .filter(|symbol| symbol.qualified_name.starts_with("app::c"))
+        .map(|symbol| symbol.id)
+        .min()
+        .unwrap();
+    assert!(newest > *fresh.iter().max().unwrap());
+}
+
+#[tokio::test]
+async fn references_that_can_only_leave_the_repository_are_not_offered_for_matching() {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let index = index(&store, repository).await.id();
+    let outside = file(
+        "a.rs",
+        vec![
+            symbol(SymbolKind::Module, "a", "app::a", None),
+            symbol(SymbolKind::Function, "run", "app::a::run", Some(0)),
+        ],
+        vec![
+            call(1, "sqlx::query", None, 2),
+            call(1, "local", Some("app::a::local"), 3),
+            call(1, "method", None, 4),
+        ],
+    );
+    store.replace_files(index, &[], &[outside]).await.unwrap();
+    let offered = store.unresolved(index, None, 100).await.unwrap();
+    let names: Vec<_> = offered
+        .iter()
+        .map(|edge| edge.target_name.as_str())
+        .collect();
+    assert_eq!(names, vec!["local", "method"]);
+    assert_eq!(offered[0].language, CodeLanguage::Rust);
+    assert_eq!(store.counts(index).await.unwrap().edges, 3);
 }

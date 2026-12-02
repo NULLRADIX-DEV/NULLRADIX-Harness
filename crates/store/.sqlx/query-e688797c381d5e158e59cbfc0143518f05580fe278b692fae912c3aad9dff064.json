@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT coalesce(max(id), 0) + 1 AS \"next!: i64\" FROM code_symbols",
+  "query": "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'code_symbols'), 0) + 1\n               AS \"next!: i64\"",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "57d23195bc060d50dc174b5eef3eda3501eb0b7cc24a1edc913bf8b9d0abfb52"
+  "hash": "e688797c381d5e158e59cbfc0143518f05580fe278b692fae912c3aad9dff064"
 }

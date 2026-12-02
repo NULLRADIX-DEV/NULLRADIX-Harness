@@ -497,6 +497,8 @@ impl IndexedFile {
 pub struct SymbolRef {
     pub id: SymbolId,
     pub kind: SymbolKind,
+    /// Language of the file the symbol is in.
+    pub language: CodeLanguage,
     pub name: String,
     pub qualified_name: String,
 }
