@@ -486,7 +486,7 @@ async fn by_name_references_are_released_so_they_can_be_matched_again() {
             symbol(SymbolKind::Module, "u", "app::u", None),
             symbol(SymbolKind::Function, "run", "app::u::run", Some(0)),
         ],
-        vec![call(1, "helper", None, 2)],
+        vec![call(1, "helper", Some("app::u::helper"), 2)],
     );
     let helper = |path: &str, module: &str| {
         file(
@@ -494,7 +494,7 @@ async fn by_name_references_are_released_so_they_can_be_matched_again() {
             vec![
                 symbol(SymbolKind::Module, module, &format!("app::{module}"), None),
                 symbol(
-                    SymbolKind::Method,
+                    SymbolKind::Function,
                     "helper",
                     &format!("app::{module}::helper"),
                     Some(0),
@@ -553,9 +553,9 @@ async fn open_references_come_in_pages_after_a_position() {
             symbol(SymbolKind::Function, "run", "app::a::run", Some(0)),
         ],
         vec![
-            call(1, "one", None, 2),
-            call(1, "two", None, 3),
-            call(1, "three", None, 4),
+            call(1, "one", Some("app::a::one"), 2),
+            call(1, "two", Some("app::a::two"), 3),
+            call(1, "three", Some("app::a::three"), 4),
         ],
     );
     store.replace_files(index, &[], &[open]).await.unwrap();
@@ -636,7 +636,7 @@ async fn the_lookups_the_tools_make_use_their_indexes() {
         ),
         (
             "SELECT id FROM code_edges INDEXED BY ix_code_edges_open
-             WHERE index_id = 1 AND to_symbol IS NULL AND external = 0 AND id > 5 ORDER BY id LIMIT 10",
+             WHERE index_id = 1 AND to_symbol IS NULL AND match_mode = 0 AND id > 5 ORDER BY id LIMIT 10",
             "ix_code_edges_open",
         ),
         (
@@ -746,6 +746,13 @@ async fn references_that_can_only_leave_the_repository_are_not_offered_for_match
             call(1, "sqlx::query", None, 2),
             call(1, "local", Some("app::a::local"), 3),
             call(1, "method", None, 4),
+            ParsedEdge {
+                from: 1,
+                kind: EdgeKind::Imports,
+                target_name: "react".to_owned(),
+                target_path: None,
+                line: 5,
+            },
         ],
     );
     store.replace_files(index, &[], &[outside]).await.unwrap();
@@ -754,9 +761,24 @@ async fn references_that_can_only_leave_the_repository_are_not_offered_for_match
         .iter()
         .map(|edge| edge.target_name.as_str())
         .collect();
-    assert_eq!(names, vec!["local", "method"]);
+    assert_eq!(names, vec!["local"]);
     assert_eq!(offered[0].language, CodeLanguage::Rust);
-    assert_eq!(store.counts(index).await.unwrap().edges, 3);
+    assert_eq!(store.counts(index).await.unwrap().edges, 4);
+    // a package or an outside path is 1, a method on an unknown receiver 2
+    let modes: Vec<(String, i64)> =
+        sqlx::query_as("SELECT target_name, match_mode FROM code_edges ORDER BY id")
+            .fetch_all(&store.writer)
+            .await
+            .unwrap();
+    assert_eq!(
+        modes,
+        vec![
+            ("sqlx::query".to_owned(), 1),
+            ("local".to_owned(), 0),
+            ("method".to_owned(), 2),
+            ("react".to_owned(), 1),
+        ]
+    );
 }
 
 #[tokio::test]

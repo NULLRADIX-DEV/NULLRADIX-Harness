@@ -38,13 +38,6 @@ pub const fn accepts(edge: EdgeKind, symbol: SymbolKind) -> bool {
     }
 }
 
-/// The trait a method of `<Type as Trait>::name` belongs to.
-fn impl_trait(qualified: &str) -> Option<&str> {
-    let (_, rest) = qualified.split_once("::<")?;
-    let (header, _) = rest.split_once(">::")?;
-    Some(header.split_once(" as ")?.1)
-}
-
 /// Matches references to the symbols of one repository.
 #[derive(Debug)]
 pub struct Resolver<'a> {
@@ -56,11 +49,6 @@ pub struct Resolver<'a> {
 impl<'a> Resolver<'a> {
     #[must_use]
     pub fn new(symbols: &'a [SymbolRef]) -> Self {
-        let local_traits: HashSet<&str> = symbols
-            .iter()
-            .filter(|symbol| matches!(symbol.kind, SymbolKind::Trait | SymbolKind::Interface))
-            .map(|symbol| symbol.name.as_str())
-            .collect();
         let mut by_path: HashMap<&str, Vec<&SymbolRef>> = HashMap::new();
         let mut by_name: HashMap<&str, Vec<&SymbolRef>> = HashMap::new();
         let mut modules = HashSet::new();
@@ -72,10 +60,8 @@ impl<'a> Resolver<'a> {
             if matches!(symbol.kind, SymbolKind::Module | SymbolKind::Namespace) {
                 modules.insert(symbol.qualified_name.as_str());
             }
-            // what a foreign trait gives a type says nothing about a call that names no receiver
-            let foreign =
-                impl_trait(&symbol.qualified_name).is_some_and(|name| !local_traits.contains(name));
-            if !foreign {
+            // a method is reached through its type, never by its bare name
+            if symbol.kind != SymbolKind::Method {
                 by_name
                     .entry(symbol.name.as_str())
                     .or_default()
@@ -90,6 +76,8 @@ impl<'a> Resolver<'a> {
     }
 
     /// The symbol at the path of a reference, else the only fitting one of its name.
+    ///
+    /// A call with no path names a method of an unknown type and is never matched.
     #[must_use]
     pub fn resolve(
         &self,
@@ -118,13 +106,11 @@ impl<'a> Resolver<'a> {
             if !reexport {
                 return None;
             }
+        } else if kind == EdgeKind::Calls {
+            return None;
         }
-        let method_call = path.is_none() && kind == EdgeKind::Calls && !name.contains("::");
         let named = self.by_name.get(name)?;
-        let mut fitting = named
-            .iter()
-            .filter(|symbol| fits(symbol))
-            .filter(|symbol| !method_call || symbol.kind == SymbolKind::Method);
+        let mut fitting = named.iter().filter(|symbol| fits(symbol));
         let first = fitting.next()?;
         if fitting.next().is_none() {
             return Some((first.id, Resolution::ByName));
@@ -133,8 +119,7 @@ impl<'a> Resolver<'a> {
         if kind == EdgeKind::Imports {
             let mut items = named
                 .iter()
-                .filter(|symbol| fits(symbol))
-                .filter(|symbol| symbol.kind != SymbolKind::Module);
+                .filter(|symbol| fits(symbol) && symbol.kind != SymbolKind::Module);
             let only = items.next()?;
             if items.next().is_none() {
                 return Some((only.id, Resolution::ByName));
@@ -215,6 +200,15 @@ mod tests {
             resolver.resolve(RUST, EdgeKind::Calls, "list", Some("app::notes::list")),
             Some((SymbolId::new(4), Resolution::Exact))
         );
+        assert_eq!(
+            resolver.resolve(
+                RUST,
+                EdgeKind::Calls,
+                "describe",
+                Some("app::memory::Entry::describe")
+            ),
+            Some((SymbolId::new(10), Resolution::Exact))
+        );
     }
 
     #[test]
@@ -222,17 +216,17 @@ mod tests {
         let symbols = symbols();
         let resolver = Resolver::new(&symbols);
         assert_eq!(
-            resolver.resolve(RUST, EdgeKind::Calls, "describe", None),
-            Some((SymbolId::new(10), Resolution::ByName))
-        );
-        assert_eq!(
             resolver.resolve(RUST, EdgeKind::Calls, "list", Some("app::memory::gone")),
             None,
             "two functions of the name"
         );
         assert_eq!(
-            resolver.resolve(RUST, EdgeKind::Calls, "missing", None),
+            resolver.resolve(RUST, EdgeKind::Calls, "missing", Some("app::missing")),
             None
+        );
+        assert_eq!(
+            resolver.resolve(RUST, EdgeKind::UsesType, "Entry", None),
+            Some((SymbolId::new(2), Resolution::ByName))
         );
     }
 
@@ -265,12 +259,6 @@ mod tests {
         let symbols = symbols();
         let resolver = Resolver::new(&symbols);
         assert_eq!(
-            resolver
-                .resolve(RUST, EdgeKind::UsesType, "Entry", None)
-                .map(|found| found.0),
-            Some(SymbolId::new(2))
-        );
-        assert_eq!(
             resolver.resolve(RUST, EdgeKind::Implements, "Entry", None),
             None
         );
@@ -282,55 +270,28 @@ mod tests {
             resolver.resolve(RUST, EdgeKind::UsesType, "list", None),
             None
         );
-        assert_eq!(
-            resolver.resolve(RUST, EdgeKind::Calls, "<Store as Repository>", None),
-            None
-        );
     }
 
     #[test]
-    fn a_call_with_no_receiver_or_path_names_only_methods() {
+    fn a_call_with_no_path_is_never_matched_and_a_method_never_by_its_bare_name() {
         let symbols = symbols();
         let resolver = Resolver::new(&symbols);
-        assert_eq!(
-            resolver.resolve(RUST, EdgeKind::Calls, "unique", None),
-            None
-        );
-        assert_eq!(resolver.resolve(RUST, EdgeKind::Calls, "Entry", None), None);
-        assert_eq!(
-            resolver.resolve(RUST, EdgeKind::Calls, "Entry", Some("app::memory::Entry")),
-            Some((SymbolId::new(2), Resolution::Exact))
-        );
-    }
-
-    #[test]
-    fn methods_of_impls_of_foreign_traits_are_no_by_name_targets() {
-        let mut symbols = symbols();
-        symbols.push(symbol(
-            20,
-            SymbolKind::Method,
-            "app::id::<Id as Clone>::clone",
-        ));
-        symbols.push(symbol(
-            21,
-            SymbolKind::Method,
-            "app::id::<Id as Repository>::fetch",
-        ));
-        let resolver = Resolver::new(&symbols);
-        assert_eq!(resolver.resolve(RUST, EdgeKind::Calls, "clone", None), None);
-        assert_eq!(
-            resolver.resolve(RUST, EdgeKind::Calls, "fetch", None),
-            Some((SymbolId::new(21), Resolution::ByName)),
-            "a local trait is no foreign one"
-        );
+        for name in ["unique", "Entry", "describe", "list"] {
+            assert_eq!(resolver.resolve(RUST, EdgeKind::Calls, name, None), None);
+        }
+        // a method behind the path of a re-export is not found by its name either
         assert_eq!(
             resolver.resolve(
                 RUST,
                 EdgeKind::Calls,
-                "clone",
-                Some("app::id::<Id as Clone>::clone")
+                "describe",
+                Some("app::memory::other")
             ),
-            Some((SymbolId::new(20), Resolution::Exact))
+            None
+        );
+        assert_eq!(
+            resolver.resolve(RUST, EdgeKind::Calls, "Entry", Some("app::memory::Entry")),
+            Some((SymbolId::new(2), Resolution::Exact))
         );
     }
 
@@ -391,14 +352,14 @@ mod tests {
         let edges = [
             EdgeToResolve {
                 id: EdgeId::new(10),
-                kind: EdgeKind::Calls,
+                kind: EdgeKind::UsesType,
                 language: RUST,
-                target_name: "describe".to_owned(),
+                target_name: "Entry".to_owned(),
                 target_path: None,
             },
             EdgeToResolve {
                 id: EdgeId::new(11),
-                kind: EdgeKind::Calls,
+                kind: EdgeKind::UsesType,
                 language: RUST,
                 target_name: "nothing".to_owned(),
                 target_path: None,
@@ -408,7 +369,7 @@ mod tests {
         assert_eq!(targets[0].edge, EdgeId::new(10));
         assert_eq!(
             targets[0].target,
-            Some((SymbolId::new(10), Resolution::ByName))
+            Some((SymbolId::new(2), Resolution::ByName))
         );
         assert_eq!(targets[1].target, None);
     }

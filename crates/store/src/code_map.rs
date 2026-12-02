@@ -195,13 +195,21 @@ async fn insert_file(
         let edges = serde_json::Value::Array(edges).to_string();
         sqlx::query!(
             "INSERT INTO code_edges (index_id, from_symbol, target_name, target_path, kind, line,
-                                     external)
+                                     match_mode)
              SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'),
                     json_extract(value, '$[2]'), json_extract(value, '$[3]'),
                     json_extract(value, '$[4]'),
-                    -- a path in the name and none beside it can never match a symbol
-                    json_extract(value, '$[2]') IS NULL
-                      AND instr(json_extract(value, '$[1]'), '::') > 0
+                    CASE
+                      -- a call on a receiver of unknown type is known by its name only
+                      WHEN json_extract(value, '$[2]') IS NULL
+                           AND json_extract(value, '$[3]') = 'calls'
+                           AND instr(json_extract(value, '$[1]'), '::') = 0 THEN 2
+                      -- a package, or a path with its module in the name, is no symbol of ours
+                      WHEN json_extract(value, '$[2]') IS NULL
+                           AND (instr(json_extract(value, '$[1]'), '::') > 0
+                                OR json_extract(value, '$[3]') = 'imports') THEN 1
+                      ELSE 0
+                    END
              FROM json_each(?2)",
             index,
             edges,
@@ -685,7 +693,7 @@ impl CodeIndexRepository for Store {
                FROM code_edges e INDEXED BY ix_code_edges_open
                JOIN code_symbols s ON s.id = e.from_symbol
                JOIN code_files f ON f.id = s.file_id
-               WHERE e.index_id = ? AND e.to_symbol IS NULL AND e.external = 0 AND e.id > ?
+               WHERE e.index_id = ? AND e.to_symbol IS NULL AND e.match_mode = 0 AND e.id > ?
                ORDER BY e.id LIMIT ?"#,
             index,
             after,

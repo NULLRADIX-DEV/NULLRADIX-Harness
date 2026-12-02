@@ -276,13 +276,8 @@ fn relative_imports_resolve_exactly_and_names_by_name() {
             Resolution::Exact
         ))
     );
-    assert_eq!(
-        mapped.target(render, EdgeKind::Calls, "unique"),
-        Some((
-            "web/src/features/Other::Other::unique".to_owned(),
-            Resolution::ByName
-        ))
-    );
+    // a method on a receiver of unknown type is not matched by its name
+    assert_eq!(mapped.target(render, EdgeKind::Calls, "unique"), None);
     // a folder import lands on the index file, which stands for the folder
     assert_eq!(
         mapped.target("web/src/features/Card", EdgeKind::Imports, "shared"),

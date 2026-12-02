@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT e.id AS \"id!: i64\", e.kind, f.language, e.target_name, e.target_path\n               FROM code_edges e INDEXED BY ix_code_edges_open\n               JOIN code_symbols s ON s.id = e.from_symbol\n               JOIN code_files f ON f.id = s.file_id\n               WHERE e.index_id = ? AND e.to_symbol IS NULL AND e.external = 0 AND e.id > ?\n               ORDER BY e.id LIMIT ?",
+  "query": "SELECT e.id AS \"id!: i64\", e.kind, f.language, e.target_name, e.target_path\n               FROM code_edges e INDEXED BY ix_code_edges_open\n               JOIN code_symbols s ON s.id = e.from_symbol\n               JOIN code_files f ON f.id = s.file_id\n               WHERE e.index_id = ? AND e.to_symbol IS NULL AND e.match_mode = 0 AND e.id > ?\n               ORDER BY e.id LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -70,5 +70,5 @@
       true
     ]
   },
-  "hash": "a2150915775fdeca8009e5d3a5a836402ea8296aafabe5f1bcd214f5960e7ded"
+  "hash": "42bbc959517e10bd1d5a695735176ea449c3400468e9d9c435d023aa5a1ae09e"
 }

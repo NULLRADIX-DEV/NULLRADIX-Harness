@@ -60,15 +60,16 @@ CREATE TABLE code_edges (
   line        INTEGER NOT NULL CHECK (line >= 1),
   -- only meaningful while to_symbol is set
   resolution  TEXT CHECK (resolution IN ('exact', 'by-name')),
-  -- set when only a symbol of another repository can be meant, so it is never matched
-  external    INTEGER NOT NULL DEFAULT 0 CHECK (external IN (0, 1))
+  -- 0 is matched against the symbols; 1 leaves the repository; 2 is a method called on a
+  -- receiver of unknown type, kept by its bare name and never matched
+  match_mode  INTEGER NOT NULL DEFAULT 0 CHECK (match_mode IN (0, 1, 2))
 ) STRICT;
 
 CREATE INDEX ix_code_edges_from ON code_edges (from_symbol, kind);
 CREATE INDEX ix_code_edges_to ON code_edges (to_symbol, kind) WHERE to_symbol IS NOT NULL;
 CREATE INDEX ix_code_edges_index ON code_edges (index_id);
 CREATE INDEX ix_code_edges_open ON code_edges (index_id, id)
-  WHERE to_symbol IS NULL AND external = 0;
+  WHERE to_symbol IS NULL AND match_mode = 0;
 CREATE INDEX ix_code_edges_by_name ON code_edges (index_id, target_name) WHERE resolution = 'by-name';
 
 CREATE VIRTUAL TABLE code_symbol_search USING fts5(
