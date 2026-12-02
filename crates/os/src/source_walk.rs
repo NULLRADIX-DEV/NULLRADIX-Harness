@@ -259,14 +259,15 @@ const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
 const REPARSE_POINT: u32 = 0x0400;
 
-/// Opens `path` for reading without following a link in its last part.
+/// Opens `path` without following a link in its last part; a named pipe opens at once.
 fn open_no_follow(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
+        use nix::fcntl::OFlag;
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+        options.custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits());
     }
     #[cfg(windows)]
     {
@@ -276,35 +277,77 @@ fn open_no_follow(path: &Path) -> io::Result<fs::File> {
     options.open(path)
 }
 
-/// Whether an opened file is a plain file, no link and no folder.
-fn is_plain(file: &fs::File) -> io::Result<bool> {
+/// What an opened handle turned out to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handle {
+    Plain,
+    /// A link, a folder, a pipe or the like: no file to read.
+    Other,
+    /// A reparse point that is no link, such as a cloud placeholder: open it normally.
+    Placeholder,
+}
+
+/// `link` is a name-surrogate reparse point (symlink or junction), the rule of `is_symlink`.
+fn handle_of(link: bool, reparse: bool, file: bool) -> Handle {
+    if link {
+        Handle::Other
+    } else if reparse {
+        Handle::Placeholder
+    } else if file {
+        Handle::Plain
+    } else {
+        Handle::Other
+    }
+}
+
+fn handle_kind(file: &fs::File) -> io::Result<Handle> {
     let meta = file.metadata()?;
     #[cfg(windows)]
-    {
+    let reparse = {
         use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & REPARSE_POINT != 0 {
-            return Ok(false);
-        }
-    }
-    Ok(meta.is_file())
+        meta.file_attributes() & REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    Ok(handle_of(
+        meta.file_type().is_symlink(),
+        reparse,
+        meta.is_file(),
+    ))
 }
 
 /// The file `path` itself as text; a link in its last part is never followed.
 pub fn read_file(path: &Path, max_bytes: u64) -> io::Result<ReadText> {
+    // a pipe or a folder is told before anything is opened
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+        Ok(_) => return Ok(ReadText::Gone),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ReadText::Gone),
+        Err(error) => return Err(error),
+    }
     let file = match open_no_follow(path) {
         Ok(file) => file,
+        // swapped for a link or a folder since the check, or removed
         Err(error) => {
-            // a link, a folder or nothing: tell them from a file that cannot be read
             return match fs::symlink_metadata(path) {
-                Ok(meta) if meta.file_type().is_symlink() || meta.is_dir() => Ok(ReadText::Gone),
+                Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() => Ok(ReadText::Gone),
                 Err(gone) if gone.kind() == io::ErrorKind::NotFound => Ok(ReadText::Gone),
                 _ => Err(error),
             };
         }
     };
-    if !is_plain(&file)? {
-        return Ok(ReadText::Gone);
-    }
+    let file = match handle_kind(&file)? {
+        Handle::Plain => file,
+        Handle::Other => return Ok(ReadText::Gone),
+        // the provider of the placeholder fetches the content on a normal open
+        Handle::Placeholder => {
+            let normal = fs::File::open(path)?;
+            if !normal.metadata()?.is_file() {
+                return Ok(ReadText::Gone);
+            }
+            normal
+        }
+    };
     let mut bytes = Vec::new();
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
@@ -686,5 +729,55 @@ mod tests {
         let link = dir.path().join("l.md");
         std::os::windows::fs::symlink_file(dir.path().join("secret.md"), &link).unwrap();
         assert_eq!(read_file(&link, 100).unwrap(), ReadText::Gone);
+    }
+
+    #[test]
+    fn only_name_surrogates_and_non_files_are_refused_and_other_reparse_points_are_read() {
+        // link, reparse point, file
+        assert_eq!(handle_of(false, false, true), Handle::Plain);
+        assert_eq!(handle_of(true, true, false), Handle::Other);
+        assert_eq!(handle_of(true, true, true), Handle::Other);
+        assert_eq!(handle_of(false, true, true), Handle::Placeholder);
+        assert_eq!(handle_of(false, false, false), Handle::Other);
+    }
+
+    #[cfg(unix)]
+    fn make_fifo(path: &Path) {
+        nix::unistd::mkfifo(path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    }
+
+    /// Runs `work` on a thread; a call that blocks fails the test instead of hanging it.
+    #[cfg(unix)]
+    fn within_a_few_seconds<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+        });
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the call blocked")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_reads_as_gone_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("x.md");
+        make_fifo(&pipe);
+        let read = within_a_few_seconds(move || read_file(&pipe, 100).unwrap());
+        assert_eq!(read, ReadText::Gone);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_for_a_named_pipe_after_the_check_does_not_block_the_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("x.md");
+        make_fifo(&pipe);
+        let kind = within_a_few_seconds(move || {
+            let file = open_no_follow(&pipe).unwrap();
+            handle_kind(&file).unwrap()
+        });
+        assert_eq!(kind, Handle::Other);
     }
 }
