@@ -93,13 +93,13 @@
 
 .column-head {
   position: sticky;
-  top: -6px;
+  top: calc(-1 * var(--space-2));
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
-  margin: -6px -6px 0;
+  margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0;
   padding: var(--space-3) var(--space-4) var(--space-2);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: inherit;
