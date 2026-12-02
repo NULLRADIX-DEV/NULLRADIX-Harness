@@ -296,6 +296,7 @@ function setup(boards: Board[], initial: Entry[]) {
     const body = (await request.json()) as {
       title: string;
       labels?: string[];
+      status?: TicketStatus;
       allowDuplicate?: boolean;
     };
     const existing = [...entries.values()].find((item) => item.ticket.title === body.title);
@@ -317,6 +318,7 @@ function setup(boards: Board[], initial: Entry[]) {
       number: entries.size + 1,
       title: body.title,
       labels: body.labels ?? [],
+      ...(body.status === undefined ? {} : { status: body.status, column: body.status }),
     });
     entries.set(created.key, entry(created));
     register(created.key);

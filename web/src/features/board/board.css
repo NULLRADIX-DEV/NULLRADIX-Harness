@@ -1407,3 +1407,81 @@
   background: var(--line-soft);
   color: var(--text);
 }
+
+/* Quick add */
+.db-quick-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.db-quick-add input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.db-quick-add .field-error {
+  flex: 1 1 100%;
+}
+
+.db-quick-more {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.db-quick-more:hover {
+  color: var(--text);
+}
+
+.db-column-add {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px dashed transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.db-column-add:hover,
+.db-column-add:focus-visible {
+  border-color: var(--line-dashed);
+  color: var(--text);
+}
+
+.db-column-add svg {
+  width: 14px;
+  height: 14px;
+}
+
+@keyframes db-card-fresh {
+  from {
+    background: var(--accent-soft);
+  }
+}
+
+.db-card.is-fresh {
+  animation: db-card-fresh 1.6s var(--ease-out, ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-card.is-fresh {
+    animation: none;
+  }
+}

@@ -9,6 +9,7 @@ import {
   type CreateTicketInput,
   type Priority,
   type Ticket,
+  type TicketStatus,
 } from '../tickets/queries';
 import { DependencyPicker } from '../dependencies/DependencyPicker';
 import '../dependencies/dependencies.css';
@@ -43,7 +44,16 @@ const EMPTY: Draft = {
   needsPlanning: true,
 };
 
-function inputOf(draft: Draft, allowDuplicate: boolean): CreateTicketInput {
+export interface TicketPrefill {
+  title: string;
+  status: TicketStatus;
+}
+
+function inputOf(
+  draft: Draft,
+  allowDuplicate: boolean,
+  status: TicketStatus | undefined,
+): CreateTicketInput {
   const description = draft.description.trim();
   const acceptance = draft.acceptance.trim();
   return {
@@ -52,6 +62,7 @@ function inputOf(draft: Draft, allowDuplicate: boolean): CreateTicketInput {
     labels: splitList(draft.labels),
     dependsOn: [...draft.dependsOn],
     needsPlanning: draft.needsPlanning,
+    ...(status === undefined ? {} : { status }),
     ...(description === '' ? {} : { description: draft.description }),
     ...(acceptance === '' ? {} : { acceptance }),
     ...(allowDuplicate ? { allowDuplicate } : {}),
@@ -61,14 +72,16 @@ function inputOf(draft: Draft, allowDuplicate: boolean): CreateTicketInput {
 // New ticket on a board; with input, cancel and Escape ask before they discard it.
 export function NewTicketDialog({
   board,
+  prefill,
   onClose,
   onCreated,
 }: {
   board: Board;
+  prefill?: TicketPrefill | null;
   onClose: () => void;
   onCreated: (ticket: Ticket) => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [draft, setDraft] = useState<Draft>(() => ({ ...EMPTY, title: prefill?.title ?? '' }));
   const [asking, setAsking] = useState(false);
   const create = useCreateTicket();
   const titleId = useId();
@@ -95,7 +108,11 @@ export function NewTicketDialog({
 
   function send(allowDuplicate: boolean) {
     create.mutate(
-      { projectId: board.projectId, boardId: board.id, input: inputOf(draft, allowDuplicate) },
+      {
+        projectId: board.projectId,
+        boardId: board.id,
+        input: inputOf(draft, allowDuplicate, prefill?.status),
+      },
       { onSuccess: onCreated },
     );
   }
