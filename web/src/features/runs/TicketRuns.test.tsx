@@ -104,7 +104,8 @@ describe('ticket Runs tab', () => {
     expect(within(merge).queryByText('Stopped after 40 turns')).not.toBeInTheDocument();
     await userEvent.click(within(merge).getByRole('button'));
     expect(await within(merge).findByText('Stopped after 40 turns')).toBeInTheDocument();
-    expect(server.api.requests('GET /api/v1/runs')[0]?.url).toContain(`ticketKey=${KEY}`);
+    const urls = server.api.requests('GET /api/v1/runs').map((request) => request.url);
+    expect(urls.some((url) => url.includes(`ticketKey=${KEY}`))).toBe(true);
   });
 
   it('shows settings, prompt, transcript, denied tools, screenshot and usage of an open run', async () => {

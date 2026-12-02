@@ -1223,3 +1223,16 @@
 .board-switcher .db-board-picker .select-trigger {
   min-width: 0;
 }
+
+.db-card.is-running,
+.db-card.is-running:hover {
+  box-shadow:
+    inset 3px 0 0 var(--running-fg),
+    var(--elevation-1);
+}
+
+.db-card.is-running:hover {
+  box-shadow:
+    inset 3px 0 0 var(--running-fg),
+    var(--elevation-2);
+}

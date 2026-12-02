@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { cardOf, ticket } from '../../test/boardServer';
+import type { ActiveWork } from '../runs/activeWork';
 import type { Ticket } from '../tickets/queries';
 import { TicketCard } from './TicketCard';
 
@@ -38,5 +39,34 @@ describe('TicketCard theme hooks', () => {
   it('marks a high priority card with the priority class', () => {
     const card = renderCard({ priority: 'high' });
     expect(card.querySelector('.badge.prio-high')).toBeInTheDocument();
+  });
+});
+
+describe('TicketCard running marker', () => {
+  const work: ActiveWork = {
+    source: 'run',
+    id: 'r1',
+    ticketKey: 'ARC-0001',
+    title: null,
+    kind: 'merge',
+    label: 'merge',
+    startedAt: Date.now() - 252_000,
+    model: null,
+    accountId: null,
+  };
+
+  it('shows kind and elapsed time as text and an accent class', () => {
+    render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} work={work} />);
+    const card = screen.getByRole('article');
+    expect(card).toHaveClass('is-running');
+    expect(screen.getByText('Merging')).toBeInTheDocument();
+    expect(screen.getByText(/^[45]m \d\ds$/)).toBeInTheDocument();
+    expect(card.querySelector('.running-dot')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('shows nothing without active work', () => {
+    render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} />);
+    expect(screen.getByRole('article')).not.toHaveClass('is-running');
+    expect(screen.queryByText('Merging')).not.toBeInTheDocument();
   });
 });
