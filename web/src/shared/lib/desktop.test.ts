@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  UpdateShellError,
+  UpdateUnavailableError,
+  canAnnounceUpdates,
+  dismissUpdate,
+  dismissWhatsNew,
+  installUpdate,
+  updateNotice,
   FolderPickError,
   FolderUnavailableError,
   WorktreeOpenError,
@@ -101,5 +108,88 @@ describe('opening a worktree through the desktop shell', () => {
   it('reads a refusal without a code as the window not being allowed to ask', async () => {
     shellReplies(vi.fn().mockRejectedValue('open_worktree not allowed on window main'));
     await expect(openWorktree('ARC-0001', 'code')).rejects.toThrow(WorktreeUnavailableError);
+  });
+});
+
+describe('update calls of the desktop shell', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+  });
+
+  const NOTICE = {
+    available: { version: '0.9.0', notes: 'Fixed' },
+    installed: null,
+    installing: false,
+  };
+
+  it('are no-ops and a missing notice in a plain browser', async () => {
+    expect(canAnnounceUpdates()).toBe(false);
+    await expect(updateNotice()).resolves.toBeNull();
+    await expect(installUpdate()).resolves.toBeUndefined();
+    await expect(dismissUpdate('0.9.0')).resolves.toBeUndefined();
+    await expect(dismissWhatsNew()).resolves.toBeUndefined();
+  });
+
+  it('read the notice the shell gives', async () => {
+    const invoke = vi.fn(() => Promise.resolve(NOTICE));
+    shellReplies(invoke);
+    expect(canAnnounceUpdates()).toBe(true);
+    await expect(updateNotice()).resolves.toEqual(NOTICE);
+    expect(invoke).toHaveBeenCalledWith('update_notice', undefined);
+  });
+
+  it('read a note installed and an install under way', async () => {
+    const answer = {
+      available: null,
+      installed: { version: '0.8.0', notes: '' },
+      installing: true,
+    };
+    shellReplies(() => Promise.resolve(answer));
+    await expect(updateNotice()).resolves.toEqual(answer);
+  });
+
+  it('refuse a notice of another shape', async () => {
+    for (const answer of [
+      null,
+      'text',
+      {},
+      { ...NOTICE, installing: 'no' },
+      { ...NOTICE, available: { version: 9, notes: '' } },
+      { ...NOTICE, installed: { version: '1' } },
+      { available: null, installing: false },
+    ]) {
+      shellReplies(() => Promise.resolve(answer));
+      await expect(updateNotice()).rejects.toThrow(UpdateShellError);
+    }
+  });
+
+  it('name only the version for Later and nothing for the other commands', async () => {
+    const invoke = vi.fn(() => Promise.resolve(null));
+    shellReplies(invoke);
+    await installUpdate();
+    await dismissUpdate('0.9.0');
+    await dismissWhatsNew();
+    expect(invoke.mock.calls).toEqual([
+      ['install_update', undefined],
+      ['dismiss_update', { version: '0.9.0' }],
+      ['dismiss_whats_new', undefined],
+    ]);
+  });
+
+  it('pass on the message the shell gives with its code', async () => {
+    shellReplies(vi.fn().mockRejectedValue({ code: 'nothing-found', message: 'No update.' }));
+    const failure = await installUpdate().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(UpdateShellError);
+    expect(failure).not.toBeInstanceOf(UpdateUnavailableError);
+    expect(failure).toHaveProperty('message', 'No update.');
+    await expect(updateNotice()).rejects.toThrow('No update.');
+  });
+
+  it('read a refusal without a code as a shell that has no updates', async () => {
+    shellReplies(vi.fn().mockRejectedValue('update_notice not allowed on window main'));
+    await expect(updateNotice()).resolves.toBeNull();
+    await expect(installUpdate()).rejects.toThrow(UpdateUnavailableError);
+    await expect(dismissUpdate('0.9.0')).rejects.toThrow(UpdateUnavailableError);
+    await expect(dismissWhatsNew()).rejects.toThrow(UpdateUnavailableError);
   });
 });
