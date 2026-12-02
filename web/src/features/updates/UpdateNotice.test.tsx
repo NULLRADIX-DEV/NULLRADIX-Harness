@@ -3,7 +3,11 @@ import { userEvent } from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { UpdateNote, UpdateNotice as Notice } from '../../shared/lib/desktop';
+import {
+  UpdateShellError,
+  type UpdateNote,
+  type UpdateNotice as Notice,
+} from '../../shared/lib/desktop';
 import { createQueryClient } from '../../app/queryClient';
 import { UpdateNotice } from './UpdateNotice';
 
@@ -27,9 +31,12 @@ function fakeShell(start: Partial<Notice> = {}) {
         state.notice = { ...state.notice, installing: true };
         return Promise.resolve(null);
       case 'dismiss_update':
-        if (state.notice.available?.version === args?.['version']) {
-          state.notice = { ...state.notice, available: null };
+        if (state.notice.available?.version !== args?.['version']) {
+          return Promise.reject(
+            Object.assign(new Error('There is no update to act on.'), { code: 'nothing-found' }),
+          );
         }
+        state.notice = { ...state.notice, available: null };
         return Promise.resolve(null);
       case 'dismiss_whats_new':
         state.notice = { ...state.notice, installed: null };
@@ -157,6 +164,47 @@ describe('UpdateNotice', () => {
     fireEvent.focus(window);
     expect(await screen.findByRole('alert')).toHaveTextContent('The update did not install');
     expect(screen.getByRole('button', { name: 'Install now' })).toBeEnabled();
+  });
+
+  it('closes a dialog whose update the shell no longer offers without asking the shell', async () => {
+    const { state, invoke } = fakeShell({ available: AVAILABLE });
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Install now' }));
+    await screen.findByRole('button', { name: 'Installing...' });
+    // the install failed and the shell dropped the update
+    state.notice = { available: null, installed: null, installing: false };
+    fireEvent.focus(window);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The update did not install');
+    await userEvent.click(screen.getByRole('button', { name: 'Later' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(commandsOf(invoke, 'dismiss_update')).toHaveLength(0);
+  });
+
+  it('puts the focus on Later, never on the install action', async () => {
+    for (const notes of ['', '[the board](https://example.com)']) {
+      fakeShell({ available: { version: '0.9.0', notes } });
+      const view = mount();
+      await screen.findByRole('dialog');
+      expect(screen.getByRole('button', { name: 'Later' })).toHaveFocus();
+      expect(screen.getByRole('button', { name: 'Install now' })).not.toHaveFocus();
+      view.unmount();
+    }
+  });
+
+  it('logs a notice the page cannot read instead of ignoring it', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    Reflect.set(window, '__TAURI_INTERNALS__', { invoke: () => Promise.resolve({ available: 3 }) });
+    try {
+      mount();
+      await waitFor(() => {
+        expect(logged).toHaveBeenCalledWith(expect.any(UpdateShellError));
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('shows what the last update changed until Close', async () => {

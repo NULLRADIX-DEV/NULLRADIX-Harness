@@ -31,7 +31,10 @@ function useShellNotice(fast: boolean) {
     refetchInterval: fast ? INSTALL_WATCH_MS : REFRESH_MS,
     retry: false,
   });
-  const { refetch } = query;
+  const { refetch, error } = query;
+  useEffect(() => {
+    if (error !== null) console.error(error);
+  }, [error]);
   useEffect(() => {
     const onFocus = () => void refetch();
     const onVisible = () => {
@@ -91,7 +94,7 @@ function AvailableDialog({
         <Button type="submit" variant="primary" disabled={installing}>
           {installing ? 'Installing...' : 'Install now'}
         </Button>
-        <Button type="button" disabled={installing} onClick={later}>
+        <Button type="button" autoFocus disabled={installing} onClick={later}>
           Later
         </Button>
       </div>
@@ -160,6 +163,16 @@ export function UpdateNotice() {
     }
   }
 
+  function later(note: UpdateNote) {
+    // an update the shell no longer offers has nothing to put off; the dialog only closes
+    if (run !== null && notice?.available?.version !== note.version) {
+      setProblem(null);
+      setRun(null);
+      return;
+    }
+    void settle(() => dismissUpdate(note.version));
+  }
+
   async function settle(call: () => Promise<void>) {
     setProblem(null);
     try {
@@ -179,7 +192,9 @@ export function UpdateNotice() {
         installing={installing}
         problem={failure}
         onInstall={() => void install(offered)}
-        onLater={() => void settle(() => dismissUpdate(offered.version))}
+        onLater={() => {
+          later(offered);
+        }}
       />
     );
   }

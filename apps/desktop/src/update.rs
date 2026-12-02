@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use tauri::menu::MenuItem;
@@ -64,6 +64,8 @@ impl Reason {
 pub(crate) enum Action {
     Check,
     Install,
+    /// A look for a newer version while one is on offer; the offer stays meanwhile.
+    Recheck,
 }
 
 /// How a look at the server ended.
@@ -173,6 +175,9 @@ impl Updates {
     fn press(&self, only: Option<Action>) -> Option<(Action, Option<Update>)> {
         let mut inner = self.lock();
         let (action, next) = inner.state.press()?;
+        if only == Some(Action::Check) && action == Action::Install {
+            return Some((Action::Recheck, inner.found.clone()));
+        }
         if only.is_some_and(|only| only != action) {
             return None;
         }
@@ -218,6 +223,23 @@ impl Updates {
         }
     }
 
+    /// A newer version replaces the one on offer; false when nothing is on offer or it is the same.
+    fn offer_newer(&self, version: &str, found: Option<Update>, notes: String) -> bool {
+        let mut inner = self.lock();
+        let (UpdateState::Found(offered) | UpdateState::Waiting { version: offered }) =
+            &inner.state
+        else {
+            return false;
+        };
+        if offered == version {
+            return false;
+        }
+        inner.state = UpdateState::Found(version.to_owned());
+        inner.found = found;
+        inner.notes = notes;
+        true
+    }
+
     /// "Later": hides the notice of `version` for this run; false when it is not on offer.
     pub(crate) fn dismiss(&self, version: &str) -> bool {
         let mut inner = self.lock();
@@ -236,6 +258,22 @@ impl Updates {
     }
 }
 
+/// Draws the state until a read after the drawing says it is still the current one.
+fn settle(read: impl Fn() -> UpdateState, mut draw: impl FnMut(&UpdateState)) {
+    loop {
+        let state = read();
+        draw(&state);
+        if read() == state {
+            return;
+        }
+    }
+}
+
+/// Shows the current state on the item; another thread may change it while this one draws.
+fn show(item: &MenuItem<Wry>, updates: &Updates) {
+    settle(|| updates.state(), |state| render(item, state));
+}
+
 fn render(item: &MenuItem<Wry>, state: &UpdateState) {
     if let Err(error) = item
         .set_text(state.label())
@@ -245,24 +283,26 @@ fn render(item: &MenuItem<Wry>, state: &UpdateState) {
     }
 }
 
-/// When the next look for an update is due; the clock is passed in, never read here.
+/// When the next look is due; the wall clock is passed in and counts the time a computer slept.
 #[derive(Debug, Clone, Copy)]
 struct Schedule {
-    last: Instant,
+    last: SystemTime,
     every: Duration,
 }
 
 impl Schedule {
-    const fn new(last: Instant, every: Duration) -> Self {
+    const fn new(last: SystemTime, every: Duration) -> Self {
         Self { last, every }
     }
 
-    fn due(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.last) >= self.every
+    /// A clock set back below the last look counts as due; the schedule starts over then.
+    fn due(&self, now: SystemTime) -> bool {
+        now.duration_since(self.last)
+            .map_or(true, |passed| passed >= self.every)
     }
 
     /// A look at `now` counts, whether or not it found anything.
-    fn looked(&mut self, now: Instant) {
+    fn looked(&mut self, now: SystemTime) {
         self.last = now;
     }
 }
@@ -275,10 +315,10 @@ pub(crate) fn start(app: &AppHandle, item: &MenuItem<Wry>) {
     run(app, item, Some(Action::Check), false);
     let (app, item) = (app.clone(), item.clone());
     thread::spawn(move || {
-        let mut schedule = Schedule::new(Instant::now(), CHECK_EVERY);
+        let mut schedule = Schedule::new(SystemTime::now(), CHECK_EVERY);
         loop {
             thread::sleep(POLL);
-            let now = Instant::now();
+            let now = SystemTime::now();
             if schedule.due(now) {
                 schedule.looked(now);
                 run(&app, &item, Some(Action::Check), false);
@@ -303,10 +343,11 @@ fn run(app: &AppHandle, item: &MenuItem<Wry>, only: Option<Action>, asked: bool)
     let Some((action, found)) = updates.press(only) else {
         return false;
     };
-    render(item, &updates.state());
+    show(item, &updates);
     let (app, item) = (app.clone(), item.clone());
     thread::spawn(move || match action {
         Action::Check => check(&app, &item, &updates, asked),
+        Action::Recheck => recheck(&app, &item, &updates),
         Action::Install => {
             if let Some(update) = found {
                 install(&app, &item, &updates, &update);
@@ -334,9 +375,27 @@ fn check(app: &AppHandle, item: &MenuItem<Wry>, updates: &Updates, asked: bool) 
             (Checked::Failed, None)
         }
     };
-    let state = after_check(checked, asked);
-    updates.set(state.clone(), found);
-    render(item, &state);
+    updates.set(after_check(checked, asked), found);
+    show(item, updates);
+}
+
+/// A scheduled look while an update is on offer: only a newer version changes the offer.
+fn recheck(app: &AppHandle, item: &MenuItem<Wry>, updates: &Updates) {
+    let looked = app
+        .updater()
+        .and_then(|updater| tauri::async_runtime::block_on(updater.check()));
+    match looked {
+        Ok(Some(update)) => {
+            let notes = whatsnew::cap_notes(update.body.as_deref().unwrap_or_default());
+            let version = update.version.clone();
+            if updates.offer_newer(&version, Some(update), notes) {
+                crate::report_info(&format!("update {version} found while an older one waited"));
+            }
+        }
+        Ok(None) => {}
+        Err(error) => crate::report_failure(&UpdateError::Check(error)),
+    }
+    show(item, updates);
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -429,8 +488,8 @@ fn install(app: &AppHandle, item: &MenuItem<Wry>, updates: &Updates, update: &Up
         )),
     }
     let (state, keep) = blocked.outcome(&update.version);
-    updates.set(state.clone(), keep.then(|| update.clone()));
-    render(item, &state);
+    updates.set(state, keep.then(|| update.clone()));
+    show(item, updates);
     if blocked.daemon_may_be_down() {
         crate::reconnect(app);
     }
@@ -617,10 +676,88 @@ mod tests {
         assert_eq!(updates.state(), UpdateState::Failed(Reason::Check));
         assert!(updates.press(Some(Action::Check)).is_some());
         assert_eq!(updates.state(), UpdateState::Checking);
-        let found = Updates::new(true);
-        found.set(UpdateState::Found(version()), None);
-        assert!(found.press(Some(Action::Check)).is_none());
-        assert_eq!(found.state(), UpdateState::Found(version()));
+        let installing = Updates::new(true);
+        installing.set(UpdateState::Installing(version()), None);
+        assert!(installing.press(Some(Action::Check)).is_none());
+        assert_eq!(installing.state(), UpdateState::Installing(version()));
+    }
+
+    #[test]
+    fn a_scheduled_look_runs_while_an_update_is_on_offer_and_keeps_the_offer() {
+        for state in [UpdateState::Found(version()), waiting()] {
+            let updates = Updates::new(true);
+            updates.store(state.clone(), None, String::from("Notes"));
+            assert!(matches!(
+                updates.press(Some(Action::Check)),
+                Some((Action::Recheck, None))
+            ));
+            // an install click during the look is not refused
+            assert_eq!(updates.state(), state);
+            assert_eq!(updates.notice().available, Some(offer("Notes")));
+        }
+    }
+
+    #[test]
+    fn a_newer_version_replaces_the_offer_and_the_same_one_does_not() {
+        let updates = Updates::new(true);
+        updates.store(UpdateState::Found(version()), None, String::from("Old"));
+        updates.dismiss("0.2.0");
+        assert!(!updates.offer_newer("0.2.0", None, String::from("Same")));
+        assert_eq!(updates.notice().available, None);
+        assert!(updates.offer_newer("0.3.0", None, String::from("New")));
+        assert_eq!(updates.state(), UpdateState::Found(String::from("0.3.0")));
+        assert_eq!(
+            updates.notice().available,
+            Some(Note {
+                version: String::from("0.3.0"),
+                notes: String::from("New"),
+            })
+        );
+        updates.store(waiting(), None, String::new());
+        assert!(updates.offer_newer("0.4.0", None, String::new()));
+        assert_eq!(updates.state(), UpdateState::Found(String::from("0.4.0")));
+    }
+
+    #[test]
+    fn a_newer_version_never_replaces_an_install_or_fills_an_empty_offer() {
+        let updates = Updates::new(true);
+        for state in [
+            UpdateState::Idle,
+            UpdateState::Checking,
+            UpdateState::UpToDate,
+            UpdateState::Installing(version()),
+            UpdateState::Failed(Reason::Download),
+        ] {
+            updates.store(state.clone(), None, String::new());
+            assert!(
+                !updates.offer_newer("0.3.0", None, String::new()),
+                "{state:?}"
+            );
+            assert_eq!(updates.state(), state);
+        }
+    }
+
+    #[test]
+    fn the_item_is_drawn_again_when_the_state_changes_meanwhile() {
+        let reads = std::cell::Cell::new(0);
+        let states = [
+            UpdateState::Idle,
+            UpdateState::Checking,
+            UpdateState::Checking,
+        ];
+        let mut drawn = Vec::new();
+        settle(
+            || {
+                let at = reads.get().min(states.len() - 1);
+                reads.set(reads.get() + 1);
+                states[at].clone()
+            },
+            |state| drawn.push(state.clone()),
+        );
+        assert_eq!(drawn, [UpdateState::Idle, UpdateState::Checking]);
+        let mut once = Vec::new();
+        settle(|| UpdateState::Idle, |state| once.push(state.clone()));
+        assert_eq!(once, [UpdateState::Idle]);
     }
 
     #[test]
@@ -747,7 +884,7 @@ mod tests {
 
     #[test]
     fn the_app_looks_every_six_hours_and_not_sooner() {
-        let start = Instant::now();
+        let start = SystemTime::now();
         let mut schedule = Schedule::new(start, CHECK_EVERY);
         assert_eq!(CHECK_EVERY, Duration::from_hours(6));
         assert!(!schedule.due(start));
@@ -759,7 +896,12 @@ mod tests {
         schedule.looked(woke);
         assert!(!schedule.due(woke + Duration::from_mins(359)));
         assert!(schedule.due(woke + CHECK_EVERY));
-        // a clock that reads earlier than the last look is not due
-        assert!(!schedule.due(start));
+    }
+
+    #[test]
+    fn a_clock_set_back_makes_the_look_due() {
+        let last = SystemTime::now();
+        let schedule = Schedule::new(last, CHECK_EVERY);
+        assert!(schedule.due(last - Duration::from_mins(1)));
     }
 }
