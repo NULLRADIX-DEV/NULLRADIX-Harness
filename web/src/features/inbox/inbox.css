@@ -55,6 +55,11 @@
   --inbox-color: var(--status-in-planning);
 }
 
+.inbox-row.is-focused {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .inbox-row.drop-target {
   box-shadow: 0 -3px 0 var(--accent);
 }

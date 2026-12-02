@@ -3,11 +3,12 @@ import { Badge } from '../../shared/ui/Badge';
 import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
+import { useShortcut } from '../palette/shortcuts';
 import { BOARD_PARAM, NOTES_PARAM, TICKET_PARAM } from '../board/BoardPage';
 import '../board/board.css';
 import { QUESTION_PARAM } from '../questions/QuestionsPage';
@@ -55,6 +56,7 @@ interface RowProps {
   index: number;
   count: number;
   reorderable: boolean;
+  focused: boolean;
   onDragStart: (key: string) => void;
   onDragEnd: () => void;
   onDrop: (key: string) => void;
@@ -66,6 +68,7 @@ function InboxRow({
   index,
   count,
   reorderable,
+  focused,
   onDragStart,
   onDragEnd,
   onDrop,
@@ -113,8 +116,9 @@ function InboxRow({
       : '';
   return (
     <li
-      className={`inbox-row kind-${item.kind}${over ? ' drop-target' : ''}`}
+      className={`inbox-row kind-${item.kind}${over ? ' drop-target' : ''}${focused ? ' is-focused' : ''}`}
       data-key={key}
+      aria-current={focused ? 'true' : undefined}
       {...dragProps}
     >
       <div className="inbox-main">
@@ -186,11 +190,54 @@ export function InboxPage() {
   const list = useRef<HTMLOListElement>(null);
   const refocus = useRef<{ key: string; button: 'up' | 'down' } | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const navigate = useNavigate();
+  // the row the keys act on, by entry key
+  const [cursor, setCursor] = useState<string | null>(null);
 
   const data = inbox.data;
   const items = useMemo(() => data?.items ?? [], [data]);
   const shown = kinds.length > 0 ? items.filter((item) => kinds.includes(item.kind)) : items;
   const filtering = boardId !== null || kinds.length > 0;
+  const cursorAt = shown.findIndex((item) => entryKey(item) === cursor);
+
+  function moveCursor(by: 1 | -1) {
+    const at = cursorAt < 0 ? (by > 0 ? 0 : shown.length - 1) : cursorAt + by;
+    const item = shown[Math.max(0, Math.min(shown.length - 1, at))];
+    if (!item) return;
+    // a button left focused would take the Enter meant for the row
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setCursor(entryKey(item));
+    [...(list.current?.children ?? [])]
+      .find((row) => row instanceof HTMLElement && row.dataset['key'] === entryKey(item))
+      ?.scrollIntoView({ block: 'nearest' });
+  }
+  useShortcut({
+    keys: 'j',
+    label: 'Next entry',
+    group: 'Inbox',
+    run: () => {
+      moveCursor(1);
+    },
+  });
+  useShortcut({
+    keys: 'k',
+    label: 'Previous entry',
+    group: 'Inbox',
+    run: () => {
+      moveCursor(-1);
+    },
+  });
+  useShortcut({
+    keys: 'enter',
+    label: 'Open the entry',
+    group: 'Inbox',
+    shown: ['Enter'],
+    enabled: cursorAt >= 0,
+    run: () => {
+      const item = shown[cursorAt];
+      if (item) void navigate(inboxTarget(item));
+    },
+  });
 
   // A moved row keeps the keyboard focus on its button, as far as it still works.
   useEffect(() => {
@@ -347,6 +394,7 @@ export function InboxPage() {
               index={index}
               count={shown.length}
               reorderable={!filtering}
+              focused={index === cursorAt}
               onDragStart={(key) => {
                 dragged.current = key;
               }}

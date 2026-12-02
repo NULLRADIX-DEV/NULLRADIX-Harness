@@ -29,6 +29,8 @@ import { TicketWork } from './TicketWork';
 import { InlineDraftContext, useDraft, useInlineDirty } from './useDraft';
 import { useTicketActions, type TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
+import { useShortcut } from '../palette/shortcuts';
+import type { Neighbours } from './columnNeighbours';
 
 const DISCARD_TICKET = 'This ticket has unsaved changes. Discard them and close it?';
 
@@ -276,10 +278,12 @@ function TicketView({
 // The board stays interactive around the ticket panel.
 export function TicketPanel({
   ticketKey,
+  neighbours,
   onClose,
   onOpen,
 }: {
   ticketKey: string;
+  neighbours?: Neighbours;
   onClose: () => void;
   onOpen: (key: string) => void;
 }) {
@@ -335,6 +339,29 @@ export function TicketPanel({
   function close() {
     leaveTicket(onClose);
   }
+
+  function go(key: string | null | undefined) {
+    if (key)
+      leaveTicket(() => {
+        onOpen(key);
+      });
+  }
+  useShortcut({
+    keys: 'j',
+    label: 'Next ticket in the column',
+    group: 'Ticket panel',
+    run: () => {
+      go(neighbours?.next);
+    },
+  });
+  useShortcut({
+    keys: 'k',
+    label: 'Previous ticket in the column',
+    group: 'Ticket panel',
+    run: () => {
+      go(neighbours?.previous);
+    },
+  });
 
   const dismissOutside = useEffectEvent((event: MouseEvent, previous: HTMLElement | null) => {
     if (drafts.current.size > 0) {

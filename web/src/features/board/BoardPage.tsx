@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
+import { cardsQuery } from '../tickets/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
@@ -15,6 +16,7 @@ import { pickBoard } from './boardChoice';
 import { chooseBoardId, useBoardChoice } from './useBoardChoice';
 import { NewTicketDialog } from './NewTicketDialog';
 import { TicketPanel } from './TicketPanel';
+import { columnNeighbours } from './columnNeighbours';
 import './board.css';
 import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
@@ -86,6 +88,8 @@ export function BoardPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
   const openKey = searchParams.get(TICKET_PARAM);
+  const cards = useQuery({ ...cardsQuery(board?.id ?? ''), enabled: board !== undefined });
+  const neighbours = columnNeighbours(cards.data, openKey);
   // a dialog asked for by link waits until the boards are known, then opens once per visit
   const [opened, setOpened] = useState<string | null>(null);
   const asked = (param: string) => searchParams.get(param) === '1' && boards.data !== undefined;
@@ -207,6 +211,7 @@ export function BoardPage() {
         <IconButton
           icon="add"
           label="New ticket"
+          shortcut="C"
           type="button"
           variant="primary"
           disabled={!board}
@@ -308,7 +313,13 @@ export function BoardPage() {
         />
       )}
       {openKey !== null && (
-        <TicketPanel key={openKey} ticketKey={openKey} onClose={closeTicket} onOpen={openTicket} />
+        <TicketPanel
+          key={openKey}
+          ticketKey={openKey}
+          neighbours={neighbours}
+          onClose={closeTicket}
+          onOpen={openTicket}
+        />
       )}
     </div>
   );
