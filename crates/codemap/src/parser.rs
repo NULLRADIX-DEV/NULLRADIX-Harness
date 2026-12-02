@@ -75,11 +75,13 @@ impl CodeParser for TreeSitterParser {
             parser.reset();
             tree.ok_or_else(|| ParseError("parsing took too long".to_owned()))
         })?;
-        Ok(match input.language {
-            CodeLanguage::Rust => rust::extract(&text, &tree, input.path, input.packages),
+        // the walk over the tree answers to the same deadline as the parse
+        let parsed = match input.language {
+            CodeLanguage::Rust => rust::extract(&text, &tree, input.path, input.packages, deadline),
             CodeLanguage::TypeScript | CodeLanguage::Tsx | CodeLanguage::JavaScript => {
-                script::extract(&text, &tree, input.path)
+                script::extract(&text, &tree, input.path, deadline)
             }
-        })
+        };
+        parsed.ok_or_else(|| ParseError("reading the tree took too long".to_owned()))
     }
 }

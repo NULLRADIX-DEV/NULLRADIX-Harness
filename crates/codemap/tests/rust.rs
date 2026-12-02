@@ -431,3 +431,54 @@ fn a_parse_that_takes_too_long_is_given_up() {
     });
     assert!(result.is_err());
 }
+
+#[test]
+fn a_use_inside_an_inline_module_is_seen_by_that_module_only() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "mod a { use crate::x::Helper; pub fn f() { Helper::go(); } }\nmod b { pub fn g() { Helper::go(); } }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::a::f", EdgeKind::Calls),
+        vec![edge("go", Some("nullradix_app::x::Helper::go"))]
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::b::g", EdgeKind::Calls),
+        Vec::new()
+    );
+}
+
+#[test]
+fn a_glob_import_opens_names_in_its_own_module_only() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "fn top() { build(); }\nmod tests { use super::*; fn check() { build(); } }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::top", EdgeKind::Calls),
+        Vec::new()
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::tests::check", EdgeKind::Calls),
+        vec![edge("build", Some("nullradix_app::m::tests::build"))]
+    );
+}
+
+#[test]
+fn a_deeply_nested_file_is_given_up_at_its_deadline() {
+    let code = format!(
+        "fn f() {{ {}1{} }}\n",
+        "(".repeat(200_000),
+        ")".repeat(200_000)
+    );
+    let started = std::time::Instant::now();
+    let result =
+        TreeSitterParser::with_timeout(std::time::Duration::from_millis(20)).parse(&ParseInput {
+            path: "a.rs",
+            language: CodeLanguage::Rust,
+            source: code.as_bytes(),
+            packages: &[],
+        });
+    assert!(result.is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+}

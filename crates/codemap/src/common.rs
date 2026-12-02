@@ -1,6 +1,7 @@
 //! What the language extractors share: the collected symbols and references, and tree walking.
 
 use std::collections::HashSet;
+use std::time::Instant;
 
 use nullradix_domain::{
     DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, ParsedEdge, ParsedFile, ParsedSymbol,
@@ -167,23 +168,56 @@ pub(crate) enum Next<'t, C> {
 pub(crate) trait Visit<'t> {
     type Ctx: Copy;
 
-    fn visit(&mut self, node: Node<'t>, ctx: Self::Ctx) -> Next<'t, Self::Ctx>;
+    /// `parent` is the node `node` was reached from, so no visit climbs the tree itself.
+    fn visit(
+        &mut self,
+        node: Node<'t>,
+        ctx: Self::Ctx,
+        parent: Option<Node<'t>>,
+    ) -> Next<'t, Self::Ctx>;
 }
 
-/// Visits a tree in source order without recursion, so no input can exhaust the stack.
-pub(crate) fn walk<'t, V: Visit<'t>>(visitor: &mut V, root: Node<'t>, ctx: V::Ctx) {
-    let mut stack = vec![(root, ctx)];
-    while let Some((node, ctx)) = stack.pop() {
-        match visitor.visit(node, ctx) {
+/// Nodes handled between two looks at the clock.
+pub(crate) const CLOCK_EVERY: usize = 256;
+
+/// Visits a tree in source order without recursion, so no input can exhaust the stack; false
+/// when the deadline passed first.
+pub(crate) fn walk<'t, V: Visit<'t>>(
+    visitor: &mut V,
+    root: Node<'t>,
+    ctx: V::Ctx,
+    deadline: Instant,
+) -> bool {
+    let mut stack = vec![(root, ctx, None)];
+    let mut handled = 0_usize;
+    while let Some((node, ctx, parent)) = stack.pop() {
+        handled += 1;
+        if handled % CLOCK_EVERY == 0 && Instant::now() >= deadline {
+            return false;
+        }
+        match visitor.visit(node, ctx, parent) {
             Next::Skip => {}
             Next::Children(child_ctx) => {
                 let mut cursor = node.walk();
                 let children: Vec<Node<'t>> = node.children(&mut cursor).collect();
-                stack.extend(children.into_iter().rev().map(|child| (child, child_ctx)));
+                stack.extend(
+                    children
+                        .into_iter()
+                        .rev()
+                        .map(|child| (child, child_ctx, Some(node))),
+                );
             }
-            Next::Nodes(nodes) => stack.extend(nodes.into_iter().rev()),
+            Next::Nodes(nodes) => {
+                stack.extend(
+                    nodes
+                        .into_iter()
+                        .rev()
+                        .map(|(child, ctx)| (child, ctx, Some(node))),
+                );
+            }
         }
     }
+    true
 }
 
 #[cfg(test)]
@@ -282,7 +316,7 @@ mod tests {
         impl<'t> Visit<'t> for Count {
             type Ctx = ();
 
-            fn visit(&mut self, _: Node<'t>, (): ()) -> Next<'t, ()> {
+            fn visit(&mut self, _: Node<'t>, (): (), _: Option<Node<'t>>) -> Next<'t, ()> {
                 self.0 += 1;
                 Next::Children(())
             }
@@ -291,7 +325,58 @@ mod tests {
         let code = format!("fn a() {{ {}1{} }}", "(".repeat(2000), ")".repeat(2000));
         let tree = parsed(&code);
         let mut count = Count(0);
-        walk(&mut count, tree.root_node(), ());
+        let far = Instant::now() + std::time::Duration::from_secs(600);
+        assert!(walk(&mut count, tree.root_node(), (), far));
         assert!(count.0 > 4000);
+    }
+
+    #[test]
+    fn a_walk_past_its_deadline_stops_and_says_so() {
+        struct Count(usize);
+
+        impl<'t> Visit<'t> for Count {
+            type Ctx = ();
+
+            fn visit(&mut self, _: Node<'t>, (): (), _: Option<Node<'t>>) -> Next<'t, ()> {
+                self.0 += 1;
+                Next::Children(())
+            }
+        }
+
+        let code = format!("fn a() {{ {}1{} }}", "(".repeat(5000), ")".repeat(5000));
+        let tree = parsed(&code);
+        let mut count = Count(0);
+        assert!(!walk(&mut count, tree.root_node(), (), Instant::now()));
+        assert!(
+            count.0 <= CLOCK_EVERY,
+            "stopped at the first look at the clock"
+        );
+    }
+
+    #[test]
+    fn a_visit_is_told_the_node_it_came_from() {
+        struct Parents(Vec<(String, Option<String>)>);
+
+        impl<'t> Visit<'t> for Parents {
+            type Ctx = ();
+
+            fn visit(&mut self, node: Node<'t>, (): (), parent: Option<Node<'t>>) -> Next<'t, ()> {
+                self.0.push((
+                    node.kind().to_owned(),
+                    parent.map(|parent| parent.kind().to_owned()),
+                ));
+                Next::Children(())
+            }
+        }
+
+        let tree = parsed("fn a() {}");
+        let mut seen = Parents(Vec::new());
+        let far = Instant::now() + std::time::Duration::from_secs(600);
+        walk(&mut seen, tree.root_node(), (), far);
+        assert_eq!(seen.0[0], ("source_file".to_owned(), None));
+        assert_eq!(
+            seen.0[1],
+            ("function_item".to_owned(), Some("source_file".to_owned()))
+        );
     }
 }

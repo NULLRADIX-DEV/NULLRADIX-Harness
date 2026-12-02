@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use nullradix_domain::{CodePackage, EdgeKind, ParsedFile, SymbolKind, crate_ident, rust_module};
 use tree_sitter::{Node, Tree};
 
-use crate::common::{NewSymbol, Next, Sink, Visit, line_at, walk};
+use std::time::Instant;
+
+use crate::common::{CLOCK_EVERY, NewSymbol, Next, Sink, Visit, line_at, walk};
 
 /// Segments a `use` path may have; longer ones are not followed.
 const USE_DEPTH_MAX: usize = 64;
@@ -37,9 +39,11 @@ struct Extractor<'s> {
     sink: Sink<'s>,
     crate_name: String,
     local_crates: HashSet<String>,
-    bindings: HashMap<String, String>,
-    declared: HashSet<String>,
-    has_glob: bool,
+    /// The names each module brings in, by the module's path.
+    bindings: HashMap<String, HashMap<String, String>>,
+    declared: HashMap<String, HashSet<String>>,
+    /// Modules with a glob import.
+    globs: HashSet<String>,
     containers: Vec<Container>,
     types: HashMap<String, usize>,
 }
@@ -56,7 +60,8 @@ pub(crate) fn extract(
     tree: &Tree,
     path: &str,
     packages: &[CodePackage],
-) -> ParsedFile {
+    deadline: Instant,
+) -> Option<ParsedFile> {
     let module = rust_module(path, packages);
     let crate_name = module.crate_name.clone();
     let mut local_crates: HashSet<String> = packages
@@ -69,13 +74,14 @@ pub(crate) fn extract(
         crate_name,
         local_crates,
         bindings: HashMap::new(),
-        declared: HashSet::new(),
-        has_glob: false,
+        declared: HashMap::new(),
+        globs: HashSet::new(),
         containers: Vec::new(),
         types: HashMap::new(),
     };
     let root = tree.root_node();
     let qualified = module.qualified();
+    let qualified_root = qualified.clone();
     let name = module
         .path
         .last()
@@ -90,18 +96,22 @@ pub(crate) fn extract(
         header_end: Some(root.start_byte()),
         doc,
     }) else {
-        return extractor.sink.finish();
+        return Some(extractor.sink.finish());
     };
     extractor.types.insert(qualified, file_module);
-    extractor.scan(root, &module.crate_name, &module.path);
+    if !extractor.scan(root, &qualified_root, deadline) {
+        return None;
+    }
     let ctx = Ctx {
         owner: file_module,
         module: file_module,
         container: None,
         in_fn: false,
     };
-    walk(&mut extractor, root, ctx);
-    extractor.sink.finish()
+    if !walk(&mut extractor, root, ctx, deadline) {
+        return None;
+    }
+    Some(extractor.sink.finish())
 }
 
 /// The first line of the `//!` comment a file starts with.
@@ -178,45 +188,40 @@ impl<'s> Extractor<'s> {
         Some(reversed)
     }
 
-    /// The module chain of a node: the crate and the inline modules around it.
-    fn module_of(&self, node: Node<'_>, crate_name: &str, file_path: &[String]) -> String {
-        let mut inline = Vec::new();
-        let mut parent = node.parent();
-        while let Some(current) = parent {
-            if current.kind() == "mod_item"
-                && current.child_by_field_name("body").is_some()
-                && let Some(name) = current.child_by_field_name("name")
-            {
-                inline.push(self.text(name).to_owned());
+    /// Reads the names each module declares and the `use` items it brings in; false when the
+    /// deadline passed first.
+    fn scan(&mut self, root: Node<'_>, module: &str, deadline: Instant) -> bool {
+        // the module of a node is the index of its path in `modules`
+        let mut modules = vec![module.to_owned()];
+        let mut stack = vec![(root, 0_usize)];
+        let mut handled = 0_usize;
+        while let Some((node, current)) = stack.pop() {
+            handled += 1;
+            if handled % CLOCK_EVERY == 0 && Instant::now() >= deadline {
+                return false;
             }
-            parent = current.parent();
-        }
-        inline.reverse();
-        let mut path = join(crate_name, file_path);
-        for segment in inline {
-            path.push_str("::");
-            path.push_str(&segment);
-        }
-        path
-    }
-
-    /// Reads the names the file declares and the `use` items it brings in, wherever they stand.
-    fn scan(&mut self, root: Node<'_>, crate_name: &str, file_path: &[String]) {
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
+            let mut inner = current;
             match node.kind() {
                 "struct_item" | "union_item" | "enum_item" | "trait_item" | "type_item"
                 | "function_item" | "const_item" | "static_item" | "mod_item"
                 | "macro_definition" => {
                     if let Some(name) = node.child_by_field_name("name") {
-                        self.declared.insert(self.text(name).to_owned());
+                        let name = self.text(name).to_owned();
+                        if node.kind() == "mod_item" && node.child_by_field_name("body").is_some() {
+                            modules.push(format!("{}::{name}", modules[current]));
+                            inner = modules.len() - 1;
+                        }
+                        self.declared
+                            .entry(modules[current].clone())
+                            .or_default()
+                            .insert(name);
                     }
                 }
                 "use_declaration" => {
-                    let module = self.module_of(node, crate_name, file_path);
+                    let module = modules[current].clone();
                     for item in self.use_items(node) {
                         if item.glob {
-                            self.has_glob = true;
+                            self.globs.insert(module.clone());
                             continue;
                         }
                         let Some(path) = self.absolute(&item.path, &module) else {
@@ -224,7 +229,10 @@ impl<'s> Extractor<'s> {
                         };
                         let local = item.alias.clone().or_else(|| item.path.last().cloned());
                         if let Some(local) = local.filter(|local| local != "_") {
-                            self.bindings.insert(local, path);
+                            self.bindings
+                                .entry(module.clone())
+                                .or_default()
+                                .insert(local, path);
                         }
                     }
                     continue;
@@ -232,8 +240,20 @@ impl<'s> Extractor<'s> {
                 _ => {}
             }
             let mut cursor = node.walk();
-            stack.extend(node.children(&mut cursor));
+            stack.extend(node.children(&mut cursor).map(|child| (child, inner)));
         }
+        true
+    }
+
+    /// The path a name of `module` was brought in as.
+    fn bound(&self, module: &str, name: &str) -> Option<&String> {
+        self.bindings.get(module)?.get(name)
+    }
+
+    fn declares(&self, module: &str, name: &str) -> bool {
+        self.declared
+            .get(module)
+            .is_some_and(|names| names.contains(name))
     }
 
     /// The names a `use` declaration brings in, braces unfolded.
@@ -327,7 +347,7 @@ impl<'s> Extractor<'s> {
                 }
                 join(base, &path[at..])
             }
-            _ if self.declared.contains(first) && !self.bindings.contains_key(first) => {
+            _ if self.declares(module, first) && self.bound(module, first).is_none() => {
                 join(module, path)
             }
             _ => join("", path),
@@ -348,11 +368,11 @@ impl<'s> Extractor<'s> {
             "crate" | "self" | "super" => self.absolute(segments, module),
             "Self" => self_type.map(|own| join(own, rest)),
             _ => {
-                if let Some(bound) = self.bindings.get(first) {
+                if let Some(bound) = self.bound(module, first) {
                     return Some(join(bound, rest));
                 }
-                if self.declared.contains(first)
-                    || (globbed && self.has_glob && segments.len() == 1)
+                if self.declares(module, first)
+                    || (globbed && self.globs.contains(module) && segments.len() == 1)
                 {
                     return Some(join(module, segments));
                 }
@@ -626,8 +646,8 @@ impl<'s> Extractor<'s> {
                 // a capitalized name nobody declared is a variant or tuple struct of a prelude
                 let unknown_constructor = segments.len() == 1
                     && segments[0].starts_with(char::is_uppercase)
-                    && !self.bindings.contains_key(&segments[0])
-                    && !self.declared.contains(&segments[0]);
+                    && self.bound(&module, &segments[0]).is_none()
+                    && !self.declares(&module, &segments[0]);
                 if unknown_constructor {
                     return;
                 }
@@ -657,8 +677,8 @@ impl<'s> Extractor<'s> {
         }
     }
 
-    fn type_use(&mut self, node: Node<'_>, ctx: Ctx) {
-        if let Some(parent) = node.parent()
+    fn type_use(&mut self, node: Node<'_>, ctx: Ctx, parent: Option<Node<'_>>) {
+        if let Some(parent) = parent
             && parent
                 .child_by_field_name("name")
                 .is_some_and(|name| name.id() == node.id())
@@ -686,7 +706,7 @@ impl<'s> Extractor<'s> {
 impl<'t> Visit<'t> for Extractor<'_> {
     type Ctx = Ctx;
 
-    fn visit(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
+    fn visit(&mut self, node: Node<'t>, ctx: Ctx, parent: Option<Node<'t>>) -> Next<'t, Ctx> {
         match node.kind() {
             "use_declaration" => {
                 self.use_declaration(node, ctx);
@@ -703,7 +723,7 @@ impl<'t> Visit<'t> for Extractor<'_> {
                 Next::Children(ctx)
             }
             "type_identifier" | "scoped_type_identifier" => {
-                self.type_use(node, ctx);
+                self.type_use(node, ctx, parent);
                 Next::Skip
             }
             _ if ctx.in_fn => Next::Children(ctx),

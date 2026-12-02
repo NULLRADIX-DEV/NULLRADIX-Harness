@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use nullradix_domain::{EdgeKind, ParsedFile, SymbolKind, script_import, script_module};
 use tree_sitter::{Node, Tree};
 
+use std::time::Instant;
+
 use crate::common::{NewSymbol, Next, Sink, Visit, line_at, walk};
 
 /// What an import binds a local name to.
@@ -50,7 +52,12 @@ struct Extractor<'s> {
     classes: Vec<String>,
 }
 
-pub(crate) fn extract(source: &str, tree: &Tree, path: &str) -> ParsedFile {
+pub(crate) fn extract(
+    source: &str,
+    tree: &Tree,
+    path: &str,
+    deadline: Instant,
+) -> Option<ParsedFile> {
     let module = script_module(path);
     let name = module.rsplit('/').next().unwrap_or(&module).to_owned();
     let mut extractor = Extractor {
@@ -71,7 +78,7 @@ pub(crate) fn extract(source: &str, tree: &Tree, path: &str) -> ParsedFile {
         header_end: Some(root.start_byte()),
         doc: String::new(),
     }) else {
-        return extractor.sink.finish();
+        return Some(extractor.sink.finish());
     };
     extractor.scan(root);
     let ctx = Ctx {
@@ -80,8 +87,10 @@ pub(crate) fn extract(source: &str, tree: &Tree, path: &str) -> ParsedFile {
         class: None,
         in_fn: false,
     };
-    walk(&mut extractor, root, ctx);
-    extractor.sink.finish()
+    if !walk(&mut extractor, root, ctx, deadline) {
+        return None;
+    }
+    Some(extractor.sink.finish())
 }
 
 /// The text of a string literal without its quotes.
@@ -537,8 +546,8 @@ impl<'s> Extractor<'s> {
         }
     }
 
-    fn type_use(&mut self, node: Node<'_>, ctx: Ctx) {
-        if node.parent().is_some_and(|parent| {
+    fn type_use(&mut self, node: Node<'_>, ctx: Ctx, parent: Option<Node<'_>>) {
+        if parent.is_some_and(|parent| {
             parent
                 .child_by_field_name("name")
                 .is_some_and(|name| name.id() == node.id())
@@ -749,7 +758,7 @@ impl Extractor<'_> {
 impl<'t> Visit<'t> for Extractor<'_> {
     type Ctx = Ctx;
 
-    fn visit(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
+    fn visit(&mut self, node: Node<'t>, ctx: Ctx, parent: Option<Node<'t>>) -> Next<'t, Ctx> {
         match node.kind() {
             "comment" | "string" | "template_string" | "regex" => Next::Skip,
             "import_statement" => {
@@ -775,7 +784,7 @@ impl<'t> Visit<'t> for Extractor<'_> {
                 Next::Children(ctx)
             }
             "type_identifier" | "nested_type_identifier" => {
-                self.type_use(node, ctx);
+                self.type_use(node, ctx, parent);
                 Next::Skip
             }
             "class_declaration" | "abstract_class_declaration" if !ctx.in_fn => {
@@ -784,9 +793,7 @@ impl<'t> Visit<'t> for Extractor<'_> {
             "interface_declaration" if !ctx.in_fn => self.interface_item(node, ctx),
             "method_definition" if ctx.class.is_some() => self.member(node, ctx, false),
             "method_signature"
-                if node
-                    .parent()
-                    .is_some_and(|parent| parent.kind() == "interface_body") =>
+                if parent.is_some_and(|parent| parent.kind() == "interface_body") =>
             {
                 self.member(node, ctx, false)
             }
