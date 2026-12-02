@@ -3,6 +3,7 @@ import { THEME_LABEL } from '../themes/labels';
 import { useTheme } from '../../shared/ui/ThemeProvider';
 import { ClaudeThemeSection } from '../themes/ClaudeThemeSection';
 import { ThemeSettingsPanel } from '../themes/ThemeSettingsPanel';
+import { FontScaleChoice } from './FontScaleChoice';
 import { ThemeCards } from './ThemeCards';
 
 // plain section, never a slot: the way back must not depend on theme code
@@ -27,6 +28,7 @@ export function AppearanceSection() {
   return (
     <>
       <ThemeChoice />
+      <FontScaleChoice />
       <ThemeSettingsPanel />
       <ClaudeThemeSection />
     </>

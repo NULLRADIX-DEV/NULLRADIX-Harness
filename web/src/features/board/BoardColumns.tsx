@@ -38,7 +38,10 @@ import { useFoldedColumns } from './foldedColumns';
 import { BulkBar } from './BulkBar';
 import { selection, useClearSelectionOn } from './selectionStore';
 import { useBulk } from './useBulk';
+import { useCardEdit, type CardEdit } from './useCardEdit';
 import { useCardMove } from './useCardMove';
+import { useDensity } from './density';
+import { cardEdit } from './editStore';
 
 export const WAITING_HINT =
   'Waiting follows from open dependencies; it changes when they are done.';
@@ -62,6 +65,7 @@ interface CardsProps {
   onMove: (card: Card, target: Column) => void;
   onPick: (card: Card, mode: 'toggle' | 'range') => void;
   groupOf: (card: Card) => readonly Card[];
+  edit: CardEdit;
 }
 
 function itemOf(card: Card, index: number, total: number) {
@@ -96,7 +100,17 @@ function placed(items: readonly VirtualItem[]) {
 }
 
 // A short column: every card is in the page.
-function AllCards({ cards, label, onOpen, work, fresh, onMove, onPick, groupOf }: CardsProps) {
+function AllCards({
+  cards,
+  label,
+  onOpen,
+  work,
+  fresh,
+  onMove,
+  onPick,
+  groupOf,
+  edit,
+}: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
       <Filler />
@@ -110,6 +124,7 @@ function AllCards({ cards, label, onOpen, work, fresh, onMove, onPick, groupOf }
           onMove={onMove}
           onPick={onPick}
           groupOf={groupOf}
+          edit={edit}
           {...itemOf(card, index, cards.length)}
         />
       ))}
@@ -128,6 +143,7 @@ function WindowedCards({
   onMove,
   onPick,
   groupOf,
+  edit,
   scroller,
 }: CardsProps & { scroller: HTMLElement }) {
   const list = useRef<HTMLDivElement>(null);
@@ -169,6 +185,11 @@ function WindowedCards({
     getItemKey: (index) => cards[index]?.key ?? index,
     rangeExtractor: extract,
   });
+  const density = useDensity();
+  // card heights change with the density
+  useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [density, virtualizer]);
   function onFocus(event: FocusEvent<HTMLDivElement>) {
     const item = (event.target as HTMLElement).closest<HTMLElement>('[data-key]');
     setFocusKey(item?.dataset['key'] ?? null);
@@ -202,6 +223,7 @@ function WindowedCards({
               onMove={onMove}
               onPick={onPick}
               groupOf={groupOf}
+              edit={edit}
               {...itemOf(card, item.index, cards.length)}
               ref={virtualizer.measureElement}
               data-index={item.index}
@@ -230,6 +252,7 @@ function BoardColumn({
   onMove,
   onDrop,
   groupOf,
+  edit,
 }: {
   board: Board;
   column: Column;
@@ -247,6 +270,7 @@ function BoardColumn({
   onMove: (card: Card, target: Column) => void;
   onDrop: (card: Card, target: Column, group: readonly Card[]) => void;
   groupOf: (card: Card) => readonly Card[];
+  edit: CardEdit;
 }) {
   // state, not a ref: the list below mounts once the column is in the page
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -382,6 +406,7 @@ function BoardColumn({
                 onMove={onMove}
                 onPick={onPick}
                 groupOf={groupOf}
+                edit={edit}
                 scroller={scroller}
               />
             )
@@ -396,6 +421,7 @@ function BoardColumn({
               onMove={onMove}
               onPick={onPick}
               groupOf={groupOf}
+              edit={edit}
             />
           ))}
       </div>
@@ -425,6 +451,8 @@ export function BoardColumns({
   const container = useRef<HTMLDivElement>(null);
   const move = useCardMove(board.id, onOpen);
   const bulk = useBulk(board.id);
+  const edit = useCardEdit(board.id);
+  const density = useDensity();
   useShortcut({
     keys: '',
     label: 'Move the focused card to the next or previous column',
@@ -490,6 +518,16 @@ export function BoardColumns({
   useEffect(() => {
     if (data) selection.retain(new Set(data.map((card) => card.key)));
   }, [data]);
+  useShortcut({
+    keys: 'e',
+    label: 'Edit the title of the focused card',
+    group: 'Board',
+    shown: ['E', 'F2'],
+    run: () => {
+      const key = document.activeElement?.closest<HTMLElement>('[data-key]')?.dataset['key'];
+      if (key !== undefined) cardEdit.start(key);
+    },
+  });
   useShortcut({
     keys: 'x',
     label: 'Select the focused card',
@@ -559,6 +597,7 @@ export function BoardColumns({
     <div
       ref={container}
       className="columns db-columns"
+      data-density={density}
       onFocus={() => {
         refocus.current = null;
       }}
@@ -574,6 +613,7 @@ export function BoardColumns({
           onMove={moveByKey}
           onDrop={drop}
           groupOf={groupOf}
+          edit={edit}
           cards={shown?.get(column) ?? []}
           total={all?.get(column)?.length ?? 0}
           folded={foldedColumns.has(column)}

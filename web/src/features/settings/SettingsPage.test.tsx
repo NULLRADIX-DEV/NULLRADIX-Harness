@@ -16,7 +16,7 @@ function sectionNav() {
 // Panel names per section; a panel without a heading takes the section name.
 const PANELS: Record<string, string[]> = {
   general: ['General'],
-  appearance: ['Theme', 'Claude theme'],
+  appearance: ['Theme', 'Font size', 'Claude theme'],
   themes: ['Installed themes', 'Theme catalog'],
   snippets: ['CSS snippets'],
   projects: ['Projects'],

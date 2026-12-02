@@ -1520,3 +1520,118 @@
       opacity var(--duration-fast, 120ms) ease;
   }
 }
+
+.card-title-input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-half) var(--space-1);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.card-title-input:focus {
+  outline: 2px solid var(--accent-soft);
+}
+
+button.card-prio {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.card-prio:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.db-prio-menu {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+}
+
+/* Compact: tighter cards with a one-line title; the full title is in the tooltip */
+.db-columns[data-density='compact'] .card {
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+
+.db-columns[data-density='compact'] .db-card-open {
+  gap: var(--space-1);
+}
+
+.db-columns[data-density='compact'] .card-heading {
+  gap: var(--space-half);
+}
+
+.db-columns[data-density='compact'] .card-title {
+  overflow: hidden;
+  font-size: var(--text-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-columns[data-density='compact'] .card-status {
+  margin-top: var(--space-1);
+  padding: var(--space-half) var(--space-1);
+}
+
+.db-columns[data-density='compact'] .card-status-detail {
+  -webkit-line-clamp: 1;
+}
+
+.db-columns[data-density='compact'] .card-footer {
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+}
+
+.db-columns[data-density='compact'] .card-steps,
+.db-columns[data-density='compact'] .card-excerpt {
+  display: none;
+}
+
+.db-columns[data-density='compact'] .card-labels > :is(.badge, .tag) {
+  padding-block: 0;
+  font-size: var(--text-xs);
+}
+
+/* Narrow screens: one column at a time, snapping into place */
+@media (max-width: 700px) {
+  .db-columns {
+    grid-template-columns: repeat(8, 85vw);
+    scroll-snap-type: x mandatory;
+  }
+
+  .db-column {
+    scroll-snap-align: start;
+  }
+}
+
+/* Filters on the left, the density switch on the right */
+.db-filter-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.db-filter-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The priority trigger keeps the badge size, not the button size */
+button.badge.card-prio {
+  border: 0;
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: 20px;
+  cursor: pointer;
+}

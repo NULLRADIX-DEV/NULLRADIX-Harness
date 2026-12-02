@@ -1,4 +1,11 @@
-import { useId, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
@@ -11,6 +18,11 @@ import type { Column, Priority, TicketCard as Card } from '../tickets/queries';
 import { stepTarget } from './dragRules';
 import { dragStore } from './dragStore';
 import { CheckIcon } from '../../shared/ui/icons';
+import { useDensity } from './density';
+import { cardEdit, useIsEditing } from './editStore';
+import { PriorityMenu } from './PriorityMenu';
+import { TitleEdit } from './TitleEdit';
+import type { CardEdit } from './useCardEdit';
 import { selection, useIsSelected } from './selectionStore';
 
 function StepsProgress({ done, total }: { done: number; total: number }) {
@@ -96,6 +108,7 @@ export function TicketCard({
   onMove,
   onPick,
   groupOf,
+  edit,
   ...host
 }: {
   ticket: Card;
@@ -103,11 +116,16 @@ export function TicketCard({
   onMove?: ((card: Card, target: Column) => void) | undefined;
   onPick?: ((card: Card, mode: 'toggle' | 'range') => void) | undefined;
   groupOf?: ((card: Card) => readonly Card[]) | undefined;
+  edit?: CardEdit | undefined;
   work?: ActiveWork | undefined;
   fresh?: boolean;
 } & Omit<HostAttributes, 'as'>) {
   const id = useId();
   const selected = useIsSelected(ticket.key);
+  const editing = useIsEditing(ticket.key) && edit !== undefined;
+  const compact = useDensity() === 'compact';
+  const openRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
   const status = leadingStatus(ticket);
   const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
   const hasFooter =
@@ -122,6 +140,17 @@ export function TicketCard({
     ...(hasFooter ? [`${id}-footer`] : []),
     ...(selected ? [`${id}-selected`] : []),
   ].join(' ');
+  useEffect(
+    () => () => {
+      cardEdit.stop(ticket.key);
+    },
+    [ticket.key],
+  );
+  useEffect(() => {
+    if (editing || !refocus.current) return;
+    refocus.current = false;
+    openRef.current?.focus();
+  }, [editing]);
   function onDragStart(event: DragEvent<HTMLElement>) {
     const node = event.currentTarget;
     event.dataTransfer.effectAllowed = 'move';
@@ -137,13 +166,19 @@ export function TicketCard({
     dragStore.end();
   }
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (plain && event.key === 'F2' && edit) {
+      event.preventDefault();
+      cardEdit.start(ticket.key);
+      return;
+    }
     if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !onMove) return;
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
     const target = stepTarget(ticket, event.key === 'ArrowRight' ? 1 : -1);
     if (target !== null) onMove(ticket, target);
   }
-  function onOpenClick(event: MouseEvent<HTMLButtonElement>) {
+  function onOpenClick(event: MouseEvent<HTMLElement>) {
     const mode = event.ctrlKey || event.metaKey ? 'toggle' : event.shiftKey ? 'range' : null;
     if (mode !== null && onPick) {
       onPick(ticket, mode);
@@ -152,16 +187,62 @@ export function TicketCard({
     selection.clear();
     onOpen(ticket.key);
   }
+  function onShiftDown(event: MouseEvent<HTMLElement>) {
+    // a range click would select text
+    if (event.shiftKey) event.preventDefault();
+  }
+  const heading = (
+    <span className="card-top card-heading">
+      <span className="card-id" id={`${id}-key`}>
+        {ticket.key}
+      </span>
+      {editing ? (
+        <TitleEdit
+          id={`${id}-title`}
+          cardKey={ticket.key}
+          title={ticket.title}
+          onSave={(title) => edit.rename(ticket, title)}
+          onDone={(back) => {
+            refocus.current = back;
+            cardEdit.stop(ticket.key);
+          }}
+        />
+      ) : (
+        <span className="card-title" id={`${id}-title`} title={compact ? ticket.title : undefined}>
+          {ticket.title}
+        </span>
+      )}
+      {status && (
+        <span
+          id={`${id}-status`}
+          className={
+            status.kind === 'waiting'
+              ? 'card-status card-waiting'
+              : `card-status card-status-${status.kind}`
+          }
+        >
+          <Badge as="strong" tone={status.tone}>
+            {status.label}
+          </Badge>
+          {status.detail && (
+            <span className="card-status-detail" title={status.detail}>
+              {status.detail}
+            </span>
+          )}
+        </span>
+      )}
+    </span>
+  );
   return (
     <CardFrame
       {...host}
       as="article"
       data-selected={selected ? 'true' : undefined}
       aria-roledescription="draggable card"
-      draggable={onMove !== undefined}
+      draggable={onMove !== undefined && !editing}
       onDragStart={onMove ? onDragStart : undefined}
       onDragEnd={onMove ? onDragEnd : undefined}
-      onKeyDown={onMove ? onKeyDown : undefined}
+      onKeyDown={onMove || edit ? onKeyDown : undefined}
       className={[
         'card db-card',
         ticket.waiting && 'is-waiting',
@@ -172,69 +253,62 @@ export function TicketCard({
         .filter(Boolean)
         .join(' ')}
     >
-      <button
-        type="button"
-        className="db-card-open"
-        aria-labelledby={`${id}-key ${id}-title`}
-        aria-describedby={description || undefined}
-        onMouseDown={(event) => {
-          // a range click would select text
-          if (event.shiftKey) event.preventDefault();
-        }}
-        onClick={onOpenClick}
-      >
-        <span className="card-top card-heading">
-          <span className="card-id" id={`${id}-key`}>
-            {ticket.key}
-          </span>
-          <span className="card-title" id={`${id}-title`}>
-            {ticket.title}
-          </span>
-          {status && (
-            <span
-              id={`${id}-status`}
-              className={
-                status.kind === 'waiting'
-                  ? 'card-status card-waiting'
-                  : `card-status card-status-${status.kind}`
-              }
-            >
-              <Badge as="strong" tone={status.tone}>
-                {status.label}
-              </Badge>
-              {status.detail && (
-                <span className="card-status-detail" title={status.detail}>
-                  {status.detail}
-                </span>
-              )}
-            </span>
-          )}
-        </span>
-        {work && <RunningRow work={work} id={`${id}-running`} />}
-        {hasFooter && (
-          <span className="card-footer" id={`${id}-footer`}>
-            <span className="chips card-labels">
-              {ticket.priority !== 'normal' && (
+      {editing ? (
+        <div className="db-card-open">
+          {heading}
+          {work && <RunningRow work={work} id={`${id}-running`} />}
+        </div>
+      ) : (
+        <button
+          ref={openRef}
+          type="button"
+          className="db-card-open"
+          aria-labelledby={`${id}-key ${id}-title`}
+          aria-describedby={description || undefined}
+          onMouseDown={onShiftDown}
+          onClick={onOpenClick}
+        >
+          {heading}
+          {work && <RunningRow work={work} id={`${id}-running`} />}
+        </button>
+      )}
+      {hasFooter && (
+        <div
+          className="card-footer"
+          id={`${id}-footer`}
+          // the button above is the keyboard way in; a click here opens like it
+          onMouseDown={onShiftDown}
+          onClick={onOpenClick}
+        >
+          <span className="chips card-labels">
+            {ticket.priority !== 'normal' &&
+              (edit ? (
+                <PriorityMenu
+                  priority={ticket.priority}
+                  tone={PRIORITY_TONE[ticket.priority]}
+                  cardKey={ticket.key}
+                  onPick={(priority) => void edit.setPriority(ticket, priority)}
+                />
+              ) : (
                 <Badge tone={PRIORITY_TONE[ticket.priority]} className={`prio-${ticket.priority}`}>
                   {PRIORITY_LABELS[ticket.priority]}
                 </Badge>
-              )}
-              {ticket.assignee && <Badge>@{ticket.assignee}</Badge>}
-              {attachments.map(({ field, label }) => (
-                <Badge key={field}>{label}</Badge>
               ))}
-              {ticket.labels.map((label) => (
-                <span key={label} className="tag">
-                  {label}
-                </span>
-              ))}
-            </span>
-            {ticket.stepsTotal > 0 && (
-              <StepsProgress done={ticket.stepsDone} total={ticket.stepsTotal} />
-            )}
+            {ticket.assignee && <Badge>@{ticket.assignee}</Badge>}
+            {attachments.map(({ field, label }) => (
+              <Badge key={field}>{label}</Badge>
+            ))}
+            {ticket.labels.map((label) => (
+              <span key={label} className="tag">
+                {label}
+              </span>
+            ))}
           </span>
-        )}
-      </button>
+          {ticket.stepsTotal > 0 && (
+            <StepsProgress done={ticket.stepsDone} total={ticket.stepsTotal} />
+          )}
+        </div>
+      )}
       {selected && (
         <span className="db-card-check" id={`${id}-selected`}>
           <CheckIcon />

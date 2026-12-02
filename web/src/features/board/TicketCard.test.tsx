@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { cardOf, ticket } from '../../test/boardServer';
 import type { ActiveWork } from '../runs/activeWork';
@@ -7,7 +7,7 @@ import { TicketCard } from './TicketCard';
 
 function renderCard(overrides: Partial<Ticket>) {
   render(<TicketCard ticket={cardOf(ticket(overrides))} onOpen={vi.fn()} />);
-  return screen.getByRole('button');
+  return screen.getByRole('article');
 }
 
 describe('TicketCard theme hooks', () => {
@@ -31,7 +31,7 @@ describe('TicketCard theme hooks', () => {
   it('marks the step bar complete only when every step is done', () => {
     const done = renderCard({ stepsDone: 3, stepsTotal: 3 });
     expect(done.querySelector('.card-steps-fill')).toHaveClass('complete');
-    done.remove();
+    cleanup();
     const partly = renderCard({ stepsDone: 1, stepsTotal: 3 });
     expect(partly.querySelector('.card-steps-fill')).not.toHaveClass('complete');
   });
