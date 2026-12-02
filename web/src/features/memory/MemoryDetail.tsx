@@ -11,7 +11,7 @@ import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useToast } from '../../shared/ui/Toast';
-import { MarkdownView } from '../markdown/MarkdownView';
+import { MarkdownView } from '../markdown/lazy';
 import { KIND_LABELS, STATE_LABELS } from './filter';
 import { MemoryEditForm } from './MemoryEditForm';
 import { memoryProblem } from './messages';
