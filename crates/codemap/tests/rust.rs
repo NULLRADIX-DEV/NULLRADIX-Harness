@@ -482,3 +482,28 @@ fn a_deeply_nested_file_is_given_up_at_its_deadline() {
     assert!(result.is_err());
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
 }
+
+#[test]
+fn a_use_or_a_module_inside_a_function_body_stays_in_that_function() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "fn first() { use crate::x::Helper; Helper::go(); }\nfn second() { Helper::go(); helper(); }\nfn third() { mod inner { pub fn deep() {} } inner::deep(); }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::second", EdgeKind::Calls),
+        Vec::new(),
+        "the import of the first function is not seen here"
+    );
+    assert!(
+        !file
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "inner" || symbol.name == "deep"),
+        "a module inside a function is no symbol"
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::third", EdgeKind::Calls),
+        vec![edge("inner::deep", None)],
+        "its names are no names of the module"
+    );
+}

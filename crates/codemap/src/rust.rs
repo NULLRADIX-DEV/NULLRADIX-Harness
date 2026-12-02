@@ -215,6 +215,10 @@ impl<'s> Extractor<'s> {
                             .or_default()
                             .insert(name);
                     }
+                    // what a function body declares or imports is its own, not the module's
+                    if node.kind() == "function_item" {
+                        continue;
+                    }
                 }
                 "use_declaration" => {
                     let module = modules[current].clone();
