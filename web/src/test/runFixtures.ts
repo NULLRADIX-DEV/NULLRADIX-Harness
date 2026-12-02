@@ -1,4 +1,5 @@
 import type { RunDetail, TranscriptLine } from '../features/runs/dispatchQueries';
+import type { Session } from '../features/sessions/queries';
 import type { Run } from '../features/runs/queries';
 
 export const WORK_ID = '0190a0b0-0000-7000-8000-0000000000d1';
@@ -63,4 +64,25 @@ export function transcriptLine(
   extra: Partial<TranscriptLine> = {},
 ): TranscriptLine {
   return { seq, kind, text, ...extra };
+}
+
+export function activeSession(overrides: Partial<Session> = {}): Session {
+  return {
+    id: '0190a0b0-aaaa-7000-8000-000000000001',
+    label: 'ARC-0001: Login',
+    title: 'Login',
+    cwd: '/work/arches',
+    state: 'running',
+    displayState: 'running',
+    listening: true,
+    startedAt: 5_000,
+    lastEventAt: 6_000,
+    endedAt: null,
+    runtimeMs: 1_000,
+    client: 'claude-code',
+    subagents: [],
+    tickets: [{ key: 'ARC-0001', title: 'Login page', status: 'in-progress' }],
+    version: 1,
+    ...overrides,
+  };
 }

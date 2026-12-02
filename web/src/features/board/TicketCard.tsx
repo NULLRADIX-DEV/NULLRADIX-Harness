@@ -3,6 +3,8 @@ import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
+import type { ActiveWork } from '../runs/activeWork';
+import { RunningRow } from '../runs/RunningRow';
 import { waitsForReview } from '../review/reason';
 import { PRIORITY_LABELS } from '../tickets/labels';
 import type { Priority, TicketCard as Card } from '../tickets/queries';
@@ -85,8 +87,13 @@ const ATTACHMENTS = [
 export function TicketCard({
   ticket,
   onOpen,
+  work,
   ...host
-}: { ticket: Card; onOpen: (key: string) => void } & Omit<HostAttributes, 'as'>) {
+}: {
+  ticket: Card;
+  onOpen: (key: string) => void;
+  work?: ActiveWork | undefined;
+} & Omit<HostAttributes, 'as'>) {
   const id = useId();
   const status = leadingStatus(ticket);
   const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
@@ -97,6 +104,7 @@ export function TicketCard({
     attachments.length > 0 ||
     ticket.stepsTotal > 0;
   const description = [
+    ...(work ? [`${id}-running`] : []),
     ...(status ? [`${id}-status`] : []),
     ...(hasFooter ? [`${id}-footer`] : []),
   ].join(' ');
@@ -104,7 +112,9 @@ export function TicketCard({
     <CardFrame
       {...host}
       as="article"
-      className={ticket.waiting ? 'card db-card is-waiting' : 'card db-card'}
+      className={['card db-card', ticket.waiting && 'is-waiting', work && 'is-running']
+        .filter(Boolean)
+        .join(' ')}
     >
       <button
         type="button"
@@ -142,6 +152,7 @@ export function TicketCard({
             </span>
           )}
         </span>
+        {work && <RunningRow work={work} id={`${id}-running`} />}
         {hasFooter && (
           <span className="card-footer" id={`${id}-footer`}>
             <span className="chips card-labels">

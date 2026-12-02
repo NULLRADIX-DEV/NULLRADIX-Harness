@@ -9,6 +9,7 @@ import { dispatcherConfigQuery } from '../dispatcher/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { RUNS_SECTION_ID, RunsSection } from '../runs/RunsSection';
 import { AttentionSummary } from './AttentionSummary';
+import { RunningNow } from './RunningNow';
 import { addDays, formatDay, isoDay } from './format';
 import { boardStatusQuery, statsQuery, type DispatchStats } from './queries';
 import {
@@ -248,6 +249,7 @@ export function DashboardPage({ today }: { today?: Date }) {
         )}
         <DispatcherIndicator />
       </header>
+      <RunningNow />
       <AttentionSummary
         boardId={filter.boardId}
         failedRunsTo={{ search: failedRunsSearch.toString(), hash: runsHash }}

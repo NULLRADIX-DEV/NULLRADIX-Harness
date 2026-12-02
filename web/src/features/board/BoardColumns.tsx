@@ -19,6 +19,7 @@ import {
 import type { Board } from '../boards/queries';
 import { COLUMNS, COLUMN_LABELS, byColumn } from '../tickets/labels';
 import { cardsQuery, type Column, type TicketCard as Card } from '../tickets/queries';
+import { useActiveWork, type ActiveWork } from '../runs/activeWork';
 import { Alert } from '../../shared/ui/Alert';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
@@ -41,6 +42,7 @@ interface CardsProps {
   label: string;
   openKey: string | null;
   onOpen: (key: string) => void;
+  work: ReadonlyMap<string, ActiveWork>;
 }
 
 function itemOf(card: Card, index: number, total: number) {
@@ -75,7 +77,7 @@ function placed(items: readonly VirtualItem[]) {
 }
 
 // A short column: every card is in the page.
-function AllCards({ cards, label, onOpen }: CardsProps) {
+function AllCards({ cards, label, onOpen, work }: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
       <Filler />
@@ -84,6 +86,7 @@ function AllCards({ cards, label, onOpen }: CardsProps) {
           key={card.key}
           ticket={card}
           onOpen={onOpen}
+          work={work.get(card.key)}
           {...itemOf(card, index, cards.length)}
         />
       ))}
@@ -97,6 +100,7 @@ function WindowedCards({
   label,
   openKey,
   onOpen,
+  work,
   scroller,
 }: CardsProps & { scroller: HTMLElement }) {
   const list = useRef<HTMLDivElement>(null);
@@ -166,6 +170,7 @@ function WindowedCards({
             <TicketCard
               ticket={card}
               onOpen={onOpen}
+              work={work.get(card.key)}
               {...itemOf(card, item.index, cards.length)}
               ref={virtualizer.measureElement}
               data-index={item.index}
@@ -183,11 +188,13 @@ function BoardColumn({
   cards,
   openKey,
   onOpen,
+  work,
 }: {
   column: Column;
   cards: readonly Card[];
   openKey: string | null;
   onOpen: (key: string) => void;
+  work: ReadonlyMap<string, ActiveWork>;
 }) {
   // state, not a ref: the list below mounts once the column is in the page
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -236,11 +243,12 @@ function BoardColumn({
                 label={label}
                 openKey={openKey}
                 onOpen={onOpen}
+                work={work}
                 scroller={scroller}
               />
             )
           ) : (
-            <AllCards cards={cards} label={label} openKey={openKey} onOpen={onOpen} />
+            <AllCards cards={cards} label={label} openKey={openKey} onOpen={onOpen} work={work} />
           ))}
       </div>
     </section>
@@ -258,6 +266,7 @@ export function BoardColumns({
   onOpen: (key: string) => void;
 }) {
   const { status, data, refetch } = useQuery(cardsQuery(board.id));
+  const { byTicket } = useActiveWork();
   if (status === 'pending') {
     return (
       <SkeletonGroup label="tickets" className="columns db-columns">
@@ -299,6 +308,7 @@ export function BoardColumns({
           cards={columns.get(column) ?? []}
           openKey={openKey}
           onOpen={onOpen}
+          work={byTicket}
         />
       ))}
     </div>
