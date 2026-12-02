@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { ACCEPTANCE_QUESTION } from './messages';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
 
@@ -18,7 +18,7 @@ export function AcceptanceDialog({
   const titleId = useId();
   const ready = text.trim() !== '';
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       className="panel db-dialog"
       onEscape={onCancel}
@@ -49,6 +49,6 @@ export function AcceptanceDialog({
           Cancel
         </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

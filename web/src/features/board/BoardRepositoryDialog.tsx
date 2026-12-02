@@ -11,7 +11,7 @@ import {
 } from '../boards/manage';
 import type { Board } from '../boards/queries';
 import { repositoryProblem } from './boardMessages';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 
 // A pasted path often carries the quotes of "Copy as path".
 export function cleanPath(text: string): string {
@@ -86,7 +86,7 @@ export function BoardRepositoryDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       className="panel db-dialog"
       onSubmit={submit}
@@ -140,6 +140,6 @@ export function BoardRepositoryDialog({
           Cancel
         </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

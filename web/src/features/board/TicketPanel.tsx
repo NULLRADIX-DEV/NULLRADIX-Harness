@@ -16,7 +16,7 @@ import { LeaveDialog } from '../settings/LeaveDialog';
 import { UnsavedContext, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
 import { AcceptanceDialog } from './AcceptanceDialog';
-import { isModalOpen } from './Modal';
+import { isModalOpen } from '../../shared/ui/Dialog';
 import { loadProblem, ticketProblem } from './messages';
 import { TicketDependencies } from './TicketDependencies';
 import { TicketPlanning } from './TicketPlanning';

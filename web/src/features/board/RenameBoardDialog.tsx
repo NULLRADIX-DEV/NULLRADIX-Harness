@@ -4,7 +4,7 @@ import { FormError } from '../../shared/ui/FormError';
 import { useRenameBoard } from '../boards/manage';
 import type { Board } from '../boards/queries';
 import { BOARD_NAME_MAX_LENGTH, boardNameProblem, renameBoardProblem } from './boardMessages';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 
 export function RenameBoardDialog({
   board,
@@ -28,7 +28,7 @@ export function RenameBoardDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       className="panel db-dialog"
       onSubmit={submit}
@@ -58,6 +58,6 @@ export function RenameBoardDialog({
           Cancel
         </Button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

@@ -11,7 +11,7 @@ import {
 import { DependencyPicker } from '../dependencies/DependencyPicker';
 import '../dependencies/dependencies.css';
 import { ACCEPTANCE_QUESTION, createProblem, duplicateOf } from './messages';
-import { Modal } from './Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { Input } from '../../shared/ui/Input';
 import { Button } from '../../shared/ui/Button';
 import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
@@ -103,7 +103,7 @@ export function NewTicketDialog({
   }
 
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       onSubmit={submit}
       onBackdrop={cancel}
@@ -251,6 +251,6 @@ export function NewTicketDialog({
           </Button>
         </div>
       )}
-    </Modal>
+    </Dialog>
   );
 }

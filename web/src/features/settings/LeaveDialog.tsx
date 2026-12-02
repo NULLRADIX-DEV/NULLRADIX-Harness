@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import '../board/board.css';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 
 // Asks before unsent edits are dropped; plain, never a slot, never a native dialog.
 export function LeaveDialog({
@@ -15,7 +15,7 @@ export function LeaveDialog({
   const titleId = useId();
   const descriptionId = useId();
   return (
-    <Modal
+    <Dialog
       labelledBy={titleId}
       describedBy={descriptionId}
       role="alertdialog"
@@ -37,6 +37,6 @@ export function LeaveDialog({
           Leave
         </button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

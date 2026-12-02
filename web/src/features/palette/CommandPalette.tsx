@@ -13,7 +13,7 @@ import { problemMessage } from '../../shared/api/problemMessage';
 import { queryWords } from '../../shared/lib/words';
 import { FormError } from '../../shared/ui/FormError';
 import { SearchIcon } from '../../shared/ui/icons';
-import { Modal } from '../board/Modal';
+import { Dialog } from '../../shared/ui/Dialog';
 import { boardsQuery, type Board } from '../boards/queries';
 import { dispatcherStatusQuery, useDispatcherCommands } from '../dispatcher/statusQueries';
 import { cardsQuery, type TicketCard } from '../tickets/queries';
@@ -157,7 +157,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const resultCount = `${String(hits.length)} ${hits.length === 1 ? 'result' : 'results'}`;
 
   return (
-    <Modal
+    <Dialog
       labelledBy={`${id}-title`}
       className="panel db-modal palette"
       onEscape={onClose}
@@ -280,6 +280,6 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           Open <kbd>Esc</kbd> Close
         </span>
       </footer>
-    </Modal>
+    </Dialog>
   );
 }
