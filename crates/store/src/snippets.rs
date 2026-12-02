@@ -42,16 +42,29 @@ async fn load(
     connection: &mut SqliteConnection,
     only: Option<&str>,
 ) -> Result<Vec<Snippet>, StoreError> {
-    let rows = sqlx::query_as!(
-        Row,
-        "SELECT snippet_id, name, css, enabled, sort_order, created_at, updated_at, version
-         FROM css_snippets
-         WHERE (?1 IS NULL OR snippet_id = ?1)
-         ORDER BY sort_order, snippet_id",
-        only,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
+    let rows = match only {
+        Some(id) => {
+            sqlx::query_as!(
+                Row,
+                "SELECT snippet_id, name, css, enabled, sort_order, created_at, updated_at, version
+                 FROM css_snippets
+                 WHERE snippet_id = ?",
+                id,
+            )
+            .fetch_all(&mut *connection)
+            .await?
+        }
+        None => {
+            sqlx::query_as!(
+                Row,
+                "SELECT snippet_id, name, css, enabled, sort_order, created_at, updated_at, version
+                 FROM css_snippets
+                 ORDER BY sort_order, snippet_id",
+            )
+            .fetch_all(&mut *connection)
+            .await?
+        }
+    };
     rows.into_iter().map(Row::into_snippet).collect()
 }
 

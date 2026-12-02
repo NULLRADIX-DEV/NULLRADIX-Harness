@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT l.note_id AS \"note_id: Uuid\", l.label\n           FROM note_labels l\n           JOIN notes n ON n.id = l.note_id\n           WHERE (?1 IS NULL OR n.board_id = ?1) AND (?2 IS NULL OR n.rid = ?2)\n           ORDER BY l.note_id, l.position",
+  "query": "SELECT l.note_id AS \"note_id: Uuid\", l.label\n           FROM note_labels l\n           JOIN notes n ON n.id = l.note_id\n           WHERE n.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY l.note_id, l.position",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "b2a469d73c016f25204a90aa59dba850d38f36f7d2e1f999ad9ee548550a6544"
+  "hash": "30a8af02a014c0cd765ba783e5b1e6a734db887e8c7c6942babf0a6cba367b39"
 }

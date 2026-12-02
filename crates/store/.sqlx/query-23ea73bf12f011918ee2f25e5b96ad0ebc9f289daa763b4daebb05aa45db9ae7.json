@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT point, name, kind, content, base_content, base_hash, enabled, created_at,\n                updated_at, version\n         FROM customization_overlays\n         WHERE (?1 IS NULL OR point = ?1) AND (?2 IS NULL OR name = ?2)\n         ORDER BY CASE point WHEN 'skill' THEN 0 ELSE 1 END, name",
+  "query": "SELECT point, name, kind, content, base_content, base_hash, enabled, created_at,\n                        updated_at, version\n                 FROM customization_overlays\n                 ORDER BY CASE point WHEN 'skill' THEN 0 ELSE 1 END, name",
   "describe": {
     "columns": [
       {
@@ -115,7 +115,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 0
     },
     "nullable": [
       false,
@@ -130,5 +130,5 @@
       false
     ]
   },
-  "hash": "3d6a053087deef3c2996eeedb277283a09e1a5bc10f12358fb7a40018acdaa2c"
+  "hash": "23ea73bf12f011918ee2f25e5b96ad0ebc9f289daa763b4daebb05aa45db9ae7"
 }

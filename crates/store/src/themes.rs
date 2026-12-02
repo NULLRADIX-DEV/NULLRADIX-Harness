@@ -65,14 +65,27 @@ async fn load(
     connection: &mut SqliteConnection,
     only: Option<&str>,
 ) -> Result<Vec<InstalledTheme>, StoreError> {
-    let rows = sqlx::query_as!(
-        Row,
-        "SELECT manifest, installed_at, updated_at, version
-         FROM installed_themes WHERE (?1 IS NULL OR theme_id = ?1) ORDER BY theme_id",
-        only,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
+    let rows = match only {
+        Some(id) => {
+            sqlx::query_as!(
+                Row,
+                "SELECT manifest, installed_at, updated_at, version
+                 FROM installed_themes WHERE theme_id = ?",
+                id,
+            )
+            .fetch_all(&mut *connection)
+            .await?
+        }
+        None => {
+            sqlx::query_as!(
+                Row,
+                "SELECT manifest, installed_at, updated_at, version
+                 FROM installed_themes ORDER BY theme_id",
+            )
+            .fetch_all(&mut *connection)
+            .await?
+        }
+    };
     rows.into_iter().map(Row::into_theme).collect()
 }
 

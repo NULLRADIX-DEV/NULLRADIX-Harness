@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
 use crate::sessions::one;
-use crate::{Store, StoreError, change_feed};
+use crate::{Store, StoreError, change_feed, text_list};
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid favorite {what}"))
@@ -69,21 +69,52 @@ impl Row {
     }
 }
 
+/// Which favorites a read covers.
+#[derive(Clone, Copy)]
+enum Selection<'a> {
+    All,
+    Repository(Uuid),
+    Session(&'a str),
+}
+
+/// Session ids of the selected favorites as a JSON list, so the reads below go by primary key.
+async fn selected(
+    connection: &mut SqliteConnection,
+    at: Selection<'_>,
+) -> Result<String, StoreError> {
+    let ids = match at {
+        Selection::All => {
+            sqlx::query_scalar!(r#"SELECT session_id AS "session_id!" FROM favorites"#)
+                .fetch_all(connection)
+                .await?
+        }
+        Selection::Repository(repository) => {
+            sqlx::query_scalar!(
+                r#"SELECT session_id AS "session_id!" FROM favorites WHERE repository_id = ?"#,
+                repository,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Session(id) => vec![id.to_owned()],
+    };
+    Ok(text_list(&ids))
+}
+
 /// Favorites newest marked first, with their resumptions.
 async fn load(
     connection: &mut SqliteConnection,
-    repository: Option<Uuid>,
-    only: Option<&str>,
+    at: Selection<'_>,
 ) -> Result<Vec<Favorite>, StoreError> {
+    let ids = selected(&mut *connection, at).await?;
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT session_id AS "session_id!", repository_id AS "repository_id?: Uuid", note,
                   cwd, title, ticket_keys, last_state, last_event_at, marked_at, version
            FROM favorites
-           WHERE (?1 IS NULL OR repository_id = ?1) AND (?2 IS NULL OR session_id = ?2)
+           WHERE session_id IN (SELECT value FROM json_each(?1))
            ORDER BY marked_at DESC, session_id"#,
-        repository,
-        only,
+        ids,
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -93,11 +124,10 @@ async fn load(
     let resume_rows = sqlx::query_as!(
         ResumeRow,
         r#"SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at
-           FROM favorite_resumes r JOIN favorites f ON f.session_id = r.favorite_session_id
-           WHERE (?1 IS NULL OR f.repository_id = ?1) AND (?2 IS NULL OR f.session_id = ?2)
+           FROM favorite_resumes r
+           WHERE r.favorite_session_id IN (SELECT value FROM json_each(?1))
            ORDER BY r.favorite_session_id, r.position"#,
-        repository,
-        only,
+        ids,
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -231,7 +261,9 @@ pub(crate) async fn find(
     connection: &mut SqliteConnection,
     id: &SessionRef,
 ) -> Result<Option<Favorite>, StoreError> {
-    Ok(load(connection, None, Some(id.as_str())).await?.pop())
+    Ok(load(connection, Selection::Session(id.as_str()))
+        .await?
+        .pop())
 }
 
 pub(crate) async fn folders(
@@ -339,7 +371,8 @@ impl FavoriteRepository for Store {
     ) -> Result<Vec<StoredFavorite>, AppError> {
         // one read transaction keeps favorites and their sessions on the same snapshot
         let mut read = self.reader.begin().await.map_err(database)?;
-        let favorites = load(&mut read, repository.map(|id| id.as_uuid()), None).await?;
+        let at = repository.map_or(Selection::All, |id| Selection::Repository(id.as_uuid()));
+        let favorites = load(&mut read, at).await?;
         let stored = with_sessions(&mut read, favorites).await?;
         read.commit().await.map_err(database)?;
         Ok(stored)
@@ -347,7 +380,7 @@ impl FavoriteRepository for Store {
 
     async fn get(&self, id: &SessionRef) -> Result<Option<StoredFavorite>, AppError> {
         let mut read = self.reader.begin().await.map_err(database)?;
-        let favorites = load(&mut read, None, Some(id.as_str())).await?;
+        let favorites = load(&mut read, Selection::Session(id.as_str())).await?;
         let stored = with_sessions(&mut read, favorites).await?;
         read.commit().await.map_err(database)?;
         Ok(stored.into_iter().next())

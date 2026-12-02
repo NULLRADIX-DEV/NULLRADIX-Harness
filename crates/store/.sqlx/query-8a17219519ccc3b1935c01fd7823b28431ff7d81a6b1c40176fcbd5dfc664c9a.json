@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT d.question_id AS \"question_id: Uuid\",\n                  qp.key AS \"question_project?\", dq.number AS \"question_number?\",\n                  dq.state AS \"question_state?\", tp.key AS \"ticket_project?\",\n                  dt.number AS \"ticket_number?\", dt.status AS \"ticket_status?\"\n           FROM question_dependencies d\n           JOIN questions q ON q.id = d.question_id\n           LEFT JOIN questions dq ON dq.id = d.depends_on_question_id\n           LEFT JOIN projects qp ON qp.id = dq.project_id\n           LEFT JOIN tickets dt ON dt.id = d.depends_on_ticket_id\n           LEFT JOIN projects tp ON tp.id = dt.project_id\n           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)\n           ORDER BY d.question_id, d.position",
+  "query": "SELECT d.question_id AS \"question_id: Uuid\",\n                  qp.key AS \"question_project?\", dq.number AS \"question_number?\",\n                  dq.state AS \"question_state?\", tp.key AS \"ticket_project?\",\n                  dt.number AS \"ticket_number?\", dt.status AS \"ticket_status?\"\n           FROM question_dependencies d\n           JOIN questions q ON q.id = d.question_id\n           LEFT JOIN questions dq ON dq.id = d.depends_on_question_id\n           LEFT JOIN projects qp ON qp.id = dq.project_id\n           LEFT JOIN tickets dt ON dt.id = d.depends_on_ticket_id\n           LEFT JOIN projects tp ON tp.id = dt.project_id\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY d.question_id, d.position",
   "describe": {
     "columns": [
       {
@@ -82,7 +82,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
@@ -94,5 +94,5 @@
       true
     ]
   },
-  "hash": "34c359851d7da8a5443d1ff9ae51f8d48c590f0832d68221b0549ae7bda93275"
+  "hash": "8a17219519ccc3b1935c01fd7823b28431ff7d81a6b1c40176fcbd5dfc664c9a"
 }

@@ -58,19 +58,32 @@ async fn load(
     connection: &mut SqliteConnection,
     only: Option<(&str, &str)>,
 ) -> Result<Vec<Overlay>, StoreError> {
-    let (point, name) = only.unzip();
-    let rows = sqlx::query_as!(
-        Row,
-        "SELECT point, name, kind, content, base_content, base_hash, enabled, created_at,
-                updated_at, version
-         FROM customization_overlays
-         WHERE (?1 IS NULL OR point = ?1) AND (?2 IS NULL OR name = ?2)
-         ORDER BY CASE point WHEN 'skill' THEN 0 ELSE 1 END, name",
-        point,
-        name,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
+    let rows = match only {
+        Some((point, name)) => {
+            sqlx::query_as!(
+                Row,
+                "SELECT point, name, kind, content, base_content, base_hash, enabled, created_at,
+                        updated_at, version
+                 FROM customization_overlays
+                 WHERE point = ? AND name = ?",
+                point,
+                name,
+            )
+            .fetch_all(&mut *connection)
+            .await?
+        }
+        None => {
+            sqlx::query_as!(
+                Row,
+                "SELECT point, name, kind, content, base_content, base_hash, enabled, created_at,
+                        updated_at, version
+                 FROM customization_overlays
+                 ORDER BY CASE point WHEN 'skill' THEN 0 ELSE 1 END, name",
+            )
+            .fetch_all(&mut *connection)
+            .await?
+        }
+    };
     rows.into_iter().map(Row::into_overlay).collect()
 }
 

@@ -191,27 +191,54 @@ impl BoardRepository for Store {
     }
 
     async fn list(&self, project: Option<Id<Project>>) -> Result<Vec<BoardSummary>, AppError> {
-        let project = project.map(|id| id.as_uuid());
-        let rows = sqlx::query_as!(
-            Row,
-            r#"SELECT b.id AS "id: Uuid", b.project_id AS "project_id: Uuid", p.key AS project_key,
-                      b.name, b.owner_id AS "owner_id: Uuid", a.name AS owner_name,
-                      b.dispatch_enabled, b.repository_id AS "repository_id?: Uuid",
-                      r.name AS "repository_name?",
-                      (SELECT count(*) FROM tickets t
-                       WHERE t.board_id = b.id AND t.status NOT IN ('done', 'not-needed'))
-                        AS "open_tickets!: i64",
-                      b.created_at, b.updated_at, b.version
-               FROM boards b
-               JOIN projects p ON p.id = b.project_id
-               JOIN actors a ON a.id = b.owner_id
-               LEFT JOIN repositories r ON r.id = b.repository_id
-               WHERE ?1 IS NULL OR b.project_id = ?1
-               ORDER BY p.key, b.name COLLATE NOCASE, b.id"#,
-            project,
-        )
-        .fetch_all(&self.reader)
-        .await
+        let rows = match project.map(|id| id.as_uuid()) {
+            Some(project) => {
+                sqlx::query_as!(
+                    Row,
+                    r#"SELECT b.id AS "id: Uuid", b.project_id AS "project_id: Uuid",
+                              p.key AS project_key, b.name, b.owner_id AS "owner_id: Uuid",
+                              a.name AS owner_name, b.dispatch_enabled,
+                              b.repository_id AS "repository_id?: Uuid",
+                              r.name AS "repository_name?",
+                              (SELECT count(*) FROM tickets t
+                               WHERE t.board_id = b.id
+                                 AND t.status NOT IN ('done', 'not-needed'))
+                                AS "open_tickets!: i64",
+                              b.created_at, b.updated_at, b.version
+                       FROM boards b
+                       JOIN projects p ON p.id = b.project_id
+                       JOIN actors a ON a.id = b.owner_id
+                       LEFT JOIN repositories r ON r.id = b.repository_id
+                       WHERE b.project_id = ?
+                       ORDER BY p.key, b.name COLLATE NOCASE, b.id"#,
+                    project,
+                )
+                .fetch_all(&self.reader)
+                .await
+            }
+            None => {
+                sqlx::query_as!(
+                    Row,
+                    r#"SELECT b.id AS "id: Uuid", b.project_id AS "project_id: Uuid",
+                              p.key AS project_key, b.name, b.owner_id AS "owner_id: Uuid",
+                              a.name AS owner_name, b.dispatch_enabled,
+                              b.repository_id AS "repository_id?: Uuid",
+                              r.name AS "repository_name?",
+                              (SELECT count(*) FROM tickets t
+                               WHERE t.board_id = b.id
+                                 AND t.status NOT IN ('done', 'not-needed'))
+                                AS "open_tickets!: i64",
+                              b.created_at, b.updated_at, b.version
+                       FROM boards b
+                       JOIN projects p ON p.id = b.project_id
+                       JOIN actors a ON a.id = b.owner_id
+                       LEFT JOIN repositories r ON r.id = b.repository_id
+                       ORDER BY p.key, b.name COLLATE NOCASE, b.id"#,
+                )
+                .fetch_all(&self.reader)
+                .await
+            }
+        }
         .map_err(database)?;
         summaries(rows)
     }

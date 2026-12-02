@@ -57,6 +57,11 @@ pub(crate) fn id_list(ids: &[i64]) -> String {
     serde_json::Value::from(ids.to_vec()).to_string()
 }
 
+/// Text keys as a JSON list for `json_each`.
+pub(crate) fn text_list<S: AsRef<str>>(keys: &[S]) -> String {
+    serde_json::Value::from(keys.iter().map(AsRef::as_ref).collect::<Vec<&str>>()).to_string()
+}
+
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT o.research_id AS \"research_id: Uuid\", o.number, o.title, o.text, o.pros,\n                  o.cons, o.recommended\n           FROM question_options o\n           JOIN questions q ON q.id = o.question_id\n           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)\n           ORDER BY o.number",
+  "query": "SELECT o.research_id AS \"research_id: Uuid\", o.number, o.title, o.text, o.pros,\n                  o.cons, o.recommended\n           FROM question_options o\n           JOIN questions q ON q.id = o.question_id\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY o.number",
   "describe": {
     "columns": [
       {
@@ -82,7 +82,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
@@ -94,5 +94,5 @@
       false
     ]
   },
-  "hash": "cb8837d4f2b9a414458c998a18a4d82a7939f1278917efad6dd2f8792e802f2a"
+  "hash": "e8d90d732ef51c8c644fe91b6a9f47c4fdeab451a38762ba90ae98cd2a6d588f"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT l.question_id AS \"question_id: Uuid\", p.key AS project_key, t.number, t.title,\n                  t.status\n           FROM question_tickets l\n           JOIN questions q ON q.id = l.question_id\n           JOIN tickets t ON t.id = l.ticket_id\n           JOIN projects p ON p.id = t.project_id\n           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)\n           ORDER BY l.question_id, p.key, t.number",
+  "query": "SELECT l.question_id AS \"question_id: Uuid\", p.key AS project_key, t.number, t.title,\n                  t.status\n           FROM question_tickets l\n           JOIN questions q ON q.id = l.question_id\n           JOIN tickets t ON t.id = l.ticket_id\n           JOIN projects p ON p.id = t.project_id\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY l.question_id, p.key, t.number",
   "describe": {
     "columns": [
       {
@@ -60,7 +60,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "e38b3cbddf3d25508854b3ea1079aa009dbab6a99793e937b2c1cfb7db89959e"
+  "hash": "4eaa5511703377c13e38e6240acb2b91e221500a1e22d090703ec65fd903d93b"
 }

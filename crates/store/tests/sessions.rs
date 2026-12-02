@@ -389,6 +389,93 @@ async fn the_ticket_a_hook_names_is_linked_once() {
 }
 
 #[tokio::test]
+async fn a_list_by_repository_and_ticket_keeps_only_the_sessions_in_both() {
+    let f = fixture().await;
+    let ids = Arc::new(UuidV7Generator);
+    let person = local_person(f.store.as_ref(), "anna", ids.as_ref(), f.clock.as_ref())
+        .await
+        .unwrap();
+    let projects = ProjectService::new(
+        f.store.clone(),
+        f.clock.clone(),
+        ids.clone(),
+        f.signal.clone(),
+    );
+    let boards = BoardService::new(
+        f.store.clone(),
+        f.store.clone(),
+        f.store.clone(),
+        f.runners.clone(),
+        f.clock.clone(),
+        ids.clone(),
+        f.signal.clone(),
+    );
+    let tickets = TicketService::new(
+        f.store.clone(),
+        f.store.clone(),
+        f.clock.clone(),
+        ids.clone(),
+        f.signal.clone(),
+    );
+    let project = projects.create("ARC", "Arches").await.unwrap();
+    let board = boards.create(project.id(), "Main", &person).await.unwrap();
+    let bound = boards
+        .set_repository(
+            project.id(),
+            board.board.id(),
+            f.runners.local().id(),
+            "/work/arches",
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    let repository = bound.board.repository().unwrap();
+    let input = NewTicket {
+        title: String::from("Login"),
+        ..NewTicket::default()
+    };
+    tickets
+        .create(
+            project.id(),
+            board.board.id(),
+            &input,
+            &person,
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+
+    let named = || HookDetails {
+        ticket: Some(String::from("ARC-1")),
+        ..HookDetails::default()
+    };
+    f.hook(HookKind::SessionStart, "a", "/work/arches/web", named())
+        .await;
+    f.sessions.settled().await;
+    f.advance(1000);
+    f.hook(
+        HookKind::SessionStart,
+        "b",
+        "/work/arches/web",
+        HookDetails::default(),
+    )
+    .await;
+    f.sessions.settled().await;
+    f.advance(1000);
+    f.hook(HookKind::SessionStart, "c", "/outside", named())
+        .await;
+
+    let query = |repository, ticket| SessionQuery {
+        repository,
+        ticket,
+        ..SessionQuery::default()
+    };
+    assert_eq!(f.ids(query(Some(repository), None)).await, ["b", "a"]);
+    assert_eq!(f.ids(query(None, Some("ARC-1"))).await, ["c", "a"]);
+    assert_eq!(f.ids(query(Some(repository), Some("ARC-1"))).await, ["a"]);
+}
+
+#[tokio::test]
 async fn sessions_are_forgotten_a_week_after_their_end_or_last_hook() {
     let f = fixture().await;
     let none = HookDetails::default;

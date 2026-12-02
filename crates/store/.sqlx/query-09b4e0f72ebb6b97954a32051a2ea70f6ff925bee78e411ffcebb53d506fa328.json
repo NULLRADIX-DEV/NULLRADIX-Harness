@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT n.rid AS \"number!: i64\", n.id AS \"id: Uuid\", n.board_id AS \"board_id: Uuid\",\n                  n.author_id AS \"author_id: Uuid\", a.name AS author_name, n.title, n.body,\n                  n.source_ticket_id AS \"source_ticket_id?: Uuid\", n.source_ticket_key,\n                  n.state, n.promoted_ticket_id AS \"promoted_ticket_id?: Uuid\",\n                  n.promoted_ticket_key, n.reason, n.created_at, n.updated_at, n.version\n           FROM notes n\n           JOIN actors a ON a.id = n.author_id\n           WHERE (?1 IS NULL OR n.board_id = ?1) AND (?2 IS NULL OR n.rid = ?2)\n           ORDER BY n.rid",
+  "query": "SELECT n.rid AS \"number!: i64\", n.id AS \"id: Uuid\", n.board_id AS \"board_id: Uuid\",\n                  n.author_id AS \"author_id: Uuid\", a.name AS author_name, n.title, n.body,\n                  n.source_ticket_id AS \"source_ticket_id?: Uuid\", n.source_ticket_key,\n                  n.state, n.promoted_ticket_id AS \"promoted_ticket_id?: Uuid\",\n                  n.promoted_ticket_key, n.reason, n.created_at, n.updated_at, n.version\n           FROM notes n\n           JOIN actors a ON a.id = n.author_id\n           WHERE n.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY n.rid",
   "describe": {
     "columns": [
       {
@@ -181,7 +181,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
@@ -202,5 +202,5 @@
       false
     ]
   },
-  "hash": "8f6196eb10dd5656baadaf607fb72b2c3dc1fd37d90f91f6cf3948bb54d2d522"
+  "hash": "09b4e0f72ebb6b97954a32051a2ea70f6ff925bee78e411ffcebb53d506fa328"
 }

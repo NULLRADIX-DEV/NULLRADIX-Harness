@@ -17,7 +17,7 @@ use crate::error::{database, missed_guard};
 use crate::favorites;
 use crate::hooks::insert_event;
 use crate::tickets::ticket_id;
-use crate::{Store, StoreError, change_feed};
+use crate::{Store, StoreError, change_feed, text_list};
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid session {what}"))
@@ -124,14 +124,79 @@ impl TicketRow {
     }
 }
 
+/// Which sessions a read covers.
+#[derive(Clone, Copy)]
+enum Selection<'a> {
+    All,
+    Repository(Uuid),
+    Ticket(Uuid),
+    RepositoryTicket { repository: Uuid, ticket: Uuid },
+    Session(&'a str),
+}
+
+impl From<SessionScope> for Selection<'_> {
+    fn from(scope: SessionScope) -> Self {
+        match (scope.repository, scope.ticket) {
+            (None, None) => Self::All,
+            (Some(repository), None) => Self::Repository(repository.as_uuid()),
+            (None, Some(ticket)) => Self::Ticket(ticket.as_uuid()),
+            (Some(repository), Some(ticket)) => Self::RepositoryTicket {
+                repository: repository.as_uuid(),
+                ticket: ticket.as_uuid(),
+            },
+        }
+    }
+}
+
+/// Ids of the selected sessions as a JSON list, so the reads below go by primary key.
+async fn selected(
+    connection: &mut SqliteConnection,
+    at: Selection<'_>,
+) -> Result<String, StoreError> {
+    let ids = match at {
+        Selection::All => {
+            sqlx::query_scalar!(r#"SELECT id AS "id!" FROM claude_sessions"#)
+                .fetch_all(connection)
+                .await?
+        }
+        Selection::Repository(repository) => {
+            sqlx::query_scalar!(
+                r#"SELECT id AS "id!" FROM claude_sessions WHERE repository_id = ?"#,
+                repository,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Ticket(ticket) => {
+            sqlx::query_scalar!(
+                "SELECT session_id FROM ticket_sessions WHERE ticket_id = ?",
+                ticket,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::RepositoryTicket { repository, ticket } => {
+            sqlx::query_scalar!(
+                r#"SELECT s.id AS "id!" FROM ticket_sessions ts
+                   JOIN claude_sessions s ON s.id = ts.session_id
+                   WHERE ts.ticket_id = ? AND s.repository_id = ?"#,
+                ticket,
+                repository,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Session(id) => vec![id.to_owned()],
+    };
+    Ok(text_list(&ids))
+}
+
 /// Sessions in scope with subagents and tickets, latest activity first.
 async fn load(
     connection: &mut SqliteConnection,
-    scope: SessionScope,
-    only: Option<&str>,
+    at: Selection<'_>,
 ) -> Result<Vec<StoredSession>, StoreError> {
-    let repository = scope.repository.map(|id| id.as_uuid());
-    let ticket = scope.ticket.map(|id| id.as_uuid());
+    let ids = selected(&mut *connection, at).await?;
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT s.id AS "id!", s.repository_id AS "repository_id?: Uuid",
@@ -139,14 +204,9 @@ async fn load(
                   s.model, s.transcript_path, s.run_name, s.started_at, s.last_event_at,
                   s.ended_at, s.version
            FROM claude_sessions s
-           WHERE (?1 IS NULL OR s.repository_id = ?1)
-             AND (?2 IS NULL OR s.id IN (SELECT session_id FROM ticket_sessions
-                                         WHERE ticket_id = ?2))
-             AND (?3 IS NULL OR s.id = ?3)
+           WHERE s.id IN (SELECT value FROM json_each(?1))
            ORDER BY s.last_event_at DESC, s.touched DESC"#,
-        repository,
-        ticket,
-        only,
+        ids,
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -156,15 +216,10 @@ async fn load(
     let agents = sqlx::query_as!(
         AgentRow,
         r#"SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at, a.ended_at
-           FROM session_subagents a JOIN claude_sessions s ON s.id = a.session_id
-           WHERE (?1 IS NULL OR s.repository_id = ?1)
-             AND (?2 IS NULL OR s.id IN (SELECT session_id FROM ticket_sessions
-                                         WHERE ticket_id = ?2))
-             AND (?3 IS NULL OR s.id = ?3)
+           FROM session_subagents a
+           WHERE a.session_id IN (SELECT value FROM json_each(?1))
            ORDER BY a.session_id, a.position"#,
-        repository,
-        ticket,
-        only,
+        ids,
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -172,17 +227,11 @@ async fn load(
         TicketRow,
         r#"SELECT ts.session_id, p.key AS project_key, t.number, t.title, t.status
            FROM ticket_sessions ts
-           JOIN claude_sessions s ON s.id = ts.session_id
            JOIN tickets t ON t.id = ts.ticket_id
            JOIN projects p ON p.id = t.project_id
-           WHERE (?1 IS NULL OR s.repository_id = ?1)
-             AND (?2 IS NULL OR s.id IN (SELECT session_id FROM ticket_sessions
-                                         WHERE ticket_id = ?2))
-             AND (?3 IS NULL OR s.id = ?3)
+           WHERE ts.session_id IN (SELECT value FROM json_each(?1))
            ORDER BY p.key, t.number"#,
-        repository,
-        ticket,
-        only,
+        ids,
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -212,7 +261,7 @@ pub(crate) async fn one(
     connection: &mut SqliteConnection,
     id: &SessionRef,
 ) -> Result<Option<StoredSession>, StoreError> {
-    Ok(load(connection, SessionScope::default(), Some(id.as_str()))
+    Ok(load(connection, Selection::Session(id.as_str()))
         .await?
         .pop())
 }
@@ -574,7 +623,7 @@ impl SessionRepository for Store {
     async fn list(&self, scope: SessionScope) -> Result<Vec<StoredSession>, AppError> {
         // one read transaction keeps sessions, subagents and links on the same snapshot
         let mut read = self.reader.begin().await.map_err(database)?;
-        let sessions = load(&mut read, scope, None).await?;
+        let sessions = load(&mut read, Selection::from(scope)).await?;
         read.commit().await.map_err(database)?;
         Ok(sessions)
     }

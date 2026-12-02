@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
 use crate::tickets::Write;
-use crate::{Store, StoreError, change_feed};
+use crate::{Store, StoreError, change_feed, id_list};
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid {what}"))
@@ -89,14 +89,30 @@ impl Row {
     }
 }
 
-/// Which notes a read covers; `None` does not narrow.
-#[derive(Clone, Copy, Default)]
-struct Selection {
-    board: Option<Uuid>,
-    number: Option<i64>,
+/// Which notes a read covers.
+#[derive(Clone, Copy)]
+enum Selection {
+    Board(Uuid),
+    Number(i64),
 }
 
-async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Row>, StoreError> {
+/// Row ids of the selected notes as a JSON list, so the reads below go by primary key.
+async fn selected(connection: &mut SqliteConnection, at: Selection) -> Result<String, StoreError> {
+    let rids = match at {
+        Selection::Board(board) => {
+            sqlx::query_scalar!(
+                r#"SELECT rid AS "rid!: i64" FROM notes WHERE board_id = ?"#,
+                board,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Number(number) => vec![number],
+    };
+    Ok(id_list(&rids))
+}
+
+async fn rows(connection: &mut SqliteConnection, rids: &str) -> Result<Vec<Row>, StoreError> {
     Ok(sqlx::query_as!(
         Row,
         r#"SELECT n.rid AS "number!: i64", n.id AS "id: Uuid", n.board_id AS "board_id: Uuid",
@@ -106,24 +122,22 @@ async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Ro
                   n.promoted_ticket_key, n.reason, n.created_at, n.updated_at, n.version
            FROM notes n
            JOIN actors a ON a.id = n.author_id
-           WHERE (?1 IS NULL OR n.board_id = ?1) AND (?2 IS NULL OR n.rid = ?2)
+           WHERE n.rid IN (SELECT value FROM json_each(?1))
            ORDER BY n.rid"#,
-        at.board,
-        at.number,
+        rids,
     )
     .fetch_all(connection)
     .await?)
 }
 
-async fn lists(connection: &mut SqliteConnection, at: Selection) -> Result<Lists, StoreError> {
+async fn lists(connection: &mut SqliteConnection, rids: &str) -> Result<Lists, StoreError> {
     let labels = sqlx::query!(
         r#"SELECT l.note_id AS "note_id: Uuid", l.label
            FROM note_labels l
            JOIN notes n ON n.id = l.note_id
-           WHERE (?1 IS NULL OR n.board_id = ?1) AND (?2 IS NULL OR n.rid = ?2)
+           WHERE n.rid IN (SELECT value FROM json_each(?1))
            ORDER BY l.note_id, l.position"#,
-        at.board,
-        at.number,
+        rids,
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -132,10 +146,9 @@ async fn lists(connection: &mut SqliteConnection, at: Selection) -> Result<Lists
                   s.ticket_key, s.seen_at
            FROM note_sightings s
            JOIN notes n ON n.id = s.note_id
-           WHERE (?1 IS NULL OR n.board_id = ?1) AND (?2 IS NULL OR n.rid = ?2)
+           WHERE n.rid IN (SELECT value FROM json_each(?1))
            ORDER BY s.note_id, s.position"#,
-        at.board,
-        at.number,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -161,11 +174,12 @@ async fn note_rows(
     connection: &mut SqliteConnection,
     at: Selection,
 ) -> Result<Vec<NoteRow>, StoreError> {
-    let rows = rows(connection, at).await?;
+    let rids = selected(&mut *connection, at).await?;
+    let rows = rows(&mut *connection, &rids).await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let mut lists = lists(connection, at).await?;
+    let mut lists = lists(connection, &rids).await?;
     rows.into_iter()
         .map(|row| row.into_note_row(&mut lists))
         .collect()
@@ -231,11 +245,7 @@ impl NoteRepository for Store {
         if found.is_none() {
             return Ok(None);
         }
-        let at = Selection {
-            board: Some(board),
-            number: None,
-        };
-        let rows = note_rows(&mut read, at).await?;
+        let rows = note_rows(&mut read, Selection::Board(board)).await?;
         read.commit().await.map_err(database)?;
         Ok(Some(
             rows.into_iter()
@@ -254,11 +264,7 @@ impl NoteRepository for Store {
 
     async fn get(&self, number: i64) -> Result<Option<NoteRow>, AppError> {
         let mut read = self.reader.begin().await.map_err(database)?;
-        let at = Selection {
-            board: None,
-            number: Some(number),
-        };
-        let row = note_rows(&mut read, at).await?.pop();
+        let row = note_rows(&mut read, Selection::Number(number)).await?.pop();
         read.commit().await.map_err(database)?;
         Ok(row)
     }
@@ -271,11 +277,7 @@ impl NoteWrite for Write {
         board: Id<Board>,
         states: &[NoteState],
     ) -> Result<Vec<Note>, AppError> {
-        let at = Selection {
-            board: Some(board.as_uuid()),
-            number: None,
-        };
-        Ok(note_rows(&mut self.0, at)
+        Ok(note_rows(&mut self.0, Selection::Board(board.as_uuid()))
             .await?
             .into_iter()
             .map(|row| row.note)
@@ -284,11 +286,9 @@ impl NoteWrite for Write {
     }
 
     async fn note(&mut self, number: i64) -> Result<Option<NoteRow>, AppError> {
-        let at = Selection {
-            board: None,
-            number: Some(number),
-        };
-        Ok(note_rows(&mut self.0, at).await?.pop())
+        Ok(note_rows(&mut self.0, Selection::Number(number))
+            .await?
+            .pop())
     }
 
     async fn insert_note(&mut self, note: &Note) -> Result<(i64, Change), AppError> {
