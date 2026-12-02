@@ -70,16 +70,16 @@ fn is_event_stream(request: &Request) -> bool {
         && request.uri().path().strip_prefix(API_PREFIX) == Some("/events")
 }
 
-/// A backup or a restore copies the whole database before it answers.
+/// A backup, a restore or a plugin install runs long before it answers.
 fn is_backup_work(request: &Request) -> bool {
     request.method() == Method::POST
         && matches!(
             request.uri().path().strip_prefix(API_PREFIX),
-            Some("/backups" | "/backups/restore")
+            Some("/backups" | "/backups/restore" | "/plugin/install")
         )
 }
 
-/// Ends slow requests; the event stream is exempt and backup work gets its own limit.
+/// Ends slow requests; the event stream is exempt and long work gets its own limit.
 pub(crate) async fn limit_request_time(
     State(limit): State<Duration>,
     request: Request,
@@ -133,6 +133,10 @@ mod tests {
                 "/api/v1/backups/restore",
                 axum::routing::post(move || after(limit * 3)),
             )
+            .route(
+                "/api/v1/plugin/install",
+                axum::routing::post(move || after(limit * 3)),
+            )
             .layer(from_fn_with_state(limit, limit_request_time))
     }
 
@@ -169,7 +173,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn backup_work_gets_longer_but_still_ends() {
         let limit = Duration::from_millis(100);
-        for path in ["/api/v1/backups", "/api/v1/backups/restore"] {
+        for path in [
+            "/api/v1/backups",
+            "/api/v1/backups/restore",
+            "/api/v1/plugin/install",
+        ] {
             let request = Request::post(path).body(Body::empty()).unwrap();
             let response = router(limit).oneshot(request).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{path}");

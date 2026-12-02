@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { PluginAccount, PluginInstall, PluginStatus } from '../../shared/query/plugin';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { pluginLive } from '../../shared/query/plugin';
 import { pluginAction, resultMessage } from './PluginSection';
 
 const STATUS = 'GET /api/v1/plugin';
@@ -50,6 +51,12 @@ describe('pluginAction', () => {
     expect(pluginAction(status(current, old)).label).toBe('Update plugin');
     expect(pluginAction(status(current))).toEqual({ label: 'Repair plugin', primary: false });
     expect(pluginAction(status()).label).toBe('Install plugin');
+  });
+});
+
+describe('pluginLive', () => {
+  it('follows settings, accounts and customizations', () => {
+    expect(Object.keys(pluginLive).sort()).toEqual(['account', 'customization', 'setting']);
   });
 });
 
@@ -196,6 +203,28 @@ describe('PluginSection', () => {
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: 'Install plugin' }));
     expect(await panel.findByText('cannot install the plugin: disk is full')).toBeInTheDocument();
+  });
+
+  it('says so when an install ran over no account at all', async () => {
+    fakeApi({
+      [STATUS]: () => json(200, status(account())),
+      [INSTALL]: () => json(200, { version: '0.9.1', accounts: [] }),
+    });
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Install plugin' }));
+    expect(await panel.findByText('Nothing was installed.')).toBeInTheDocument();
+  });
+
+  it('asks for a confirmation and refuses tokens in words', async () => {
+    fakeApi({
+      [STATUS]: () => json(200, status(account())),
+      [INSTALL]: () => problem(403, 'step-up-required', 'needs a confirmation first'),
+    });
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Install plugin' }));
+    expect(
+      await panel.findByText(/Installing the plugin needs a confirmation./),
+    ).toBeInTheDocument();
   });
 
   it('says so when the state cannot be read', async () => {

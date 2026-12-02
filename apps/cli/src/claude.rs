@@ -16,6 +16,9 @@ const OUTPUT_LIMIT: usize = 1024 * 1024;
 /// Only these can be started directly; anything else a shell would have to interpret.
 const RUNNABLE: [&str; 4] = [".exe", ".com", ".cmd", ".bat"];
 
+/// What a missing program answers.
+pub(crate) const NOT_FOUND: &str = "the command `claude` was not found on PATH";
+
 /// What `claude` answered to one call.
 pub(crate) struct Answer {
     pub(crate) ok: bool,
@@ -214,7 +217,7 @@ impl ClaudeCli for SystemClaude {
     fn run(&self, config_dir: Option<&Path>, args: &[&str]) -> Answer {
         match &self.program {
             Some(program) => run_program(program, self.timeout, config_dir, args),
-            None => Answer::failed("the command `claude` was not found on PATH"),
+            None => Answer::failed(NOT_FOUND),
         }
     }
 }

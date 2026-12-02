@@ -17,12 +17,17 @@ import { Panel } from '../../shared/ui/Panel';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { Spinner } from '../../shared/ui/Spinner';
 import { useToast } from '../../shared/ui/Toast';
+import { STEP_UP_HOW } from '../stepUp/StepUpPanel';
 import { PLUGIN_LABEL } from './labels';
 import { useSectionLabel } from './sectionContext';
 import './listRows.css';
 
 const MESSAGES = {
   'claude-not-found': 'Claude Code was not found. Install it, then try again.',
+  'claude-failed': 'Claude Code did not answer. The daemon log says why.',
+  'step-up-required': `Installing the plugin needs a confirmation. ${STEP_UP_HOW}`,
+  'command-change-needs-person': 'Only the person in the app can install the plugin.',
+  'decision-needs-person': 'Only the person in the app can install the plugin.',
   'plugin-install-running': 'An install is already running. Wait for it to end.',
 };
 
@@ -99,6 +104,11 @@ function Failures({ done }: { done: PluginInstall }) {
   const failed = done.accounts.filter((account) => account.outcome === 'failed');
   return (
     <>
+      {done.accounts.length === 0 && (
+        <Alert tone="warning" title="Nothing was installed.">
+          No account has a usable Claude folder. Add an account or start Claude Code once.
+        </Alert>
+      )}
       {failed.map((account) => (
         <Alert
           key={`${account.folder}\u0000${account.name}`}

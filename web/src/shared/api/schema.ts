@@ -9782,17 +9782,8 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `plugin-install-failed`: the state cannot be read */
+            /** @description `plugin-status-failed` */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `claude-not-found` */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9828,6 +9819,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `decision-needs-person` for a run or session of an agent, `command-change-needs-person` for tokens, `step-up-required` without a confirmation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `plugin-install-running`: another install is running */
             409: {
                 headers: {
@@ -9846,7 +9846,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `claude-not-found` */
+            /** @description `claude-not-found` or `claude-failed` */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -13,7 +13,7 @@ use nullradix_app::plugin::{
 };
 use nullradix_os::Paths;
 
-use crate::claude::{ClaudeCli, SystemClaude};
+use crate::claude::{ClaudeCli, NOT_FOUND, SystemClaude};
 use crate::claude_slots::default_claude_dir;
 use crate::config::{Config, Profile};
 use crate::install::{self, Outcome, Plan, TargetReport, Targets};
@@ -173,7 +173,12 @@ fn run_install(
 ) -> Result<PluginInstall, PluginError> {
     let probe = claude.run(None, &["--version"]);
     if !probe.ok {
-        return Err(PluginError::NoClaude(probe.text.trim().to_owned()));
+        let text = probe.text.trim().to_owned();
+        return Err(if text == NOT_FOUND {
+            PluginError::NoClaude(text)
+        } else {
+            PluginError::ClaudeFailed(text)
+        });
     }
     let plan = Plan {
         profile: setup.profile,
@@ -338,7 +343,7 @@ mod tests {
         let work = fixture.temp.path().join("work");
         let claude = FakeClaude {
             broken: vec!["--version"],
-            says: vec![("--version", "not found")],
+            says: vec![("--version", NOT_FOUND)],
             ..FakeClaude::default()
         };
         let error = run_install(
@@ -348,8 +353,22 @@ mod tests {
             &fixture.binary,
         )
         .unwrap_err();
-        assert_eq!(error, PluginError::NoClaude(String::from("not found")));
+        assert_eq!(error, PluginError::NoClaude(String::from(NOT_FOUND)));
         assert!(!plugin::marketplace_dir(&fixture.setup.paths.data).exists());
+    }
+
+    #[test]
+    fn a_claude_that_fails_its_version_is_not_reported_as_missing() {
+        let fixture = fixture();
+        let work = fixture.temp.path().join("work");
+        let claude = FakeClaude {
+            broken: vec!["--version"],
+            says: vec![("--version", "claude did not answer within 120 s")],
+            ..FakeClaude::default()
+        };
+        let folders = inputs(&[("Work", &work)]);
+        let error = run_install(&claude, &fixture.setup, &folders, &fixture.binary).unwrap_err();
+        assert!(matches!(error, PluginError::ClaudeFailed(_)), "{error:?}");
     }
 
     #[test]

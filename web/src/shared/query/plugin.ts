@@ -11,9 +11,11 @@ export const pluginKeys = {
   all: ['plugin'] as const,
 };
 
-// An install records a setting change, so other tabs see the new state too.
+// An install records a setting change; the accounts and the customizations shape what it does.
 export const pluginLive: ChangeRegistry = {
   setting: [pluginKeys.all],
+  account: [pluginKeys.all],
+  customization: [pluginKeys.all],
 };
 
 export function pluginQuery() {

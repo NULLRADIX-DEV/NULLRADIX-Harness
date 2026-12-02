@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use tokio::task::JoinError;
+
 use async_trait::async_trait;
 use uuid::Uuid;
 
@@ -64,7 +66,10 @@ pub struct PluginInstall {
 /// Why the plugin could not be looked at or installed at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginError {
+    /// There is no `claude` command.
     NoClaude(String),
+    /// `claude` is there but did not answer a plain question.
+    ClaudeFailed(String),
     Failed(String),
 }
 
@@ -97,7 +102,7 @@ pub struct PluginService {
     recorder: Arc<dyn ChangeRecorder>,
     clock: Arc<dyn Clock>,
     signal: ChangeSignal,
-    running: AtomicBool,
+    running: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for PluginService {
@@ -107,26 +112,36 @@ impl std::fmt::Debug for PluginService {
 }
 
 /// Lets the next install start when an install ends, however it ends.
-struct Running<'a>(&'a AtomicBool);
+struct Running(Arc<AtomicBool>);
 
-impl Drop for Running<'_> {
+impl Drop for Running {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
 }
 
-fn refused(error: PluginError) -> AppError {
+fn refused(error: PluginError, code: &'static str, what: &str) -> AppError {
     match error {
         PluginError::NoClaude(text) => AppError::unavailable(
             "claude-not-found",
             format!("Claude Code (the command `claude`) was not found: {text}"),
         ),
-        PluginError::Failed(text) => AppError::new(
-            ErrorKind::Internal,
-            "plugin-install-failed",
-            format!("cannot install the plugin: {text}"),
+        PluginError::ClaudeFailed(text) => AppError::unavailable(
+            "claude-failed",
+            format!("Claude Code did not answer `claude --version`: {text}"),
         ),
+        PluginError::Failed(text) => {
+            AppError::new(ErrorKind::Internal, code, format!("cannot {what}: {text}"))
+        }
     }
+}
+
+fn stopped(error: &JoinError) -> AppError {
+    AppError::new(
+        ErrorKind::Internal,
+        "plugin-install-failed",
+        format!("the install stopped unexpectedly: {error}"),
+    )
 }
 
 impl PluginService {
@@ -142,15 +157,18 @@ impl PluginService {
             recorder,
             clock,
             signal,
-            running: AtomicBool::new(false),
+            running: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub async fn status(&self) -> Result<PluginStatus, AppError> {
-        self.installer.status().await.map_err(refused)
+        self.installer
+            .status()
+            .await
+            .map_err(|error| refused(error, "plugin-status-failed", "read the plugin state"))
     }
 
-    /// One install at a time; a second call while one runs is a conflict.
+    /// One install at a time, in its own task so a dropped request leaves it intact.
     pub async fn install(&self) -> Result<PluginInstall, AppError> {
         if self
             .running
@@ -162,30 +180,36 @@ impl PluginService {
                 "the plugin is being installed right now",
             ));
         }
-        let _running = Running(&self.running);
-        let done = self.installer.install().await.map_err(refused)?;
-        let changed = done.accounts.iter().any(|account| {
-            matches!(
-                account.outcome,
-                InstallOutcome::Installed | InstallOutcome::Updated
-            )
-        });
-        if changed {
-            match self
-                .recorder
-                .record(
-                    Entity::Setting,
-                    PLUGIN_FEED_ID,
-                    ChangeOp::Update,
-                    self.clock.now(),
-                )
+        let running = Running(self.running.clone());
+        let installer = self.installer.clone();
+        let recorder = self.recorder.clone();
+        let clock = self.clock.clone();
+        let signal = self.signal.clone();
+        let job = tokio::spawn(async move {
+            let _running = running;
+            let done = installer
+                .install()
                 .await
-            {
-                Ok(change) => self.signal.notify(&change),
-                Err(error) => tracing::warn!(%error, "cannot record the plugin change"),
+                .map_err(|error| refused(error, "plugin-install-failed", "install the plugin"))?;
+            let changed = done.accounts.iter().any(|account| {
+                matches!(
+                    account.outcome,
+                    InstallOutcome::Installed | InstallOutcome::Updated
+                )
+            });
+            if changed {
+                let at = clock.now();
+                match recorder
+                    .record(Entity::Setting, PLUGIN_FEED_ID, ChangeOp::Update, at)
+                    .await
+                {
+                    Ok(change) => signal.notify(&change),
+                    Err(error) => tracing::warn!(%error, "cannot record the plugin change"),
+                }
             }
-        }
-        Ok(done)
+            Ok(done)
+        });
+        job.await.map_err(|error| stopped(&error))?
     }
 }
 
@@ -201,7 +225,7 @@ mod tests {
         answer: Mutex<Result<PluginInstall, PluginError>>,
         entered: Notify,
         release: Notify,
-        hold: bool,
+        hold: Mutex<bool>,
     }
 
     fn install_of(outcome: InstallOutcome) -> PluginInstall {
@@ -221,7 +245,7 @@ mod tests {
             answer: Mutex::new(answer),
             entered: Notify::new(),
             release: Notify::new(),
-            hold,
+            hold: Mutex::new(hold),
         })
     }
 
@@ -232,7 +256,7 @@ mod tests {
         }
 
         async fn install(&self) -> Result<PluginInstall, PluginError> {
-            if self.hold {
+            if *self.hold.lock() {
                 self.entered.notify_one();
                 self.release.notified().await;
             }
@@ -336,6 +360,52 @@ mod tests {
         installer.entered.notified().await;
         installer.release.notify_one();
         again.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_leaves_the_install_its_guard_and_its_change() {
+        let installer = fake(Ok(install_of(InstallOutcome::Installed)), true);
+        let (service, recorder) = service_with(installer.clone());
+        let first = tokio::spawn({
+            let service = service.clone();
+            async move { service.install().await }
+        });
+        installer.entered.notified().await;
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        let error = service.install().await.unwrap_err();
+        assert_eq!(error.code(), "plugin-install-running");
+        assert!(recorder.0.lock().is_empty());
+
+        *installer.hold.lock() = false;
+        installer.release.notify_one();
+        while recorder.0.lock().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(recorder.0.lock().len(), 1);
+        service.install().await.unwrap();
+        assert_eq!(recorder.0.lock().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_claude_that_does_not_answer_is_not_reported_as_missing() {
+        let (service, _) = service_with(fake(
+            Err(PluginError::ClaudeFailed(String::from("timed out"))),
+            false,
+        ));
+        let error = service.install().await.unwrap_err();
+        assert_eq!(error.code(), "claude-failed");
+        assert!(!error.message().contains("not found"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_status_read_has_its_own_code() {
+        let (service, _) = service_with(fake(Ok(install_of(InstallOutcome::UpToDate)), false));
+        let error = service.status().await.unwrap_err();
+        assert_eq!(error.code(), "plugin-status-failed");
     }
 
     #[tokio::test]
