@@ -105,6 +105,7 @@ test('the palette finds a ticket by a fuzzy query and changes its priority', asy
   const seed = await seedProject(daemon);
   await daemon.cli(['ticket', 'create', 'Style the login', '--board', seed.boardId]);
   await page.goto('/inbox');
+  await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
 
   let field = await openPalette(page);
   await field.fill('stl');
