@@ -8,7 +8,7 @@ import { api, type components } from '../../shared/api/client';
 import { unwrap, unwrapEmpty } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
-import type { MemoryFilter } from './filter';
+import { NO_FILTER, type MemoryFilter } from './filter';
 
 export type Memory = components['schemas']['MemoryDto'];
 export type MemorySummary = components['schemas']['MemorySummaryDto'];
@@ -25,23 +25,32 @@ const COUNT_LIMIT = 100;
 export const memoryKeys = {
   all: ['memory'] as const,
   lists: () => [...memoryKeys.all, 'list'] as const,
-  list: (filter: MemoryFilter) => [...memoryKeys.lists(), filter] as const,
+  list: (filter: MemoryFilter, limit: number) => [...memoryKeys.lists(), filter, limit] as const,
   detail: (id: string) => [...memoryKeys.all, 'detail', id] as const,
   proposed: () => [...memoryKeys.all, 'proposed'] as const,
+  proposedIn: (project: string, board: string) =>
+    [...memoryKeys.all, 'proposed-in', project, board] as const,
 };
 
+// Deleting a board or a project deletes the entries of its scope.
 export const memoryLive: ChangeRegistry = {
   memory: [memoryKeys.all],
+  board: [memoryKeys.all],
+  project: [memoryKeys.all],
 };
 
+// The most the daemon sends in one page.
+export const RULES_PAGE = 500;
+
 // The list filter as the daemon takes it: General is the global scope, a board narrows a project.
-function listQuery(filter: MemoryFilter) {
+function listQuery(filter: MemoryFilter, limit: number) {
+  const tag = filter.tag.trim().toLowerCase();
   return {
     state: filter.state,
-    limit: PAGE_SIZE,
+    limit,
     ...(filter.q === '' ? {} : { q: filter.q }),
     ...(filter.kind === '' ? {} : { kind: filter.kind }),
-    ...(filter.tag === '' ? {} : { tag: filter.tag }),
+    ...(tag === '' ? {} : { tag }),
     ...(filter.project === '' ? { scope: 'global' as const } : {}),
     ...(filter.project !== '' && filter.board === '' ? { project: filter.project } : {}),
     ...(filter.project !== '' && filter.board !== '' ? { board: filter.board } : {}),
@@ -49,16 +58,16 @@ function listQuery(filter: MemoryFilter) {
 }
 
 // Pages follow the `next` cursor of the page before; no `next` ends the list.
-export function memoryListQuery(filter: MemoryFilter) {
+export function memoryListQuery(filter: MemoryFilter, limit = PAGE_SIZE) {
   return infiniteQueryOptions({
-    queryKey: memoryKeys.list(filter),
+    queryKey: memoryKeys.list(filter, limit),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) =>
       unwrap(
         await api.GET('/api/v1/memory', {
           params: {
             query: {
-              ...listQuery(filter),
+              ...listQuery(filter, limit),
               ...(pageParam === undefined ? {} : { before: pageParam }),
             },
           },
@@ -90,8 +99,28 @@ export function proposedQuery() {
   });
 }
 
+// Proposals of one area: the same count as above for General or a project, or one board of it.
+export function proposedInQuery(project: string, board: string) {
+  return queryOptions({
+    queryKey: memoryKeys.proposedIn(project, board),
+    queryFn: async () => {
+      const page = unwrap(
+        await api.GET('/api/v1/memory', {
+          params: {
+            query: listQuery({ ...NO_FILTER, state: 'proposed', project, board }, COUNT_LIMIT),
+          },
+        }),
+      );
+      return page.more ? COUNT_LIMIT : page.items.length;
+    },
+  });
+}
+
 // Stores the answer so the next write starts from its version before the refetch lands.
-function useWrite<Vars>(mutationFn: (vars: Vars) => Promise<Memory>) {
+function useWrite<Vars>(
+  mutationFn: (vars: Vars) => Promise<Memory>,
+  onFailure?: (error: unknown) => void,
+) {
   const queryClient = useQueryClient();
   const changed = useInvalidate(memoryKeys.all);
   return useMutation({
@@ -99,6 +128,8 @@ function useWrite<Vars>(mutationFn: (vars: Vars) => Promise<Memory>) {
     onSuccess: (memory) => {
       queryClient.setQueryData(memoryKeys.detail(memory.id), memory);
     },
+    // runs also when the component that started the write is gone
+    ...(onFailure === undefined ? {} : { onError: onFailure }),
     onSettled: changed,
   });
 }
@@ -160,14 +191,16 @@ export function useArchiveMemory() {
   );
 }
 
-export function useRestoreMemory() {
-  return useWrite(async ({ id, version }: VersionVars) =>
-    unwrap(
-      await api.POST('/api/v1/memory/{id}/restore', {
-        params: { path: { id } },
-        body: { version },
-      }),
-    ),
+export function useRestoreMemory(onFailure?: (error: unknown) => void) {
+  return useWrite(
+    async ({ id, version }: VersionVars) =>
+      unwrap(
+        await api.POST('/api/v1/memory/{id}/restore', {
+          params: { path: { id } },
+          body: { version },
+        }),
+      ),
+    onFailure,
   );
 }
 

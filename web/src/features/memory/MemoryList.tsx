@@ -7,9 +7,14 @@ import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { isFiltering, type MemoryFilter } from './filter';
 import { sectionsOf } from './group';
 import { MemoryRow } from './MemoryRow';
+import { RULE_KINDS, useRules } from './useRules';
 import { memoryProblem } from './messages';
 import { memoryListQuery, type MemorySummary } from './queries';
 import { useBoardName, useScopeLabel } from './useScopeLabel';
+
+function isRuleKind(kind: string): boolean {
+  return RULE_KINDS.some((known) => known === kind);
+}
 
 const EMPTY_HINTS = {
   active: 'Add one with New entry.',
@@ -18,7 +23,7 @@ const EMPTY_HINTS = {
   rejected: 'Rejected proposals are kept here.',
 } as const;
 
-// The entries of a filter page by page; the daemon's `next` cursor decides whether more follow.
+// Entries of a filter by page, the cursor says if more follow; rules load whole, shown first.
 export function MemoryList({
   filter,
   selectedId,
@@ -29,25 +34,28 @@ export function MemoryList({
   onOpen: (id: string) => void;
 }) {
   const list = useInfiniteQuery(memoryListQuery(filter));
+  const separate = filter.q.trim() === '' && filter.kind === '';
+  const rules = useRules(filter, separate);
   const scopeLabel = useScopeLabel();
   const boardName = useBoardName();
   // an entry edited between two pages can come again; the first one counts
   const items = useMemo(() => {
     const seen = new Set<string>();
     const found: MemorySummary[] = [];
-    for (const page of list.data?.pages ?? []) {
-      for (const item of page.items) {
-        if (seen.has(item.id)) continue;
-        seen.add(item.id);
-        found.push(item);
-      }
+    const paged = (list.data?.pages ?? []).flatMap((page) => page.items);
+    const left = separate ? paged.filter((item) => !isRuleKind(item.kind)) : paged;
+    for (const item of [...(separate ? rules.items : []), ...left]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      found.push(item);
     }
     return found;
-  }, [list.data]);
+  }, [list.data, rules.items, separate]);
 
   const moreFailed = list.isFetchNextPageError;
+  const loadProblem = memoryProblem(list.error ?? rules.error, 'Could not load the memory.');
   const moreProblem = memoryProblem(list.error, 'Could not load more entries.');
-  if (list.status === 'pending') {
+  if (list.status === 'pending' || rules.pending) {
     return (
       <SkeletonGroup label="memory entries" className="skeleton-stack">
         <Skeleton variant="block" height="72px" />
@@ -56,13 +64,14 @@ export function MemoryList({
       </SkeletonGroup>
     );
   }
-  if (list.status === 'error') {
+  if (list.status === 'error' || rules.failed) {
     return (
       <Alert
         tone="danger"
-        title={memoryProblem(list.error, 'Could not load the memory.') ?? 'Could not load.'}
+        title={loadProblem ?? 'Could not load.'}
         onRetry={() => {
           void list.refetch();
+          if (rules.failed) void rules.refetch();
         }}
       />
     );

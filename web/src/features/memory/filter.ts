@@ -87,7 +87,14 @@ export function writeFilter(params: URLSearchParams, filter: MemoryFilter): URLS
   return next;
 }
 
+// Project keys are compared without case: an address may spell the key in lower case.
+export function sameKey(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
 // Whether anything beside the area and the state narrows the list.
 export function isFiltering(filter: MemoryFilter): boolean {
-  return filter.q.trim() !== '' || filter.kind !== '' || filter.board !== '' || filter.tag !== '';
+  return (
+    filter.q.trim() !== '' || filter.kind !== '' || filter.board !== '' || filter.tag.trim() !== ''
+  );
 }

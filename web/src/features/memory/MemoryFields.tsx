@@ -58,10 +58,13 @@ export function MemoryFields({
 
   function pickScope(value: string) {
     if (!isScope(value)) return;
+    const projectId = draft.projectId === '' ? (projects.data?.[0]?.id ?? '') : draft.projectId;
+    // the first board of the chosen project, not of any project
+    const firstBoard = boards.data?.find((board) => board.projectId === projectId)?.id ?? '';
     onChange({
       scope: value,
-      projectId: draft.projectId === '' ? (projects.data?.[0]?.id ?? '') : draft.projectId,
-      boardId: draft.boardId === '' ? (boards.data?.[0]?.id ?? '') : draft.boardId,
+      projectId,
+      boardId: draft.boardId === '' ? firstBoard : draft.boardId,
     });
   }
 

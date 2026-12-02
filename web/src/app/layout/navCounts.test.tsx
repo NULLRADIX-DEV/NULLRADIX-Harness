@@ -61,7 +61,7 @@ describe('nav counts', () => {
     });
   });
 
-  it('counts the memory proposals and caps a full page', async () => {
+  it('counts the proposals of memory in its nav entry', async () => {
     const { api } = boardServer();
     api.set('GET /api/v1/me/inbox', () => inboxOf(0));
     api.set('GET /api/v1/memory', () =>

@@ -20,6 +20,7 @@ export function MemoryRow({
     <li>
       <button
         type="button"
+        data-memory-id={entry.id}
         className={['mem-row-button', selected ? 'on' : '', entry.always ? 'always' : '']
           .filter(Boolean)
           .join(' ')}

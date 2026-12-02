@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { COUNT_CAP, formatCount } from '../../app/layout/navCounts';
 import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
@@ -7,12 +7,12 @@ import { Tabs, type TabItem } from '../../shared/ui/Tabs';
 import { projectsQuery } from '../projects/queries';
 import { CreateMemoryDialog } from './CreateMemoryDialog';
 import type { MemoryDraft } from './draft';
-import { NO_FILTER, STATES, STATE_LABELS, type MemoryFilter } from './filter';
+import { NO_FILTER, STATES, STATE_LABELS, sameKey, type MemoryFilter } from './filter';
 import { MemoryAreas } from './MemoryAreas';
 import { MemoryDetail } from './MemoryDetail';
 import { MemoryFilters } from './MemoryFilters';
 import { MemoryList } from './MemoryList';
-import { proposedQuery, type MemoryState } from './queries';
+import { proposedInQuery, type MemoryState } from './queries';
 import { useMemoryRoute } from './route';
 import './memory.css';
 
@@ -21,9 +21,30 @@ export function MemoryPage() {
   const { filter, setFilter, entryId, openEntry } = useMemoryRoute();
   const [creating, setCreating] = useState(false);
   const projects = useQuery(projectsQuery());
-  const proposed = useQuery(proposedQuery());
+  // the proposals of the area the tabs list
+  const proposed = useQuery(proposedInQuery(filter.project, filter.board));
   const waiting = proposed.data ?? 0;
-  const projectId = projects.data?.find((project) => project.key === filter.project)?.id;
+  const project = projects.data?.find((candidate) => sameKey(candidate.key, filter.project));
+  const projectId = project?.id;
+  const list = useRef<HTMLElement>(null);
+  // where the focus goes once the open entry is gone: the row of that entry, or the list
+  const leaving = useRef<{ id: string | null } | null>(null);
+
+  // an address with the key in another case is rewritten to the key of the project
+  useEffect(() => {
+    if (project !== undefined && project.key !== filter.project) {
+      setFilter({ ...filter, project: project.key });
+    }
+  }, [project, filter, setFilter]);
+
+  useEffect(() => {
+    if (entryId !== null || leaving.current === null) return;
+    const { id } = leaving.current;
+    leaving.current = null;
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-memory-id]') ?? []);
+    (rows.find((row) => row.dataset['memoryId'] === id) ?? list.current)?.focus();
+  }, [entryId]);
+
   // a new entry starts in the scope of the area the person is in
   const initial: Partial<MemoryDraft> =
     filter.project === '' || projectId === undefined
@@ -47,8 +68,8 @@ export function MemoryPage() {
       ),
   }));
   // another area closes the entry of the one before
-  function chooseArea(project: string) {
-    const next: MemoryFilter = { ...filter, project, board: '' };
+  function chooseArea(key: string) {
+    const next: MemoryFilter = { ...filter, project: key, board: '' };
     openEntry(null, next);
   }
   return (
@@ -71,7 +92,7 @@ export function MemoryPage() {
         <div className="mem-main">
           <MemoryFilters filter={filter} onChange={setFilter} />
           <div className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}>
-            <section className="mem-list" aria-label="Memory list">
+            <section ref={list} tabIndex={-1} className="mem-list" aria-label="Memory list">
               <Tabs
                 label="State"
                 tabs={tabs}
@@ -89,6 +110,11 @@ export function MemoryPage() {
                 key={entryId}
                 id={entryId}
                 onClose={() => {
+                  leaving.current = { id: entryId };
+                  openEntry(null);
+                }}
+                onDeleted={() => {
+                  leaving.current = { id: null };
                   openEntry(null);
                 }}
               />

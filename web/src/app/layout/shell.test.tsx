@@ -281,6 +281,20 @@ describe('the slot NavIcon', () => {
     expect(document.querySelector('svg.nav-icon')).toBeNull();
   });
 
+  it('shows the built-in icon where the theme draws nothing for a name', async () => {
+    renderShell(
+      ocean({
+        NavIcon: ({ name }) => (name === 'memory' ? null : <i data-icon={name} />),
+      }),
+    );
+    await screen.findByRole('navigation', { name: 'Main navigation' });
+    await waitFor(() => {
+      expect(document.querySelector('a[href="/memory"] svg.nav-icon')).not.toBeNull();
+    });
+    expect(document.querySelector('a[href="/board"] i[data-icon="board"]')).not.toBeNull();
+    expect(document.querySelector('a[href="/board"] svg.nav-icon')).toBeNull();
+  });
+
   it('falls back to the built-in icons when it throws', () => {
     renderShell(ocean({ NavIcon: Broken }));
     expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(7);

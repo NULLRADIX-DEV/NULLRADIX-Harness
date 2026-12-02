@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { projectsQuery } from '../projects/queries';
+import { sameKey } from './filter';
 
 // The areas of the memory: General, then one per project; the open one is `project`.
 export function MemoryAreas({
@@ -33,8 +34,8 @@ export function MemoryAreas({
           <li key={entry.id}>
             <button
               type="button"
-              className={project === entry.key ? 'mem-area on' : 'mem-area'}
-              aria-current={project === entry.key ? 'page' : undefined}
+              className={sameKey(project, entry.key) ? 'mem-area on' : 'mem-area'}
+              aria-current={sameKey(project, entry.key) ? 'page' : undefined}
               onClick={() => {
                 onChoose(entry.key);
               }}

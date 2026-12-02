@@ -5,7 +5,7 @@ import { SearchIcon } from '../../shared/ui/icons';
 import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
 import { useShortcut } from '../palette/shortcuts';
-import { KIND_LABELS, KINDS, NO_FILTER, isFiltering, type MemoryFilter } from './filter';
+import { KIND_LABELS, KINDS, NO_FILTER, isFiltering, sameKey, type MemoryFilter } from './filter';
 
 export const TYPING_DEBOUNCE_MS = 200;
 
@@ -51,7 +51,7 @@ export function MemoryFilters({
     onChange({ ...filter, q: next });
   });
   const [tag, setTag] = useTyped(filter.tag, (next) => {
-    onChange({ ...filter, tag: next.trim().toLowerCase() });
+    onChange({ ...filter, tag: next });
   });
   useShortcut({
     keys: 'f',
@@ -64,7 +64,7 @@ export function MemoryFilters({
   });
   // the boards of the open project; a board narrows the area
   const boardOptions = (boards.data ?? [])
-    .filter((board) => board.projectKey === filter.project)
+    .filter((board) => sameKey(board.projectKey, filter.project))
     .map((board) => ({ value: board.id, label: board.name }));
   return (
     <div className="mem-filters" role="search" aria-label="Memory filter">

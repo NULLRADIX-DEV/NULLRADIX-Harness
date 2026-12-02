@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
+import { fieldErrors, hasUnplacedProblem } from '../../shared/api/fieldErrors';
 import { Alert } from '../../shared/ui/Alert';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
-import { FormError } from '../../shared/ui/FormError';
+import { FieldError, FormError } from '../../shared/ui/FormError';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
@@ -107,16 +108,25 @@ function Facts({ memory }: { memory: Memory }) {
 }
 
 // The buttons that fit the state of the entry; a reversible change offers Undo.
-function Actions({ memory, onGone }: { memory: Memory; onGone: () => void }) {
+function Actions({ memory, onDeleted }: { memory: Memory; onDeleted: () => void }) {
   const toast = useToast();
   const noteId = useId();
   const [note, setNote] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const noteErrorId = useId();
+  // the refusal of the last action, shown where it belongs
+  const [problem, setProblem] = useState<unknown>(null);
   const confirm = useConfirmMemory();
   const reject = useRejectMemory();
   const archive = useArchiveMemory();
   const restore = useRestoreMemory();
+  // the toast of a failed Undo outlives the entry, so the hook shows it
+  const undo = useRestoreMemory((cause) => {
+    toast({
+      tone: 'danger',
+      message: memoryProblem(cause, 'Could not restore the entry.') ?? 'Could not restore.',
+    });
+  });
   const remove = useDeleteMemory();
   const busy =
     confirm.isPending ||
@@ -125,39 +135,44 @@ function Actions({ memory, onGone }: { memory: Memory; onGone: () => void }) {
     restore.isPending ||
     remove.isPending;
   const fail = (cause: unknown) => {
-    setError(memoryProblem(cause, 'Could not change the entry.'));
+    setProblem(cause);
   };
+  const noteError = fieldErrors(problem)['note'];
+  const error =
+    problem !== null && hasUnplacedProblem(problem, ['note'])
+      ? memoryProblem(problem, 'Could not change the entry.')
+      : null;
   const version = memory.version;
   const trimmed = note.trim();
   const decision =
     trimmed === '' ? { id: memory.id, version } : { id: memory.id, version, note: trimmed };
 
   function run(action: () => void) {
-    setError(null);
+    setProblem(null);
     action();
   }
 
   function undoArchive(restoredVersion: number) {
-    restore.mutate(
-      { id: memory.id, version: restoredVersion },
-      {
-        onError: (cause) => {
-          toast({
-            tone: 'danger',
-            message: memoryProblem(cause, 'Could not restore the entry.') ?? 'Could not restore.',
-          });
-        },
-      },
-    );
+    undo.mutate({ id: memory.id, version: restoredVersion });
   }
 
   return (
     <div className="mem-actions">
       {memory.state === 'proposed' && (
-        <label className="field" htmlFor={noteId}>
-          <span>Note (optional)</span>
-          <Input id={noteId} value={note} onChange={setNote} disabled={busy} />
-        </label>
+        <>
+          <label className="field" htmlFor={noteId}>
+            <span>Note (optional)</span>
+            <Input
+              id={noteId}
+              value={note}
+              onChange={setNote}
+              disabled={busy}
+              aria-invalid={noteError === undefined ? undefined : true}
+              {...(noteError === undefined ? {} : { 'aria-describedby': noteErrorId })}
+            />
+          </label>
+          <FieldError id={noteErrorId} message={noteError} />
+        </>
       )}
       <div className="actions">
         {memory.state === 'proposed' && (
@@ -252,7 +267,7 @@ function Actions({ memory, onGone }: { memory: Memory; onGone: () => void }) {
           variant="danger"
           disabled={busy}
           onClick={() => {
-            setError(null);
+            setProblem(null);
             setDeleting(true);
           }}
         >
@@ -264,19 +279,19 @@ function Actions({ memory, onGone }: { memory: Memory; onGone: () => void }) {
         <DeleteDialog
           memory={memory}
           busy={remove.isPending}
-          error={error}
+          error={problem === null ? null : memoryProblem(problem, 'Could not change the entry.')}
           onClose={() => {
             setDeleting(false);
           }}
           onDelete={() => {
-            setError(null);
+            setProblem(null);
             remove.mutate(
               { id: memory.id, version },
               {
                 onSuccess: () => {
                   setDeleting(false);
                   toast({ message: 'Entry deleted' });
-                  onGone();
+                  onDeleted();
                 },
                 onError: fail,
               },
@@ -289,9 +304,23 @@ function Actions({ memory, onGone }: { memory: Memory; onGone: () => void }) {
 }
 
 // One entry with its Markdown body, its facts and the actions of its state; `onClose` leaves it.
-export function MemoryDetail({ id, onClose }: { id: string; onClose: () => void }) {
+export function MemoryDetail({
+  id,
+  onClose,
+  onDeleted,
+}: {
+  id: string;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const entry = useQuery(memoryQuery(id));
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = entry.data !== undefined;
+  // below the list width the entry replaces the list: the focus goes along
+  useEffect(() => {
+    if (shown) heading.current?.focus();
+  }, [shown]);
   if (entry.status === 'pending') {
     return (
       <SkeletonGroup label="entry" className="skeleton-stack">
@@ -359,7 +388,9 @@ export function MemoryDetail({ id, onClose }: { id: string; onClose: () => void 
         />
       ) : (
         <>
-          <h2 className="mem-title">{memory.title}</h2>
+          <h2 ref={heading} tabIndex={-1} className="mem-title">
+            {memory.title}
+          </h2>
           <Facts memory={memory} />
           {memory.tags.length > 0 && (
             <span className="chips">
@@ -371,7 +402,7 @@ export function MemoryDetail({ id, onClose }: { id: string; onClose: () => void 
             </span>
           )}
           <MarkdownView source={memory.body} diagramTitle={memory.title} />
-          <Actions memory={memory} onGone={onClose} />
+          <Actions memory={memory} onDeleted={onDeleted} />
         </>
       )}
     </Panel>
