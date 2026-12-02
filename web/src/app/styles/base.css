@@ -1181,3 +1181,79 @@ input[type='file']::file-selector-button {
     transform: none;
   }
 }
+
+/* Connection pill: fades in, no movement */
+.conn-banner {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.conn-banner:empty {
+  display: none;
+}
+
+.conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-3) 0;
+  padding: 2px var(--space-3);
+  border-radius: 999px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  animation: conn-fade var(--duration-base) var(--ease-out);
+}
+
+.conn-pill.reconnecting {
+  background: var(--waiting-bg);
+  color: var(--waiting-fg);
+}
+
+.conn-pill.offline {
+  background: var(--blocked-bg);
+  color: var(--blocked-fg);
+}
+
+.conn-retry {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@keyframes conn-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Nav counts: a pill beside the label, a dot on the icon when collapsed */
+.nav-count {
+  margin-left: auto;
+}
+
+.nav-dot {
+  display: none;
+  position: absolute;
+  top: 10px;
+  left: 28px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.shell-sidebar.collapsed .nav-count {
+  display: none;
+}
+
+.shell-sidebar.collapsed .nav-dot {
+  display: block;
+}
+
+.nav a {
+  position: relative;
+}
