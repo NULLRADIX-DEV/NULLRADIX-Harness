@@ -27,6 +27,7 @@ pub mod login;
 pub mod memory;
 pub mod notes;
 pub mod notifier;
+pub mod plugin;
 pub mod projects;
 pub mod questions;
 pub mod repositories;
@@ -48,7 +49,7 @@ pub mod tickets;
 pub mod usage;
 pub mod worktrees;
 
-pub use changes::{Change, ChangeFeed, ChangeOp, ChangeSignal, Entity};
+pub use changes::{Change, ChangeFeed, ChangeOp, ChangeRecorder, ChangeSignal, Entity};
 pub use clock::{Clock, SystemClock};
 pub use error::{AppError, ConfirmationFacts, ErrorKind, FieldProblem, SimilarNote};
 pub use ids::{IdGenerator, UuidV7Generator};

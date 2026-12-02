@@ -27,6 +27,7 @@ mod note;
 mod open;
 mod plan;
 mod plugin;
+mod plugin_install;
 mod project;
 mod question;
 mod refresh;

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use nullradix_api::{API_VERSION, AccountDto, AllowedHosts, ApiState, CustomizationDto, Limits};
+use nullradix_api::{API_VERSION, AllowedHosts, ApiState, Limits};
 use nullradix_app::accounts::AccountService;
 use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::{Autostart, AutostartService, NoAutostart};
@@ -37,6 +37,7 @@ use nullradix_app::login::LoginService;
 use nullradix_app::memory::MemoryService;
 use nullradix_app::notes::NoteService;
 use nullradix_app::notifier::{NoNotifier, Notifier};
+use nullradix_app::plugin::PluginService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::QuestionService;
 use nullradix_app::repositories::RunnerService;
@@ -320,6 +321,17 @@ async fn serve(
     }
     let autostart = start_autostart(config);
     autostart.refresh().await;
+    let plugin = Arc::new(PluginService::new(
+        Arc::new(crate::plugin_install::DaemonPlugin::new(
+            config,
+            account_services.accounts.clone(),
+            customizations.clone(),
+            dispatcher_config.clone(),
+        )),
+        Arc::new(store.clone()),
+        Arc::new(SystemClock),
+        signal.clone(),
+    ));
     let (favorites, sessions) = start_sessions(&store, &runners, &signal);
     let hooks = start_hooks(config, &store, &sessions, &shutdown);
     let memory = memory_service(&store, &signal);
@@ -409,6 +421,7 @@ async fn serve(
         catalog,
         claude_theme,
         autostart,
+        plugin,
         customizations,
         snippets,
         backups: backups.clone(),
@@ -914,23 +927,13 @@ async fn plugin_refresh_inputs(
     customizations: &CustomizationService,
     dispatcher: &DispatcherConfigService,
 ) -> Option<crate::refresh::Inputs> {
-    // staging without the customizations would drop them from the plugin
-    let read = tokio::try_join!(accounts.list(), customizations.list(), dispatcher.get());
-    let (accounts, lines, configuration) = match read {
-        Ok(found) => found,
+    match crate::refresh::Inputs::read(accounts, customizations, dispatcher).await {
+        Ok(inputs) => Some(inputs),
         Err(error) => {
             tracing::warn!(%error, "cannot read what the plugin refresh needs");
-            return None;
+            None
         }
-    };
-    Some(crate::refresh::Inputs {
-        accounts: accounts.into_iter().map(AccountDto::from).collect(),
-        customs: lines
-            .iter()
-            .filter_map(|line| crate::plugin::Custom::of(&CustomizationDto::from(line)))
-            .collect(),
-        claude_command: configuration.config.claude.command,
-    })
+    }
 }
 
 /// Brings the plugin we installed up to this program, in the background.

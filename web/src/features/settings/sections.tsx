@@ -18,7 +18,8 @@ import { THEME_LABEL } from '../themes/labels';
 import { ThemesSection } from '../themes/ThemesSection';
 import { AppearanceSection } from './AppearanceSection';
 import { AutostartSection } from './AutostartSection';
-import { GENERAL_LABEL } from './labels';
+import { GENERAL_LABEL, PLUGIN_LABEL } from './labels';
+import { PluginSection } from './PluginSection';
 import { SecuritySection } from './SecuritySection';
 
 export interface SettingsGroup {
@@ -129,6 +130,22 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     icon: 'M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-2a4 4 0 0 0-3-3.9',
     keywords: Object.values(ACCOUNT_LABEL),
     Component: AccountsSection,
+  },
+  {
+    id: 'plugin',
+    group: 'workspace',
+    title: 'Claude plugin',
+    hint: 'Install or repair the NULLRADIX plugin in the Claude folders of your accounts.',
+    icon: 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5',
+    keywords: [
+      ...Object.values(PLUGIN_LABEL),
+      'Claude Code',
+      'hooks',
+      'marketplace',
+      STEP_UP_LABEL,
+      STEP_UP_CODE_LABEL,
+    ],
+    Component: PluginSection,
   },
   {
     id: 'backups',

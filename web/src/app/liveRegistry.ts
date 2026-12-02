@@ -20,6 +20,7 @@ import { favoritesLive } from '../features/sessions/favoriteQueries';
 import { sessionsLive } from '../features/sessions/queries';
 import { stepUpLive } from '../features/stepUp/queries';
 import { backupsLive } from '../features/backups/queries';
+import { pluginLive } from '../shared/query/plugin';
 import { ticketsLive } from '../features/tickets/queries';
 import { defineChangeRegistry } from '../shared/live/registry';
 
@@ -47,4 +48,5 @@ export const liveRegistry = defineChangeRegistry(
   snippetsLive,
   stepUpLive,
   backupsLive,
+  pluginLive,
 );

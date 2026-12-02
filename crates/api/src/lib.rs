@@ -32,6 +32,7 @@ mod mcp;
 mod memory;
 mod merge;
 mod notes;
+mod plugin;
 mod problem;
 mod projects;
 mod questions;
@@ -80,6 +81,7 @@ use nullradix_app::inbox::InboxService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::notes::NoteService;
+use nullradix_app::plugin::PluginService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::QuestionService;
 use nullradix_app::repositories::RunnerService;
@@ -182,6 +184,10 @@ pub use merge::{
 };
 pub use notes::{
     CreateNote, DropNote, NoteDto, NoteList, NoteStateDto, PromoteNote, PromotedNote, SeenNote,
+};
+pub use plugin::{
+    PluginAccountDto, PluginAccountResultDto, PluginAccountStateDto, PluginDto, PluginInstallDto,
+    PluginOutcomeDto,
 };
 pub use problem::{AddedDto, ApiError, ConfirmationDto, FieldProblemDto, Problem, SimilarNoteDto};
 pub use projects::{CreateProject, ProjectDto, ProjectList, RenameProject};
@@ -318,6 +324,7 @@ pub struct ApiState {
     pub catalog: Arc<CatalogService>,
     pub claude_theme: Arc<ClaudeThemeService>,
     pub autostart: Arc<AutostartService>,
+    pub plugin: Arc<PluginService>,
     pub backups: Arc<BackupService>,
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
@@ -369,6 +376,8 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             claude_theme::set_claude_theme
         ))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
+        .routes(routes!(plugin::plugin))
+        .routes(routes!(plugin::install_plugin))
         .routes(routes!(backups::list_backups, backups::create_backup))
         .routes(routes!(backups::backup_file))
         .routes(routes!(backups::delete_backup))
@@ -755,6 +764,7 @@ pub(crate) mod tests {
         pub(crate) assets: Arc<crate::theme_fetch::fake::Hosts>,
         pub(crate) store: Arc<Store>,
         pub(crate) slots: Arc<crate::claude_theme::fake::Slots>,
+        pub(crate) plugin: Arc<crate::plugin::fake::Installer>,
         pub(crate) backups: Arc<BackupService>,
         pub(crate) backups_dir: tempfile::TempDir,
         pub(crate) _accounts_dir: tempfile::TempDir,
@@ -1142,6 +1152,7 @@ pub(crate) mod tests {
             Arc::new(nullradix_app::theme_fetch::NoAssetCache),
         ));
         let slots = Arc::new(crate::claude_theme::fake::Slots::default());
+        let plugin = Arc::new(crate::plugin::fake::Installer::default());
         let catalog = Arc::new(CatalogService::new(
             store.clone(),
             fetcher.clone(),
@@ -1289,6 +1300,12 @@ pub(crate) mod tests {
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 crate::autostart::fake::Entry::default(),
             ))),
+            plugin: Arc::new(nullradix_app::plugin::PluginService::new(
+                plugin.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            )),
             backups: backups.clone(),
             catalog,
             customizations,
@@ -1319,6 +1336,7 @@ pub(crate) mod tests {
             assets,
             store: store.clone(),
             slots,
+            plugin,
             backups,
             backups_dir,
             _accounts_dir: accounts_dir,

@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use nullradix_app::{AppError, Change, ChangeFeed, ChangeOp, Entity};
+use nullradix_app::{AppError, Change, ChangeFeed, ChangeOp, ChangeRecorder, Entity};
 use nullradix_domain::Timestamp;
 use sqlx::SqliteConnection;
 use uuid::Uuid;
@@ -33,6 +33,22 @@ pub(crate) async fn record(
         op,
         at,
     })
+}
+
+#[async_trait]
+impl ChangeRecorder for Store {
+    async fn record(
+        &self,
+        entity: Entity,
+        entity_id: Uuid,
+        op: ChangeOp,
+        at: Timestamp,
+    ) -> Result<Change, AppError> {
+        let mut write = self.begin().await?;
+        let change = record(&mut write, entity, entity_id, op, at).await?;
+        write.commit().await.map_err(crate::error::database)?;
+        Ok(change)
+    }
 }
 
 #[async_trait]

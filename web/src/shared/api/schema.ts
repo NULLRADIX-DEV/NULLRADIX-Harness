@@ -1030,6 +1030,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["plugin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugin/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["install_plugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -4139,6 +4171,39 @@ export interface components {
              */
             wip: number;
         };
+        PluginAccountDto: {
+            /** @description Claude config folder of the account. */
+            folder: string;
+            /** @description Version Claude has installed; none when the account has no plugin. */
+            installedVersion?: string | null;
+            name: string;
+            /** @description Why the folder cannot be used. */
+            problem?: string | null;
+            state: components["schemas"]["PluginAccountStateDto"];
+        };
+        PluginAccountResultDto: {
+            folder: string;
+            name: string;
+            outcome: components["schemas"]["PluginOutcomeDto"];
+            /** @description Why the install failed. */
+            problem?: string | null;
+        };
+        /** @enum {string} */
+        PluginAccountStateDto: "not-installed" | "outdated" | "current" | "failed";
+        PluginDto: {
+            accounts: components["schemas"]["PluginAccountDto"][];
+            /** @description Version of this program. */
+            daemonVersion: string;
+            /** @description Version of the plugin laid out for Claude; none before the first install. */
+            stagedVersion?: string | null;
+        };
+        PluginInstallDto: {
+            accounts: components["schemas"]["PluginAccountResultDto"][];
+            /** @description Version of the plugin laid out for Claude. */
+            version: string;
+        };
+        /** @enum {string} */
+        PluginOutcomeDto: "installed" | "updated" | "up-to-date" | "failed";
         PreviewPrompt: {
             /** @description Ticket key for work, plan and merge, question key for research; none uses sample values. */
             key?: string | null;
@@ -9683,6 +9748,106 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `plugin-status-failed` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    install_plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every account was tried; failed ones say why */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInstallDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent, `command-change-needs-person` for tokens, `step-up-required` without a confirmation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `plugin-install-running`: another install is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `plugin-install-failed` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `claude-not-found` or `claude-failed` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

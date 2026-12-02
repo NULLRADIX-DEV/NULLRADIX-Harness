@@ -103,6 +103,18 @@ impl ChangeSignal {
     }
 }
 
+/// Appends a change of its own, for state that lives outside the database.
+#[async_trait]
+pub trait ChangeRecorder: Send + Sync {
+    async fn record(
+        &self,
+        entity: Entity,
+        entity_id: Uuid,
+        op: ChangeOp,
+        at: Timestamp,
+    ) -> Result<Change, AppError>;
+}
+
 #[async_trait]
 pub trait ChangeFeed: Send + Sync {
     /// Changes committed after `seq`, oldest first, at most `limit`.

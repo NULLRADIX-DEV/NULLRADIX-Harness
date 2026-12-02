@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, bail};
 use async_trait::async_trait;
@@ -315,8 +316,26 @@ fn content_hash(files: &[(String, String)], binary: &Path) -> anyhow::Result<u64
         hash = fnv(hash, &len_bytes(content.len()));
         hash = fnv(hash, content.as_bytes());
     }
-    let bytes = fs::read(binary).with_context(|| format!("cannot read {}", binary.display()))?;
-    Ok(fnv(hash, &bytes))
+    Ok(fnv(hash, &binary_digest(binary)?.to_le_bytes()))
+}
+
+/// Hash of a program file's bytes.
+fn digest(path: &Path) -> anyhow::Result<u64> {
+    let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    Ok(fnv(0xcbf2_9ce4_8422_2325, &bytes))
+}
+
+/// Like `digest`, read once per process for the running program, which cannot change meanwhile.
+fn binary_digest(path: &Path) -> anyhow::Result<u64> {
+    static OWN: OnceLock<u64> = OnceLock::new();
+    if std::env::current_exe().ok().as_deref() != Some(path) {
+        return digest(path);
+    }
+    if let Some(known) = OWN.get() {
+        return Ok(*known);
+    }
+    let fresh = digest(path)?;
+    Ok(*OWN.get_or_init(|| fresh))
 }
 
 /// The state of the plugin staged below `root`; none when we never staged one there.
@@ -420,9 +439,14 @@ fn write_if_changed(path: &Path, content: &[u8], dry_run: bool) -> anyhow::Resul
     Ok(true)
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (fs::read(a), fs::read(b)) {
-        (Ok(a), Ok(b)) => a == b,
+/// Whether the program `from` and the copy `to` have the same bytes.
+fn same_file(from: &Path, to: &Path) -> bool {
+    let size = |path: &Path| fs::metadata(path).map(|meta| meta.len());
+    if size(from).ok() != size(to).ok() {
+        return false;
+    }
+    match (binary_digest(from), digest(to)) {
+        (Ok(from), Ok(to)) => from == to,
         _ => false,
     }
 }
@@ -590,6 +614,19 @@ mod tests {
         let path = dir.join("nullradix-copy");
         fs::write(&path, bytes).unwrap();
         path
+    }
+
+    #[test]
+    fn a_copy_of_the_same_size_with_other_bytes_is_not_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = binary(dir.path(), b"aaaa");
+        let other = dir.path().join("other");
+        fs::write(&other, b"aaab").unwrap();
+        let same = dir.path().join("same");
+        fs::write(&same, b"aaaa").unwrap();
+        assert!(!same_file(&from, &other));
+        assert!(same_file(&from, &same));
+        assert!(!same_file(&from, &dir.path().join("missing")));
     }
 
     #[test]
