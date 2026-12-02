@@ -5,6 +5,9 @@ pub mod backup;
 mod board;
 mod board_rules;
 mod check;
+mod code_map;
+mod code_paths;
+mod code_resolve;
 mod comment;
 mod css_check;
 mod customization;
@@ -62,6 +65,18 @@ pub use check::{
     CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,
     check_abort_reason, check_feedback, output_tail, runs_aborted_since_start,
 };
+pub use code_map::{
+    CODE_DEPTH_MAX, CODE_ERROR_MAX, CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CODE_LIMIT_DEFAULT,
+    CODE_LIMIT_MAX, CODE_PATH_MAX, CODE_QUERY_MAX, CodeIndex, CodeIndexId, CodeIndexRecord,
+    CodeLanguage, CodeMapError, DOC_LINE_MAX, Dependency, DepsQuery, Direction, EDGES_PER_FILE_MAX,
+    EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexState, IndexedFile, NewCodeIndex, ParsedEdge,
+    ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, Resolution, SIGNATURE_MAX, SYMBOL_NAME_MAX,
+    SYMBOLS_PER_FILE_MAX, SymbolId, SymbolKind, SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
+};
+pub use code_paths::{
+    CodePackage, RustModule, crate_ident, rust_module, script_import, script_module,
+};
+pub use code_resolve::{EdgeTarget, EdgeToResolve, Resolver, accepts};
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
 pub use customization::{
     Base, BaseState, ExtensionPoint, Finding, FrontMatter, OVERLAY_CONTENT_MAX, OVERLAY_NAME_MAX,

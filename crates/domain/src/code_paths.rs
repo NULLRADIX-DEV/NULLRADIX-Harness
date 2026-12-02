@@ -1,0 +1,227 @@
+//! Module names of source files, from their paths alone.
+
+/// A package of the repository, found through its manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodePackage {
+    /// Folder relative to the root with forward slashes; empty for the root.
+    pub dir: String,
+    pub name: String,
+}
+
+/// The identifier a crate is known by in paths.
+#[must_use]
+pub fn crate_ident(package: &str) -> String {
+    package.replace('-', "_")
+}
+
+/// The module a Rust file defines: its crate and the names below it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustModule {
+    pub crate_name: String,
+    pub path: Vec<String>,
+}
+
+impl RustModule {
+    /// The crate root alone, or the crate followed by the module names.
+    #[must_use]
+    pub fn qualified(&self) -> String {
+        let mut text = self.crate_name.clone();
+        for segment in &self.path {
+            text.push_str("::");
+            text.push_str(segment);
+        }
+        text
+    }
+}
+
+fn inside(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The module of the Rust file at `path`, below the nearest package.
+#[must_use]
+pub fn rust_module(path: &str, packages: &[CodePackage]) -> RustModule {
+    let package = packages
+        .iter()
+        .filter(|package| inside(path, &package.dir))
+        .max_by_key(|package| package.dir.len());
+    let (crate_name, rest) = match package {
+        Some(package) => (
+            crate_ident(&package.name),
+            path.strip_prefix(package.dir.as_str()).unwrap_or(path),
+        ),
+        None => ("crate".to_owned(), path),
+    };
+    let rest = rest.trim_start_matches('/');
+    let rest = rest.strip_suffix(".rs").unwrap_or(rest);
+    let rest = rest.strip_prefix("src/").unwrap_or(rest);
+    let mut segments: Vec<String> = rest
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if matches!(segments.as_slice(), [only] if only == "lib" || only == "main") {
+        segments.clear();
+    }
+    if segments.last().is_some_and(|last| last == "mod") {
+        segments.pop();
+    }
+    RustModule {
+        crate_name,
+        path: segments,
+    }
+}
+
+const SCRIPT_EXTENSIONS: [&str; 9] = [
+    ".d.ts", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts",
+];
+
+fn without_script_extension(path: &str) -> &str {
+    SCRIPT_EXTENSIONS
+        .iter()
+        .find_map(|extension| path.strip_suffix(extension))
+        .unwrap_or(path)
+}
+
+/// The folder an index file stands for, or the path itself.
+fn folder_of_index(bare: &str) -> String {
+    match bare.strip_suffix("/index") {
+        Some(folder) if !folder.is_empty() => folder.to_owned(),
+        _ => bare.to_owned(),
+    }
+}
+
+/// The module of a TypeScript or JavaScript file: its path without extension.
+#[must_use]
+pub fn script_module(path: &str) -> String {
+    folder_of_index(without_script_extension(path))
+}
+
+/// The module a relative specifier of the file at `from` names; none for packages.
+#[must_use]
+pub fn script_import(from: &str, specifier: &str) -> Option<String> {
+    let relative = specifier == "."
+        || specifier == ".."
+        || specifier.starts_with("./")
+        || specifier.starts_with("../");
+    if !relative {
+        return None;
+    }
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for part in specifier.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    let joined = parts.join("/");
+    if joined.is_empty() {
+        return None;
+    }
+    Some(script_module(&joined))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packages() -> Vec<CodePackage> {
+        vec![
+            CodePackage {
+                dir: "crates/app".to_owned(),
+                name: "nullradix-app".to_owned(),
+            },
+            CodePackage {
+                dir: "crates/app/inner".to_owned(),
+                name: "inner-crate".to_owned(),
+            },
+            CodePackage {
+                dir: String::new(),
+                name: "root-crate".to_owned(),
+            },
+        ]
+    }
+
+    fn module(path: &str) -> String {
+        rust_module(path, &packages()).qualified()
+    }
+
+    #[test]
+    fn rust_files_become_modules_of_their_nearest_package() {
+        assert_eq!(module("crates/app/src/lib.rs"), "nullradix_app");
+        assert_eq!(module("crates/app/src/memory.rs"), "nullradix_app::memory");
+        assert_eq!(
+            module("crates/app/src/memory/mod.rs"),
+            "nullradix_app::memory"
+        );
+        assert_eq!(
+            module("crates/app/src/memory/sources.rs"),
+            "nullradix_app::memory::sources"
+        );
+        assert_eq!(module("crates/app/inner/src/main.rs"), "inner_crate");
+        assert_eq!(
+            module("crates/app/tests/flow.rs"),
+            "nullradix_app::tests::flow"
+        );
+        assert_eq!(module("crates/app/build.rs"), "nullradix_app::build");
+        assert_eq!(module("src/lib.rs"), "root_crate");
+        assert_eq!(
+            module("crates/appendix/src/a.rs"),
+            "root_crate::crates::appendix::src::a"
+        );
+    }
+
+    #[test]
+    fn rust_files_outside_any_package_belong_to_a_crate_named_crate() {
+        assert_eq!(rust_module("src/a/b.rs", &[]).qualified(), "crate::a::b");
+        assert_eq!(rust_module("lib.rs", &[]).qualified(), "crate");
+        assert_eq!(
+            rust_module("fixtures/a.rs", &[]).path,
+            vec!["fixtures".to_owned(), "a".to_owned()]
+        );
+    }
+
+    #[test]
+    fn script_files_are_named_by_their_path_without_the_extension() {
+        assert_eq!(script_module("web/src/Card.tsx"), "web/src/Card");
+        assert_eq!(script_module("web/src/a.test.ts"), "web/src/a.test");
+        assert_eq!(script_module("web/src/shared/index.ts"), "web/src/shared");
+        assert_eq!(script_module("index.js"), "index");
+        assert_eq!(script_module("a.mjs"), "a");
+        assert_eq!(script_module("a.cts"), "a");
+    }
+
+    #[test]
+    fn relative_specifiers_name_the_module_they_point_at() {
+        let import = |spec: &str| script_import("web/src/features/board/Card.tsx", spec);
+        assert_eq!(
+            import("./Column"),
+            Some("web/src/features/board/Column".to_owned())
+        );
+        assert_eq!(
+            import("../shared/ui/Select"),
+            Some("web/src/features/shared/ui/Select".to_owned())
+        );
+        assert_eq!(
+            import("./Column.js"),
+            Some("web/src/features/board/Column".to_owned())
+        );
+        assert_eq!(
+            import("./ui/index.ts"),
+            Some("web/src/features/board/ui".to_owned())
+        );
+        assert_eq!(import("."), Some("web/src/features/board".to_owned()));
+        assert_eq!(import(".."), Some("web/src/features".to_owned()));
+        assert_eq!(import("react"), None);
+        assert_eq!(import("@tanstack/react-query"), None);
+        assert_eq!(script_import("a.ts", "../x"), None);
+        assert_eq!(script_import("a.ts", "."), None);
+    }
+}
