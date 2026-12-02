@@ -1,0 +1,229 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useToast } from '../../shared/ui/Toast';
+import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
+import {
+  ticketQuery,
+  useDeleteTicket,
+  useMoveTicket,
+  useUpdateTicket,
+  type Column,
+  type Priority,
+  type TicketCard,
+} from '../tickets/queries';
+import { movable, partialMessage, tickets, type Tally } from './bulkRules';
+import { cardCache } from './cardCache';
+import { statusOf } from './dragRules';
+import { selection } from './selectionStore';
+
+const CONCURRENCY = 4;
+
+// Runs `work` over `items`, at most `limit` at a time; results keep the order of `items`.
+export async function runLimited<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  async function lane() {
+    while (next < items.length) {
+      const at = next++;
+      const item = items[at];
+      if (item !== undefined) results[at] = await work(item);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return results;
+}
+
+interface Op {
+  patch: (card: TicketCard) => TicketCard;
+  // Returns the version the ticket has after the change.
+  call: (card: TicketCard) => Promise<number>;
+}
+
+// A ticket that already has the value counts as done without a request.
+const UNCHANGED: Op = { patch: (card) => card, call: (card) => Promise.resolve(card.version) };
+
+type Outcome =
+  { key: string; kind: 'ok'; previous: TicketCard } | { key: string; kind: 'failed' | 'skipped' };
+
+function tallyOf(outcomes: readonly Outcome[]): Tally {
+  const keysOf = (kind: Outcome['kind']) =>
+    outcomes.filter((outcome) => outcome.kind === kind).map((outcome) => outcome.key);
+  return { ok: keysOf('ok').length, failed: keysOf('failed'), skipped: keysOf('skipped') };
+}
+
+// Changes many tickets with the single-ticket mutations, a few at a time, with one summary toast.
+export function useBulk(boardId: string) {
+  const queryClient = useQueryClient();
+  const move = useMoveTicket();
+  const update = useUpdateTicket();
+  const remove = useDeleteTicket();
+  const toast = useToast();
+  const { listKey, cardOf, put } = cardCache(queryClient, boardId);
+
+  const moveOp = (status: NonNullable<ReturnType<typeof statusOf>>, column: Column): Op => ({
+    patch: (card) => ({ ...card, status, column }),
+    call: async (card) =>
+      (await move.mutateAsync({ key: card.key, version: card.version, status })).version,
+  });
+  const priorityOp = (priority: Priority): Op => ({
+    patch: (card) => ({ ...card, priority }),
+    call: async (card) =>
+      (
+        await update.mutateAsync({
+          key: card.key,
+          version: card.version,
+          change: { priority },
+        })
+      ).ticket.version,
+  });
+  const labelsOp = (labels: (card: TicketCard) => string[]): Op => ({
+    patch: (card) => ({ ...card, labels: labels(card) }),
+    call: async (card) =>
+      (
+        await update.mutateAsync({
+          key: card.key,
+          version: card.version,
+          change: { labels: labels(card) },
+        })
+      ).ticket.version,
+  });
+
+  // Optimistic like the single move: the card changes now and goes back when the daemon refuses.
+  async function apply(key: string, op: Op): Promise<Outcome> {
+    const card = cardOf(key);
+    if (card === undefined) return { key, kind: 'failed' };
+    await queryClient.cancelQueries({ queryKey: listKey });
+    const next = op.patch(card);
+    put(next);
+    try {
+      put({ ...next, version: await op.call(card) });
+    } catch {
+      put(card);
+      return { key, kind: 'failed' };
+    }
+    return { key, kind: 'ok', previous: card };
+  }
+
+  function undoer(verb: string, restore: (previous: TicketCard) => Op) {
+    return (done: readonly Outcome[]) => async () => {
+      const outcomes = await runLimited(done, CONCURRENCY, (outcome) => {
+        if (outcome.kind !== 'ok') return Promise.resolve(outcome);
+        return apply(outcome.key, restore(outcome.previous));
+      });
+      const tally = tallyOf(outcomes);
+      if (tally.failed.length === 0) {
+        toast({ message: `Restored ${tickets(tally.ok)}` });
+      } else {
+        toast({ message: partialMessage(verb, tally), tone: 'danger' });
+      }
+    };
+  }
+
+  function report(
+    done: string,
+    partial: string,
+    outcomes: readonly Outcome[],
+    undo?: () => Promise<void>,
+  ) {
+    const tally = tallyOf(outcomes);
+    const clean = tally.failed.length === 0 && tally.skipped.length === 0;
+    const action =
+      undo !== undefined && tally.ok > 0
+        ? {
+            label: 'Undo',
+            onAction: () => {
+              void undo();
+            },
+          }
+        : undefined;
+    toast({
+      message: clean ? done : partialMessage(partial, tally),
+      ...(tally.failed.length > 0 ? { tone: 'danger' as const } : {}),
+      ...(action ? { action } : {}),
+    });
+    // a retry starts from the tickets that failed
+    selection.replace(tally.failed);
+  }
+
+  async function run(
+    keys: readonly string[],
+    opFor: (key: string) => Op | null | Promise<Op | null>,
+  ): Promise<Outcome[]> {
+    return runLimited(keys, CONCURRENCY, async (key): Promise<Outcome> => {
+      const op = await opFor(key);
+      return op === null ? { key, kind: 'skipped' } : apply(key, op);
+    });
+  }
+
+  async function hasAcceptance(key: string): Promise<boolean> {
+    const detail = await queryClient.query(ticketQuery(key)).catch(() => null);
+    return detail !== null && detail.ticket.acceptance.trim() !== '';
+  }
+
+  const undoMove = undoer('Restored', (previous) => moveOp(previous.status, previous.column));
+  const undoPriority = undoer('Restored', (previous) => priorityOp(previous.priority));
+  const undoLabels = undoer('Restored', (previous) => labelsOp(() => previous.labels));
+
+  return {
+    async moveTo(keys: readonly string[], column: Column) {
+      const status = statusOf(column);
+      if (status === null) return;
+      const outcomes = await run(keys, async (key) => {
+        const card = cardOf(key);
+        if (card === undefined || !movable(card, column)) return null;
+        // Done needs acceptance; the ticket is skipped, not guessed
+        if (status === 'done' && !(await hasAcceptance(key))) return null;
+        return moveOp(status, column);
+      });
+      report(
+        `Moved ${tickets(outcomes.length)} to ${COLUMN_LABELS[column]}`,
+        'Moved',
+        outcomes,
+        undoMove(outcomes),
+      );
+    },
+
+    async setPriority(keys: readonly string[], priority: Priority) {
+      const outcomes = await run(keys, (key) =>
+        cardOf(key)?.priority === priority ? UNCHANGED : priorityOp(priority),
+      );
+      report(
+        `Set ${tickets(outcomes.length)} to ${PRIORITY_LABELS[priority]} priority`,
+        'Set priority on',
+        outcomes,
+        undoPriority(outcomes),
+      );
+    },
+
+    async addLabel(keys: readonly string[], label: string) {
+      const outcomes = await run(keys, (key) =>
+        cardOf(key)?.labels.includes(label) === true
+          ? UNCHANGED
+          : labelsOp((card) => [...card.labels, label]),
+      );
+      report(
+        `Added ${label} to ${tickets(outcomes.length)}`,
+        'Labelled',
+        outcomes,
+        undoLabels(outcomes),
+      );
+    },
+
+    async deleteAll(keys: readonly string[]) {
+      const outcomes = await runLimited(keys, CONCURRENCY, async (key): Promise<Outcome> => {
+        const card = cardOf(key);
+        if (card === undefined) return { key, kind: 'failed' };
+        try {
+          await remove.mutateAsync({ key, version: card.version });
+        } catch {
+          return { key, kind: 'failed' };
+        }
+        return { key, kind: 'ok', previous: card };
+      });
+      report(`Deleted ${tickets(outcomes.length)}`, 'Deleted', outcomes);
+    },
+  };
+}

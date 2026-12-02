@@ -116,6 +116,14 @@ export function SearchIcon() {
   );
 }
 
+export function CheckIcon() {
+  return (
+    <StrokeIcon>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </StrokeIcon>
+  );
+}
+
 export function CloseIcon() {
   return (
     <StrokeIcon>
