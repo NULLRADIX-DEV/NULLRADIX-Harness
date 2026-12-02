@@ -1,0 +1,336 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fakeApi, json, problem } from '../../../test/fakeApi';
+import { renderApp } from '../../../test/renderApp';
+import { choose } from '../../../test/select';
+import type { MemoryImport, MemorySource, MemorySync } from './queries';
+
+const LIST = 'GET /api/v1/memory/sources';
+const ID = '0192f7c4-0000-7000-8000-000000000001';
+
+function source(overrides: Partial<MemorySource> = {}): MemorySource {
+  return {
+    id: ID,
+    kind: 'doc-repo',
+    path: '/home/anna/docs',
+    scope: 'global',
+    projectId: null,
+    projectKey: null,
+    boardId: null,
+    lastSyncedAt: null,
+    lastError: null,
+    createdAt: 1,
+    updatedAt: 1,
+    version: 1,
+    ...overrides,
+  };
+}
+
+function sync(overrides: Partial<MemorySync> = {}): MemorySync {
+  return {
+    added: 2,
+    updated: 1,
+    unchanged: 3,
+    archived: 0,
+    restored: 0,
+    skipped: 0,
+    truncated: false,
+    source: source({ lastSyncedAt: 1_764_411_300_123 }),
+    ...overrides,
+  };
+}
+
+async function section() {
+  return within(await screen.findByRole('region', { name: 'Memory sources' }));
+}
+
+const PROJECTS = 'GET /api/v1/projects';
+const BOARDS = 'GET /api/v1/boards';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('MemorySourcesSection', () => {
+  it('says so when there are no sources', async () => {
+    fakeApi({ [LIST]: () => json(200, { items: [] }) });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    expect(await panel.findByText('No memory sources yet.')).toBeInTheDocument();
+  });
+
+  it('lists sources with kind, path, scope, last sync and last error', async () => {
+    fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              scope: 'project',
+              projectId: 'p1',
+              projectKey: 'ARC',
+              lastSyncedAt: 1_764_411_300_123,
+              lastError: '3 files skipped: too large, not plain text or not valid entries.',
+            }),
+            source({
+              id: 'b',
+              kind: 'claude-md',
+              path: '/home/anna/CLAUDE.md',
+              lastError: 'the path does not exist',
+            }),
+          ],
+        }),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const [docs, claude] = await panel.findAllByRole('listitem');
+    expect(docs).toHaveTextContent('/home/anna/docs');
+    expect(docs).toHaveTextContent('Folder of Markdown docs');
+    expect(docs).toHaveTextContent('Project ARC');
+    expect(docs).toHaveTextContent(/Synced .*2025/);
+    expect(docs).toHaveTextContent('3 files skipped');
+    expect(claude).toHaveTextContent('CLAUDE.md file');
+    expect(claude).toHaveTextContent('Everywhere');
+    expect(claude).toHaveTextContent('Not synced yet');
+    expect(claude).toHaveTextContent('Last sync: the path does not exist');
+  });
+
+  it('offers a retry when the list cannot be loaded', async () => {
+    fakeApi({ [LIST]: () => problem(500, 'internal', 'broken') });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    expect(await panel.findByText('Could not load the memory sources.')).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('adds a source with kind, path and the scope of a project', async () => {
+    let items: MemorySource[] = [];
+    const api = fakeApi({
+      [LIST]: () => json(200, { items }),
+      [PROJECTS]: () =>
+        json(200, {
+          items: [{ id: 'p1', key: 'ARC', name: 'Arches', createdAt: 1, updatedAt: 1, version: 1 }],
+        }),
+      [BOARDS]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/sources': async (request) => {
+        const body = (await request.json()) as { kind: string; path: string };
+        items = [source({ kind: body.kind as MemorySource['kind'], path: body.path })];
+        return json(201, items[0]);
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Add source' }));
+    const form = within(screen.getByRole('dialog', { name: 'Add source' }));
+    await choose(form.getByRole('combobox', { name: 'Kind' }), 'CLAUDE.md file');
+    await userEvent.type(form.getByRole('textbox', { name: 'Path' }), '/home/anna/CLAUDE.md');
+    await choose(form.getByRole('combobox', { name: 'Scope' }), 'ARC - Arches');
+    await userEvent.click(form.getByRole('button', { name: 'Add source' }));
+    expect(await panel.findByText('/home/anna/CLAUDE.md')).toBeInTheDocument();
+    const [request] = api.requests('POST /api/v1/memory/sources');
+    expect(await request?.clone().json()).toEqual({
+      kind: 'claude-md',
+      path: '/home/anna/CLAUDE.md',
+      scope: 'project',
+      project: 'ARC',
+    });
+  });
+
+  it('shows a refused path at its field and a taken path as a message', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      [PROJECTS]: () => json(200, { items: [] }),
+      [BOARDS]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/sources': async (request) => {
+        const body = (await request.json()) as { path: string };
+        if (body.path === '//server/share') {
+          return problem(422, 'memory-source-path-invalid', 'network paths are refused', [
+            { field: 'path', message: 'network paths are refused; use a folder on this computer' },
+          ]);
+        }
+        return problem(409, 'memory-source-exists', 'taken');
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Add source' }));
+    const form = within(screen.getByRole('dialog', { name: 'Add source' }));
+    const path = form.getByRole('textbox', { name: 'Path' });
+    await userEvent.type(path, '//server/share');
+    await userEvent.click(form.getByRole('button', { name: 'Add source' }));
+    expect(
+      await form.findByText('network paths are refused; use a folder on this computer'),
+    ).toBeInTheDocument();
+    expect(path).toHaveAttribute('aria-invalid', 'true');
+    await userEvent.clear(path);
+    await userEvent.type(path, '/home/anna/docs');
+    await userEvent.click(form.getByRole('button', { name: 'Add source' }));
+    expect(await form.findByText('There is already a source for this path.')).toBeInTheDocument();
+  });
+
+  it('syncs now and tells what the sync did', async () => {
+    let calls = 0;
+    const api = fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [calls === 0 ? source() : source({ lastSyncedAt: 1_764_411_300_123 })],
+        }),
+      [`POST /api/v1/memory/sources/${ID}/sync`]: () => {
+        calls += 1;
+        return json(200, sync({ archived: 1, skipped: 2 }));
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Sync now /home/anna/docs' }));
+    expect(
+      await screen.findByText('Synced: 2 added, 1 updated, 3 unchanged, 1 archived, 2 skipped.'),
+    ).toBeInTheDocument();
+    expect(api.requests(`POST /api/v1/memory/sources/${ID}/sync`)).toHaveLength(1);
+    await waitFor(() => {
+      expect(panel.getByRole('listitem')).toHaveTextContent(/Synced /);
+    });
+  });
+
+  it('says when a source is being synced already', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [source()] }),
+      [`POST /api/v1/memory/sources/${ID}/sync`]: () => problem(409, 'memory-sync-running', 'busy'),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Sync now /home/anna/docs' }));
+    expect(await panel.findByText('This source is being synced right now.')).toBeInTheDocument();
+  });
+
+  it('asks before it deletes a source and sends its version', async () => {
+    let items = [source({ version: 4 })];
+    const api = fakeApi({
+      [LIST]: () => json(200, { items }),
+      [`DELETE /api/v1/memory/sources/${ID}`]: () => {
+        items = [];
+        return new Response(null, { status: 204 });
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Delete /home/anna/docs' }));
+    const dialog = within(screen.getByRole('alertdialog'));
+    expect(dialog.getByText(/entries made from it stay/)).toBeInTheDocument();
+    expect(api.requests(`DELETE /api/v1/memory/sources/${ID}`)).toHaveLength(0);
+    await userEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+    expect(await panel.findByText('No memory sources yet.')).toBeInTheDocument();
+    const [request] = api.requests(`DELETE /api/v1/memory/sources/${ID}`);
+    expect(new URL(request?.url ?? '').searchParams.get('version')).toBe('4');
+  });
+
+  it('keeps the source when the person cancels the delete', async () => {
+    const api = fakeApi({ [LIST]: () => json(200, { items: [source()] }) });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Delete /home/anna/docs' }));
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(api.requests(`DELETE /api/v1/memory/sources/${ID}`)).toHaveLength(0);
+  });
+
+  it('downloads the export with the key of the tab', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const create = vi.fn(() => 'blob:memory');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    const api = fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'GET /api/v1/memory/export': () =>
+        new Response(new Blob(['# NULLRADIX memory']), {
+          status: 200,
+          headers: { 'content-type': 'text/markdown; charset=utf-8' },
+        }),
+    });
+    renderApp('/settings#memory-sources');
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const panel = await section();
+    await user.click(await panel.findByRole('button', { name: 'Export Markdown' }));
+    await waitFor(() => {
+      expect(click).toHaveBeenCalledTimes(1);
+    });
+    expect(api.requests('GET /api/v1/memory/export')).toHaveLength(1);
+    expect(create).toHaveBeenCalledTimes(1);
+    click.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('shows why an export failed', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'GET /api/v1/memory/export': () => problem(500, 'internal', 'broken'),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Export Markdown' }));
+    expect(await panel.findByText('Could not export the entries.')).toBeInTheDocument();
+  });
+
+  it('uploads a Markdown file and shows the counts of the import', async () => {
+    const done: MemoryImport = { added: 2, updated: 1, unchanged: 4, skipped: 1 };
+    let seen = '';
+    let type = '';
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/import': async (request) => {
+        seen = await request.text();
+        type = request.headers.get('content-type') ?? '';
+        return json(200, done);
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const file = new File(['<!-- memory {} -->\nbody\n<!-- /memory -->'], 'memory.md', {
+      type: 'text/markdown',
+    });
+    await userEvent.upload(await panel.findByLabelText('Markdown file to import'), file);
+    expect(
+      await panel.findByText('Imported: 2 added, 1 updated, 4 unchanged, 1 skipped.'),
+    ).toBeInTheDocument();
+    expect(panel.getByText(/Skipped blocks were damaged/)).toBeInTheDocument();
+    expect(seen).toContain('<!-- memory {} -->');
+    expect(type).toContain('text/markdown');
+  });
+
+  it('shows the problem of an import the daemon refuses', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/import': () =>
+        problem(422, 'memory-import-invalid', 'the import is not UTF-8 text'),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.upload(
+      await panel.findByLabelText('Markdown file to import'),
+      new File(['x'], 'memory.md'),
+    );
+    expect(await panel.findByText('The file is not UTF-8 text.')).toBeInTheDocument();
+  });
+
+  it('refuses a file over 8 MiB without sending it', async () => {
+    const api = fakeApi({ [LIST]: () => json(200, { items: [] }) });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const big = new File(['x'], 'big.md');
+    Object.defineProperty(big, 'size', { value: 8 * 1024 * 1024 + 1 });
+    await userEvent.upload(await panel.findByLabelText('Markdown file to import'), big);
+    expect(await panel.findByText('The file is larger than 8 MiB.')).toBeInTheDocument();
+    expect(api.requests('POST /api/v1/memory/import')).toHaveLength(0);
+  });
+
+  it('is found by the filter of the settings', async () => {
+    fakeApi({ [LIST]: () => json(200, { items: [] }) });
+    renderApp('/settings');
+    await userEvent.type(await screen.findByRole('searchbox'), 'markdown');
+    expect(await screen.findByRole('link', { name: /Memory sources/ })).toBeInTheDocument();
+  });
+});

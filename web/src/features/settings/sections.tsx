@@ -8,6 +8,8 @@ import { CustomizationsSection } from '../customizations/CustomizationsSection';
 import { CUSTOMIZATION_LABEL } from '../customizations/labels';
 import { DispatcherSection } from '../dispatcher/DispatcherSection';
 import { DISPATCHER_PAGES } from '../dispatcher/pages';
+import { MEMORY_SOURCE_LABEL } from '../memory/sources/labels';
+import { MemorySourcesSection } from '../memory/sources/MemorySourcesSection';
 import { PROJECT_LABEL } from '../projects/labels';
 import { ProjectsSection } from '../projects/ProjectsSection';
 import { SNIPPET_LABEL } from '../snippets/labels';
@@ -155,6 +157,15 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
     keywords: Object.values(BACKUP_LABEL),
     Component: BackupsSection,
+  },
+  {
+    id: 'memory-sources',
+    group: 'workspace',
+    title: 'Memory sources',
+    hint: 'Files and folders that become memory entries, and the Markdown export and import.',
+    icon: 'M4 5h16M4 12h10M4 19h16M18 9l3 3-3 3',
+    keywords: Object.values(MEMORY_SOURCE_LABEL),
+    Component: MemorySourcesSection,
   },
   {
     id: 'customizations',
