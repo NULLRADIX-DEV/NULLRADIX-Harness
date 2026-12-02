@@ -75,9 +75,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The symbol at the path of a reference, else the only fitting one of its name.
-    ///
-    /// A call with no path names a method of an unknown type and is never matched.
+    /// The symbol at the path of a reference, else the only fitting one; no path on a call, none.
     #[must_use]
     pub fn resolve(
         &self,
