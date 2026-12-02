@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
 use crate::tickets::{self, Write, insert_history};
-use crate::{Store, StoreError, change_feed, comments};
+use crate::{Store, StoreError, change_feed, comments, id_list};
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid {what}"))
@@ -44,11 +44,34 @@ fn ticket_status(text: &str) -> Result<TicketStatus, StoreError> {
     text.parse().map_err(|_| corrupt("ticket status"))
 }
 
-/// Which questions a read covers; `None` does not narrow.
-#[derive(Clone, Copy, Default)]
-struct Selection {
-    project: Option<Uuid>,
-    question: Option<Uuid>,
+/// Which questions a read covers.
+#[derive(Clone, Copy)]
+enum Selection {
+    Project(Uuid),
+    Question(Uuid),
+}
+
+/// Row ids of the selected questions as a JSON list, so the reads below go by primary key.
+async fn selected(connection: &mut SqliteConnection, at: Selection) -> Result<String, StoreError> {
+    let rids = match at {
+        Selection::Project(project) => {
+            sqlx::query_scalar!(
+                r#"SELECT rid AS "rid!" FROM questions WHERE project_id = ?"#,
+                project,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Question(question) => {
+            sqlx::query_scalar!(
+                r#"SELECT rid AS "rid!" FROM questions WHERE id = ?"#,
+                question,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+    };
+    Ok(id_list(&rids))
 }
 
 struct Row {
@@ -150,7 +173,7 @@ impl Row {
     }
 }
 
-async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Row>, StoreError> {
+async fn rows(connection: &mut SqliteConnection, rids: &str) -> Result<Vec<Row>, StoreError> {
     Ok(sqlx::query_as!(
         Row,
         r#"SELECT q.id AS "id: Uuid", p.key AS project_key, q.project_id AS "project_id: Uuid",
@@ -164,10 +187,9 @@ async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Ro
            JOIN projects p ON p.id = q.project_id
            JOIN actors o ON o.id = q.origin_actor_id
            LEFT JOIN actors d ON d.id = q.decided_by
-           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
            ORDER BY q.number"#,
-        at.project,
-        at.question,
+        rids,
     )
     .fetch_all(connection)
     .await?)
@@ -175,16 +197,15 @@ async fn rows(connection: &mut SqliteConnection, at: Selection) -> Result<Vec<Ro
 
 async fn tags(
     connection: &mut SqliteConnection,
-    at: Selection,
+    rids: &str,
 ) -> Result<HashMap<Uuid, Vec<String>>, StoreError> {
     let rows = sqlx::query!(
         r#"SELECT g.question_id AS "question_id: Uuid", g.tag
            FROM question_tags g
            JOIN questions q ON q.id = g.question_id
-           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
            ORDER BY g.question_id, g.position"#,
-        at.project,
-        at.question,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -197,7 +218,7 @@ async fn tags(
 
 async fn tickets(
     connection: &mut SqliteConnection,
-    at: Selection,
+    rids: &str,
 ) -> Result<HashMap<Uuid, Vec<QuestionTicket>>, StoreError> {
     let rows = sqlx::query!(
         r#"SELECT l.question_id AS "question_id: Uuid", p.key AS project_key, t.number, t.title,
@@ -206,10 +227,9 @@ async fn tickets(
            JOIN questions q ON q.id = l.question_id
            JOIN tickets t ON t.id = l.ticket_id
            JOIN projects p ON p.id = t.project_id
-           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
            ORDER BY l.question_id, p.key, t.number"#,
-        at.project,
-        at.question,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -229,23 +249,30 @@ async fn tickets(
 
 async fn depends(
     connection: &mut SqliteConnection,
-    at: Selection,
+    rids: &str,
 ) -> Result<HashMap<Uuid, Vec<(QuestionRef, DependencyState)>>, StoreError> {
+    // one branch per target column, so each searches its partial index
     let rows = sqlx::query!(
-        r#"SELECT d.question_id AS "question_id: Uuid",
-                  qp.key AS "question_project?", dq.number AS "question_number?",
-                  dq.state AS "question_state?", tp.key AS "ticket_project?",
-                  dt.number AS "ticket_number?", dt.status AS "ticket_status?"
+        r#"SELECT d.question_id AS "question_id: Uuid", d.position AS "position!: i64",
+                  qp.key AS "question_project?: String", dq.number AS "question_number?: i64",
+                  dq.state AS "question_state?: String", NULL AS "ticket_project?: String",
+                  NULL AS "ticket_number?: i64", NULL AS "ticket_status?: String"
            FROM question_dependencies d
            JOIN questions q ON q.id = d.question_id
            LEFT JOIN questions dq ON dq.id = d.depends_on_question_id
            LEFT JOIN projects qp ON qp.id = dq.project_id
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
+             AND d.depends_on_question_id IS NOT NULL
+           UNION ALL
+           SELECT d.question_id, d.position, NULL, NULL, NULL, tp.key, dt.number, dt.status
+           FROM question_dependencies d
+           JOIN questions q ON q.id = d.question_id
            LEFT JOIN tickets dt ON dt.id = d.depends_on_ticket_id
            LEFT JOIN projects tp ON tp.id = dt.project_id
-           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)
-           ORDER BY d.question_id, d.position"#,
-        at.project,
-        at.question,
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
+             AND d.depends_on_ticket_id IS NOT NULL
+           ORDER BY 1, 2"#,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -281,17 +308,16 @@ fn texts(json: &str) -> Result<Vec<String>, StoreError> {
 /// Rounds of the read questions, oldest first, each with its options by number.
 async fn research(
     connection: &mut SqliteConnection,
-    at: Selection,
+    rids: &str,
 ) -> Result<HashMap<Uuid, Vec<Research>>, StoreError> {
     let rounds = sqlx::query!(
         r#"SELECT r.id AS "id: Uuid", r.question_id AS "question_id: Uuid",
                   r.actor_id AS "actor_id: Uuid", r.context, r.created_at
            FROM question_research r
            JOIN questions q ON q.id = r.question_id
-           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
            ORDER BY r.question_id, r.created_at, r.rowid"#,
-        at.project,
-        at.question,
+        rids,
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -300,10 +326,9 @@ async fn research(
                   o.cons, o.recommended
            FROM question_options o
            JOIN questions q ON q.id = o.question_id
-           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
            ORDER BY o.number"#,
-        at.project,
-        at.question,
+        rids,
     )
     .fetch_all(connection)
     .await?;
@@ -342,12 +367,13 @@ async fn question_rows(
     connection: &mut SqliteConnection,
     at: Selection,
 ) -> Result<(Vec<QuestionRow>, HashMap<Uuid, Vec<Research>>), StoreError> {
-    let rows = rows(&mut *connection, at).await?;
+    let rids = selected(&mut *connection, at).await?;
+    let rows = rows(&mut *connection, &rids).await?;
     let mut lists = Lists {
-        tags: tags(&mut *connection, at).await?,
-        tickets: tickets(&mut *connection, at).await?,
-        depends: depends(&mut *connection, at).await?,
-        research: research(connection, at).await?,
+        tags: tags(&mut *connection, &rids).await?,
+        tickets: tickets(&mut *connection, &rids).await?,
+        depends: depends(&mut *connection, &rids).await?,
+        research: research(connection, &rids).await?,
     };
     let rounds = lists.research.clone();
     let rows = rows
@@ -401,11 +427,7 @@ pub(crate) async fn open_by_ticket(
 }
 
 async fn one(connection: &mut SqliteConnection, id: Uuid) -> Result<Option<Question>, StoreError> {
-    let at = Selection {
-        question: Some(id),
-        ..Selection::default()
-    };
-    Ok(question_rows(connection, at)
+    Ok(question_rows(connection, Selection::Question(id))
         .await?
         .0
         .pop()
@@ -706,13 +728,11 @@ impl QuestionWrite for Write {
     }
 
     async fn research(&mut self, question: Id<Question>) -> Result<Vec<Research>, AppError> {
-        let at = Selection {
-            question: Some(question.as_uuid()),
-            ..Selection::default()
-        };
-        Ok(research(&mut self.0, at)
+        let uuid = question.as_uuid();
+        let rids = selected(&mut self.0, Selection::Question(uuid)).await?;
+        Ok(research(&mut self.0, &rids)
             .await?
-            .remove(&question.as_uuid())
+            .remove(&uuid)
             .unwrap_or_default())
     }
 
@@ -765,11 +785,7 @@ impl QuestionRepository for Store {
         if found.is_none() {
             return Ok(None);
         }
-        let at = Selection {
-            project: Some(uuid),
-            ..Selection::default()
-        };
-        let (rows, _) = question_rows(&mut read, at).await?;
+        let (rows, _) = question_rows(&mut read, Selection::Project(uuid)).await?;
         read.commit().await.map_err(database)?;
         Ok(Some(rows))
     }
@@ -779,11 +795,7 @@ impl QuestionRepository for Store {
         let Some(id) = question_id(&mut read, key).await? else {
             return Ok(None);
         };
-        let at = Selection {
-            question: Some(id),
-            ..Selection::default()
-        };
-        let (mut rows, mut rounds) = question_rows(&mut read, at).await?;
+        let (mut rows, mut rounds) = question_rows(&mut read, Selection::Question(id)).await?;
         let Some(row) = rows.pop() else {
             return Ok(None);
         };

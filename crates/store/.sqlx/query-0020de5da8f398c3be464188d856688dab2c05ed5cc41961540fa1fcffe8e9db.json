@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at, a.ended_at\n           FROM session_subagents a JOIN claude_sessions s ON s.id = a.session_id\n           WHERE (?1 IS NULL OR s.repository_id = ?1)\n             AND (?2 IS NULL OR s.id IN (SELECT session_id FROM ticket_sessions\n                                         WHERE ticket_id = ?2))\n             AND (?3 IS NULL OR s.id = ?3)\n           ORDER BY a.session_id, a.position",
+  "query": "SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at,\n                          a.ended_at\n                   FROM session_subagents a\n                   WHERE a.session_id IN (SELECT value FROM json_each(?1))\n                   ORDER BY a.session_id, a.position",
   "describe": {
     "columns": [
       {
@@ -71,7 +71,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       false,
@@ -82,5 +82,5 @@
       true
     ]
   },
-  "hash": "7cdd2065355d027bbcb1e27bdaadb6659e0920a1636257d0a4e9ea563ed1e4c9"
+  "hash": "0020de5da8f398c3be464188d856688dab2c05ed5cc41961540fa1fcffe8e9db"
 }

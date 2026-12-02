@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT manifest, installed_at, updated_at, version\n         FROM installed_themes WHERE (?1 IS NULL OR theme_id = ?1) ORDER BY theme_id",
+  "query": "SELECT manifest, installed_at, updated_at, version\n                 FROM installed_themes WHERE theme_id = ?",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       false
     ]
   },
-  "hash": "5bbbf3d165473e70feffc3ecea8cbb9872bb6462d30eda85dec3604825f0cdb9"
+  "hash": "cb6c098bcbedda8abc5339843ce0429c1320800f8240b49460baee5b1ee1b09d"
 }

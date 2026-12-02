@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at\n           FROM favorite_resumes r JOIN favorites f ON f.session_id = r.favorite_session_id\n           WHERE (?1 IS NULL OR f.repository_id = ?1) AND (?2 IS NULL OR f.session_id = ?2)\n           ORDER BY r.favorite_session_id, r.position",
+  "query": "SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at\n                   FROM favorite_resumes r\n                   ORDER BY r.favorite_session_id, r.position",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 0
     },
     "nullable": [
       false,
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "d4428ff71d04f01d4c3d1374f78373cd1a998a84ee65ad4133f40c7b14be5b17"
+  "hash": "0790797958a03e642a14ef007d95493a35c89e652081d1dd893098bb931ae5d2"
 }

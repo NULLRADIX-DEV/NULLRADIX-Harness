@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"id!\" FROM ticket_sessions ts\n                   JOIN claude_sessions s ON s.id = ts.session_id\n                   WHERE ts.ticket_id = ? AND s.repository_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claude_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5f19f2a587ff97d1f64c6e891d31883039ad647c024178b7965b0ff6a3df8d5e"
+}

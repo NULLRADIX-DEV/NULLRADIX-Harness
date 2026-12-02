@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT snippet_id, name, css, enabled, sort_order, created_at, updated_at, version\n         FROM css_snippets\n         WHERE (?1 IS NULL OR snippet_id = ?1)\n         ORDER BY sort_order, snippet_id",
+  "query": "SELECT snippet_id, name, css, enabled, sort_order, created_at, updated_at, version\n                 FROM css_snippets\n                 ORDER BY sort_order, snippet_id",
   "describe": {
     "columns": [
       {
@@ -93,7 +93,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "34d7a40548a7edea94ae4102cee9f0547227a6aaee77ba3cdd20ed7293806ff6"
+  "hash": "595b47f5474e3ed66cd9dde1acfc0dace6ab4fc717f43b0fb4239ac9a2887cee"
 }

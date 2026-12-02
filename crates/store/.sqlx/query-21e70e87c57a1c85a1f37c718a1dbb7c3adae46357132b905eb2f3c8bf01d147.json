@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT b.id AS \"id: Uuid\", b.project_id AS \"project_id: Uuid\", p.key AS project_key,\n                      b.name, b.owner_id AS \"owner_id: Uuid\", a.name AS owner_name,\n                      b.dispatch_enabled, b.repository_id AS \"repository_id?: Uuid\",\n                      r.name AS \"repository_name?\",\n                      (SELECT count(*) FROM tickets t\n                       WHERE t.board_id = b.id AND t.status NOT IN ('done', 'not-needed'))\n                        AS \"open_tickets!: i64\",\n                      b.created_at, b.updated_at, b.version\n               FROM boards b\n               JOIN projects p ON p.id = b.project_id\n               JOIN actors a ON a.id = b.owner_id\n               LEFT JOIN repositories r ON r.id = b.repository_id\n               WHERE ?1 IS NULL OR b.project_id = ?1\n               ORDER BY p.key, b.name COLLATE NOCASE, b.id",
+  "query": "SELECT b.id AS \"id: Uuid\", b.project_id AS \"project_id: Uuid\",\n                              p.key AS project_key, b.name, b.owner_id AS \"owner_id: Uuid\",\n                              a.name AS owner_name, b.dispatch_enabled,\n                              b.repository_id AS \"repository_id?: Uuid\",\n                              r.name AS \"repository_name?\",\n                              (SELECT count(*) FROM tickets t\n                               WHERE t.board_id = b.id\n                                 AND t.status NOT IN ('done', 'not-needed'))\n                                AS \"open_tickets!: i64\",\n                              b.created_at, b.updated_at, b.version\n                       FROM boards b\n                       JOIN projects p ON p.id = b.project_id\n                       JOIN actors a ON a.id = b.owner_id\n                       LEFT JOIN repositories r ON r.id = b.repository_id\n                       ORDER BY p.key, b.name COLLATE NOCASE, b.id",
   "describe": {
     "columns": [
       {
@@ -143,7 +143,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -161,5 +161,5 @@
       false
     ]
   },
-  "hash": "062fd7ba4ba7f8d42be8eeb0b905644bbc8c6f447d3f34f00c345fc65432a6f4"
+  "hash": "21e70e87c57a1c85a1f37c718a1dbb7c3adae46357132b905eb2f3c8bf01d147"
 }

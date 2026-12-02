@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT manifest, installed_at, updated_at, version\n                 FROM installed_themes ORDER BY theme_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "manifest",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "installed_themes",
+            "name": "manifest"
+          }
+        }
+      },
+      {
+        "name": "installed_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "installed_themes",
+            "name": "installed_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "installed_themes",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "installed_themes",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "97b9fe5be486313b8cdee41f309cd4ad7fcc1eda87ff80c7e15eccf1491e6021"
+}

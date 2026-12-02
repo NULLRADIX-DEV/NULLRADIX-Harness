@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT g.question_id AS \"question_id: Uuid\", g.tag\n           FROM question_tags g\n           JOIN questions q ON q.id = g.question_id\n           WHERE (?1 IS NULL OR q.project_id = ?1) AND (?2 IS NULL OR q.id = ?2)\n           ORDER BY g.question_id, g.position",
+  "query": "SELECT g.question_id AS \"question_id: Uuid\", g.tag\n           FROM question_tags g\n           JOIN questions q ON q.id = g.question_id\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY g.question_id, g.position",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "a4896b3e460345e16ff68a9c730a8a6b92bbcce6749120d6271b3f82ac7ac6de"
+  "hash": "65d838a1b816a0325a105fe973b597a91a4ba251a32496e2584c69ad60462b7b"
 }

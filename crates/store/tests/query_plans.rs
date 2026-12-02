@@ -9,16 +9,28 @@ mod common;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::boards::{BoardRepository, BoardService, local_person};
+use nullradix_app::comments::Author;
+use nullradix_app::customizations::CustomizationRepository;
 use nullradix_app::dependency_graph::{DependencyGraphService, GraphRequest};
+use nullradix_app::favorites::{FavoriteRepository, FavoriteService};
+use nullradix_app::hooks::HookService;
 use nullradix_app::known_values::KnownValueService;
+use nullradix_app::notes::{NewNote, NoteRepository, NoteService};
 use nullradix_app::projects::ProjectService;
+use nullradix_app::questions::{NewQuestion, QuestionRepository, QuestionService};
 use nullradix_app::runs::{RunFilter, RunLink, RunRepository};
+use nullradix_app::sessions::{SessionRepository, SessionScope, SessionService};
+use nullradix_app::snippets::SnippetRepository;
+use nullradix_app::themes::ThemeRepository;
 use nullradix_app::tickets::{
     NewTicket, TicketFilter, TicketPatch, TicketScope, TicketService, WriteOptions,
 };
-use nullradix_app::{ChangeSignal, SystemClock, UuidV7Generator};
-use nullradix_domain::{Actor, Id};
+use nullradix_app::{ChangeSignal, Clock, SystemClock, UuidV7Generator};
+use nullradix_domain::{
+    Actor, ExtensionPoint, HookDetails, HookEvent, HookKind, Id, NoteState, OptionDraft,
+    OverlayName, SessionRef, SnippetId, ThemeId, TicketKey, Timestamp, Version,
+};
 use nullradix_store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection, Row, SqliteConnection};
@@ -158,12 +170,9 @@ async fn scans(
     tables: &BTreeSet<String>,
 ) -> Vec<String> {
     let names = aliases(sql, tables);
-    let plan = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-        .fetch_all(connection)
+    explain(connection, sql)
         .await
-        .unwrap_or_else(|error| panic!("cannot explain {sql}: {error}"));
-    plan.iter()
-        .map(|row| row.get::<String, _>("detail"))
+        .into_iter()
         .filter(|detail| {
             // an automatic index is built from the whole table at every run of the statement
             detail.contains("AUTOMATIC")
@@ -423,14 +432,7 @@ async fn the_newest_keys_of_every_project_are_read_without_sorting_the_whole_tab
     let reads: Vec<&String> = seen.iter().filter(|sql| sql.contains("LIMIT")).collect();
     assert_eq!(reads.len(), 2, "{seen:#?}");
     for sql in reads {
-        let plan: Vec<String> =
-            sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-                .fetch_all(&mut connection)
-                .await
-                .unwrap()
-                .iter()
-                .map(|row| row.get::<String, _>("detail"))
-                .collect();
+        let plan = explain(&mut connection, sql).await;
         // the row id order is the newest first; the limit stops the walk without a sort
         assert!(
             plan.iter().all(|line| !line.contains("TEMP B-TREE")),
@@ -474,13 +476,7 @@ async fn creating_a_ticket_seeks_open_titles_by_board_and_folded_title() {
         .connect()
         .await
         .unwrap();
-    let plan = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-        .fetch_all(&mut connection)
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.get::<String, _>("detail"))
-        .collect::<Vec<_>>();
+    let plan = explain(&mut connection, sql).await;
     assert!(
         plan.iter()
             .any(|line| line.contains("ix_tickets_open_title (board_id=? AND title_folded=?)")),
@@ -538,13 +534,7 @@ async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
         .iter()
         .find(|sql| sql.contains("FROM ticket_labels"))
         .unwrap_or_else(|| panic!("the label read was not seen: {seen:#?}"));
-    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-        .fetch_all(&mut connection)
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.get::<String, _>("detail"))
-        .collect();
+    let plan = explain(&mut connection, sql).await;
     connection.close().await.unwrap();
     // every label has to be read; the covering index keeps the ticket rows out of it
     assert_eq!(
@@ -554,4 +544,474 @@ async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
         )],
         "{sql}"
     );
+}
+
+/// Plan lines of `sql` on `connection`.
+async fn explain(connection: &mut SqliteConnection, sql: &str) -> Vec<String> {
+    sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+        .fetch_all(connection)
+        .await
+        .unwrap_or_else(|error| panic!("cannot explain {sql}: {error}"))
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect()
+}
+
+/// No statement scans a table and each one holding a `reads` text searches an index.
+async fn assert_indexed(path: &std::path::Path, seen: Vec<String>, reads: &[&str]) {
+    let seen: BTreeSet<String> = seen.into_iter().collect();
+    let found = table_scans(path, &seen).await;
+    assert!(found.is_empty(), "table scans:\n{}", found.join("\n"));
+    let mut connection = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    for read in reads {
+        let statements: Vec<&String> = seen.iter().filter(|sql| sql.contains(read)).collect();
+        assert!(!statements.is_empty(), "nothing ran {read}: {seen:#?}");
+        for sql in statements {
+            let plan = explain(&mut connection, sql).await;
+            assert!(
+                plan.iter()
+                    .any(|line| line.starts_with("SEARCH") && line.contains(" USING ")),
+                "{sql}: {plan:?}"
+            );
+        }
+    }
+    connection.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn questions_are_read_by_project_and_by_id_through_indexes() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let questions = QuestionService::new(
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    );
+    let asked = NewQuestion {
+        title: String::from("Which store?"),
+        tags: vec![String::from("storage")],
+        tickets: vec![String::from("ARC-1")],
+        options: vec![OptionDraft {
+            title: String::from("Files"),
+            text: String::from("Plain files"),
+            ..OptionDraft::default()
+        }],
+        ..NewQuestion::default()
+    };
+    let person = Author {
+        by_person: true,
+        name: None,
+        session: None,
+    };
+    let key = questions
+        .create(board.main.project(), &asked, person, &board.person)
+        .await
+        .unwrap()
+        .view
+        .row
+        .question
+        .key()
+        .clone();
+    let statements = recorder();
+    statements.take();
+    let store = board.store.as_ref();
+    QuestionRepository::list(store, board.main.project())
+        .await
+        .unwrap();
+    QuestionRepository::get(store, &key).await.unwrap().unwrap();
+    let seen = statements.take();
+    board.store.close().await;
+
+    assert_indexed(
+        &board.path,
+        seen.clone(),
+        &[
+            "FROM questions WHERE project_id = ?",
+            "FROM questions WHERE id = ?",
+            "FROM questions q",
+            "FROM question_tags g",
+            "FROM question_tickets l",
+            "FROM question_dependencies d",
+            "FROM question_research r",
+            "FROM question_options o",
+        ],
+    )
+    .await;
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let sql = seen
+        .iter()
+        .find(|sql| sql.contains("FROM question_dependencies d"))
+        .unwrap();
+    let plan = explain(&mut connection, sql).await.join("\n");
+    connection.close().await.unwrap();
+    // each branch searches its partial index
+    for index in [
+        "ux_question_dependencies_question",
+        "ux_question_dependencies_ticket",
+    ] {
+        assert!(
+            plan.contains(&format!("SEARCH d USING INDEX {index}")),
+            "{plan}"
+        );
+    }
+}
+
+/// A repository bound board with two sessions, one linked to `ARC-1` and running a subagent.
+struct Sessions {
+    repository: Id<nullradix_domain::Repository>,
+    ticket: Id<nullradix_domain::Ticket>,
+}
+
+async fn seed_sessions(board: &Board) -> Sessions {
+    let store = board.store.clone();
+    let signal = ChangeSignal::new();
+    let runners = common::runners(&store, &signal).await;
+    let clock = Arc::new(SystemClock);
+    let ids = Arc::new(UuidV7Generator);
+    let boards = BoardService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        runners.clone(),
+        clock.clone(),
+        ids.clone(),
+        signal.clone(),
+    );
+    let bound = boards
+        .set_repository(
+            board.main.project(),
+            board.main.id(),
+            runners.local().id(),
+            "/work/arches",
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    let repository = bound.board.repository().unwrap();
+    let sessions = Arc::new(SessionService::new(
+        store.clone(),
+        runners.clone(),
+        clock.clone(),
+        ids.clone(),
+        signal.clone(),
+    ));
+    let hooks = HookService::new(store.clone(), clock.clone()).with_sessions(sessions.clone());
+    let at = clock.now().as_millis();
+    let named = HookDetails {
+        ticket: Some(String::from("ARC-1")),
+        ..HookDetails::default()
+    };
+    let agent = HookDetails {
+        agent_id: Some(String::from("a1")),
+        agent_type: Some(String::from("Explore")),
+        ..HookDetails::default()
+    };
+    let events = [
+        (HookKind::SessionStart, "s1", named),
+        (HookKind::SubagentStart, "s1", agent),
+        (HookKind::SessionStart, "s2", HookDetails::default()),
+    ];
+    for (serial, (kind, session, details)) in (1_u64..).zip(events) {
+        let event = HookEvent::new(
+            Id::from_uuid(uuid::Uuid::from_u128(u128::from(serial))),
+            kind,
+            SessionRef::parse(session).unwrap(),
+            "/work/arches/web",
+            Timestamp::from_millis(at + i64::try_from(serial).unwrap()),
+            details,
+        )
+        .unwrap();
+        hooks.receive(&event).await.unwrap();
+        sessions.settled().await;
+    }
+    FavoriteService::new(store.clone(), runners, clock, ids, signal)
+        .mark("s1", Some("keep"))
+        .await
+        .unwrap();
+    let ticket = SessionRepository::ticket_id(store.as_ref(), &TicketKey::parse("ARC-1").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    Sessions { repository, ticket }
+}
+
+#[tokio::test]
+async fn sessions_are_read_by_repository_ticket_and_id_through_indexes() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let Sessions { repository, ticket } = seed_sessions(&board).await;
+    let statements = recorder();
+    statements.take();
+    let store = board.store.as_ref();
+    for scope in [
+        SessionScope {
+            repository: Some(repository),
+            ticket: None,
+        },
+        SessionScope {
+            repository: None,
+            ticket: Some(ticket),
+        },
+        SessionScope {
+            repository: Some(repository),
+            ticket: Some(ticket),
+        },
+    ] {
+        let found = SessionRepository::list(store, scope).await.unwrap();
+        assert!(!found.is_empty(), "{scope:?}");
+    }
+    SessionRepository::get(store, &SessionRef::parse("s1").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let seen = statements.take();
+    board.store.close().await;
+
+    assert_indexed(
+        &board.path,
+        seen,
+        &[
+            "FROM claude_sessions WHERE repository_id = ?",
+            "FROM ticket_sessions WHERE ticket_id = ?",
+            "WHERE ts.ticket_id = ? AND s.repository_id = ?",
+            "FROM claude_sessions s",
+            "FROM session_subagents a",
+            "WHERE ts.session_id IN",
+        ],
+    )
+    .await;
+}
+
+/// The plans of the recorded statements holding every one of `parts`; at least one must exist.
+async fn plans_of(
+    path: &std::path::Path,
+    seen: &[String],
+    parts: &[&str],
+) -> Vec<(String, String)> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let mut plans = Vec::new();
+    for sql in seen
+        .iter()
+        .filter(|sql| parts.iter().all(|part| sql.contains(part)))
+    {
+        plans.push((sql.clone(), explain(&mut connection, sql).await.join("\n")));
+    }
+    connection.close().await.unwrap();
+    assert!(!plans.is_empty(), "nothing ran {parts:?}: {seen:#?}");
+    plans
+}
+
+#[tokio::test]
+async fn every_session_and_favorite_is_read_in_index_order_without_a_sort() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    seed_sessions(&board).await;
+    let statements = recorder();
+    let store = board.store.as_ref();
+    statements.take();
+    SessionRepository::list(store, SessionScope::default())
+        .await
+        .unwrap();
+    let sessions = statements.take();
+    FavoriteRepository::list(store, None).await.unwrap();
+    let favorites = statements.take();
+    board.store.close().await;
+
+    let path = &board.path;
+    for (sql, plan) in plans_of(path, &sessions, &["FROM claude_sessions s", "ORDER BY"]).await {
+        assert!(
+            plan.contains("SCAN s USING INDEX ix_claude_sessions_activity"),
+            "{sql}: {plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+    }
+    let tables = [
+        (&sessions, "FROM session_subagents a"),
+        (&favorites, "FROM favorite_resumes r"),
+    ];
+    for (seen, from) in tables {
+        for (sql, plan) in plans_of(path, seen, &[from, "ORDER BY"]).await {
+            assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+        }
+    }
+    for (sql, plan) in plans_of(path, &favorites, &["FROM favorites", "ORDER BY marked_at"]).await {
+        assert!(
+            plan.contains("SCAN favorites USING INDEX ix_favorites_marked"),
+            "{sql}: {plan}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn favorites_are_read_by_repository_and_id_through_indexes() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let Sessions { repository, .. } = seed_sessions(&board).await;
+    let statements = recorder();
+    statements.take();
+    let store = board.store.as_ref();
+    let listed = FavoriteRepository::list(store, Some(repository))
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    FavoriteRepository::get(store, &SessionRef::parse("s1").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let seen = statements.take();
+    board.store.close().await;
+
+    assert_indexed(
+        &board.path,
+        seen,
+        &[
+            "FROM favorites WHERE repository_id = ?",
+            "WHERE session_id IN (SELECT value FROM json_each(?1))",
+            "FROM favorite_resumes r",
+            "FROM claude_sessions s",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn notes_are_read_by_board_and_number_through_indexes() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let store = board.store.clone();
+    let tickets = Arc::new(TicketService::new(
+        store.clone(),
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    ));
+    let notes = NoteService::new(
+        store.clone(),
+        tickets,
+        store.clone(),
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    );
+    let jotted = NewNote {
+        title: String::from("Idea"),
+        labels: vec![String::from("ui")],
+        ..NewNote::default()
+    };
+    let person = Author {
+        by_person: true,
+        name: None,
+        session: None,
+    };
+    notes
+        .add(
+            board.main.project(),
+            board.main.id(),
+            &jotted,
+            person,
+            &board.person,
+        )
+        .await
+        .unwrap();
+    let statements = recorder();
+    statements.take();
+    let listed = NoteRepository::list(
+        store.as_ref(),
+        board.main.project(),
+        board.main.id(),
+        &NoteState::ALL,
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(listed.len(), 1);
+    NoteRepository::get(store.as_ref(), listed[0].note.number)
+        .await
+        .unwrap()
+        .unwrap();
+    let seen = statements.take();
+    store.close().await;
+
+    assert_indexed(
+        &board.path,
+        seen,
+        &[
+            "FROM notes WHERE board_id = ?",
+            "FROM notes n",
+            "FROM note_labels l",
+            "FROM note_sightings s",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn single_rows_and_one_projects_boards_are_read_through_indexes() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let store = board.store.clone();
+    let statements = recorder();
+    statements.take();
+    let by_project = BoardRepository::list(store.as_ref(), Some(board.main.project()))
+        .await
+        .unwrap();
+    assert_eq!(by_project.len(), 2);
+    let mut write = SnippetRepository::begin(store.as_ref()).await.unwrap();
+    write
+        .snippet(&SnippetId::parse("night").unwrap())
+        .await
+        .unwrap();
+    drop(write);
+    CustomizationRepository::get(
+        store.as_ref(),
+        ExtensionPoint::Skill,
+        &OverlayName::parse("review").unwrap(),
+    )
+    .await
+    .unwrap();
+    ThemeRepository::get(store.as_ref(), &ThemeId::parse("night-blue").unwrap())
+        .await
+        .unwrap();
+    let seen = statements.take();
+    store.close().await;
+
+    assert_indexed(
+        &board.path,
+        seen,
+        &[
+            "WHERE b.project_id = ?",
+            "FROM css_snippets",
+            "FROM customization_overlays",
+            "FROM installed_themes",
+        ],
+    )
+    .await;
 }
