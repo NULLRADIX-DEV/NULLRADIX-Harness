@@ -78,3 +78,95 @@ export async function openWorktree(ticket: string, target: WorktreeTarget): Prom
     throw new WorktreeOpenError(refusal);
   }
 }
+
+export interface UpdateNote {
+  readonly version: string;
+  // Markdown of the release; empty when the release has none.
+  readonly notes: string;
+}
+
+export interface UpdateNotice {
+  // An update found and not put off with "Later".
+  readonly available: UpdateNote | null;
+  // What the last update changed, until the person has seen it.
+  readonly installed: UpdateNote | null;
+  readonly installing: boolean;
+}
+
+// The shell answered and said why the update call did not work.
+export class UpdateShellError extends Error {}
+
+// The shell did not take the call: this window may not ask, or the shell is older than the page.
+export class UpdateUnavailableError extends UpdateShellError {}
+
+// Undefined in a plain browser, where there is no shell to ask.
+async function updateCall(command: string, args?: Record<string, unknown>): Promise<unknown> {
+  const invoke = shellInvoke();
+  if (invoke === null) return undefined;
+  try {
+    return (await invoke(command, args)) ?? null;
+  } catch (error) {
+    const refusal = refusalText(error);
+    if (refusal === null) {
+      throw new UpdateUnavailableError('Updates are not available in this window.');
+    }
+    throw new UpdateShellError(refusal);
+  }
+}
+
+function field(value: unknown, name: string): unknown {
+  return typeof value === 'object' && value !== null ? Reflect.get(value, name) : undefined;
+}
+
+function unreadable(): UpdateShellError {
+  return new UpdateShellError('The desktop app sent an update notice the page cannot read.');
+}
+
+function readNote(value: unknown): UpdateNote | null {
+  if (value === null) return null;
+  const version = field(value, 'version');
+  const notes = field(value, 'notes');
+  if (typeof version !== 'string' || typeof notes !== 'string') throw unreadable();
+  return { version, notes };
+}
+
+function readNotice(value: unknown): UpdateNotice {
+  const installing = field(value, 'installing');
+  if (typeof installing !== 'boolean') throw unreadable();
+  return {
+    available: readNote(field(value, 'available')),
+    installed: readNote(field(value, 'installed')),
+    installing,
+  };
+}
+
+// What the desktop app knows about updates; null in a plain browser and in a shell without them.
+export async function updateNotice(): Promise<UpdateNotice | null> {
+  try {
+    const notice = await updateCall('update_notice');
+    return notice === undefined ? null : readNotice(notice);
+  } catch (error) {
+    if (error instanceof UpdateUnavailableError) return null;
+    throw error;
+  }
+}
+
+// Starts the install of the update found, like the tray item; the app restarts itself.
+export async function installUpdate(): Promise<void> {
+  await updateCall('install_update');
+}
+
+// "Later": the notice of this version stays away until the app starts again.
+export async function dismissUpdate(version: string): Promise<void> {
+  await updateCall('dismiss_update', { version });
+}
+
+// The person has seen what the last update changed.
+export async function dismissWhatsNew(): Promise<void> {
+  await updateCall('dismiss_whats_new');
+}
+
+// Whether the desktop app shows the page and tells about updates.
+export function canAnnounceUpdates(): boolean {
+  return shellInvoke() !== null;
+}

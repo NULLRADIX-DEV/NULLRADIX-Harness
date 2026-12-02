@@ -6,16 +6,19 @@ mod installer;
 mod launch;
 mod links;
 mod nav;
+mod notice;
 mod pages;
 mod picker;
 mod tray;
 mod update;
+mod whatsnew;
 mod window;
 mod worktree;
 
 use std::collections::HashSet;
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 use std::{env, fs, thread};
@@ -105,7 +108,11 @@ pub fn run() -> Result<(), tauri::Error> {
     builder
         .invoke_handler(tauri::generate_handler![
             picker::pick_folder,
-            worktree::open_worktree
+            worktree::open_worktree,
+            notice::update_notice,
+            notice::install_update,
+            notice::dismiss_update,
+            notice::dismiss_whats_new
         ])
         .manage(Arc::clone(&shell))
         .manage(Arc::new(update::Updates::new(INSTALLED)))
@@ -150,15 +157,9 @@ pub fn run() -> Result<(), tauri::Error> {
             // links can open the window from here on; it already sits where it was left
             if INSTALLED {
                 links::listen(app.handle());
+                update::announce_installed(app.handle());
             }
-            match tray(app) {
-                Ok((rows, update_item)) => {
-                    window_shell.has_tray.store(true, Ordering::SeqCst);
-                    tray::watch(app.handle(), rows, woken);
-                    update::check_at_start(app.handle(), &update_item);
-                }
-                Err(error) => eprintln!("no tray icon, closing the window quits: {error}"),
-            }
+            set_up_tray(app, &window_shell, woken);
             reconnect(app.handle());
             Ok(())
         })
@@ -397,6 +398,19 @@ fn show(app: &AppHandle) {
     }
 }
 
+/// The tray icon with its menu, the status watch and the look for updates.
+fn set_up_tray(app: &App, shell: &Shell, woken: Receiver<()>) {
+    match tray(app) {
+        Ok((rows, update_item)) => {
+            shell.has_tray.store(true, Ordering::SeqCst);
+            tray::watch(app.handle(), rows, woken);
+            app.manage(update::TrayItem(update_item.clone()));
+            update::start(app.handle(), &update_item);
+        }
+        Err(error) => eprintln!("no tray icon, closing the window quits: {error}"),
+    }
+}
+
 fn tray(app: &App) -> tauri::Result<(tray::Rows<tauri::Wry>, MenuItem<tauri::Wry>)> {
     let nothing = tray::Snapshot::default();
     let initial = tray::texts(&nothing);
@@ -508,13 +522,35 @@ pub fn report_failure(error: &dyn std::error::Error) {
 
 /// The same for a problem told in words.
 pub(crate) fn report_problem(text: &str) {
-    eprintln!("error: {text}");
+    record(&log_line(Severity::Error, text));
+}
+
+/// The same for something that happened and is no problem.
+pub(crate) fn report_info(text: &str) {
+    record(&log_line(Severity::Info, text));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Severity {
+    Info,
+    Error,
+}
+
+fn log_line(severity: Severity, text: &str) -> String {
+    match severity {
+        Severity::Info => text.to_owned(),
+        Severity::Error => format!("error: {text}"),
+    }
+}
+
+fn record(line: &str) {
+    eprintln!("{line}");
     let logs = Setup::from_env()
         .and_then(|setup| setup.paths().map_err(LaunchError::from))
         .map(|paths| paths.logs);
     if let Ok(logs) = logs {
         // stderr above already has it; an unwritable log has no one to tell
-        let _ = append_log(&logs, text, LOG_MAX);
+        let _ = append_log(&logs, line, LOG_MAX);
     }
 }
 
@@ -551,6 +587,15 @@ mod tests {
         append_log(dir.path(), "fifth", 12).unwrap();
         assert_eq!(read("desktop.old.log"), "third\nfourth\n");
         assert_eq!(read("desktop.log"), "fifth\n");
+    }
+
+    #[test]
+    fn only_a_problem_is_logged_with_the_error_prefix() {
+        assert_eq!(log_line(Severity::Error, "no luck"), "error: no luck");
+        assert_eq!(
+            log_line(Severity::Info, "update 0.9.0 found"),
+            "update 0.9.0 found"
+        );
     }
 
     #[test]
