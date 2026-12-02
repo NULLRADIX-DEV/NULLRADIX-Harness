@@ -1,4 +1,5 @@
 import { createContext, useEffect } from 'react';
+import { useShortcut } from './shortcuts';
 
 // The layout provides the opener; outside of it the search button does nothing.
 export const OpenPaletteContext = createContext<() => void>(() => undefined);
@@ -30,6 +31,7 @@ export function isPaletteShortcut(event: KeyboardEvent, command = usesCommandKey
 
 // Opens the palette from every page of the app.
 export function usePaletteShortcut(open: () => void): void {
+  useShortcut({ keys: '/', label: 'Search and commands', group: 'General', run: open });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!isPaletteShortcut(event)) return;

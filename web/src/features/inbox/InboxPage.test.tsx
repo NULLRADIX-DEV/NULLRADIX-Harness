@@ -164,6 +164,22 @@ describe('InboxPage', () => {
     expect(screen.getByRole('button', { name: 'Make ticket' })).toBeInTheDocument();
   });
 
+  it('moves a visible focus with J and K and opens the entry with Enter', async () => {
+    server();
+    const { router } = renderApp('/inbox');
+    await screen.findByText('Which store?');
+    await userEvent.keyboard('j');
+    expect(rowAt(0)).toHaveClass('is-focused');
+    await userEvent.keyboard('jj');
+    expect(rowAt(2)).toHaveClass('is-focused');
+    await userEvent.keyboard('k');
+    expect(rowAt(1)).toHaveClass('is-focused');
+    expect(rows().filter((row) => row.classList.contains('is-focused'))).toHaveLength(1);
+    await userEvent.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/questions');
+    expect(router.state.location.search).toBe('?question=ARC-Q0001');
+  });
+
   it('opens the board of a note with its notes dialog', async () => {
     server();
     renderApp('/inbox');
