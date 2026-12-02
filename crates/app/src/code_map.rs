@@ -124,8 +124,7 @@ pub trait CodeIndexRepository: Send + Sync {
         limit: u32,
     ) -> Result<Vec<EdgeToResolve>, AppError>;
     /// Gives the references of `targets` their symbol; those without one are left alone.
-    async fn set_targets(&self, index: CodeIndexId, targets: &[EdgeTarget])
-    -> Result<(), AppError>;
+    async fn set_targets(&self, targets: &[EdgeTarget]) -> Result<(), AppError>;
     /// Takes the by-name target from references to one of `names`, so they are matched again.
     async fn release_by_name(&self, index: CodeIndexId, names: &[String]) -> Result<u64, AppError>;
     /// Files, symbols and references the index holds; `skipped` is zero.
@@ -574,7 +573,7 @@ impl CodeMapService {
                 .collect();
             linked += found.len();
             if !found.is_empty() {
-                self.indexes.set_targets(index, &found).await?;
+                self.indexes.set_targets(&found).await?;
             }
             if page.len() < RESOLVE_PAGE as usize {
                 break;

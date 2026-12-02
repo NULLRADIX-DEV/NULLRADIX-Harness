@@ -109,10 +109,12 @@ async fn names_at(
     .await
 }
 
+/// Stores one file with its symbols and references in three statements.
 async fn insert_file(
     connection: &mut SqliteConnection,
     index: i64,
     file: &IndexedFile,
+    next_symbol: &mut i64,
 ) -> Result<(), sqlx::Error> {
     let language = file.language.as_str();
     let size = number(file.size);
@@ -127,44 +129,78 @@ async fn insert_file(
     )
     .fetch_one(&mut *connection)
     .await?;
-    let mut ids: Vec<i64> = Vec::with_capacity(file.parsed.symbols.len());
-    for symbol in &file.parsed.symbols {
-        let kind = symbol.kind.as_str();
-        let parent = symbol.parent.and_then(|at| ids.get(at).copied());
-        let (start, end) = (i64::from(symbol.start_line), i64::from(symbol.end_line));
-        let id = sqlx::query_scalar!(
-            r#"INSERT INTO code_symbols (file_id, parent_id, kind, name, qualified_name,
-                                         start_line, end_line, signature, doc)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id AS "id!: i64""#,
+    // the one writer holds the lock, so the next ids are free
+    let mut id = *next_symbol;
+    let ids: Vec<i64> = file
+        .parsed
+        .symbols
+        .iter()
+        .map(|_| {
+            id += 1;
+            id - 1
+        })
+        .collect();
+    *next_symbol = id;
+    if !ids.is_empty() {
+        let rows: Vec<serde_json::Value> = file
+            .parsed
+            .symbols
+            .iter()
+            .zip(&ids)
+            .map(|(symbol, id)| {
+                serde_json::json!([
+                    id,
+                    symbol.parent.and_then(|at| ids.get(at)),
+                    symbol.kind.as_str(),
+                    symbol.name,
+                    symbol.qualified_name,
+                    symbol.start_line,
+                    symbol.end_line,
+                    symbol.signature,
+                    symbol.doc,
+                ])
+            })
+            .collect();
+        let rows = serde_json::Value::Array(rows).to_string();
+        sqlx::query!(
+            "INSERT INTO code_symbols (id, file_id, parent_id, kind, name, qualified_name,
+                                       start_line, end_line, signature, doc)
+             SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'),
+                    json_extract(value, '$[2]'), json_extract(value, '$[3]'),
+                    json_extract(value, '$[4]'), json_extract(value, '$[5]'),
+                    json_extract(value, '$[6]'), json_extract(value, '$[7]'),
+                    json_extract(value, '$[8]')
+             FROM json_each(?2)",
             file_id,
-            parent,
-            kind,
-            symbol.name,
-            symbol.qualified_name,
-            start,
-            end,
-            symbol.signature,
-            symbol.doc,
+            rows,
         )
-        .fetch_one(&mut *connection)
+        .execute(&mut *connection)
         .await?;
-        ids.push(id);
     }
-    for edge in &file.parsed.edges {
-        let Some(from) = ids.get(edge.from).copied() else {
-            continue;
-        };
-        let kind = edge.kind.as_str();
-        let at = i64::from(edge.line);
+    let edges: Vec<serde_json::Value> = file
+        .parsed
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            Some(serde_json::json!([
+                ids.get(edge.from)?,
+                edge.target_name,
+                edge.target_path,
+                edge.kind.as_str(),
+                edge.line,
+            ]))
+        })
+        .collect();
+    if !edges.is_empty() {
+        let edges = serde_json::Value::Array(edges).to_string();
         sqlx::query!(
             "INSERT INTO code_edges (index_id, from_symbol, target_name, target_path, kind, line)
-             VALUES (?, ?, ?, ?, ?, ?)",
+             SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'),
+                    json_extract(value, '$[2]'), json_extract(value, '$[3]'),
+                    json_extract(value, '$[4]')
+             FROM json_each(?2)",
             index,
-            from,
-            edge.target_name,
-            edge.target_path,
-            kind,
-            at,
+            edges,
         )
         .execute(&mut *connection)
         .await?;
@@ -571,8 +607,16 @@ impl CodeIndexRepository for Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        let mut next_symbol = sqlx::query_scalar!(
+            r#"SELECT coalesce(max(id), 0) + 1 AS "next!: i64" FROM code_symbols"#
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database)?;
         for file in files {
-            insert_file(&mut tx, index, file).await.map_err(database)?;
+            insert_file(&mut tx, index, file, &mut next_symbol)
+                .await
+                .map_err(database)?;
         }
         tx.commit().await.map_err(database)?;
         Ok(dropped)
@@ -613,7 +657,7 @@ impl CodeIndexRepository for Store {
         let limit = i64::from(limit);
         let rows = sqlx::query!(
             r#"SELECT id AS "id!: i64", kind, target_name, target_path
-               FROM code_edges
+               FROM code_edges INDEXED BY ix_code_edges_open
                WHERE index_id = ? AND to_symbol IS NULL AND id > ?
                ORDER BY id LIMIT ?"#,
             index,
@@ -636,30 +680,35 @@ impl CodeIndexRepository for Store {
             .map_err(AppError::from)
     }
 
-    async fn set_targets(
-        &self,
-        index: CodeIndexId,
-        targets: &[EdgeTarget],
-    ) -> Result<(), AppError> {
-        let index = index.value();
-        let mut tx = self.begin().await?;
-        for target in targets {
-            let Some((symbol, resolution)) = target.target else {
-                continue;
-            };
-            let (edge, symbol) = (target.edge.value(), symbol.value());
-            let resolution = resolution.as_str();
-            sqlx::query!(
-                "UPDATE code_edges SET to_symbol = ?, resolution = ? WHERE id = ? AND index_id = ?",
-                symbol,
-                resolution,
-                edge,
-                index,
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(database)?;
+    async fn set_targets(&self, targets: &[EdgeTarget]) -> Result<(), AppError> {
+        let rows: Vec<serde_json::Value> = targets
+            .iter()
+            .filter_map(|target| {
+                let (symbol, resolution) = target.target?;
+                Some(serde_json::json!([
+                    target.edge.value(),
+                    symbol.value(),
+                    resolution.as_str()
+                ]))
+            })
+            .collect();
+        if rows.is_empty() {
+            return Ok(());
         }
+        let rows = serde_json::Value::Array(rows).to_string();
+        let mut tx = self.begin().await?;
+        sqlx::query!(
+            "UPDATE code_edges SET to_symbol = j.symbol, resolution = j.resolution
+             FROM (SELECT json_extract(value, '$[0]') AS edge,
+                          json_extract(value, '$[1]') AS symbol,
+                          json_extract(value, '$[2]') AS resolution
+                   FROM json_each(?1)) AS j
+             WHERE code_edges.id = j.edge",
+            rows,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
         tx.commit().await.map_err(database)?;
         Ok(())
     }

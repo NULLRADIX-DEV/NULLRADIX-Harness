@@ -30,7 +30,8 @@ CREATE TABLE code_files (
 CREATE TABLE code_symbols (
   id             INTEGER PRIMARY KEY,
   file_id        INTEGER NOT NULL REFERENCES code_files (id) ON DELETE CASCADE,
-  parent_id      INTEGER REFERENCES code_symbols (id) ON DELETE CASCADE,
+  -- a file's symbols go with the file; a chain of cascades would stop at the trigger depth
+  parent_id      INTEGER REFERENCES code_symbols (id) ON DELETE SET NULL,
   kind           TEXT NOT NULL CHECK (kind IN (
                    'module', 'namespace', 'class', 'struct', 'enum', 'trait', 'interface',
                    'function', 'method', 'type', 'const', 'impl')),

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\", kind, target_name, target_path\n               FROM code_edges\n               WHERE index_id = ? AND to_symbol IS NULL AND id > ?\n               ORDER BY id LIMIT ?",
+  "query": "SELECT id AS \"id!: i64\", kind, target_name, target_path\n               FROM code_edges INDEXED BY ix_code_edges_open\n               WHERE index_id = ? AND to_symbol IS NULL AND id > ?\n               ORDER BY id LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       true
     ]
   },
-  "hash": "b5eef07b7d5c9e1e66f06cd5fcb99973a0f6fbc62634d72175e0b7bda65e02f7"
+  "hash": "c285858c66ef2e7b0132487d134a489d4478b52a4284843e2736d0cc854a492b"
 }

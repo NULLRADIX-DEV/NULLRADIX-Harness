@@ -298,7 +298,7 @@ async fn serve(
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
     let board = start_board(&store, &runners, &signal).await?;
-    let code_map = start_code_map(&store, &runners, &signal, &shutdown);
+    let code_map = start_code_map(config, &store, &runners, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
         &store,
         runner,
@@ -501,6 +501,7 @@ async fn serve(
 
 /// Maps the code of every repository checked out here, in the background until shutdown.
 fn start_code_map(
+    config: &Config,
     store: &Store,
     runners: &RunnerService,
     signal: &ChangeSignal,
@@ -509,7 +510,7 @@ fn start_code_map(
     let service = CodeMapService::new(CodeMapParts {
         indexes: Arc::new(store.clone()),
         checkouts: Arc::new(store.clone()),
-        source: Arc::new(FsCodeSource::default()),
+        source: Arc::new(FsCodeSource::default().with_shares(network_shares(config))),
         parser: Arc::new(TreeSitterParser::default()),
         clock: Arc::new(SystemClock),
         local: runners.local().id(),

@@ -7,7 +7,9 @@ use std::time::UNIX_EPOCH;
 
 use ignore::WalkBuilder;
 use nullradix_app::code_map::{CodeSource, HeadState, SourceError, SourceFile, SourceScan};
-use nullradix_domain::{CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CodeLanguage, CodePackage};
+use nullradix_domain::{
+    CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CodeLanguage, CodePackage, NetworkShares,
+};
 
 /// Folders that never hold source worth mapping.
 const SKIPPED_FOLDERS: [&str; 6] = ["node_modules", "target", "bin", "obj", "dist", ".sqlx"];
@@ -26,10 +28,11 @@ const GENERATED_MARKERS: [&str; 7] = [
 ];
 
 /// Walks a checkout on the local disk.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct FsCodeSource {
     max_files: usize,
     max_bytes: u64,
+    shares: NetworkShares,
 }
 
 impl Default for FsCodeSource {
@@ -41,11 +44,30 @@ impl Default for FsCodeSource {
 impl FsCodeSource {
     /// A source taking at most `max_files` files of at most `max_bytes` each.
     #[must_use]
-    pub const fn with_limits(max_files: usize, max_bytes: u64) -> Self {
+    pub fn with_limits(max_files: usize, max_bytes: u64) -> Self {
         Self {
             max_files,
             max_bytes,
+            shares: NetworkShares::default(),
         }
+    }
+
+    /// A source that also walks checkouts on these machines; others are refused.
+    #[must_use]
+    pub fn with_shares(mut self, shares: NetworkShares) -> Self {
+        self.shares = shares;
+        self
+    }
+
+    /// A stat on a share already sends the credentials of the user.
+    fn guard(&self, root: &Path) -> Result<(), SourceError> {
+        if self.shares.refuses(&root.to_string_lossy()) {
+            return Err(failure(
+                root,
+                "the folder is on another machine or a device",
+            ));
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -109,6 +131,7 @@ fn leading_bytes(path: &Path) -> Vec<u8> {
 
 impl CodeSource for FsCodeSource {
     fn scan(&self, root: &Path) -> Result<SourceScan, SourceError> {
+        self.guard(root)?;
         fs::metadata(root).map_err(|error| failure(root, error))?;
         let walker = WalkBuilder::new(root)
             .follow_links(false)
@@ -173,6 +196,7 @@ impl CodeSource for FsCodeSource {
     }
 
     fn read(&self, root: &Path, path: &str) -> Result<Option<Vec<u8>>, SourceError> {
+        self.guard(root)?;
         let file = root.join(path);
         if Path::new(path)
             .components()
@@ -199,6 +223,7 @@ impl CodeSource for FsCodeSource {
     }
 
     fn head(&self, root: &Path) -> Result<HeadState, SourceError> {
+        self.guard(root)?;
         let git = git_dir(root).ok_or_else(|| failure(root, "not a git checkout"))?;
         let commit = commit_of(&git);
         let index = fs::metadata(git.join("index")).ok();

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use nullradix_app::code_map::{CodeSource, SourceScan};
 use nullradix_codemap::FsCodeSource;
-use nullradix_domain::{CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CodeLanguage};
+use nullradix_domain::{CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CodeLanguage, NetworkShares};
 
 fn write(root: &Path, path: &str, content: &str) {
     let file = root.join(path);
@@ -230,4 +230,29 @@ fn a_gitdir_file_points_to_the_real_git_folder() {
         .head(&dir.path().join("work"))
         .unwrap();
     assert_eq!(head.commit.as_deref(), Some(commit));
+}
+
+#[test]
+fn a_checkout_on_another_machine_is_refused_unless_its_host_is_listed() {
+    let source = FsCodeSource::default();
+    for root in [
+        "//server/share/repo",
+        "\\\\server\\share\\repo",
+        "//./pipe/x",
+    ] {
+        let root = Path::new(root);
+        for message in [
+            source.scan(root).unwrap_err().to_string(),
+            source.read(root, "a.rs").unwrap_err().to_string(),
+            source.head(root).unwrap_err().to_string(),
+        ] {
+            assert!(message.contains("another machine"), "{root:?}: {message}");
+        }
+    }
+    let listed = FsCodeSource::default().with_shares(NetworkShares::new(["server"]));
+    let message = listed
+        .scan(Path::new("//server/share/repo"))
+        .unwrap_err()
+        .to_string();
+    assert!(!message.contains("another machine"), "{message}");
 }

@@ -788,3 +788,93 @@ async fn the_real_walker_and_parser_index_a_checkout_on_disk() {
     assert_eq!(who[0].from.qualified_name, "arches::run");
     assert_eq!(who[0].resolution, Some(Resolution::Exact));
 }
+
+/// Indexes the repository this test lives in and prints what it found, for a manual timing run.
+#[tokio::test]
+#[ignore = "manual run: cargo test -p nullradix-store --test code_map --release -- --ignored --nocapture"]
+async fn this_repository_can_be_indexed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .to_path_buf();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
+    let runner = local_runner(&store).await;
+    let service = CodeMapService::new(CodeMapParts {
+        indexes: store.clone(),
+        checkouts: store.clone(),
+        source: Arc::new(FsCodeSource::default()),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: runner,
+        shutdown: CancellationToken::new(),
+        check_every: Duration::from_hours(1),
+    });
+    let now = Timestamp::from_millis(1);
+    let repository = Repository::new(id(), RepositoryName::parse("harness").unwrap(), now);
+    let path = CheckoutPath::parse(&root.to_string_lossy()).unwrap();
+    let checkout = Checkout::new(id(), repository.id(), runner, path.clone(), path, now);
+    store.insert(&repository, &checkout).await.unwrap();
+    {
+        use nullradix_app::code_map::{CodeParser, ParseInput};
+        let source = FsCodeSource::default();
+        let parser = TreeSitterParser::default();
+        let started = std::time::Instant::now();
+        let scan = source.scan(&root).unwrap();
+        println!("scan: {:?} {} files", started.elapsed(), scan.files.len());
+        let started = std::time::Instant::now();
+        let mut edges = 0;
+        for file in &scan.files {
+            let bytes = source.read(&root, &file.path).unwrap().unwrap();
+            let parsed = parser
+                .parse(&ParseInput {
+                    path: &file.path,
+                    language: file.language,
+                    source: &bytes,
+                    packages: &scan.packages,
+                })
+                .unwrap();
+            edges += parsed.edges.len();
+        }
+        println!("read and parse only: {:?} {edges} edges", started.elapsed());
+    }
+    for round in ["first", "second"] {
+        let started = std::time::Instant::now();
+        let IndexOutcome::Indexed(report) = service.index(repository.id()).await.unwrap() else {
+            panic!("not indexed");
+        };
+        println!("{round}: {:?} {report:?}", started.elapsed());
+    }
+    let query = SymbolQuery::parse("MemoryService", Vec::new(), None).unwrap();
+    for found in service.find_symbols(repository.id(), &query).await.unwrap() {
+        println!(
+            "{} {} {}:{}",
+            found.site.kind.as_str(),
+            found.site.qualified_name,
+            found.site.path,
+            found.site.line
+        );
+    }
+    let mut connection = sqlx::ConnectOptions::connect(
+        &sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("nullradix.db"))
+            .read_only(true),
+    )
+    .await
+    .unwrap();
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT kind, CASE WHEN to_symbol IS NULL THEN 'open' ELSE resolution END, count(*)
+         FROM code_edges GROUP BY 1, 2 ORDER BY 1, 2",
+    )
+    .fetch_all(&mut connection)
+    .await
+    .unwrap();
+    for (kind, how, total) in rows {
+        println!("edges {kind} {how}: {total}");
+    }
+    let size = std::fs::metadata(dir.path().join("nullradix.db"))
+        .unwrap()
+        .len();
+    println!("database bytes: {size}");
+}

@@ -1,7 +1,4 @@
-#![allow(
-    clippy::assert_is_empty,
-    reason = "tests state emptiness directly"
-)]
+#![allow(clippy::assert_is_empty, reason = "tests state emptiness directly")]
 
 use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_domain::{
@@ -121,7 +118,7 @@ pub(super) async fn resolve(store: &Store, index: CodeIndexId) -> usize {
         .into_iter()
         .filter(|target| target.target.is_some())
         .collect();
-    store.set_targets(index, &targets).await.unwrap();
+    store.set_targets(&targets).await.unwrap();
     targets.len()
 }
 
@@ -607,4 +604,99 @@ async fn indexes_left_indexing_are_failed_at_start_and_others_stay() {
         store.interrupted(Timestamp::from_millis(6)).await.unwrap(),
         0
     );
+}
+
+/// The plan SQLite makes for `sql`, as one line.
+async fn plan(store: &Store, sql: &str) -> String {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+        .fetch_all(&store.writer)
+        .await
+        .unwrap();
+    rows.iter()
+        .map(|row| sqlx::Row::get::<String, _>(row, "detail"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[tokio::test]
+async fn the_lookups_the_tools_make_use_their_indexes() {
+    let store = Store::in_memory().await.unwrap();
+    let lookups = [
+        (
+            "SELECT id FROM code_edges WHERE from_symbol IN (SELECT value FROM json_each('[1]')) AND kind = 'calls'",
+            "ix_code_edges_from",
+        ),
+        (
+            "SELECT id FROM code_edges WHERE to_symbol IN (SELECT value FROM json_each('[1]')) AND kind = 'calls'",
+            "ix_code_edges_to",
+        ),
+        (
+            "SELECT id FROM code_symbols WHERE name = 'x'",
+            "ix_code_symbols_name",
+        ),
+        (
+            "SELECT id FROM code_symbols WHERE qualified_name = 'x'",
+            "ix_code_symbols_qualified",
+        ),
+        (
+            "SELECT id FROM code_symbols WHERE parent_id = 1",
+            "ix_code_symbols_parent",
+        ),
+        (
+            "SELECT id FROM code_edges INDEXED BY ix_code_edges_open
+             WHERE index_id = 1 AND to_symbol IS NULL AND id > 5 ORDER BY id LIMIT 10",
+            "ix_code_edges_open",
+        ),
+        (
+            "SELECT id FROM code_edges WHERE index_id = 1 AND resolution = 'by-name' AND target_name = 'x'",
+            "ix_code_edges_by_name",
+        ),
+        (
+            "SELECT id FROM code_files WHERE index_id = 1 AND path = 'a.rs'",
+            "sqlite_autoindex_code_files_1",
+        ),
+        (
+            "UPDATE code_edges SET to_symbol = j.symbol, resolution = j.resolution
+             FROM (SELECT json_extract(value, '$[0]') AS edge, json_extract(value, '$[1]') AS symbol,
+                          json_extract(value, '$[2]') AS resolution FROM json_each('[]')) AS j
+             WHERE code_edges.id = j.edge",
+            "SEARCH code_edges USING INTEGER PRIMARY KEY",
+        ),
+    ];
+    for (sql, index) in lookups {
+        let used = plan(&store, sql).await;
+        assert!(used.contains(index), "{sql}: {used}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_with_a_very_deep_symbol_chain_can_be_replaced_and_removed() {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let index = index(&store, repository).await.id();
+    let chain: Vec<_> = (0..3000_usize)
+        .map(|at| {
+            symbol(
+                SymbolKind::Module,
+                "m",
+                &format!("app::m{at}"),
+                at.checked_sub(1),
+            )
+        })
+        .collect();
+    let deep = file("deep.rs", chain, Vec::new());
+    store
+        .replace_files(index, &[], std::slice::from_ref(&deep))
+        .await
+        .unwrap();
+    assert_eq!(store.counts(index).await.unwrap().symbols, 3000);
+    store
+        .replace_files(index, &[], std::slice::from_ref(&deep))
+        .await
+        .unwrap();
+    store
+        .replace_files(index, &["deep.rs".to_owned()], &[])
+        .await
+        .unwrap();
+    assert_eq!(store.counts(index).await.unwrap().symbols, 0);
 }
