@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT s.name AS \"name!: String\"\n           FROM code_symbols s JOIN code_files f ON f.id = s.file_id\n           WHERE f.index_id = ?1 AND f.path IN (SELECT value FROM json_each(?2))",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f8e1f69bbd9cf6acf1db92a9bc9eb25cedb09480e9850433c0f1476858690f76"
+}

@@ -1,0 +1,883 @@
+//! The code map: keeps what a repository's code defines and how it refers to itself.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use nullradix_domain::{
+    CodeIndex, CodeIndexId, CodeLanguage, CodeMapError, CodePackage, Dependency, DepsQuery, EdgeId,
+    EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState, IndexedFile, NewCodeIndex,
+    ParsedFile, Repository, Resolver, Runner, SymbolQuery, SymbolRef, TextError, Timestamp,
+    Version,
+};
+use parking_lot::Mutex;
+use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
+use tokio::task;
+use tokio_util::sync::CancellationToken;
+
+use crate::auth::hex;
+use crate::repositories::CheckoutRepository;
+use crate::{AppError, ChangeFeed, ChangeOp, ChangeSignal, Clock, Entity, FieldProblem};
+
+/// How often the checkouts are looked at for a moved `HEAD` or git index.
+pub const CHECK_EVERY: Duration = Duration::from_secs(30);
+/// Files read, parsed and stored in one step.
+const CHUNK: usize = 200;
+/// References matched and written in one step.
+const RESOLVE_PAGE: u32 = 5000;
+/// Changes read from the change feed in one step.
+const FEED_PAGE: u32 = 500;
+
+/// A file the source offers for indexing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFile {
+    /// Relative to the root with forward slashes.
+    pub path: String,
+    pub language: CodeLanguage,
+    pub size: u64,
+}
+
+/// What a walk of a checkout found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceScan {
+    pub files: Vec<SourceFile>,
+    pub packages: Vec<CodePackage>,
+    /// Files of a known language left out: too big, generated or beyond the file limit.
+    pub skipped: u64,
+}
+
+/// Where a checkout's history stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadState {
+    pub commit: Option<String>,
+    /// Differs whenever `HEAD` or the git index moved.
+    pub fingerprint: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{what}: {message}")]
+pub struct SourceError {
+    pub what: String,
+    pub message: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ParseError(pub String);
+
+/// The files of a checkout; its calls block and run on a blocking thread.
+pub trait CodeSource: Send + Sync {
+    /// The files to index, the packages among them and how many were left out.
+    fn scan(&self, root: &Path) -> Result<SourceScan, SourceError>;
+    /// The content of a file, none when it is gone.
+    fn read(&self, root: &Path, path: &str) -> Result<Option<Vec<u8>>, SourceError>;
+    fn head(&self, root: &Path) -> Result<HeadState, SourceError>;
+}
+
+/// A file handed to a parser.
+#[derive(Debug, Clone, Copy)]
+pub struct ParseInput<'a> {
+    pub path: &'a str,
+    pub language: CodeLanguage,
+    pub source: &'a [u8],
+    pub packages: &'a [CodePackage],
+}
+
+/// Reads definitions and references out of a file; blocks, so it runs on a blocking thread.
+pub trait CodeParser: Send + Sync {
+    fn parse(&self, input: &ParseInput<'_>) -> Result<ParsedFile, ParseError>;
+}
+
+/// A file as the store holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredFile {
+    pub path: String,
+    pub hash: String,
+}
+
+#[async_trait]
+pub trait CodeIndexRepository: Send + Sync {
+    async fn find(&self, repository: Id<Repository>) -> Result<Option<CodeIndex>, AppError>;
+    /// The index of the repository, created from `new` when it has none.
+    async fn ensure(&self, new: &NewCodeIndex) -> Result<CodeIndex, AppError>;
+    /// Writes `next` when the stored version is still `expected`; false when it moved.
+    async fn save(&self, next: &CodeIndex, expected: Version) -> Result<bool, AppError>;
+    /// Drops every file of the index, and with them symbols and references.
+    async fn forget_files(&self, index: CodeIndexId) -> Result<(), AppError>;
+    async fn files(&self, index: CodeIndexId) -> Result<Vec<StoredFile>, AppError>;
+    /// Swaps the files at `removed` and the paths of `files` for `files`; dropped names come back.
+    async fn replace_files(
+        &self,
+        index: CodeIndexId,
+        removed: &[String],
+        files: &[IndexedFile],
+    ) -> Result<Vec<String>, AppError>;
+    async fn symbols(&self, index: CodeIndexId) -> Result<Vec<SymbolRef>, AppError>;
+    /// References without a target after `after`, oldest first.
+    async fn unresolved(
+        &self,
+        index: CodeIndexId,
+        after: Option<EdgeId>,
+        limit: u32,
+    ) -> Result<Vec<EdgeToResolve>, AppError>;
+    /// Gives the references of `targets` their symbol; those without one are left alone.
+    async fn set_targets(&self, index: CodeIndexId, targets: &[EdgeTarget])
+    -> Result<(), AppError>;
+    /// Takes the by-name target from references to one of `names`, so they are matched again.
+    async fn release_by_name(&self, index: CodeIndexId, names: &[String]) -> Result<u64, AppError>;
+    /// Files, symbols and references the index holds; `skipped` is zero.
+    async fn counts(&self, index: CodeIndexId) -> Result<IndexCounts, AppError>;
+    /// Marks every index a gone daemon left indexing as failed.
+    async fn interrupted(&self, now: Timestamp) -> Result<u64, AppError>;
+    async fn find_symbols(
+        &self,
+        index: CodeIndexId,
+        query: &SymbolQuery,
+    ) -> Result<Vec<FoundSymbol>, AppError>;
+    async fn dependencies(
+        &self,
+        index: CodeIndexId,
+        query: &DepsQuery,
+    ) -> Result<Vec<Dependency>, AppError>;
+}
+
+#[must_use]
+pub fn index_missing() -> AppError {
+    AppError::not_found(
+        "code-index-missing",
+        "the repository has not been indexed yet",
+    )
+}
+
+#[must_use]
+pub fn source_failed(error: &SourceError) -> AppError {
+    AppError::unavailable("code-source-failed", error.to_string())
+}
+
+/// A refused query as the field problem of the input it came from.
+#[must_use]
+pub fn invalid_query(error: &CodeMapError) -> AppError {
+    let (code, field) = match error {
+        CodeMapError::Query(TextError::Empty) => ("query-empty", "query"),
+        CodeMapError::Query(TextError::TooLong(_)) => ("value-too-long", "query"),
+        CodeMapError::Limit => ("limit-invalid", "limit"),
+        CodeMapError::Depth => ("depth-invalid", "depth"),
+        CodeMapError::Root(_) | CodeMapError::AlreadyIndexing | CodeMapError::Invalid(_) => {
+            ("code-map-invalid", "repository")
+        }
+    };
+    AppError::invalid(code, error.to_string()).with_fields(vec![FieldProblem {
+        field: field.to_owned(),
+        message: error.to_string(),
+    }])
+}
+
+/// What an indexing run did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexReport {
+    pub parsed: usize,
+    pub unchanged: usize,
+    pub removed: usize,
+    pub skipped: u64,
+    /// References that found a target.
+    pub resolved: usize,
+    pub counts: IndexCounts,
+    pub commit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexOutcome {
+    Indexed(IndexReport),
+    /// Another run holds the repository.
+    Busy,
+    /// The local runner has no checkout of the repository.
+    NoCheckout,
+}
+
+/// What the service is built from.
+pub struct CodeMapParts {
+    pub indexes: Arc<dyn CodeIndexRepository>,
+    pub checkouts: Arc<dyn CheckoutRepository>,
+    pub source: Arc<dyn CodeSource>,
+    pub parser: Arc<dyn CodeParser>,
+    pub clock: Arc<dyn Clock>,
+    /// The runner whose checkouts are indexed.
+    pub local: Id<Runner>,
+    pub shutdown: CancellationToken,
+    /// How often the checkouts are looked at for a moved `HEAD` or git index.
+    pub check_every: Duration,
+}
+
+/// Indexes repositories one at a time and keeps them current.
+pub struct CodeMapService {
+    indexes: Arc<dyn CodeIndexRepository>,
+    checkouts: Arc<dyn CheckoutRepository>,
+    source: Arc<dyn CodeSource>,
+    parser: Arc<dyn CodeParser>,
+    clock: Arc<dyn Clock>,
+    local: Id<Runner>,
+    shutdown: CancellationToken,
+    check_every: Duration,
+    pending: Mutex<BTreeSet<Id<Repository>>>,
+    fingerprints: Mutex<HashMap<Id<Repository>, String>>,
+    wake: Notify,
+}
+
+impl std::fmt::Debug for CodeMapService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodeMapService").finish_non_exhaustive()
+    }
+}
+
+/// What one indexing run has done so far.
+struct Pass {
+    report: IndexReport,
+    /// Names of the symbols dropped and of those stored, for what a name match depends on.
+    old_names: BTreeSet<String>,
+    new_names: BTreeSet<String>,
+    changed: bool,
+}
+
+/// What reading one file came to.
+enum Processed {
+    Unchanged,
+    Changed(Box<IndexedFile>),
+    /// The file vanished or could not be taken in; the index must not keep what it held.
+    Dropped {
+        path: String,
+        skipped: bool,
+    },
+}
+
+impl CodeMapService {
+    #[must_use]
+    pub fn new(parts: CodeMapParts) -> Self {
+        Self {
+            indexes: parts.indexes,
+            checkouts: parts.checkouts,
+            source: parts.source,
+            parser: parts.parser,
+            clock: parts.clock,
+            local: parts.local,
+            shutdown: parts.shutdown,
+            check_every: parts.check_every,
+            pending: Mutex::new(BTreeSet::new()),
+            fingerprints: Mutex::new(HashMap::new()),
+            wake: Notify::new(),
+        }
+    }
+
+    /// The index of a repository with its state and counts.
+    pub async fn state(&self, repository: Id<Repository>) -> Result<Option<CodeIndex>, AppError> {
+        self.indexes.find(repository).await
+    }
+
+    /// Symbols of the repository by name.
+    pub async fn find_symbols(
+        &self,
+        repository: Id<Repository>,
+        query: &SymbolQuery,
+    ) -> Result<Vec<FoundSymbol>, AppError> {
+        let index = self.state(repository).await?.ok_or_else(index_missing)?;
+        self.indexes.find_symbols(index.id(), query).await
+    }
+
+    /// What refers to a symbol of the repository, or what it refers to.
+    pub async fn dependencies(
+        &self,
+        repository: Id<Repository>,
+        query: &DepsQuery,
+    ) -> Result<Vec<Dependency>, AppError> {
+        let index = self.state(repository).await?.ok_or_else(index_missing)?;
+        self.indexes.dependencies(index.id(), query).await
+    }
+
+    /// Asks the worker to index a repository; returns at once.
+    pub fn request(&self, repository: Id<Repository>) {
+        self.pending.lock().insert(repository);
+        self.wake.notify_one();
+    }
+
+    /// The root of the repository's main checkout on the local runner.
+    async fn root_of(&self, repository: Id<Repository>) -> Result<Option<String>, AppError> {
+        Ok(self
+            .local_roots()
+            .await?
+            .into_iter()
+            .find(|(own, _)| *own == repository)
+            .map(|(_, root)| root))
+    }
+
+    async fn local_roots(&self) -> Result<Vec<(Id<Repository>, String)>, AppError> {
+        let summaries = self.checkouts.list().await?;
+        Ok(summaries
+            .into_iter()
+            .flat_map(|summary| summary.checkouts)
+            .filter(|checkout| checkout.runner() == self.local)
+            .map(|checkout| (checkout.repository(), checkout.path().as_str().to_owned()))
+            .collect())
+    }
+
+    /// Indexes one repository now; a repository another run holds is left to that run.
+    pub async fn index(&self, repository: Id<Repository>) -> Result<IndexOutcome, AppError> {
+        let Some(root) = self.root_of(repository).await? else {
+            return Ok(IndexOutcome::NoCheckout);
+        };
+        let now = self.clock.now();
+        let new = CodeIndex::initial(repository, &root, now)
+            .map_err(|error| AppError::invalid("code-root-invalid", error.to_string()))?;
+        let stored = self.indexes.ensure(&new).await?;
+        let Ok(claimed) = stored.claimed(&root, now) else {
+            return Ok(IndexOutcome::Busy);
+        };
+        if !self.indexes.save(&claimed, stored.version()).await? {
+            return Ok(IndexOutcome::Busy);
+        }
+        if stored.is_elsewhere(&root) {
+            self.indexes.forget_files(claimed.id()).await?;
+        }
+        let complete = stored.state() == IndexState::Idle && !stored.is_elsewhere(&root);
+        let outcome = self.run(&claimed, &root, repository, complete).await;
+        match outcome {
+            Ok(report) => {
+                let finished =
+                    claimed.finished(report.commit.as_deref(), report.counts, self.clock.now());
+                self.settle(&finished, claimed.version()).await?;
+                tracing::info!(
+                    %repository,
+                    parsed = report.parsed,
+                    unchanged = report.unchanged,
+                    removed = report.removed,
+                    skipped = report.skipped,
+                    files = report.counts.files,
+                    symbols = report.counts.symbols,
+                    edges = report.counts.edges,
+                    "code map updated"
+                );
+                Ok(IndexOutcome::Indexed(report))
+            }
+            Err(error) => {
+                let counts = self
+                    .indexes
+                    .counts(claimed.id())
+                    .await
+                    .unwrap_or_else(|_| claimed.counts());
+                let failed = claimed.failed(&error.to_string(), counts, self.clock.now());
+                if let Err(second) = self.settle(&failed, claimed.version()).await {
+                    tracing::warn!(%second, "cannot record the failed indexing");
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn settle(&self, next: &CodeIndex, expected: Version) -> Result<(), AppError> {
+        if self.indexes.save(next, expected).await? {
+            Ok(())
+        } else {
+            Err(AppError::conflict(
+                "code-index-moved",
+                "the index was changed while it was being built",
+            ))
+        }
+    }
+
+    async fn run(
+        &self,
+        index: &CodeIndex,
+        root: &str,
+        repository: Id<Repository>,
+        complete: bool,
+    ) -> Result<IndexReport, AppError> {
+        let root_path = PathBuf::from(root);
+        let head = self.read_head(&root_path, repository).await?;
+        let folder = root_path.clone();
+        let source = Arc::clone(&self.source);
+        let scan = task::spawn_blocking(move || source.scan(&folder))
+            .await
+            .map_err(AppError::internal)?
+            .map_err(|error| source_failed(&error))?;
+        let known: HashMap<String, String> = self
+            .indexes
+            .files(index.id())
+            .await?
+            .into_iter()
+            .map(|file| (file.path, file.hash))
+            .collect();
+        let present: HashSet<&str> = scan.files.iter().map(|file| file.path.as_str()).collect();
+        let mut vanished: Vec<String> = known
+            .keys()
+            .filter(|path| !present.contains(path.as_str()))
+            .cloned()
+            .collect();
+        vanished.sort_unstable();
+        let mut pass = Pass {
+            report: IndexReport {
+                skipped: scan.skipped,
+                commit: head.and_then(|head| head.commit),
+                ..IndexReport::default()
+            },
+            old_names: BTreeSet::new(),
+            new_names: BTreeSet::new(),
+            changed: !vanished.is_empty(),
+        };
+        if !vanished.is_empty() {
+            pass.report.removed = vanished.len();
+            let dropped = self
+                .indexes
+                .replace_files(index.id(), &vanished, &[])
+                .await?;
+            pass.old_names.extend(dropped);
+        }
+        let packages = Arc::new(scan.packages);
+        let known = Arc::new(known);
+        for chunk in scan.files.chunks(CHUNK) {
+            if self.shutdown.is_cancelled() {
+                return Err(AppError::unavailable(
+                    "code-index-stopped",
+                    "the daemon stopped before the indexing finished",
+                ));
+            }
+            let processed = self
+                .process(&root_path, chunk.to_vec(), &packages, &known)
+                .await?;
+            self.take_in(index.id(), processed, &known, &mut pass)
+                .await?;
+        }
+        if pass.changed || !complete {
+            let touched: Vec<String> = pass
+                .old_names
+                .symmetric_difference(&pass.new_names)
+                .cloned()
+                .collect();
+            pass.report.resolved = self.resolve(index.id(), &touched).await?;
+        }
+        pass.report.counts = IndexCounts {
+            skipped: pass.report.skipped,
+            ..self.indexes.counts(index.id()).await?
+        };
+        Ok(pass.report)
+    }
+
+    /// The state of the checkout; the repository is noted as seen at that state.
+    async fn read_head(
+        &self,
+        root: &Path,
+        repository: Id<Repository>,
+    ) -> Result<Option<HeadState>, AppError> {
+        let (source, folder) = (Arc::clone(&self.source), root.to_path_buf());
+        let head = task::spawn_blocking(move || source.head(&folder))
+            .await
+            .map_err(AppError::internal)?;
+        match head {
+            Ok(head) => {
+                self.fingerprints
+                    .lock()
+                    .insert(repository, head.fingerprint.clone());
+                Ok(Some(head))
+            }
+            Err(error) => {
+                tracing::debug!(%repository, %error, "cannot read the state of the checkout");
+                Ok(None)
+            }
+        }
+    }
+
+    /// Stores what one chunk of files came to and counts it in the pass.
+    async fn take_in(
+        &self,
+        index: CodeIndexId,
+        processed: Vec<Processed>,
+        known: &HashMap<String, String>,
+        pass: &mut Pass,
+    ) -> Result<(), AppError> {
+        let mut files = Vec::new();
+        let mut dropped = Vec::new();
+        for item in processed {
+            match item {
+                Processed::Unchanged => pass.report.unchanged += 1,
+                Processed::Changed(file) => files.push(*file),
+                Processed::Dropped { path, skipped } => {
+                    pass.report.skipped += u64::from(skipped);
+                    if known.contains_key(&path) {
+                        dropped.push(path);
+                    }
+                }
+            }
+        }
+        if files.is_empty() && dropped.is_empty() {
+            return Ok(());
+        }
+        pass.changed = true;
+        pass.report.parsed += files.len();
+        pass.report.removed += dropped.len();
+        for file in &files {
+            pass.new_names
+                .extend(file.parsed.symbols.iter().map(|symbol| symbol.name.clone()));
+        }
+        let replaced = self.indexes.replace_files(index, &dropped, &files).await?;
+        pass.old_names.extend(replaced);
+        Ok(())
+    }
+
+    /// Reads, hashes and parses one chunk of files off the async runtime.
+    async fn process(
+        &self,
+        root: &Path,
+        files: Vec<SourceFile>,
+        packages: &Arc<Vec<CodePackage>>,
+        known: &Arc<HashMap<String, String>>,
+    ) -> Result<Vec<Processed>, AppError> {
+        let (source, parser) = (Arc::clone(&self.source), Arc::clone(&self.parser));
+        let (root, packages, known) = (root.to_path_buf(), Arc::clone(packages), Arc::clone(known));
+        task::spawn_blocking(move || {
+            files
+                .into_iter()
+                .map(|file| {
+                    read_and_parse(
+                        source.as_ref(),
+                        parser.as_ref(),
+                        &root,
+                        &packages,
+                        &known,
+                        file,
+                    )
+                })
+                .collect()
+        })
+        .await
+        .map_err(AppError::internal)
+    }
+
+    /// Matches every reference still without a target; how many found one.
+    async fn resolve(&self, index: CodeIndexId, touched: &[String]) -> Result<usize, AppError> {
+        if !touched.is_empty() {
+            self.indexes.release_by_name(index, touched).await?;
+        }
+        let symbols = self.indexes.symbols(index).await?;
+        let matcher = Resolver::new(&symbols);
+        let mut after = None;
+        let mut linked = 0;
+        loop {
+            let page = self.indexes.unresolved(index, after, RESOLVE_PAGE).await?;
+            let Some(last) = page.last() else {
+                break;
+            };
+            after = Some(last.id);
+            let found: Vec<EdgeTarget> = matcher
+                .resolve_all(&page)
+                .into_iter()
+                .filter(|target| target.target.is_some())
+                .collect();
+            linked += found.len();
+            if !found.is_empty() {
+                self.indexes.set_targets(index, &found).await?;
+            }
+            if page.len() < RESOLVE_PAGE as usize {
+                break;
+            }
+        }
+        Ok(linked)
+    }
+
+    /// Queues the repositories whose checkout moved since they were last indexed; the ones queued.
+    pub async fn queue_moved(&self) -> Vec<Id<Repository>> {
+        let roots = match self.local_roots().await {
+            Ok(roots) => roots,
+            Err(error) => {
+                tracing::warn!(%error, "cannot list the checkouts");
+                return Vec::new();
+            }
+        };
+        let mut queued = Vec::new();
+        for (repository, root) in roots {
+            let source = Arc::clone(&self.source);
+            let state = task::spawn_blocking(move || source.head(Path::new(&root))).await;
+            let Ok(Ok(head)) = state else {
+                continue;
+            };
+            let seen = self.fingerprints.lock().get(&repository).cloned();
+            if seen.as_deref() != Some(head.fingerprint.as_str()) {
+                self.request(repository);
+                queued.push(repository);
+            }
+        }
+        queued
+    }
+
+    async fn request_all(&self) {
+        match self.local_roots().await {
+            Ok(roots) => {
+                for (repository, _) in roots {
+                    self.request(repository);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "cannot list the checkouts"),
+        }
+    }
+
+    /// Queues repositories that were added since `cursor`; the feed position after them.
+    async fn request_added(&self, feed: &dyn ChangeFeed, mut cursor: i64) -> i64 {
+        loop {
+            let changes = match feed.changes_since(cursor, FEED_PAGE).await {
+                Ok(changes) => changes,
+                Err(error) => {
+                    tracing::warn!(%error, "cannot read the change feed");
+                    return cursor;
+                }
+            };
+            for change in &changes {
+                cursor = cursor.max(change.seq);
+                if change.entity == Entity::Repository && change.op == ChangeOp::Insert {
+                    self.request(Id::from_uuid(change.entity_id));
+                }
+            }
+            if changes.len() < FEED_PAGE as usize {
+                return cursor;
+            }
+        }
+    }
+
+    /// Indexes what was asked, one repository after the other, until nothing is left.
+    async fn drain(&self) {
+        while !self.shutdown.is_cancelled() {
+            let Some(next) = self.pending.lock().pop_first() else {
+                return;
+            };
+            match self.index(next).await {
+                Ok(IndexOutcome::Indexed(_)) => {}
+                Ok(IndexOutcome::Busy) => {
+                    tracing::debug!(repository = %next, "the repository is being indexed");
+                }
+                Ok(IndexOutcome::NoCheckout) => {
+                    tracing::debug!(repository = %next, "no checkout on this runner to index");
+                }
+                Err(error) => {
+                    tracing::warn!(repository = %next, %error, "cannot index the repository");
+                }
+            }
+        }
+    }
+
+    /// Runs until shutdown: indexes at start, for new and moved checkouts and on request.
+    pub async fn run_worker(&self, feed: &dyn ChangeFeed, signal: &ChangeSignal) {
+        match self.indexes.interrupted(self.clock.now()).await {
+            Ok(0) => {}
+            Ok(count) => tracing::warn!(count, "indexing left over from the last run was dropped"),
+            Err(error) => tracing::warn!(%error, "cannot reset interrupted indexing"),
+        }
+        let mut cursor = feed.head().await.unwrap_or_default();
+        let mut changes = signal.subscribe();
+        changes.mark_unchanged();
+        self.request_all().await;
+        let mut ticker = tokio::time::interval(self.check_every);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.tick().await;
+        loop {
+            self.drain().await;
+            tokio::select! {
+                () = self.shutdown.cancelled() => return,
+                () = self.wake.notified() => {}
+                moved = changes.changed() => {
+                    if moved.is_err() {
+                        return;
+                    }
+                    cursor = self.request_added(feed, cursor).await;
+                }
+                _ = ticker.tick() => {
+                    self.queue_moved().await;
+                }
+            }
+        }
+    }
+}
+
+/// One file: hashed, and parsed when its hash is new.
+fn read_and_parse(
+    source: &dyn CodeSource,
+    parser: &dyn CodeParser,
+    root: &Path,
+    packages: &[CodePackage],
+    known: &HashMap<String, String>,
+    file: SourceFile,
+) -> Processed {
+    let bytes = match source.read(root, &file.path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return Processed::Dropped {
+                path: file.path,
+                skipped: false,
+            };
+        }
+        Err(error) => {
+            tracing::debug!(path = %file.path, %error, "cannot read the file");
+            return Processed::Dropped {
+                path: file.path,
+                skipped: true,
+            };
+        }
+    };
+    let hash = hex(&Sha256::digest(&bytes));
+    if known.get(&file.path) == Some(&hash) {
+        return Processed::Unchanged;
+    }
+    let input = ParseInput {
+        path: &file.path,
+        language: file.language,
+        source: &bytes,
+        packages,
+    };
+    let indexed = parser
+        .parse(&input)
+        .map_err(|error| error.to_string())
+        .and_then(|parsed| {
+            let indexed = IndexedFile {
+                path: file.path.clone(),
+                language: file.language,
+                hash,
+                size: bytes.len() as u64,
+                parsed,
+            };
+            indexed
+                .validate()
+                .map(|()| indexed)
+                .map_err(|error| error.to_string())
+        });
+    match indexed {
+        Ok(indexed) => Processed::Changed(Box::new(indexed)),
+        Err(error) => {
+            tracing::debug!(path = %file.path, %error, "cannot take the file in");
+            Processed::Dropped {
+                path: file.path,
+                skipped: true,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ErrorKind;
+
+    #[test]
+    fn refused_queries_name_their_field() {
+        let error = invalid_query(&CodeMapError::Query(TextError::Empty));
+        assert_eq!(error.code(), "query-empty");
+        assert_eq!(error.kind(), ErrorKind::Invalid);
+        assert_eq!(error.fields()[0].field, "query");
+        assert_eq!(
+            invalid_query(&CodeMapError::Query(TextError::TooLong(200))).code(),
+            "value-too-long"
+        );
+        let limit = invalid_query(&CodeMapError::Limit);
+        assert_eq!(
+            (limit.code(), limit.fields()[0].field.as_str()),
+            ("limit-invalid", "limit")
+        );
+        let depth = invalid_query(&CodeMapError::Depth);
+        assert_eq!(
+            (depth.code(), depth.fields()[0].field.as_str()),
+            ("depth-invalid", "depth")
+        );
+        assert_eq!(
+            invalid_query(&CodeMapError::AlreadyIndexing).code(),
+            "code-map-invalid"
+        );
+        assert_eq!(index_missing().kind(), ErrorKind::NotFound);
+    }
+
+    struct Fixed(Vec<u8>);
+
+    impl CodeSource for Fixed {
+        fn scan(&self, _: &Path) -> Result<SourceScan, SourceError> {
+            Ok(SourceScan::default())
+        }
+
+        fn read(&self, _: &Path, path: &str) -> Result<Option<Vec<u8>>, SourceError> {
+            match path {
+                "gone.rs" => Ok(None),
+                "denied.rs" => Err(SourceError {
+                    what: path.to_owned(),
+                    message: "denied".to_owned(),
+                }),
+                _ => Ok(Some(self.0.clone())),
+            }
+        }
+
+        fn head(&self, _: &Path) -> Result<HeadState, SourceError> {
+            Ok(HeadState {
+                commit: None,
+                fingerprint: String::new(),
+            })
+        }
+    }
+
+    struct Empty;
+
+    impl CodeParser for Empty {
+        fn parse(&self, input: &ParseInput<'_>) -> Result<ParsedFile, ParseError> {
+            if input.source.starts_with(b"fail") {
+                return Err(ParseError("broken".to_owned()));
+            }
+            Ok(ParsedFile::default())
+        }
+    }
+
+    fn file(path: &str) -> SourceFile {
+        SourceFile {
+            path: path.to_owned(),
+            language: CodeLanguage::Rust,
+            size: 1,
+        }
+    }
+
+    fn read(content: &[u8], known: &HashMap<String, String>, path: &str) -> Processed {
+        read_and_parse(
+            &Fixed(content.to_vec()),
+            &Empty,
+            Path::new("/root"),
+            &[],
+            known,
+            file(path),
+        )
+    }
+
+    #[test]
+    fn a_file_with_a_known_hash_is_not_parsed_again() {
+        let hash = hex(&Sha256::digest(b"fn a() {}"));
+        let known = HashMap::from([("a.rs".to_owned(), hash)]);
+        assert!(matches!(
+            read(b"fn a() {}", &known, "a.rs"),
+            Processed::Unchanged
+        ));
+        assert!(matches!(
+            read(b"fn b() {}", &known, "a.rs"),
+            Processed::Changed(_)
+        ));
+        assert!(matches!(
+            read(b"fn a() {}", &HashMap::new(), "a.rs"),
+            Processed::Changed(_)
+        ));
+    }
+
+    #[test]
+    fn vanished_unreadable_and_unparsable_files_are_dropped() {
+        let known = HashMap::new();
+        assert!(matches!(
+            read(b"x", &known, "gone.rs"),
+            Processed::Dropped { skipped: false, .. }
+        ));
+        assert!(matches!(
+            read(b"x", &known, "denied.rs"),
+            Processed::Dropped { skipped: true, .. }
+        ));
+        assert!(matches!(
+            read(b"fail", &known, "a.rs"),
+            Processed::Dropped { skipped: true, .. }
+        ));
+    }
+}

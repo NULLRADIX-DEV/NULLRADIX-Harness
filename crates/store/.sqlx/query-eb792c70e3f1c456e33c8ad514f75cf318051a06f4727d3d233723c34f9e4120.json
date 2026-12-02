@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO code_edges (index_id, from_symbol, target_name, target_path, kind, line)\n             VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "eb792c70e3f1c456e33c8ad514f75cf318051a06f4727d3d233723c34f9e4120"
+}

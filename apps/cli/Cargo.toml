@@ -18,6 +18,7 @@ clap.workspace = true
 nullradix-api.workspace = true
 nullradix-app.workspace = true
 nullradix-client.workspace = true
+nullradix-codemap.workspace = true
 nullradix-domain.workspace = true
 nullradix-os.workspace = true
 nullradix-runner.workspace = true

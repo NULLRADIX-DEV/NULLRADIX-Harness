@@ -1,0 +1,790 @@
+#![allow(
+    clippy::assert_is_empty,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "integration tests fail loudly"
+)]
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use nullradix_app::code_map::{
+    CodeIndexRepository, CodeMapParts, CodeMapService, CodeSource, HeadState, IndexOutcome,
+    IndexReport, SourceError, SourceFile, SourceScan,
+};
+use nullradix_app::repositories::{CheckoutRepository, RunnerRepository};
+use nullradix_app::{ChangeSignal, ErrorKind, SystemClock};
+use nullradix_codemap::{FsCodeSource, TreeSitterParser};
+use nullradix_domain::{
+    Checkout, CheckoutPath, CodeIndex, CodeLanguage, CodePackage, DepsQuery, Direction, EdgeKind,
+    Id, IndexState, Repository, RepositoryName, Resolution, Runner, RunnerName, RunnerOs,
+    SymbolQuery, Timestamp,
+};
+use nullradix_store::Store;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+/// Files kept in memory under a root, with a gate to hold a scan.
+struct ScriptedSource {
+    files: Mutex<HashMap<String, BTreeMap<String, String>>>,
+    heads: Mutex<HashMap<String, String>>,
+    scans: Mutex<Vec<String>>,
+    entered: UnboundedSender<String>,
+    held: Mutex<bool>,
+    released: Condvar,
+    active: AtomicUsize,
+    most_active: AtomicUsize,
+    failing: Mutex<bool>,
+}
+
+impl ScriptedSource {
+    fn new() -> (Arc<Self>, UnboundedReceiver<String>) {
+        let (entered, receiver) = unbounded_channel();
+        let source = Arc::new(Self {
+            files: Mutex::new(HashMap::new()),
+            heads: Mutex::new(HashMap::new()),
+            scans: Mutex::new(Vec::new()),
+            held: Mutex::new(false),
+            released: Condvar::new(),
+            entered,
+            active: AtomicUsize::new(0),
+            most_active: AtomicUsize::new(0),
+            failing: Mutex::new(false),
+        });
+        (source, receiver)
+    }
+
+    fn set(&self, root: &str, path: &str, content: &str) {
+        self.files
+            .lock()
+            .unwrap()
+            .entry(root.to_owned())
+            .or_default()
+            .insert(path.to_owned(), content.to_owned());
+    }
+
+    fn remove(&self, root: &str, path: &str) {
+        self.files
+            .lock()
+            .unwrap()
+            .entry(root.to_owned())
+            .or_default()
+            .remove(path);
+    }
+
+    fn move_head(&self, root: &str, fingerprint: &str) {
+        self.heads
+            .lock()
+            .unwrap()
+            .insert(root.to_owned(), fingerprint.to_owned());
+    }
+
+    /// Holds every scan from now on until the scans are released.
+    fn hold_scans(&self) {
+        *self.held.lock().unwrap() = true;
+    }
+
+    fn release_scans(&self) {
+        *self.held.lock().unwrap() = false;
+        self.released.notify_all();
+    }
+
+    fn scans(&self) -> Vec<String> {
+        self.scans.lock().unwrap().clone()
+    }
+}
+
+fn root_text(root: &Path) -> String {
+    root.to_string_lossy().replace('\\', "/")
+}
+
+impl CodeSource for ScriptedSource {
+    fn scan(&self, root: &Path) -> Result<SourceScan, SourceError> {
+        let root = root_text(root);
+        self.scans.lock().unwrap().push(root.clone());
+        let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_active.fetch_max(now, Ordering::SeqCst);
+        self.entered.send(root.clone()).unwrap();
+        let mut held = self.held.lock().unwrap();
+        while *held {
+            held = self.released.wait(held).unwrap();
+        }
+        drop(held);
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        if *self.failing.lock().unwrap() {
+            return Err(SourceError {
+                what: root,
+                message: "the disk is gone".to_owned(),
+            });
+        }
+        let files = self.files.lock().unwrap();
+        let listed = files.get(&root).cloned().unwrap_or_default();
+        Ok(SourceScan {
+            files: listed
+                .iter()
+                .map(|(path, content)| SourceFile {
+                    path: path.clone(),
+                    language: CodeLanguage::of_path(path).unwrap(),
+                    size: content.len() as u64,
+                })
+                .collect(),
+            packages: vec![CodePackage {
+                dir: String::new(),
+                name: "arches".to_owned(),
+            }],
+            skipped: 2,
+        })
+    }
+
+    fn read(&self, root: &Path, path: &str) -> Result<Option<Vec<u8>>, SourceError> {
+        let files = self.files.lock().unwrap();
+        Ok(files
+            .get(&root_text(root))
+            .and_then(|files| files.get(path))
+            .map(|content| content.as_bytes().to_vec()))
+    }
+
+    fn head(&self, root: &Path) -> Result<HeadState, SourceError> {
+        let heads = self.heads.lock().unwrap();
+        let fingerprint = heads
+            .get(&root_text(root))
+            .cloned()
+            .unwrap_or_else(|| "first".to_owned());
+        Ok(HeadState {
+            commit: Some("c".repeat(40)),
+            fingerprint,
+        })
+    }
+}
+
+struct Harness {
+    store: Arc<Store>,
+    service: Arc<CodeMapService>,
+    source: Arc<ScriptedSource>,
+    entered: UnboundedReceiver<String>,
+    runner: Id<Runner>,
+    shutdown: CancellationToken,
+    signal: ChangeSignal,
+}
+
+fn id<T>() -> Id<T> {
+    Id::from_uuid(Uuid::now_v7())
+}
+
+async fn local_runner(store: &Store) -> Id<Runner> {
+    let candidate = Runner::new(
+        id(),
+        RunnerName::parse("local").unwrap(),
+        RunnerOs::Linux,
+        Timestamp::from_millis(1),
+    );
+    RunnerRepository::ensure(store, &candidate)
+        .await
+        .unwrap()
+        .0
+        .id()
+}
+
+async fn harness() -> Harness {
+    harness_checking(Duration::from_hours(1)).await
+}
+
+async fn harness_checking(check_every: Duration) -> Harness {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let runner = local_runner(&store).await;
+    let (source, entered) = ScriptedSource::new();
+    let shutdown = CancellationToken::new();
+    let service = Arc::new(CodeMapService::new(CodeMapParts {
+        indexes: store.clone(),
+        checkouts: store.clone(),
+        source: source.clone(),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: runner,
+        shutdown: shutdown.clone(),
+        check_every,
+    }));
+    Harness {
+        store,
+        service,
+        source,
+        entered,
+        runner,
+        shutdown,
+        signal: ChangeSignal::new(),
+    }
+}
+
+impl Harness {
+    async fn repository(&self, name: &str, path: &str) -> Id<Repository> {
+        let now = Timestamp::from_millis(1);
+        let repository = Repository::new(id(), RepositoryName::parse(name).unwrap(), now);
+        let path = CheckoutPath::parse(path).unwrap();
+        let checkout = Checkout::new(id(), repository.id(), self.runner, path.clone(), path, now);
+        let change = self.store.insert(&repository, &checkout).await.unwrap();
+        self.signal.notify(&change);
+        repository.id()
+    }
+
+    async fn indexed(&self, repository: Id<Repository>) -> IndexReport {
+        match self.service.index(repository).await.unwrap() {
+            IndexOutcome::Indexed(report) => report,
+            other => panic!("not indexed: {other:?}"),
+        }
+    }
+
+    /// Where `from` leads for a reference to `name`: the symbol and how it was found.
+    async fn target(
+        &self,
+        repository: Id<Repository>,
+        from: &str,
+        name: &str,
+    ) -> Option<(String, Resolution)> {
+        let id = self.symbol(repository, from).await;
+        let index = self.service.state(repository).await.unwrap().unwrap();
+        let query = DepsQuery::parse(id, Direction::Out, Vec::new(), None, None).unwrap();
+        let found = self.store.dependencies(index.id(), &query).await.unwrap();
+        let edge = found
+            .into_iter()
+            .find(|dependency| dependency.target_name == name)
+            .unwrap_or_else(|| panic!("no reference to {name} from {from}"));
+        edge.to.map(|to| to.qualified_name).zip(edge.resolution)
+    }
+
+    async fn symbol(
+        &self,
+        repository: Id<Repository>,
+        qualified: &str,
+    ) -> nullradix_domain::SymbolId {
+        let query = SymbolQuery::parse(qualified, Vec::new(), Some(200)).unwrap();
+        self.service
+            .find_symbols(repository, &query)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|found| found.site.qualified_name == qualified)
+            .unwrap_or_else(|| panic!("no symbol {qualified}"))
+            .site
+            .id
+    }
+
+    /// Yields to the runtime until `done` holds.
+    async fn until<F, Fut>(&self, mut done: F)
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        while !done().await {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn state_of(&self, repository: Id<Repository>) -> Option<IndexState> {
+        self.service
+            .state(repository)
+            .await
+            .unwrap()
+            .map(|index| index.state())
+    }
+}
+
+const ROOT: &str = "/work/arches";
+
+const A: &str = "use crate::b;\nuse crate::b::*;\npub fn top() { b::mid(); helper_unique(); }\n";
+const B: &str = "pub fn mid() { leaf(); }\nfn leaf() {}\npub fn helper_unique() {}\n";
+
+async fn arches(h: &Harness) -> Id<Repository> {
+    h.source.set(ROOT, "src/a.rs", A);
+    h.source.set(ROOT, "src/b.rs", B);
+    h.repository("arches", ROOT).await
+}
+
+#[tokio::test]
+async fn a_checkout_is_indexed_end_to_end() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    let report = h.indexed(repository).await;
+    assert_eq!((report.parsed, report.unchanged, report.removed), (2, 0, 0));
+    assert_eq!(report.skipped, 2);
+    assert_eq!(report.counts.files, 2);
+    assert_eq!(report.counts.skipped, 2);
+    let index = h.service.state(repository).await.unwrap().unwrap();
+    assert_eq!(index.state(), IndexState::Idle);
+    assert_eq!(
+        index.record().commit.as_deref(),
+        Some("c".repeat(40).as_str())
+    );
+    assert!(index.record().indexed_at.is_some());
+    assert_eq!(index.counts(), report.counts);
+    assert!(report.counts.symbols >= 6 && report.counts.edges >= 4);
+
+    assert_eq!(
+        h.target(repository, "arches::a::top", "mid").await,
+        Some(("arches::b::mid".to_owned(), Resolution::Exact))
+    );
+    assert_eq!(
+        h.target(repository, "arches::a::top", "helper_unique")
+            .await,
+        Some(("arches::b::helper_unique".to_owned(), Resolution::ByName))
+    );
+    // who calls mid, and what does top depend on
+    let mid = h.symbol(repository, "arches::b::mid").await;
+    let callers = DepsQuery::parse(mid, Direction::In, vec![EdgeKind::Calls], None, None).unwrap();
+    let found = h.service.dependencies(repository, &callers).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].from.qualified_name, "arches::a::top");
+    assert_eq!(
+        (found[0].from.path.as_str(), found[0].line),
+        ("src/a.rs", 3)
+    );
+}
+
+#[tokio::test]
+async fn only_changed_removed_and_added_files_are_parsed_again() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    let nothing = h.indexed(repository).await;
+    assert_eq!(
+        (nothing.parsed, nothing.unchanged, nothing.removed),
+        (0, 2, 0)
+    );
+    assert_eq!(nothing.counts.files, 2);
+
+    h.source
+        .set(ROOT, "src/a.rs", &format!("{A}pub fn extra() {{}}\n"));
+    let changed = h.indexed(repository).await;
+    assert_eq!(
+        (changed.parsed, changed.unchanged, changed.removed),
+        (1, 1, 0)
+    );
+    assert!(h.symbol(repository, "arches::a::extra").await.value() > 0);
+
+    h.source.set(ROOT, "src/c.rs", "pub fn fresh() {}\n");
+    let added = h.indexed(repository).await;
+    assert_eq!((added.parsed, added.unchanged, added.removed), (1, 2, 0));
+    assert_eq!(added.counts.files, 3);
+
+    h.source.remove(ROOT, "src/c.rs");
+    let removed = h.indexed(repository).await;
+    assert_eq!(
+        (removed.parsed, removed.unchanged, removed.removed),
+        (0, 2, 1)
+    );
+    assert_eq!(removed.counts.files, 2);
+    let query = SymbolQuery::parse("fresh", Vec::new(), None).unwrap();
+    assert!(
+        h.service
+            .find_symbols(repository, &query)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn references_into_a_changed_file_are_matched_again() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    let exact = Some(("arches::b::mid".to_owned(), Resolution::Exact));
+    assert_eq!(h.target(repository, "arches::a::top", "mid").await, exact);
+
+    // the callee changes its body: the reference lands on the new symbol
+    h.source.set(ROOT, "src/b.rs", &format!("{B}// touched\n"));
+    h.indexed(repository).await;
+    assert_eq!(h.target(repository, "arches::a::top", "mid").await, exact);
+
+    // the callee is renamed: the reference has nothing to land on
+    h.source.set(ROOT, "src/b.rs", &B.replace("mid", "middle"));
+    h.indexed(repository).await;
+    assert_eq!(h.target(repository, "arches::a::top", "mid").await, None);
+
+    // and back: it is matched again without the caller changing
+    h.source.set(ROOT, "src/b.rs", B);
+    let back = h.indexed(repository).await;
+    assert_eq!(back.parsed, 1);
+    assert_eq!(h.target(repository, "arches::a::top", "mid").await, exact);
+}
+
+#[tokio::test]
+async fn a_unique_name_stops_matching_when_a_second_one_appears() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    let by_name = Some(("arches::b::helper_unique".to_owned(), Resolution::ByName));
+    assert_eq!(
+        h.target(repository, "arches::a::top", "helper_unique")
+            .await,
+        by_name
+    );
+    // a file that does not touch the caller or the callee now owns the name too
+    h.source
+        .set(ROOT, "src/d.rs", "pub fn helper_unique() {}\n");
+    h.indexed(repository).await;
+    assert_eq!(
+        h.target(repository, "arches::a::top", "helper_unique")
+            .await,
+        None
+    );
+    h.source.remove(ROOT, "src/d.rs");
+    h.indexed(repository).await;
+    assert_eq!(
+        h.target(repository, "arches::a::top", "helper_unique")
+            .await,
+        by_name
+    );
+}
+
+#[tokio::test]
+async fn a_name_that_appears_later_finds_the_references_waiting_for_it() {
+    let h = harness().await;
+    h.source.set(
+        ROOT,
+        "src/a.rs",
+        "use crate::z::*;\npub fn top() { later_defined(); }\n",
+    );
+    let repository = h.repository("arches", ROOT).await;
+    h.indexed(repository).await;
+    assert_eq!(
+        h.target(repository, "arches::a::top", "later_defined")
+            .await,
+        None
+    );
+    h.source
+        .set(ROOT, "src/z.rs", "pub fn later_defined() {}\n");
+    h.indexed(repository).await;
+    assert_eq!(
+        h.target(repository, "arches::a::top", "later_defined")
+            .await,
+        Some(("arches::z::later_defined".to_owned(), Resolution::ByName))
+    );
+}
+
+#[tokio::test]
+async fn a_second_trigger_leaves_a_repository_to_the_run_that_holds_it() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.source.hold_scans();
+    let first = tokio::spawn({
+        let service = h.service.clone();
+        async move { service.index(repository).await.unwrap() }
+    });
+    // the first run holds the repository and waits inside the scan
+    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Indexing));
+    assert_eq!(
+        h.service.index(repository).await.unwrap(),
+        IndexOutcome::Busy
+    );
+    assert_eq!(
+        h.source.scans().len(),
+        1,
+        "the second trigger never scanned"
+    );
+    h.source.release_scans();
+    assert!(matches!(first.await.unwrap(), IndexOutcome::Indexed(_)));
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Idle));
+    // released, the next trigger indexes again
+    assert!(matches!(
+        h.service.index(repository).await.unwrap(),
+        IndexOutcome::Indexed(_)
+    ));
+    assert_eq!(h.source.scans().len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_run_records_its_error_and_the_next_one_recovers() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    *h.source.failing.lock().unwrap() = true;
+    let error = h.service.index(repository).await.unwrap_err();
+    assert_eq!(
+        (error.code(), error.kind()),
+        ("code-source-failed", ErrorKind::Unavailable)
+    );
+    let index = h.service.state(repository).await.unwrap().unwrap();
+    assert_eq!(index.state(), IndexState::Failed);
+    assert!(
+        index
+            .record()
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("the disk is gone")
+    );
+    *h.source.failing.lock().unwrap() = false;
+    h.indexed(repository).await;
+    let index = h.service.state(repository).await.unwrap().unwrap();
+    assert_eq!(index.state(), IndexState::Idle);
+    assert_eq!(index.record().last_error, None);
+}
+
+#[tokio::test]
+async fn a_repository_without_a_local_checkout_is_not_indexed() {
+    let h = harness().await;
+    let unknown = id::<Repository>();
+    assert_eq!(
+        h.service.index(unknown).await.unwrap(),
+        IndexOutcome::NoCheckout
+    );
+    assert!(h.service.state(unknown).await.unwrap().is_none());
+    let query = SymbolQuery::parse("x", Vec::new(), None).unwrap();
+    let error = h.service.find_symbols(unknown, &query).await.unwrap_err();
+    assert_eq!(error.code(), "code-index-missing");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn a_checkout_that_moved_is_indexed_from_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("nullradix.db");
+    let store = Arc::new(Store::open(&database).await.unwrap());
+    let runner = local_runner(&store).await;
+    let (source, _entered) = ScriptedSource::new();
+    let service = CodeMapService::new(CodeMapParts {
+        indexes: store.clone(),
+        checkouts: store.clone(),
+        source: source.clone(),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: runner,
+        shutdown: CancellationToken::new(),
+        check_every: Duration::from_hours(1),
+    });
+    source.set("/work/old", "src/a.rs", A);
+    source.set("/work/new", "src/n.rs", "pub fn only_new() {}\n");
+    let now = Timestamp::from_millis(1);
+    let repository = Repository::new(id(), RepositoryName::parse("arches").unwrap(), now);
+    let path = CheckoutPath::parse("/work/old").unwrap();
+    let checkout = Checkout::new(id(), repository.id(), runner, path.clone(), path, now);
+    store.insert(&repository, &checkout).await.unwrap();
+    let report = match service.index(repository.id()).await.unwrap() {
+        IndexOutcome::Indexed(report) => report,
+        other => panic!("not indexed: {other:?}"),
+    };
+    assert_eq!(report.counts.files, 1);
+    let mut connection = sqlx::sqlite::SqliteConnectOptions::new().filename(&database);
+    connection = connection.foreign_keys(true);
+    let mut connection = sqlx::ConnectOptions::connect(&connection).await.unwrap();
+    sqlx::query("UPDATE checkouts SET path = '/work/new', path_key = '/work/new'")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    let report = match service.index(repository.id()).await.unwrap() {
+        IndexOutcome::Indexed(report) => report,
+        other => panic!("not indexed: {other:?}"),
+    };
+    assert_eq!((report.parsed, report.unchanged, report.removed), (1, 0, 0));
+    assert_eq!(report.counts.files, 1);
+    let index = service.state(repository.id()).await.unwrap().unwrap();
+    assert_eq!(index.root(), "/work/new");
+    let query = SymbolQuery::parse("top", Vec::new(), None).unwrap();
+    assert!(
+        service
+            .find_symbols(repository.id(), &query)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    store.close().await;
+}
+
+/// Runs the worker until the returned token ends it.
+fn spawn_worker(h: &Harness) -> tokio::task::JoinHandle<()> {
+    let service = h.service.clone();
+    let store = h.store.clone();
+    let signal = h.signal.clone();
+    tokio::spawn(async move { service.run_worker(store.as_ref(), &signal).await })
+}
+
+#[tokio::test]
+async fn the_worker_indexes_every_checkout_at_start_and_stops_on_shutdown() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    let worker = spawn_worker(&h);
+    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
+        .await;
+    h.shutdown.cancel();
+    worker.await.unwrap();
+    assert_eq!(h.source.scans().len(), 1);
+}
+
+#[tokio::test]
+async fn the_worker_resets_indexing_a_gone_daemon_left_behind() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    let new = CodeIndex::initial(repository, ROOT, Timestamp::from_millis(1)).unwrap();
+    let stale = CodeIndexRepository::ensure(h.store.as_ref(), &new)
+        .await
+        .unwrap();
+    let held = stale.claimed(ROOT, Timestamp::from_millis(2)).unwrap();
+    assert!(h.store.save(&held, stale.version()).await.unwrap());
+    let worker = spawn_worker(&h);
+    // without the reset the stale claim would keep every run out
+    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
+        .await;
+    h.shutdown.cancel();
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn the_worker_indexes_a_checkout_added_later() {
+    let mut h = harness().await;
+    let worker = spawn_worker(&h);
+    // let the worker settle into waiting
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert!(h.source.scans().is_empty());
+    h.source.set("/work/other", "src/o.rs", "pub fn o() {}\n");
+    let repository = h.repository("other", "/work/other").await;
+    assert_eq!(h.entered.recv().await.unwrap(), "/work/other");
+    h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
+        .await;
+    h.shutdown.cancel();
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn only_checkouts_whose_head_or_git_index_moved_are_queued_by_a_check() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.source.set("/work/other", "src/o.rs", "pub fn o() {}\n");
+    let other = h.repository("other", "/work/other").await;
+    // never indexed: both are queued
+    assert_eq!(h.service.queue_moved().await.len(), 2);
+    h.indexed(repository).await;
+    h.indexed(other).await;
+    assert!(h.service.queue_moved().await.is_empty());
+    h.source.move_head(ROOT, "second");
+    assert_eq!(h.service.queue_moved().await, vec![repository]);
+    h.indexed(repository).await;
+    assert!(h.service.queue_moved().await.is_empty());
+    // a move while a run is under way is seen by the next check
+    while h.entered.try_recv().is_ok() {}
+    h.source.hold_scans();
+    let running = tokio::spawn({
+        let service = h.service.clone();
+        async move { service.index(other).await.unwrap() }
+    });
+    assert_eq!(h.entered.recv().await.unwrap(), "/work/other");
+    h.source.move_head("/work/other", "third");
+    h.source.release_scans();
+    running.await.unwrap();
+    assert_eq!(h.service.queue_moved().await, vec![other]);
+}
+
+#[tokio::test]
+async fn the_worker_checks_for_moved_checkouts_every_interval() {
+    let mut h = harness_checking(Duration::from_millis(5)).await;
+    let repository = arches(&h).await;
+    let worker = spawn_worker(&h);
+    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    h.until(|| async { h.state_of(repository).await == Some(IndexState::Idle) })
+        .await;
+    h.source.move_head(ROOT, "second");
+    assert_eq!(h.entered.recv().await.unwrap(), ROOT);
+    h.shutdown.cancel();
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn requests_are_served_one_repository_at_a_time() {
+    let mut h = harness().await;
+    let first = arches(&h).await;
+    h.source.set("/work/other", "src/o.rs", "pub fn o() {}\n");
+    let second = h.repository("other", "/work/other").await;
+    h.source.hold_scans();
+    let worker = spawn_worker(&h);
+    // the first repository is in its scan; the second waits behind it
+    let started = h.entered.recv().await.unwrap();
+    h.service.request(second);
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(h.source.scans(), vec![started.clone()]);
+    h.source.release_scans();
+    // the second index exists before its run claims it, so wait for its scan too
+    h.until(|| async {
+        h.source.scans().len() == 2
+            && h.state_of(first).await == Some(IndexState::Idle)
+            && h.state_of(second).await == Some(IndexState::Idle)
+    })
+    .await;
+    assert_eq!(h.source.most_active.load(Ordering::SeqCst), 1);
+    h.shutdown.cancel();
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn the_real_walker_and_parser_index_a_checkout_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"arches\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/lib.rs"),
+        "pub mod util;\npub fn run() { util::help(); }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/util.rs"), "pub fn help() {}\n").unwrap();
+    std::fs::write(root.join("README.md"), "# readme").unwrap();
+    std::fs::write(root.join(".gitignore"), "ignored.rs\n").unwrap();
+    std::fs::write(root.join("ignored.rs"), "pub fn ignored() {}\n").unwrap();
+
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let runner = local_runner(&store).await;
+    let service = CodeMapService::new(CodeMapParts {
+        indexes: store.clone(),
+        checkouts: store.clone(),
+        source: Arc::new(FsCodeSource::default()),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: runner,
+        shutdown: CancellationToken::new(),
+        check_every: Duration::from_hours(1),
+    });
+    let now = Timestamp::from_millis(1);
+    let repository = Repository::new(id(), RepositoryName::parse("arches").unwrap(), now);
+    let path = CheckoutPath::parse(&root.to_string_lossy()).unwrap();
+    let checkout = Checkout::new(id(), repository.id(), runner, path.clone(), path, now);
+    store.insert(&repository, &checkout).await.unwrap();
+    let report = match service.index(repository.id()).await.unwrap() {
+        IndexOutcome::Indexed(report) => report,
+        other => panic!("not indexed: {other:?}"),
+    };
+    assert_eq!(report.counts.files, 2);
+    let query = SymbolQuery::parse("help", Vec::new(), None).unwrap();
+    let found = service.find_symbols(repository.id(), &query).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].site.qualified_name, "arches::util::help");
+    assert_eq!(found[0].site.path, "src/util.rs");
+    let ignored = SymbolQuery::parse("ignored", Vec::new(), None).unwrap();
+    assert!(
+        service
+            .find_symbols(repository.id(), &ignored)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let callers =
+        DepsQuery::parse(found[0].site.id, Direction::In, Vec::new(), None, None).unwrap();
+    let who = service
+        .dependencies(repository.id(), &callers)
+        .await
+        .unwrap();
+    assert_eq!(who.len(), 1);
+    assert_eq!(who[0].from.qualified_name, "arches::run");
+    assert_eq!(who[0].resolution, Some(Resolution::Exact));
+}

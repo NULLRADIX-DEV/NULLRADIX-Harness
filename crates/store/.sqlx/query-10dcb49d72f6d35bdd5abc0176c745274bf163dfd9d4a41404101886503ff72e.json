@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT count(*) FROM code_files WHERE index_id = ?1) AS \"files!: i64\",\n                      (SELECT count(*) FROM code_symbols s\n                         JOIN code_files f ON f.id = s.file_id WHERE f.index_id = ?1)\n                        AS \"symbols!: i64\",\n                      (SELECT count(*) FROM code_edges WHERE index_id = ?1) AS \"edges!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "files!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "symbols!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "edges!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "10dcb49d72f6d35bdd5abc0176c745274bf163dfd9d4a41404101886503ff72e"
+}

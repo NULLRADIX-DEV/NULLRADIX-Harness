@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\", kind, target_name, target_path\n               FROM code_edges\n               WHERE index_id = ? AND to_symbol IS NULL AND id > ?\n               ORDER BY id LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "target_name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "target_name"
+          }
+        }
+      },
+      {
+        "name": "target_path",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "target_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b5eef07b7d5c9e1e66f06cd5fcb99973a0f6fbc62634d72175e0b7bda65e02f7"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE code_edges SET to_symbol = ?, resolution = ? WHERE id = ? AND index_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "27c43820241210c89983d8f1a1361eca8ed1fa67c4656a095eb7bcb0615ab602"
+}
