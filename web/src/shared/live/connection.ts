@@ -9,6 +9,10 @@ export const EVENTS_PATH = '/api/v1/events';
 export const RECONNECT_BASE_MS = 1_000;
 export const RECONNECT_MAX_MS = 30_000;
 
+export const OFFLINE_AFTER_FAILURES = 4;
+
+export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'offline';
+
 export function reconnectDelay(attempt: number): number {
   return Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS);
 }
@@ -32,6 +36,7 @@ export interface ChangeStreamOptions {
   registry: ChangeRegistry;
   path?: string;
   onError?: () => void;
+  onState?: (state: ConnectionState) => void;
 }
 
 export class ChangeStreamConnection {
@@ -41,14 +46,32 @@ export class ChangeStreamConnection {
   private attempt = 0;
   private lastSeq: number | null = null;
   private active = false;
+  private current: ConnectionState = 'connecting';
 
   constructor(options: ChangeStreamOptions) {
     this.options = options;
   }
 
+  get state(): ConnectionState {
+    return this.current;
+  }
+
   open(): void {
     if (this.active) return;
     this.active = true;
+    this.setState('connecting');
+    this.connect();
+  }
+
+  // Skips the wait and connects now, e.g. from the offline banner.
+  retry(): void {
+    if (!this.active) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.source?.close();
+    this.source = null;
+    this.attempt = 0;
+    this.setState('reconnecting');
     this.connect();
   }
 
@@ -58,6 +81,12 @@ export class ChangeStreamConnection {
     this.timer = undefined;
     this.source?.close();
     this.source = null;
+  }
+
+  private setState(state: ConnectionState): void {
+    if (state === this.current) return;
+    this.current = state;
+    this.options.onState?.(state);
   }
 
   private connect(): void {
@@ -72,6 +101,7 @@ export class ChangeStreamConnection {
     this.source = source;
     source.addEventListener('open', () => {
       this.attempt = 0;
+      this.setState('live');
     });
     source.addEventListener('ready', (event) => {
       this.track(event);
@@ -92,6 +122,7 @@ export class ChangeStreamConnection {
       source.close();
       this.source = null;
       this.options.onError?.();
+      this.setState(this.attempt + 1 >= OFFLINE_AFTER_FAILURES ? 'offline' : 'reconnecting');
       this.scheduleReconnect();
     });
   }

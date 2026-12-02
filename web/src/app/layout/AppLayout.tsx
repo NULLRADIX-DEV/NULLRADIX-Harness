@@ -12,6 +12,8 @@ import { OpenPaletteContext, usePaletteShortcut } from '../../features/palette/s
 import { SlotThemeContext } from '../../shared/ui/useSlot';
 import { useSlotted } from '../../shared/ui/useSlotted';
 import { NullradixThemeHost } from '../host/ThemeHost';
+import { ChangeAnnouncer } from './ChangeAnnouncer';
+import { ConnectionBanner } from './ConnectionBanner';
 import { DefaultShell } from './DefaultShell';
 import { NAV_ITEMS } from './navigation';
 import { ShellEscape, wantsBuiltinShell } from './ShellEscape';
@@ -25,12 +27,11 @@ function buildParts(): ShellParts {
   // one object serves the theme and the built-in shell; neither can change it for the other
   return Object.freeze({
     search: <PaletteButton />,
-    // the app has no connection banner yet
     boardSwitcher: <BoardSwitcher />,
     usage: <UsageMeter />,
     navItems: Object.freeze(navItems),
     outlet: <Outlet />,
-    connection: null,
+    connection: <ConnectionBanner />,
     status: <DaemonStatus />,
   });
 }
@@ -91,6 +92,7 @@ export function AppLayout() {
             />
           )}
           <LateCommandFailure />
+          <ChangeAnnouncer />
         </NullradixThemeHost>
       </OpenPaletteContext>
     </LateFailureProvider>

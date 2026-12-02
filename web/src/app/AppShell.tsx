@@ -12,7 +12,8 @@ export function AppShell() {
   if (session.data === null) return <SessionRequired />;
   return (
     <ChangeStream
-      enabled={session.isSuccess}
+      // A failed recheck keeps the last session, so the stream can report the outage
+      enabled={session.data !== undefined}
       registry={liveRegistry}
       // EventSource hides the status; an expired session shows up as a stream error
       onError={() => void recheckSession(queryClient)}
