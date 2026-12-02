@@ -8,12 +8,14 @@ import {
 import {
   Fragment,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent,
   type FocusEvent,
 } from 'react';
 import type { Board } from '../boards/queries';
@@ -27,10 +29,14 @@ import { AddIcon } from '../../shared/ui/icons';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useToast } from '../../shared/ui/Toast';
 import type { TicketPrefill } from './NewTicketDialog';
+import { useShortcut } from '../palette/shortcuts';
 import { QuickAdd, canQuickAdd } from './QuickAdd';
 import { TicketCard } from './TicketCard';
 import { compileFilter, filterCards, isFiltering, type BoardFilter } from './boardFilter';
+import { canDrop } from './dragRules';
+import { dragStore } from './dragStore';
 import { useFoldedColumns } from './foldedColumns';
+import { useCardMove } from './useCardMove';
 
 export const WAITING_HINT =
   'Waiting follows from open dependencies; it changes when they are done.';
@@ -51,6 +57,7 @@ interface CardsProps {
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
   fresh: string | null;
+  onMove: (card: Card, target: Column) => void;
 }
 
 function itemOf(card: Card, index: number, total: number) {
@@ -85,7 +92,7 @@ function placed(items: readonly VirtualItem[]) {
 }
 
 // A short column: every card is in the page.
-function AllCards({ cards, label, onOpen, work, fresh }: CardsProps) {
+function AllCards({ cards, label, onOpen, work, fresh, onMove }: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
       <Filler />
@@ -96,6 +103,7 @@ function AllCards({ cards, label, onOpen, work, fresh }: CardsProps) {
           onOpen={onOpen}
           work={work.get(card.key)}
           fresh={card.key === fresh}
+          onMove={onMove}
           {...itemOf(card, index, cards.length)}
         />
       ))}
@@ -111,6 +119,7 @@ function WindowedCards({
   onOpen,
   work,
   fresh,
+  onMove,
   scroller,
 }: CardsProps & { scroller: HTMLElement }) {
   const list = useRef<HTMLDivElement>(null);
@@ -182,6 +191,7 @@ function WindowedCards({
               onOpen={onOpen}
               work={work.get(card.key)}
               fresh={card.key === fresh}
+              onMove={onMove}
               {...itemOf(card, item.index, cards.length)}
               ref={virtualizer.measureElement}
               data-index={item.index}
@@ -207,6 +217,8 @@ function BoardColumn({
   fresh,
   onCreated,
   onMore,
+  onMove,
+  onDrop,
 }: {
   board: Board;
   column: Column;
@@ -221,9 +233,16 @@ function BoardColumn({
   fresh: string | null;
   onCreated: (ticket: Ticket) => void;
   onMore: (prefill: TicketPrefill) => void;
+  onMove: (card: Card, target: Column) => void;
+  onDrop: (card: Card, target: Column) => void;
 }) {
   // state, not a ref: the list below mounts once the column is in the page
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const zoneRef = useRef<HTMLElement | null>(null);
+  const mount = useCallback((node: HTMLElement | null) => {
+    zoneRef.current = node;
+    setScroller(node);
+  }, []);
   const [adding, setAdding] = useState(false);
   const foldable = FOLDABLE.has(column);
   const narrowed = total !== cards.length;
@@ -232,14 +251,51 @@ function BoardColumn({
   const name = COLUMN_LABELS[column];
   const label = `${name}, ${String(cards.length)} ${cards.length === 1 ? 'ticket' : 'tickets'}`;
   const shown = !folded || cards.length === 0;
+  // the drop look is written to the element, so a drag re-renders no card
+  useEffect(() => {
+    const zone = zoneRef.current;
+    if (zone === null) return;
+    const apply = () => {
+      const state = dragStore.stateOf(column);
+      if (state === 'none') delete zone.dataset['drop'];
+      else zone.dataset['drop'] = state;
+    };
+    apply();
+    return dragStore.subscribe(apply);
+  }, [scroller, column]);
+  function onDragOver(event: DragEvent<HTMLElement>) {
+    const card = dragStore.current();
+    if (card === null) return;
+    if (canDrop(card, column)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      dragStore.hover(column);
+    } else {
+      event.dataTransfer.dropEffect = 'none';
+    }
+  }
+  function onDragLeave(event: DragEvent<HTMLElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dragStore.hover(null);
+  }
+  function onDragDrop(event: DragEvent<HTMLElement>) {
+    const card = dragStore.current();
+    if (card === null) return;
+    event.preventDefault();
+    // the source card can unmount before its dragend
+    dragStore.end();
+    if (canDrop(card, column)) onDrop(card, column);
+  }
   return (
     <section
-      ref={setScroller}
+      ref={mount}
       className={locked ? 'column db-column locked' : 'column db-column'}
       aria-label={name}
       data-status={column}
       data-folded={shown ? undefined : 'true'}
       title={locked ? WAITING_HINT : undefined}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDragDrop}
     >
       <div className="column-head">
         <span className="column-dot" aria-hidden="true" />
@@ -302,6 +358,7 @@ function BoardColumn({
                 onOpen={onOpen}
                 work={work}
                 fresh={fresh}
+                onMove={onMove}
                 scroller={scroller}
               />
             )
@@ -313,6 +370,7 @@ function BoardColumn({
               onOpen={onOpen}
               work={work}
               fresh={fresh}
+              onMove={onMove}
             />
           ))}
       </div>
@@ -339,6 +397,34 @@ export function BoardColumns({
   const { status, data, refetch } = useQuery(cardsQuery(board.id));
   const toast = useToast();
   const [fresh, setFresh] = useState<string | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const move = useCardMove(board.id, onOpen);
+  useShortcut({
+    keys: '',
+    label: 'Move the focused card to the next or previous column',
+    group: 'Board',
+    shown: ['Shift', 'Left', 'Right'],
+  });
+  // the card remounts in its new column; focus follows it once it is there
+  const refocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (refocus.current === null) return;
+    const node = container.current?.querySelector<HTMLElement>(
+      `[data-key="${refocus.current}"] .db-card-open`,
+    );
+    if (!node) return;
+    refocus.current = null;
+    node.focus();
+  });
+  function moveByKey(card: Card, target: Column) {
+    refocus.current = card.key;
+    void move(card, target).then((moved) => {
+      if (!moved) refocus.current = null;
+    });
+  }
+  function drop(card: Card, target: Column) {
+    void move(card, target);
+  }
   function created(ticket: Ticket) {
     setFresh(ticket.key);
     const matches = compileFilter(filter);
@@ -406,7 +492,13 @@ export function BoardColumns({
     );
   }
   return (
-    <div className="columns db-columns">
+    <div
+      ref={container}
+      className="columns db-columns"
+      onFocus={() => {
+        refocus.current = null;
+      }}
+    >
       {COLUMNS.map((column) => (
         <BoardColumn
           key={column}
@@ -415,6 +507,8 @@ export function BoardColumns({
           fresh={fresh}
           onCreated={created}
           onMore={onMore}
+          onMove={moveByKey}
+          onDrop={drop}
           cards={shown?.get(column) ?? []}
           total={all?.get(column)?.length ?? 0}
           folded={foldedColumns.has(column)}

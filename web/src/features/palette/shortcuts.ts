@@ -1,9 +1,15 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { isModalOpen } from '../../shared/ui/Dialog';
 
-export type ShortcutGroup = 'General' | 'Go to' | 'Ticket panel' | 'Inbox';
+export type ShortcutGroup = 'General' | 'Go to' | 'Ticket panel' | 'Board' | 'Inbox';
 
-export const GROUP_ORDER: readonly ShortcutGroup[] = ['General', 'Go to', 'Ticket panel', 'Inbox'];
+export const GROUP_ORDER: readonly ShortcutGroup[] = [
+  'General',
+  'Go to',
+  'Ticket panel',
+  'Board',
+  'Inbox',
+];
 
 // The second key of a sequence has to follow within this time.
 export const SEQUENCE_MS = 1000;

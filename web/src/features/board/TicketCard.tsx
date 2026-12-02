@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type DragEvent, type KeyboardEvent } from 'react';
 import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
@@ -7,7 +7,9 @@ import type { ActiveWork } from '../runs/activeWork';
 import { RunningRow } from '../runs/RunningRow';
 import { waitsForReview } from '../review/reason';
 import { PRIORITY_LABELS } from '../tickets/labels';
-import type { Priority, TicketCard as Card } from '../tickets/queries';
+import type { Column, Priority, TicketCard as Card } from '../tickets/queries';
+import { stepTarget } from './dragRules';
+import { dragStore } from './dragStore';
 
 function StepsProgress({ done, total }: { done: number; total: number }) {
   return (
@@ -89,10 +91,12 @@ export function TicketCard({
   onOpen,
   work,
   fresh = false,
+  onMove,
   ...host
 }: {
   ticket: Card;
   onOpen: (key: string) => void;
+  onMove?: ((card: Card, target: Column) => void) | undefined;
   work?: ActiveWork | undefined;
   fresh?: boolean;
 } & Omit<HostAttributes, 'as'>) {
@@ -110,10 +114,36 @@ export function TicketCard({
     ...(status ? [`${id}-status`] : []),
     ...(hasFooter ? [`${id}-footer`] : []),
   ].join(' ');
+  function onDragStart(event: DragEvent<HTMLElement>) {
+    const node = event.currentTarget;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', ticket.key);
+    dragStore.start(ticket);
+    // after the browser took the drag image, so the ghost keeps the flat look
+    setTimeout(() => {
+      node.dataset['dragging'] = 'true';
+    }, 0);
+  }
+  function onDragEnd(event: DragEvent<HTMLElement>) {
+    delete event.currentTarget.dataset['dragging'];
+    dragStore.end();
+  }
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !onMove) return;
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const target = stepTarget(ticket, event.key === 'ArrowRight' ? 1 : -1);
+    if (target !== null) onMove(ticket, target);
+  }
   return (
     <CardFrame
       {...host}
       as="article"
+      aria-roledescription="draggable card"
+      draggable={onMove !== undefined}
+      onDragStart={onMove ? onDragStart : undefined}
+      onDragEnd={onMove ? onDragEnd : undefined}
+      onKeyDown={onMove ? onKeyDown : undefined}
       className={[
         'card db-card',
         ticket.waiting && 'is-waiting',

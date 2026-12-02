@@ -1485,3 +1485,38 @@
     animation: none;
   }
 }
+
+/* Drag and drop: the card in flight and the columns that take it or not */
+.db-card[draggable='true'] {
+  cursor: grab;
+}
+
+.db-card[data-dragging] {
+  box-shadow: var(--elevation-2);
+  opacity: 0.85;
+  transform: scale(1.02);
+}
+
+.db-column[data-drop='ok'] {
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.db-column[data-drop='over'] {
+  background: var(--accent-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.db-column[data-drop='no'] {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .db-column[data-drop] {
+    transition:
+      background-color var(--duration-fast, 120ms) ease,
+      opacity var(--duration-fast, 120ms) ease;
+  }
+}
