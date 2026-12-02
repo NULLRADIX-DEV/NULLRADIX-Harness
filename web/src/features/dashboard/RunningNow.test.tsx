@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../app/queryClient';
 import { fakeApi, json } from '../../test/fakeApi';
+import { ticket } from '../../test/boardServer';
 import { activeSession, dispatchRun } from '../../test/runFixtures';
 import { RunningNow } from './RunningNow';
 
@@ -36,6 +37,19 @@ describe('RunningNow', () => {
     expect(screen.getByText('Waiting for input')).toBeInTheDocument();
     expect(screen.getByText(/claude-opus-5/)).toBeInTheDocument();
     expect(screen.getByText(/^[34]m \d\ds$/)).toBeInTheDocument();
+  });
+
+  it('names a dispatcher run by the title of its ticket', async () => {
+    const { api } = show([dispatchRun({ status: 'running', startedAt: Date.now() })], []);
+    api.set('GET /api/v1/tickets/ARC-0001', () =>
+      json(200, {
+        ticket: ticket({ number: 1, title: 'Build the login' }),
+        comments: [],
+        history: [],
+        steps: [],
+      }),
+    );
+    expect(await screen.findByText('Build the login')).toBeInTheDocument();
   });
 
   it('draws nothing once loaded while no agent runs', async () => {
