@@ -354,6 +354,7 @@ input[type='file']::file-selector-button {
 }
 
 .shell-main {
+  view-transition-name: main;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -1256,4 +1257,62 @@ input[type='file']::file-selector-button {
 
 .nav a {
   position: relative;
+}
+
+/* Page changes: only the main area cross-fades with a small rise; a theme change fades the page */
+::view-transition-group(main) {
+  animation-duration: var(--duration-base);
+}
+
+::view-transition-old(main) {
+  animation: vt-fade-out var(--duration-base) var(--ease-out) both;
+}
+
+::view-transition-new(main) {
+  animation: vt-rise-in var(--duration-base) var(--ease-out) both;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root[data-vt='theme']::view-transition-old(root) {
+  animation: vt-fade-out var(--duration-base) var(--ease-out) both;
+}
+
+:root[data-vt='theme']::view-transition-new(root) {
+  animation: vt-fade-in var(--duration-base) var(--ease-out) both;
+}
+
+:root[data-vt='theme'] .shell-main {
+  view-transition-name: none;
+}
+
+@keyframes vt-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }

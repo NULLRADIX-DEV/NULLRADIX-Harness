@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -23,6 +24,7 @@ import {
   type InstalledLook,
 } from '../lib/theme';
 import { isSafeTheme } from '../lib/safeTheme';
+import { withViewTransition } from '../lib/viewTransition';
 import { activeThemeDefinition } from '../lib/themeSlots';
 import { themesQuery, useChooseTheme, type Theme } from '../query/themes';
 import { SlotThemeContext } from './useSlot';
@@ -61,13 +63,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const theme = installed.find((candidate) => candidate.id === mode);
 
+  // the first look and refreshed theme data apply at once; only a changed choice cross-fades
+  const appliedMode = useRef<string | null>(null);
+
   useEffect(() => {
     const root = document.documentElement;
+    const changed = appliedMode.current !== null && appliedMode.current !== mode;
+    appliedMode.current = mode;
+    const swap = (update: () => void) => {
+      if (changed) withViewTransition(update, 'theme');
+      else update();
+    };
     saveThemeMode(window.localStorage, mode);
     if (isThemeMode(mode)) {
-      removeThemeStylesheet();
       saveInstalledLook(window.localStorage, null);
-      applyTheme(root, mode, systemPrefersDark());
+      const prefersDark = systemPrefersDark();
+      swap(() => {
+        removeThemeStylesheet();
+        applyTheme(root, mode, prefersDark);
+      });
       if (mode !== 'system') return;
       const media = window.matchMedia(DARK_SCHEME_QUERY);
       const follow = (event: MediaQueryListEvent) => {
@@ -80,20 +94,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
     if (isSafeTheme()) {
       // safe mode: an installed theme shows light or dark by the system, without its CSS
-      removeThemeStylesheet();
-      applyTheme(root, 'system', systemPrefersDark());
-      root.dataset['themeMode'] = mode;
+      const prefersDark = systemPrefersDark();
+      swap(() => {
+        removeThemeStylesheet();
+        applyTheme(root, 'system', prefersDark);
+        root.dataset['themeMode'] = mode;
+      });
       return undefined;
     }
     // an installed theme shows from its stored look until the list arrives
     const look = theme ? lookOf(theme) : readInstalledLook(window.localStorage, mode);
     if (look) {
-      applyInstalledTheme(root, look);
+      swap(() => {
+        applyInstalledTheme(root, look);
+      });
       saveInstalledLook(window.localStorage, look);
     } else if (themes.data) {
       // the theme is gone, the daemon already answers with the default
-      removeThemeStylesheet();
-      applyTheme(root, DEFAULT_THEME_MODE, systemPrefersDark());
+      const prefersDark = systemPrefersDark();
+      swap(() => {
+        removeThemeStylesheet();
+        applyTheme(root, DEFAULT_THEME_MODE, prefersDark);
+      });
     }
     return undefined;
   }, [mode, theme, themes.data]);

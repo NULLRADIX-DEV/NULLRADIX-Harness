@@ -1,5 +1,5 @@
 import { useContext, useId } from 'react';
-import { NavLink } from 'react-router';
+import { NavLink, useMatch } from 'react-router';
 import { Badge } from '../../shared/ui/Badge';
 import { NavIcon } from '../../shared/ui/ThemeIcon';
 import { formatCount, useNavCount } from './navCounts';
@@ -11,10 +11,14 @@ export function ShellNavLink({ id, path, label, Icon }: NavItem) {
   const collapsed = useContext(SidebarCollapsedContext);
   const count = useNavCount(id);
   const countId = useId();
+  // a link to the page already shown, or its ticket view, stays instant
+  const here = useMatch({ path, end: false }) !== null;
   return (
     <>
       <NavLink
         to={path}
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- the router's own support
+        viewTransition={!here}
         title={collapsed ? label : undefined}
         aria-describedby={count > 0 ? countId : undefined}
       >
