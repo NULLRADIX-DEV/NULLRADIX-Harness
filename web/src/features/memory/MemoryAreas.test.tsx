@@ -1,0 +1,211 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { json } from '../../test/fakeApi';
+import {
+  BOARD_ID,
+  ENTRY_ID,
+  LIST,
+  PROJECT_ID,
+  entry,
+  memoryServer,
+  page,
+  summary,
+} from '../../test/memoryServer';
+import { renderApp } from '../../test/renderApp';
+import { choose } from '../../test/select';
+
+function params(request: Request | undefined): URLSearchParams {
+  return new URL(request?.url ?? 'http://localhost/').searchParams;
+}
+
+// the list requests, not the count of proposals the page asks for as well
+function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
+  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '50');
+}
+
+describe('MemoryPage areas', () => {
+  it('lists General and the projects, and keeps the area in the address', async () => {
+    const api = memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+
+    const areas = within(await screen.findByRole('navigation', { name: 'Memory areas' }));
+    expect(areas.getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
+    await user.click(await areas.findByRole('button', { name: /ARC/ }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('project=ARC');
+    });
+    expect(areas.getByRole('button', { name: /ARC/ })).toHaveAttribute('aria-current', 'page');
+    await waitFor(() => {
+      expect(params(listRequests(api).at(-1)).get('project')).toBe('ARC');
+    });
+    expect(params(listRequests(api).at(-1)).has('scope')).toBe(false);
+
+    await user.click(areas.getByRole('button', { name: /General/ }));
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('project=');
+    });
+  });
+
+  it('narrows a project to one board and clears back to the project', async () => {
+    const api = memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory?project=ARC');
+
+    await screen.findByRole('button', { name: /Use pnpm/ });
+    await choose(screen.getByRole('combobox', { name: 'Board' }), 'Main');
+
+    await waitFor(() => {
+      expect(router.state.location.search).toContain(`board=${BOARD_ID}`);
+    });
+    await waitFor(() => {
+      const sent = params(listRequests(api).at(-1));
+      expect(sent.get('board')).toBe(BOARD_ID);
+      expect(sent.has('project')).toBe(false);
+    });
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?project=ARC');
+    });
+  });
+
+  it('closes the open entry when another area opens', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await screen.findByRole('article', { name: /Use pnpm/ });
+    await user.click(await screen.findByRole('button', { name: /ARC/ }));
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?project=ARC');
+    });
+  });
+
+  it('shows rules first, then the other kinds, and marks always entries', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ id: '1', title: 'A lesson', kind: 'experience' }),
+          summary({ id: '2', title: 'A fact', kind: 'knowledge' }),
+          summary({ id: '3', title: 'A limit', kind: 'constraint' }),
+          summary({ id: '4', title: 'A rule', kind: 'rule', always: true }),
+        ]),
+    });
+    renderApp('/memory');
+
+    const rule = await screen.findByRole('button', { name: /A rule/ });
+    expect(rule).toHaveClass('always');
+    expect(within(rule).getByText('Always')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /A fact/ })).not.toHaveClass('always');
+    const headings = screen
+      .getAllByRole('heading', { level: 4 })
+      .map((heading) => heading.textContent);
+    expect(headings).toEqual(['Rules', 'Knowledge', 'Experience']);
+    const rules = within(screen.getByRole('list', { name: 'Rules' })).getAllByRole('button');
+    expect(rules.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('A rule'),
+      expect.stringContaining('A limit'),
+    ]);
+  });
+
+  it('keeps the ranking of a search without groups', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ id: '1', title: 'Second kind', kind: 'experience' }),
+          summary({ id: '2', title: 'First rule', kind: 'rule' }),
+        ]),
+    });
+    renderApp('/memory?q=kind');
+
+    const list = await screen.findByRole('list', { name: 'Memory entries' });
+    const rows = within(list).getAllByRole('button');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Second kind'),
+      expect.stringContaining('First rule'),
+    ]);
+    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
+  });
+
+  it('puts the boards of a project below its own entries', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            id: '1',
+            title: 'Board rule',
+            scope: 'board',
+            projectKey: 'ARC',
+            boardId: BOARD_ID,
+          }),
+          summary({ id: '2', title: 'Project rule', scope: 'project', projectKey: 'ARC' }),
+        ]),
+    });
+    renderApp('/memory?project=ARC');
+
+    await screen.findByRole('button', { name: /Project rule/ });
+    await waitFor(() => {
+      const titles = screen
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent);
+      expect(titles).toEqual(['Whole project', 'Board Main']);
+    });
+  });
+});
+
+describe('MemoryPage create in an area', () => {
+  async function createFrom(path: string) {
+    const api = memoryServer({
+      [`POST ${LIST}`]: () =>
+        json(201, entry({ scope: 'project', projectKey: 'ARC', projectId: PROJECT_ID })),
+    });
+    const user = userEvent.setup();
+    const view = renderApp(path);
+    await user.click(await screen.findByRole('button', { name: 'New entry' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New memory entry' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'Use pnpm');
+    await user.type(dialog.getByRole('textbox', { name: /Body/ }), 'Run pnpm.');
+    return { api, user, dialog, ...view };
+  }
+
+  it('starts in General when no project is open', async () => {
+    const { api, user, dialog } = await createFrom('/memory');
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(api.requests(`POST ${LIST}`)).toHaveLength(1);
+    });
+    const [sent] = api.requests(`POST ${LIST}`);
+    expect(await sent?.json()).toMatchObject({ scope: 'global' });
+  });
+
+  it('starts in the project of the area and stays there', async () => {
+    const { api, user, dialog, router } = await createFrom('/memory?project=ARC');
+    await waitFor(() => {
+      expect(dialog.getByRole('combobox', { name: 'Scope' })).toHaveTextContent('Project');
+    });
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(api.requests(`POST ${LIST}`)).toHaveLength(1);
+    });
+    const [sent] = api.requests(`POST ${LIST}`);
+    expect(await sent?.json()).toMatchObject({ scope: 'project', project: PROJECT_ID });
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('project=ARC');
+    });
+  });
+
+  it('starts in the board of a narrowed area', async () => {
+    const { api, user, dialog } = await createFrom(`/memory?project=ARC&board=${BOARD_ID}`);
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(api.requests(`POST ${LIST}`)).toHaveLength(1);
+    });
+    const [sent] = api.requests(`POST ${LIST}`);
+    expect(await sent?.json()).toMatchObject({ scope: 'board', board: BOARD_ID });
+  });
+});

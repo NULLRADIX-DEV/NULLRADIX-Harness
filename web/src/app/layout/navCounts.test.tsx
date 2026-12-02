@@ -60,4 +60,29 @@ describe('nav counts', () => {
       expect(link.querySelector('.nav-count')).toHaveTextContent('3');
     });
   });
+
+  it('counts the proposals of memory in its nav entry', async () => {
+    const { api } = boardServer();
+    api.set('GET /api/v1/me/inbox', () => inboxOf(0));
+    api.set('GET /api/v1/memory', () =>
+      json(200, { items: [{}, {}, {}], more: false, next: null }),
+    );
+    renderApp('/dashboard');
+    const link = await screen.findByRole('link', { name: 'Memory' });
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toHaveTextContent('3');
+    });
+    expect(api.requests('GET /api/v1/memory')[0]?.url).toContain('state=proposed');
+  });
+
+  it('shows 99+ when more proposals wait than a page holds', async () => {
+    const { api } = boardServer();
+    api.set('GET /api/v1/me/inbox', () => inboxOf(0));
+    api.set('GET /api/v1/memory', () => json(200, { items: [], more: true, next: 'c' }));
+    renderApp('/dashboard');
+    const link = await screen.findByRole('link', { name: 'Memory' });
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toHaveTextContent('99+');
+    });
+  });
 });

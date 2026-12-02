@@ -8,6 +8,7 @@ export type NavIconName =
   | 'inbox'
   | 'sessions'
   | 'questions'
+  | 'memory'
   | 'docs'
   | 'search'
   | 'guide'

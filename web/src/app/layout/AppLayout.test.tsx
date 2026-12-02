@@ -15,7 +15,15 @@ describe('AppLayout', () => {
     const labels = within(nav)
       .getAllByRole('link')
       .map((link) => link.textContent);
-    expect(labels).toEqual(['Board', 'Inbox', 'Dashboard', 'Questions', 'Sessions', 'Settings']);
+    expect(labels).toEqual([
+      'Board',
+      'Inbox',
+      'Dashboard',
+      'Questions',
+      'Memory',
+      'Sessions',
+      'Settings',
+    ]);
   });
 
   it('redirects the root to the board', async () => {

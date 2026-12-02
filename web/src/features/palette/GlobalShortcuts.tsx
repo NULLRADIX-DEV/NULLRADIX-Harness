@@ -11,6 +11,7 @@ const GO_TO = [
   ['i', 'Inbox', '/inbox'],
   ['d', 'Dashboard', '/dashboard'],
   ['q', 'Questions', '/questions'],
+  ['m', 'Memory', '/memory'],
   ['s', 'Sessions', '/sessions'],
   [',', 'Settings', '/settings'],
 ] as const;

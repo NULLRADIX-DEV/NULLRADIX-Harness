@@ -30,4 +30,12 @@ describe('GlobalShortcuts', () => {
     await userEvent.keyboard('/');
     expect(await screen.findByRole('dialog', { name: 'Search and commands' })).toBeInTheDocument();
   });
+
+  it('goes to the memory page with G then M', async () => {
+    boardServer();
+    const { router } = renderApp('/board');
+    await screen.findByRole('heading', { level: 1, name: 'ARC board' });
+    await userEvent.keyboard('gm');
+    expect(router.state.location.pathname).toBe('/memory');
+  });
 });
