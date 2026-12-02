@@ -1,5 +1,6 @@
 import type { ButtonProps } from '@nullradix/theme-sdk';
 import { Button } from './Button';
+import { Tooltip } from './Tooltip';
 import { AddIcon, EditIcon, RemoveIcon, StrokeIcon } from './icons';
 
 const icons = {
@@ -21,18 +22,20 @@ const icons = {
 interface IconButtonProps extends Omit<ButtonProps, 'children' | 'aria-label' | 'title'> {
   icon: keyof typeof icons;
   label: string;
+  shortcut?: string;
   'aria-haspopup'?: 'dialog';
 }
 
-export function IconButton({ icon, label, className, ...props }: IconButtonProps) {
+export function IconButton({ icon, label, shortcut, className, ...props }: IconButtonProps) {
   return (
-    <Button
-      {...props}
-      className={className ? `action-icon ${className}` : 'action-icon'}
-      aria-label={label}
-      title={label}
-    >
-      {icons[icon]}
-    </Button>
+    <Tooltip label={label} shortcut={shortcut}>
+      <Button
+        {...props}
+        className={className ? `action-icon ${className}` : 'action-icon'}
+        aria-label={label}
+      >
+        {icons[icon]}
+      </Button>
+    </Tooltip>
   );
 }

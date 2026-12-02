@@ -864,6 +864,58 @@ describe('TicketPanel', () => {
     expect(new URL(request?.url ?? '').search).toBe('?version=1');
   });
 
+  it('tells that the ticket is deleted in a toast without an undo', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.click(panel.getByRole('button', { name: 'Delete ticket' }));
+    const confirm = within(panel.getByRole('alertdialog', { name: `Delete ${KEY}` }));
+    await userEvent.click(confirm.getByRole('button', { name: 'Delete for good' }));
+
+    expect(await screen.findByText(`${KEY} deleted`)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
+  it('shows a toast for a status change and puts the old status back on undo', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'Planned');
+
+    expect(await screen.findByText(`${KEY} moved to Planned`)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => {
+      expect(panel.getByRole('combobox', { name: 'Status' })).toHaveTextContent('Backlog');
+    });
+    expect(await screen.findByText(`${KEY} moved to Backlog`)).toBeInTheDocument();
+  });
+
+  it('says so in a toast when an undo meets a change made elsewhere', async () => {
+    const fake = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'Planned');
+    expect(await screen.findByText(`${KEY} moved to Planned`)).toBeInTheDocument();
+
+    fake.bumpElsewhere(KEY, { title: 'Theirs' });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText(`Could not undo the change of ${KEY}.`)).toBeInTheDocument();
+  });
+
+  it('shows a toast for a priority change and puts the old priority back on undo', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    const before = panel.getByRole('combobox', { name: 'Priority' }).textContent;
+    await choose(panel.getByRole('combobox', { name: 'Priority' }), 'Urgent');
+
+    expect(await screen.findByText(`${KEY} priority set to Urgent`)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => {
+      expect(panel.getByRole('combobox', { name: 'Priority' })).toHaveTextContent(before);
+    });
+  });
+
   it('keeps a title typed over a change elsewhere and replaces it on the second save', async () => {
     const fake = server();
     renderApp('/board');

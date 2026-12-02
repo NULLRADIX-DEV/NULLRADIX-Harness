@@ -55,7 +55,7 @@ export function TicketProperties({
             options={PRIORITY_OPTIONS}
             locked={busy}
             onChange={(priority) => {
-              if (!busy && isPriority(priority)) void actions.save({ priority });
+              if (!busy && isPriority(priority)) void actions.setPriority(priority);
             }}
           />
         </label>

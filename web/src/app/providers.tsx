@@ -1,6 +1,7 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { StartAnimation } from '../shared/ui/StartAnimation';
+import { ToastProvider } from '../shared/ui/Toast';
 import { ThemeNotice } from '../shared/ui/ThemeNotice';
 import { ThemeProvider } from '../shared/ui/ThemeProvider';
 import { SlotThemeContext } from '../shared/ui/useSlot';
@@ -27,7 +28,7 @@ export function AppProviders({
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        {children}
+        <ToastProvider>{children}</ToastProvider>
         <LoadAnimation />
         <ThemeNotice />
       </ThemeProvider>

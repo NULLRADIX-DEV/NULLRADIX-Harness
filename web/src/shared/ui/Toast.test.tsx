@@ -1,0 +1,130 @@
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider, useToast, type ToastOptions } from './Toast';
+
+function Trigger({ options }: { options: ToastOptions }) {
+  const toast = useToast();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        toast(options);
+      }}
+    >
+      Show
+    </button>
+  );
+}
+
+function setup(options: ToastOptions) {
+  render(
+    <ToastProvider>
+      <Trigger options={options} />
+    </ToastProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('Toast', () => {
+  it('announces a neutral toast politely', async () => {
+    const user = userEvent.setup();
+    setup({ message: 'Saved' });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Saved');
+  });
+
+  it('uses the alert role for danger and keeps it until closed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    setup({ message: 'Broke', tone: 'danger' });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Broke');
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('dismisses itself after the duration', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    setup({ message: 'Done' });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    act(() => {
+      vi.advanceTimersByTime(4_900);
+    });
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('pauses while hovered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    setup({ message: 'Hold on' });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    await user.hover(screen.getByRole('status'));
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    await user.unhover(screen.getByRole('status'));
+    act(() => {
+      vi.advanceTimersByTime(5_100);
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('runs the action and closes the toast', async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    setup({ message: 'Moved', action: { label: 'Undo', onAction } });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(onAction).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('closes the focused toast on Escape', async () => {
+    const user = userEvent.setup();
+    setup({ message: 'Moved', action: { label: 'Undo', onAction: vi.fn() } });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    screen.getByRole('button', { name: 'Undo' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('shows at most three, newest on top', async () => {
+    const user = userEvent.setup();
+    function Many() {
+      const toast = useToast();
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            for (const message of ['one', 'two', 'three', 'four']) toast({ message });
+          }}
+        >
+          Many
+        </button>
+      );
+    }
+    render(
+      <ToastProvider>
+        <Many />
+      </ToastProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Many' }));
+    const shown = screen
+      .getAllByRole('status')
+      .map((node) => node.textContent.replace(String.fromCharCode(0xd7), ''));
+    expect(shown).toEqual(['four', 'three', 'two']);
+  });
+});
