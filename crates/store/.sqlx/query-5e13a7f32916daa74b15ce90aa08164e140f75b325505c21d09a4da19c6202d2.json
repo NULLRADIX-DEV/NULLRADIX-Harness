@@ -1,0 +1,95 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT d.question_id AS \"question_id: Uuid\", d.position AS \"position!: i64\",\n                  qp.key AS \"question_project?: String\", dq.number AS \"question_number?: i64\",\n                  dq.state AS \"question_state?: String\", NULL AS \"ticket_project?: String\",\n                  NULL AS \"ticket_number?: i64\", NULL AS \"ticket_status?: String\"\n           FROM question_dependencies d\n           JOIN questions q ON q.id = d.question_id\n           LEFT JOIN questions dq ON dq.id = d.depends_on_question_id\n           LEFT JOIN projects qp ON qp.id = dq.project_id\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n             AND d.depends_on_question_id IS NOT NULL\n           UNION ALL\n           SELECT d.question_id, d.position, NULL, NULL, NULL, tp.key, dt.number, dt.status\n           FROM question_dependencies d\n           JOIN questions q ON q.id = d.question_id\n           LEFT JOIN tickets dt ON dt.id = d.depends_on_ticket_id\n           LEFT JOIN projects tp ON tp.id = dt.project_id\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n             AND d.depends_on_ticket_id IS NOT NULL\n           ORDER BY 1, 2",
+  "describe": {
+    "columns": [
+      {
+        "name": "question_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "question_dependencies",
+            "name": "question_id"
+          }
+        }
+      },
+      {
+        "name": "position!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "question_dependencies",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "name": "question_project?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "question_number?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "questions",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "question_state?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "questions",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "ticket_project?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "ticket_number?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "ticket_status?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "5e13a7f32916daa74b15ce90aa08164e140f75b325505c21d09a4da19c6202d2"
+}

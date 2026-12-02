@@ -170,12 +170,9 @@ async fn scans(
     tables: &BTreeSet<String>,
 ) -> Vec<String> {
     let names = aliases(sql, tables);
-    let plan = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-        .fetch_all(connection)
+    explain(connection, sql)
         .await
-        .unwrap_or_else(|error| panic!("cannot explain {sql}: {error}"));
-    plan.iter()
-        .map(|row| row.get::<String, _>("detail"))
+        .into_iter()
         .filter(|detail| {
             // an automatic index is built from the whole table at every run of the statement
             detail.contains("AUTOMATIC")
@@ -435,14 +432,7 @@ async fn the_newest_keys_of_every_project_are_read_without_sorting_the_whole_tab
     let reads: Vec<&String> = seen.iter().filter(|sql| sql.contains("LIMIT")).collect();
     assert_eq!(reads.len(), 2, "{seen:#?}");
     for sql in reads {
-        let plan: Vec<String> =
-            sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-                .fetch_all(&mut connection)
-                .await
-                .unwrap()
-                .iter()
-                .map(|row| row.get::<String, _>("detail"))
-                .collect();
+        let plan = explain(&mut connection, sql).await;
         // the row id order is the newest first; the limit stops the walk without a sort
         assert!(
             plan.iter().all(|line| !line.contains("TEMP B-TREE")),
@@ -486,13 +476,7 @@ async fn creating_a_ticket_seeks_open_titles_by_board_and_folded_title() {
         .connect()
         .await
         .unwrap();
-    let plan = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-        .fetch_all(&mut connection)
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.get::<String, _>("detail"))
-        .collect::<Vec<_>>();
+    let plan = explain(&mut connection, sql).await;
     assert!(
         plan.iter()
             .any(|line| line.contains("ix_tickets_open_title (board_id=? AND title_folded=?)")),
@@ -550,13 +534,7 @@ async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
         .iter()
         .find(|sql| sql.contains("FROM ticket_labels"))
         .unwrap_or_else(|| panic!("the label read was not seen: {seen:#?}"));
-    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-        .fetch_all(&mut connection)
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.get::<String, _>("detail"))
-        .collect();
+    let plan = explain(&mut connection, sql).await;
     connection.close().await.unwrap();
     // every label has to be read; the covering index keeps the ticket rows out of it
     assert_eq!(
@@ -579,20 +557,10 @@ async fn explain(connection: &mut SqliteConnection, sql: &str) -> Vec<String> {
         .collect()
 }
 
-/// No statement scans a table and each `reads` one searches an index; `waiting` ones lack theirs.
-async fn assert_indexed(
-    path: &std::path::Path,
-    seen: Vec<String>,
-    reads: &[&str],
-    waiting: &[&str],
-) {
+/// No statement scans a table and each one holding a `reads` text searches an index.
+async fn assert_indexed(path: &std::path::Path, seen: Vec<String>, reads: &[&str]) {
     let seen: BTreeSet<String> = seen.into_iter().collect();
-    let mut found = table_scans(path, &seen).await;
-    for text in waiting {
-        let before = found.len();
-        found.retain(|line| !line.contains(text));
-        assert!(found.len() < before, "{text} no longer scans: drop it");
-    }
+    let found = table_scans(path, &seen).await;
     assert!(found.is_empty(), "table scans:\n{}", found.join("\n"));
     let mut connection = SqliteConnectOptions::new()
         .filename(path)
@@ -666,20 +634,41 @@ async fn questions_are_read_by_project_and_by_id_through_indexes() {
 
     assert_indexed(
         &board.path,
-        seen,
+        seen.clone(),
         &[
             "FROM questions WHERE project_id = ?",
             "FROM questions WHERE id = ?",
             "FROM questions q",
             "FROM question_tags g",
             "FROM question_tickets l",
+            "FROM question_dependencies d",
             "FROM question_research r",
             "FROM question_options o",
         ],
-        // needs ix_question_dependencies_question (question_id, position)
-        &["FROM question_dependencies d"],
     )
     .await;
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let sql = seen
+        .iter()
+        .find(|sql| sql.contains("FROM question_dependencies d"))
+        .unwrap();
+    let plan = explain(&mut connection, sql).await.join("\n");
+    connection.close().await.unwrap();
+    // each branch searches its partial index
+    for index in [
+        "ux_question_dependencies_question",
+        "ux_question_dependencies_ticket",
+    ] {
+        assert!(
+            plan.contains(&format!("SEARCH d USING INDEX {index}")),
+            "{plan}"
+        );
+    }
 }
 
 /// A repository bound board with two sessions, one linked to `ARC-1` and running a subagent.
@@ -805,9 +794,74 @@ async fn sessions_are_read_by_repository_ticket_and_id_through_indexes() {
             "FROM session_subagents a",
             "WHERE ts.session_id IN",
         ],
-        &[],
     )
     .await;
+}
+
+/// The plans of the recorded statements holding every one of `parts`; at least one must exist.
+async fn plans_of(
+    path: &std::path::Path,
+    seen: &[String],
+    parts: &[&str],
+) -> Vec<(String, String)> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    let mut plans = Vec::new();
+    for sql in seen
+        .iter()
+        .filter(|sql| parts.iter().all(|part| sql.contains(part)))
+    {
+        plans.push((sql.clone(), explain(&mut connection, sql).await.join("\n")));
+    }
+    connection.close().await.unwrap();
+    assert!(!plans.is_empty(), "nothing ran {parts:?}: {seen:#?}");
+    plans
+}
+
+#[tokio::test]
+async fn every_session_and_favorite_is_read_in_index_order_without_a_sort() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    seed_sessions(&board).await;
+    let statements = recorder();
+    let store = board.store.as_ref();
+    statements.take();
+    SessionRepository::list(store, SessionScope::default())
+        .await
+        .unwrap();
+    let sessions = statements.take();
+    FavoriteRepository::list(store, None).await.unwrap();
+    let favorites = statements.take();
+    board.store.close().await;
+
+    let path = &board.path;
+    for (sql, plan) in plans_of(path, &sessions, &["FROM claude_sessions s", "ORDER BY"]).await {
+        assert!(
+            plan.contains("SCAN s USING INDEX ix_claude_sessions_activity"),
+            "{sql}: {plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+    }
+    let tables = [
+        (&sessions, "FROM session_subagents a"),
+        (&favorites, "FROM favorite_resumes r"),
+    ];
+    for (seen, from) in tables {
+        for (sql, plan) in plans_of(path, seen, &[from, "ORDER BY"]).await {
+            assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+        }
+    }
+    for (sql, plan) in plans_of(path, &favorites, &["FROM favorites", "ORDER BY marked_at"]).await {
+        assert!(
+            plan.contains("SCAN favorites USING INDEX ix_favorites_marked"),
+            "{sql}: {plan}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -839,7 +893,6 @@ async fn favorites_are_read_by_repository_and_id_through_indexes() {
             "FROM favorite_resumes r",
             "FROM claude_sessions s",
         ],
-        &[],
     )
     .await;
 }
@@ -915,7 +968,6 @@ async fn notes_are_read_by_board_and_number_through_indexes() {
             "FROM note_labels l",
             "FROM note_sightings s",
         ],
-        &[],
     )
     .await;
 }
@@ -960,7 +1012,6 @@ async fn single_rows_and_one_projects_boards_are_read_through_indexes() {
             "FROM customization_overlays",
             "FROM installed_themes",
         ],
-        &[],
     )
     .await;
 }

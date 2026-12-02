@@ -148,17 +148,13 @@ impl From<SessionScope> for Selection<'_> {
     }
 }
 
-/// Ids of the selected sessions as a JSON list, so the reads below go by primary key.
+/// Ids of the selected sessions as a JSON list for the reads below; all sessions need none.
 async fn selected(
     connection: &mut SqliteConnection,
     at: Selection<'_>,
-) -> Result<String, StoreError> {
+) -> Result<Option<String>, StoreError> {
     let ids = match at {
-        Selection::All => {
-            sqlx::query_scalar!(r#"SELECT id AS "id!" FROM claude_sessions"#)
-                .fetch_all(connection)
-                .await?
-        }
+        Selection::All => return Ok(None),
         Selection::Repository(repository) => {
             sqlx::query_scalar!(
                 r#"SELECT id AS "id!" FROM claude_sessions WHERE repository_id = ?"#,
@@ -188,7 +184,109 @@ async fn selected(
         }
         Selection::Session(id) => vec![id.to_owned()],
     };
-    Ok(text_list(&ids))
+    Ok(Some(text_list(&ids)))
+}
+
+async fn rows(
+    connection: &mut SqliteConnection,
+    ids: Option<&str>,
+) -> Result<Vec<Row>, StoreError> {
+    Ok(match ids {
+        None => {
+            sqlx::query_as!(
+                Row,
+                r#"SELECT s.id AS "id!", s.repository_id AS "repository_id?: Uuid",
+                          s.runner_id AS "runner_id?: Uuid", s.number, s.cwd, s.state, s.client,
+                          s.title, s.model, s.transcript_path, s.run_name, s.started_at,
+                          s.last_event_at, s.ended_at, s.version
+                   FROM claude_sessions s
+                   ORDER BY s.last_event_at DESC, s.touched DESC"#,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Some(ids) => {
+            sqlx::query_as!(
+                Row,
+                r#"SELECT s.id AS "id!", s.repository_id AS "repository_id?: Uuid",
+                          s.runner_id AS "runner_id?: Uuid", s.number, s.cwd, s.state, s.client,
+                          s.title, s.model, s.transcript_path, s.run_name, s.started_at,
+                          s.last_event_at, s.ended_at, s.version
+                   FROM claude_sessions s
+                   WHERE s.id IN (SELECT value FROM json_each(?1))
+                   ORDER BY s.last_event_at DESC, s.touched DESC"#,
+                ids,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+    })
+}
+
+async fn agents(
+    connection: &mut SqliteConnection,
+    ids: Option<&str>,
+) -> Result<Vec<AgentRow>, StoreError> {
+    Ok(match ids {
+        None => {
+            sqlx::query_as!(
+                AgentRow,
+                r#"SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at,
+                          a.ended_at
+                   FROM session_subagents a
+                   ORDER BY a.session_id, a.position"#,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Some(ids) => {
+            sqlx::query_as!(
+                AgentRow,
+                r#"SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at,
+                          a.ended_at
+                   FROM session_subagents a
+                   WHERE a.session_id IN (SELECT value FROM json_each(?1))
+                   ORDER BY a.session_id, a.position"#,
+                ids,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+    })
+}
+
+async fn links(
+    connection: &mut SqliteConnection,
+    ids: Option<&str>,
+) -> Result<Vec<TicketRow>, StoreError> {
+    Ok(match ids {
+        None => {
+            sqlx::query_as!(
+                TicketRow,
+                r#"SELECT ts.session_id, p.key AS project_key, t.number, t.title, t.status
+                   FROM ticket_sessions ts
+                   JOIN tickets t ON t.id = ts.ticket_id
+                   JOIN projects p ON p.id = t.project_id
+                   ORDER BY p.key, t.number"#,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Some(ids) => {
+            sqlx::query_as!(
+                TicketRow,
+                r#"SELECT ts.session_id, p.key AS project_key, t.number, t.title, t.status
+                   FROM ticket_sessions ts
+                   JOIN tickets t ON t.id = ts.ticket_id
+                   JOIN projects p ON p.id = t.project_id
+                   WHERE ts.session_id IN (SELECT value FROM json_each(?1))
+                   ORDER BY p.key, t.number"#,
+                ids,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+    })
 }
 
 /// Sessions in scope with subagents and tickets, latest activity first.
@@ -197,44 +295,12 @@ async fn load(
     at: Selection<'_>,
 ) -> Result<Vec<StoredSession>, StoreError> {
     let ids = selected(&mut *connection, at).await?;
-    let rows = sqlx::query_as!(
-        Row,
-        r#"SELECT s.id AS "id!", s.repository_id AS "repository_id?: Uuid",
-                  s.runner_id AS "runner_id?: Uuid", s.number, s.cwd, s.state, s.client, s.title,
-                  s.model, s.transcript_path, s.run_name, s.started_at, s.last_event_at,
-                  s.ended_at, s.version
-           FROM claude_sessions s
-           WHERE s.id IN (SELECT value FROM json_each(?1))
-           ORDER BY s.last_event_at DESC, s.touched DESC"#,
-        ids,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
+    let rows = rows(&mut *connection, ids.as_deref()).await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let agents = sqlx::query_as!(
-        AgentRow,
-        r#"SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at, a.ended_at
-           FROM session_subagents a
-           WHERE a.session_id IN (SELECT value FROM json_each(?1))
-           ORDER BY a.session_id, a.position"#,
-        ids,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
-    let links = sqlx::query_as!(
-        TicketRow,
-        r#"SELECT ts.session_id, p.key AS project_key, t.number, t.title, t.status
-           FROM ticket_sessions ts
-           JOIN tickets t ON t.id = ts.ticket_id
-           JOIN projects p ON p.id = t.project_id
-           WHERE ts.session_id IN (SELECT value FROM json_each(?1))
-           ORDER BY p.key, t.number"#,
-        ids,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
+    let agents = agents(&mut *connection, ids.as_deref()).await?;
+    let links = links(&mut *connection, ids.as_deref()).await?;
     let mut subagents: HashMap<String, Vec<Subagent>> = HashMap::new();
     for row in agents {
         let (session, agent) = row.into_subagent()?;

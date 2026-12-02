@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at\n           FROM favorite_resumes r\n           WHERE r.favorite_session_id IN (SELECT value FROM json_each(?1))\n           ORDER BY r.favorite_session_id, r.position",
+  "query": "SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at\n                   FROM favorite_resumes r\n                   ORDER BY r.favorite_session_id, r.position",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "163096a90f0352087a8b94b2c24c61b476051372a3f1d22e11e64965070a28ce"
+  "hash": "0790797958a03e642a14ef007d95493a35c89e652081d1dd893098bb931ae5d2"
 }

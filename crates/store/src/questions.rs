@@ -251,19 +251,27 @@ async fn depends(
     connection: &mut SqliteConnection,
     rids: &str,
 ) -> Result<HashMap<Uuid, Vec<(QuestionRef, DependencyState)>>, StoreError> {
+    // one branch per target column, so each searches its partial index
     let rows = sqlx::query!(
-        r#"SELECT d.question_id AS "question_id: Uuid",
-                  qp.key AS "question_project?", dq.number AS "question_number?",
-                  dq.state AS "question_state?", tp.key AS "ticket_project?",
-                  dt.number AS "ticket_number?", dt.status AS "ticket_status?"
+        r#"SELECT d.question_id AS "question_id: Uuid", d.position AS "position!: i64",
+                  qp.key AS "question_project?: String", dq.number AS "question_number?: i64",
+                  dq.state AS "question_state?: String", NULL AS "ticket_project?: String",
+                  NULL AS "ticket_number?: i64", NULL AS "ticket_status?: String"
            FROM question_dependencies d
            JOIN questions q ON q.id = d.question_id
            LEFT JOIN questions dq ON dq.id = d.depends_on_question_id
            LEFT JOIN projects qp ON qp.id = dq.project_id
+           WHERE q.rid IN (SELECT value FROM json_each(?1))
+             AND d.depends_on_question_id IS NOT NULL
+           UNION ALL
+           SELECT d.question_id, d.position, NULL, NULL, NULL, tp.key, dt.number, dt.status
+           FROM question_dependencies d
+           JOIN questions q ON q.id = d.question_id
            LEFT JOIN tickets dt ON dt.id = d.depends_on_ticket_id
            LEFT JOIN projects tp ON tp.id = dt.project_id
            WHERE q.rid IN (SELECT value FROM json_each(?1))
-           ORDER BY d.question_id, d.position"#,
+             AND d.depends_on_ticket_id IS NOT NULL
+           ORDER BY 1, 2"#,
         rids,
     )
     .fetch_all(connection)

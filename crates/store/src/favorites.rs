@@ -77,17 +77,13 @@ enum Selection<'a> {
     Session(&'a str),
 }
 
-/// Session ids of the selected favorites as a JSON list, so the reads below go by primary key.
+/// Session ids of the selected favorites as a JSON list; all favorites need none.
 async fn selected(
     connection: &mut SqliteConnection,
     at: Selection<'_>,
-) -> Result<String, StoreError> {
+) -> Result<Option<String>, StoreError> {
     let ids = match at {
-        Selection::All => {
-            sqlx::query_scalar!(r#"SELECT session_id AS "session_id!" FROM favorites"#)
-                .fetch_all(connection)
-                .await?
-        }
+        Selection::All => return Ok(None),
         Selection::Repository(repository) => {
             sqlx::query_scalar!(
                 r#"SELECT session_id AS "session_id!" FROM favorites WHERE repository_id = ?"#,
@@ -98,7 +94,71 @@ async fn selected(
         }
         Selection::Session(id) => vec![id.to_owned()],
     };
-    Ok(text_list(&ids))
+    Ok(Some(text_list(&ids)))
+}
+
+async fn rows(
+    connection: &mut SqliteConnection,
+    ids: Option<&str>,
+) -> Result<Vec<Row>, StoreError> {
+    Ok(match ids {
+        None => {
+            sqlx::query_as!(
+                Row,
+                r#"SELECT session_id AS "session_id!", repository_id AS "repository_id?: Uuid",
+                          note, cwd, title, ticket_keys, last_state, last_event_at, marked_at,
+                          version
+                   FROM favorites
+                   ORDER BY marked_at DESC, session_id"#,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Some(ids) => {
+            sqlx::query_as!(
+                Row,
+                r#"SELECT session_id AS "session_id!", repository_id AS "repository_id?: Uuid",
+                          note, cwd, title, ticket_keys, last_state, last_event_at, marked_at,
+                          version
+                   FROM favorites
+                   WHERE session_id IN (SELECT value FROM json_each(?1))
+                   ORDER BY marked_at DESC, session_id"#,
+                ids,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+    })
+}
+
+async fn resumes(
+    connection: &mut SqliteConnection,
+    ids: Option<&str>,
+) -> Result<Vec<ResumeRow>, StoreError> {
+    Ok(match ids {
+        None => {
+            sqlx::query_as!(
+                ResumeRow,
+                r#"SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at
+                   FROM favorite_resumes r
+                   ORDER BY r.favorite_session_id, r.position"#,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Some(ids) => {
+            sqlx::query_as!(
+                ResumeRow,
+                r#"SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at
+                   FROM favorite_resumes r
+                   WHERE r.favorite_session_id IN (SELECT value FROM json_each(?1))
+                   ORDER BY r.favorite_session_id, r.position"#,
+                ids,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+    })
 }
 
 /// Favorites newest marked first, with their resumptions.
@@ -107,30 +167,11 @@ async fn load(
     at: Selection<'_>,
 ) -> Result<Vec<Favorite>, StoreError> {
     let ids = selected(&mut *connection, at).await?;
-    let rows = sqlx::query_as!(
-        Row,
-        r#"SELECT session_id AS "session_id!", repository_id AS "repository_id?: Uuid", note,
-                  cwd, title, ticket_keys, last_state, last_event_at, marked_at, version
-           FROM favorites
-           WHERE session_id IN (SELECT value FROM json_each(?1))
-           ORDER BY marked_at DESC, session_id"#,
-        ids,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
+    let rows = rows(&mut *connection, ids.as_deref()).await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let resume_rows = sqlx::query_as!(
-        ResumeRow,
-        r#"SELECT r.favorite_session_id, r.resumed_session_id, r.resumed_at
-           FROM favorite_resumes r
-           WHERE r.favorite_session_id IN (SELECT value FROM json_each(?1))
-           ORDER BY r.favorite_session_id, r.position"#,
-        ids,
-    )
-    .fetch_all(&mut *connection)
-    .await?;
+    let resume_rows = resumes(&mut *connection, ids.as_deref()).await?;
     let mut resumed: HashMap<String, Vec<Resumption>> = HashMap::new();
     for row in resume_rows {
         resumed

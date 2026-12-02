@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at, a.ended_at\n           FROM session_subagents a\n           WHERE a.session_id IN (SELECT value FROM json_each(?1))\n           ORDER BY a.session_id, a.position",
+  "query": "SELECT a.session_id, a.agent_id, a.agent_type, a.state, a.started_at,\n                          a.ended_at\n                   FROM session_subagents a\n                   WHERE a.session_id IN (SELECT value FROM json_each(?1))\n                   ORDER BY a.session_id, a.position",
   "describe": {
     "columns": [
       {
@@ -82,5 +82,5 @@
       true
     ]
   },
-  "hash": "a6a4fc438c808eacd11e0ef2f1146172a831962d35118a082864671fc22c3072"
+  "hash": "0020de5da8f398c3be464188d856688dab2c05ed5cc41961540fa1fcffe8e9db"
 }

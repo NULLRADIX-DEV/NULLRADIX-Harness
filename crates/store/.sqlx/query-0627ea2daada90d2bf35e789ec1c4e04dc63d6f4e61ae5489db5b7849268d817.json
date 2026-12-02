@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT session_id AS \"session_id!\", repository_id AS \"repository_id?: Uuid\", note,\n                  cwd, title, ticket_keys, last_state, last_event_at, marked_at, version\n           FROM favorites\n           WHERE session_id IN (SELECT value FROM json_each(?1))\n           ORDER BY marked_at DESC, session_id",
+  "query": "SELECT session_id AS \"session_id!\", repository_id AS \"repository_id?: Uuid\",\n                          note, cwd, title, ticket_keys, last_state, last_event_at, marked_at,\n                          version\n                   FROM favorites\n                   ORDER BY marked_at DESC, session_id",
   "describe": {
     "columns": [
       {
@@ -115,7 +115,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -130,5 +130,5 @@
       false
     ]
   },
-  "hash": "bf99fe34419e27f10d948d76f795eaf53ccfcab83ab349eeed4fde5ce6403f69"
+  "hash": "0627ea2daada90d2bf35e789ec1c4e04dc63d6f4e61ae5489db5b7849268d817"
 }

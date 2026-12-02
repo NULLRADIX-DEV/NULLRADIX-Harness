@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.id AS \"id!\", s.repository_id AS \"repository_id?: Uuid\",\n                  s.runner_id AS \"runner_id?: Uuid\", s.number, s.cwd, s.state, s.client, s.title,\n                  s.model, s.transcript_path, s.run_name, s.started_at, s.last_event_at,\n                  s.ended_at, s.version\n           FROM claude_sessions s\n           WHERE s.id IN (SELECT value FROM json_each(?1))\n           ORDER BY s.last_event_at DESC, s.touched DESC",
+  "query": "SELECT s.id AS \"id!\", s.repository_id AS \"repository_id?: Uuid\",\n                          s.runner_id AS \"runner_id?: Uuid\", s.number, s.cwd, s.state, s.client,\n                          s.title, s.model, s.transcript_path, s.run_name, s.started_at,\n                          s.last_event_at, s.ended_at, s.version\n                   FROM claude_sessions s\n                   ORDER BY s.last_event_at DESC, s.touched DESC",
   "describe": {
     "columns": [
       {
@@ -170,7 +170,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -190,5 +190,5 @@
       false
     ]
   },
-  "hash": "98ba63bcd575f3e193b169dfc8ad1f5bebeb4485bc0c644c146ef73f8fe409dc"
+  "hash": "24b339b1715415783ef7f1925c5efeaa2e7e26e3a47dd3fa37703f3a5e9080dc"
 }
