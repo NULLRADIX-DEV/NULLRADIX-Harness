@@ -10,6 +10,7 @@ import {
   pageEntries,
   searchEntries,
   settingsEntries,
+  thisTicketEntries,
   ticketEntries,
   type PaletteEntry,
 } from './entries';
@@ -100,7 +101,7 @@ describe('searchEntries', () => {
     expect(all?.entries).toHaveLength(GROUP_LIMIT);
   });
 
-  it('orders the groups as actions, pages, boards, tickets and settings', () => {
+  it('orders the groups as actions, pages, boards, tickets and settings for an empty query', () => {
     const entries = [
       ...settingsEntries(),
       ...ticketEntries([{ board: main, tickets: [card({ title: 'Board polish' })] }]),
@@ -108,13 +109,22 @@ describe('searchEntries', () => {
       ...pageEntries(),
       ...actionEntries(true, undefined),
     ];
-    expect(search(entries, 'board').map((group) => group.group)).toEqual([
+    expect(search(entries, '').map((group) => group.group)).toEqual([
       'actions',
       'pages',
       'boards',
       'tickets',
       'settings',
     ]);
+  });
+
+  it('leads with the group of the best match for a query', () => {
+    const entries = [
+      ...actionEntries(true, undefined),
+      ...ticketEntries([{ board: main, tickets: [card({ number: 42, title: 'Zebra' })] }]),
+    ];
+    expect(search(entries, 'zebra').map((group) => group.group)).toEqual(['tickets']);
+    expect(search(entries, 'ARC-0042')[0]?.group).toBe('tickets');
   });
 
   it('shows everything of a group without words', () => {
@@ -189,5 +199,73 @@ describe('boardEntries', () => {
     const entries = boardEntries([main, board({ id: 'other', projectKey: 'OPS', name: 'Ops' })]);
     const [entry] = search(entries, 'ops')[0]?.entries ?? [];
     expect(entry?.target).toEqual({ kind: 'go', to: '/board?board=other' });
+  });
+});
+
+describe('fuzzy search', () => {
+  const entries = [
+    ...pageEntries(),
+    ...actionEntries(true, statusDto()),
+    ...ticketEntries([
+      {
+        board: main,
+        tickets: [
+          card({ number: 42, title: 'Style the login' }),
+          card({ number: 142, title: 'Price list' }),
+          card({ number: 5, title: 'Fix 42 typos in docs' }),
+        ],
+      },
+    ]),
+  ];
+
+  it('finds initials and a word with one typo', () => {
+    expect(labels(entries, 'dpo')).toContain('Open the dispatcher overview');
+    expect(labels(entries, 'dispatcehr')).toContain('Run a dispatcher pass now');
+  });
+
+  it('puts the ticket with the number first when a number is typed alone', () => {
+    expect(labels(entries, '42')[0]).toBe('Style the login');
+    expect(labels(entries, '0042')[0]).toBe('Style the login');
+  });
+
+  it('marks the matched characters of label and key', () => {
+    const [hit] = search(entries, '42');
+    const at = hit?.entries.findIndex((entry) => entry.key === 'ARC-0042') ?? -1;
+    expect(hit?.marks[at]?.key).toEqual([[6, 8]]);
+    const pages = search(entries, 'inx').find((group) => group.group === 'pages');
+    expect(pages?.entries[0]?.label).toBe('Inbox');
+    expect(pages?.marks[0]?.label).toEqual([
+      [0, 2],
+      [4, 5],
+    ]);
+  });
+
+  it('lists every entry for an empty query', () => {
+    expect(labels(entries, '')).toHaveLength(entries.length);
+  });
+});
+
+describe('thisTicketEntries', () => {
+  const open = ticket({ number: 7, status: 'backlog', priority: 'normal', acceptance: '' });
+
+  it('offers every other status and priority, copy and planning', () => {
+    const labelsOf = thisTicketEntries(open).map((entry) => entry.label);
+    expect(labelsOf).toContain('Move to In progress');
+    expect(labelsOf).not.toContain('Move to Backlog');
+    expect(labelsOf).toContain('Set priority to Urgent');
+    expect(labelsOf).not.toContain('Set priority to Normal');
+    expect(labelsOf).toContain('Copy ticket ID');
+    expect(labelsOf).toContain('Start planning');
+  });
+
+  it('leaves Done out until the ticket has an acceptance text', () => {
+    expect(thisTicketEntries(open).map((entry) => entry.label)).not.toContain('Move to Done');
+    const accepted = thisTicketEntries(ticket({ acceptance: 'Works' }));
+    expect(accepted.map((entry) => entry.label)).toContain('Move to Done');
+  });
+
+  it('offers no planning for a ticket in progress', () => {
+    const labelsOf = thisTicketEntries(ticket({ status: 'in-progress' })).map((e) => e.label);
+    expect(labelsOf).not.toContain('Start planning');
   });
 });

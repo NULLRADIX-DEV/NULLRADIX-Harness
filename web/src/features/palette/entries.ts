@@ -1,5 +1,5 @@
 import { NAV_ITEMS } from '../../app/layout/navigation';
-import { hasEveryWord } from '../../shared/lib/words';
+import { keyNumberMatch, matchWord, type Range } from '../../shared/lib/fuzzy';
 import {
   BOARD_PARAM,
   NEW_BOARD_PARAM,
@@ -11,12 +11,16 @@ import {
 import type { Board } from '../boards/queries';
 import type { DispatcherCommand, DispatcherStatus } from '../dispatcher/statusQueries';
 import { SECTIONS, sectionText, subPageText } from '../settings/sections';
-import { COLUMN_LABELS } from '../tickets/labels';
-import type { TicketCard } from '../tickets/queries';
+import { canStartPlanning } from '../board/TicketPlanning';
+import { COLUMN_LABELS, PRIORITIES, PRIORITY_LABELS, STATUSES } from '../tickets/labels';
+import type { Priority, Ticket, TicketCard, TicketStatus } from '../tickets/queries';
 
-export type PaletteGroup = 'actions' | 'pages' | 'boards' | 'tickets' | 'settings';
+export type PaletteGroup =
+  'this' | 'recent' | 'actions' | 'pages' | 'boards' | 'tickets' | 'settings';
 
 export const GROUPS: readonly PaletteGroup[] = [
+  'this',
+  'recent',
   'actions',
   'pages',
   'boards',
@@ -25,6 +29,8 @@ export const GROUPS: readonly PaletteGroup[] = [
 ];
 
 export const GROUP_TITLES: Readonly<Record<PaletteGroup, string>> = {
+  this: 'This ticket',
+  recent: 'Recent',
   actions: 'Actions',
   pages: 'Pages',
   boards: 'Boards',
@@ -35,8 +41,24 @@ export const GROUP_TITLES: Readonly<Record<PaletteGroup, string>> = {
 // Hits a group shows at most; the rest asks for a narrower search.
 export const GROUP_LIMIT = 20;
 
+export type TicketAction =
+  | { type: 'move'; status: TicketStatus }
+  | { type: 'priority'; priority: Priority }
+  | { type: 'copy' }
+  | { type: 'plan' };
+
 export type PaletteTarget =
-  { kind: 'go'; to: string } | { kind: 'dispatcher'; command: DispatcherCommand };
+  | { kind: 'go'; to: string }
+  | { kind: 'dispatcher'; command: DispatcherCommand }
+  | { kind: 'ticket'; action: TicketAction };
+
+// A prefix of the query limits it to some groups: `>` commands, `#` tickets.
+export type PaletteScope = 'commands' | 'tickets';
+
+export const SCOPE_GROUPS: Readonly<Record<PaletteScope, readonly PaletteGroup[]>> = {
+  commands: ['this', 'actions'],
+  tickets: ['tickets'],
+};
 
 export interface PaletteEntry {
   // unique across the palette
@@ -50,6 +72,9 @@ export interface PaletteEntry {
   text: string;
   // lowercase names a query equal to one of them puts first
   names?: readonly string[];
+  // set on a ticket: the key shows its preview, the number finds it alone
+  ticketKey?: string;
+  number?: number;
   target: PaletteTarget;
 }
 
@@ -155,6 +180,8 @@ export function ticketEntries(lists: readonly BoardTickets[]): PaletteEntry[] {
           .join(' ')
           .toLowerCase(),
         names: [ticket.key.toLowerCase(), short.toLowerCase()],
+        ticketKey: ticket.key,
+        number: ticket.number,
         target: go(`/board?${TICKET_PARAM}=${encodeURIComponent(ticket.key)}`),
       } satisfies PaletteEntry;
     }),
@@ -185,33 +212,139 @@ export function settingsEntries(): PaletteEntry[] {
   ]);
 }
 
+// The open ticket's own commands; the panel's mutations run them.
+export function thisTicketEntries(ticket: Ticket): PaletteEntry[] {
+  const own = (id: string, label: string, words: string, action: TicketAction): PaletteEntry => ({
+    id: `this:${id}`,
+    group: 'this',
+    label,
+    detail: ticket.key,
+    text: `${label} ${words} ${ticket.key}`.toLowerCase(),
+    target: { kind: 'ticket', action },
+  });
+  const entries: PaletteEntry[] = [];
+  for (const status of STATUSES) {
+    // done asks for the acceptance first, in the panel
+    if (status === ticket.status) continue;
+    if (status === 'done' && ticket.acceptance.trim() === '') continue;
+    entries.push(
+      own(`move:${status}`, `Move to ${COLUMN_LABELS[status]}`, 'status column', {
+        type: 'move',
+        status,
+      }),
+    );
+  }
+  for (const priority of PRIORITIES) {
+    if (priority === ticket.priority) continue;
+    entries.push(
+      own(`priority:${priority}`, `Set priority to ${PRIORITY_LABELS[priority]}`, 'prio', {
+        type: 'priority',
+        priority,
+      }),
+    );
+  }
+  entries.push(own('copy', 'Copy ticket ID', 'key clipboard', { type: 'copy' }));
+  if (canStartPlanning(ticket)) {
+    entries.push(own('plan', 'Start planning', 'plan', { type: 'plan' }));
+  }
+  return entries;
+}
+
+export interface EntryMarks {
+  label: readonly Range[];
+  key: readonly Range[];
+  detail: readonly Range[];
+}
+
 export interface PaletteHits {
   group: PaletteGroup;
   entries: PaletteEntry[];
+  // the matched characters of each entry, in the order of `entries`
+  marks: EntryMarks[];
   // more entries match than the group shows
   more: boolean;
 }
 
-// One pass over the entries; an exact name comes first, each group keeps its first hits.
+const NO_MARKS: EntryMarks = { label: [], key: [], detail: [] };
+const EXACT_NAME = 1000;
+const TEXT_ONLY = 15;
+// A ticket named by its key outranks one that only mentions it.
+const KEY_WEIGHT = 1.3;
+
+interface Scored {
+  entry: PaletteEntry;
+  marks: EntryMarks;
+  score: number;
+}
+
+// Each word has to be found in the label, key, detail or the hidden text.
+function scoreEntry(entry: PaletteEntry, words: readonly string[]): Scored | null {
+  const label: Range[] = [];
+  const key: Range[] = [];
+  const detail: Range[] = [];
+  let score = 0;
+  for (const word of words) {
+    const inLabel = matchWord(word, entry.label);
+    const byNumber =
+      entry.key !== undefined && entry.number !== undefined
+        ? keyNumberMatch(word, entry.key)
+        : null;
+    const inKey = byNumber ?? (entry.key ? matchWord(word, entry.key) : null);
+    const inDetail = entry.detail ? matchWord(word, entry.detail) : null;
+    const inNames = (entry.names ?? []).map((name) => matchWord(word, name));
+    const idScore = Math.max(
+      inKey?.score ?? -Infinity,
+      ...inNames.map((m) => m?.score ?? -Infinity),
+    );
+    const best = Math.max(
+      inLabel?.score ?? -Infinity,
+      idScore * KEY_WEIGHT,
+      (inDetail?.score ?? -Infinity) * 0.5,
+      entry.text.includes(word) ? TEXT_ONLY : -Infinity,
+    );
+    if (best === -Infinity) return null;
+    score += best;
+    label.push(...(inLabel?.ranges ?? []));
+    key.push(...(inKey?.ranges ?? []));
+    detail.push(...(inDetail?.ranges ?? []));
+  }
+  if (entry.names?.includes(words.join(' ')) === true) score += EXACT_NAME;
+  return { entry, marks: { label, key, detail }, score };
+}
+
+// One pass over the entries; the best matches of a group come first, up to the group limit.
 export function searchEntries(
   entries: readonly PaletteEntry[],
   words: readonly string[],
 ): PaletteHits[] {
-  const whole = words.join(' ');
-  const exact = new Map<PaletteGroup, PaletteEntry[]>();
-  const rest = new Map<PaletteGroup, PaletteEntry[]>();
-  const counts = new Map<PaletteGroup, number>();
+  const found = new Map<PaletteGroup, Scored[]>();
   for (const entry of entries) {
-    if (!hasEveryWord(entry.text, words)) continue;
-    counts.set(entry.group, (counts.get(entry.group) ?? 0) + 1);
-    const bucket = entry.names?.includes(whole) === true ? exact : rest;
-    const list = bucket.get(entry.group) ?? [];
-    if (list.length < GROUP_LIMIT) list.push(entry);
-    bucket.set(entry.group, list);
+    const scored =
+      words.length === 0 ? { entry, marks: NO_MARKS, score: 0 } : scoreEntry(entry, words);
+    if (!scored) continue;
+    const list = found.get(entry.group) ?? [];
+    list.push(scored);
+    found.set(entry.group, list);
   }
-  return GROUPS.flatMap((group) => {
-    const shown = [...(exact.get(group) ?? []), ...(rest.get(group) ?? [])].slice(0, GROUP_LIMIT);
-    if (shown.length === 0) return [];
-    return [{ group, entries: shown, more: (counts.get(group) ?? 0) > shown.length }];
+  const ranked = GROUPS.flatMap((group) => {
+    const all = found.get(group) ?? [];
+    if (all.length === 0) return [];
+    // a stable sort: equal scores keep the order the entries came in
+    const shown = [...all].sort((a, b) => b.score - a.score).slice(0, GROUP_LIMIT);
+    const hits: PaletteHits = {
+      group,
+      entries: shown.map((item) => item.entry),
+      marks: shown.map((item) => item.marks),
+      more: all.length > shown.length,
+    };
+    return [{ hits, best: shown[0]?.score ?? 0 }];
   });
+  if (words.length > 0) {
+    const top = Math.max(...ranked.map((item) => item.best));
+    // with a query the best match leads; this ticket keeps the lead on a tie
+    const rank = (item: (typeof ranked)[number]) =>
+      item.hits.group === 'this' && item.best >= top ? Infinity : item.best;
+    ranked.sort((a, b) => rank(b) - rank(a));
+  }
+  return ranked.map((item) => item.hits);
 }

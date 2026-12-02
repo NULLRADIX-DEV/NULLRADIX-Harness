@@ -7,6 +7,7 @@ import { isModalOpen } from '../../shared/ui/Dialog';
 import { DaemonStatus } from '../../features/daemon/DaemonStatus';
 import { LateCommandFailure, LateFailureProvider } from '../../features/dispatcher/lateFailure';
 import { CommandPalette } from '../../features/palette/CommandPalette';
+import { RecentTracker, ThisTicketProvider } from '../../features/palette/ThisTicket';
 import { PaletteButton } from '../../features/palette/PaletteButton';
 import { OpenPaletteContext, usePaletteShortcut } from '../../features/palette/shortcut';
 import { SlotThemeContext } from '../../shared/ui/useSlot';
@@ -83,14 +84,17 @@ export function AppLayout() {
     <LateFailureProvider>
       <OpenPaletteContext value={openSearch}>
         <NullradixThemeHost parts={parts} openSearch={openSearch}>
-          <Shell parts={parts} />
-          {searching && (
-            <CommandPalette
-              onClose={() => {
-                setSearching(false);
-              }}
-            />
-          )}
+          <ThisTicketProvider>
+            <Shell parts={parts} />
+            {searching && (
+              <CommandPalette
+                onClose={() => {
+                  setSearching(false);
+                }}
+              />
+            )}
+            <RecentTracker />
+          </ThisTicketProvider>
           <LateCommandFailure />
           <ChangeAnnouncer />
         </NullradixThemeHost>

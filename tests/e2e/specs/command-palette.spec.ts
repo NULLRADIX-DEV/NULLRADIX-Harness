@@ -97,3 +97,29 @@ test('the palette asks before it leaves unsaved settings', async ({ page }) => {
   await question.getByRole('button', { name: 'Stay' }).click();
   await expect(page).toHaveURL(/#dispatcher\/operation$/);
 });
+
+test('the palette finds a ticket by a fuzzy query and changes its priority', async ({
+  page,
+  daemon,
+}) => {
+  const seed = await seedProject(daemon);
+  await daemon.cli(['ticket', 'create', 'Style the login', '--board', seed.boardId]);
+  await page.goto('/inbox');
+
+  let field = await openPalette(page);
+  await field.fill('stl');
+  const option = palette(page).getByRole('option', { name: /ARC-0001/ });
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(palette(page)).toBeHidden();
+  await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue('Style the login');
+
+  field = await openPalette(page);
+  await expect(
+    palette(page).getByRole('group', { name: 'This ticket' }).getByRole('option').first(),
+  ).toBeVisible();
+  await field.fill('priority urgent');
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toBeHidden();
+  await expect(page.getByText('ARC-0001 priority set to Urgent')).toBeVisible();
+});

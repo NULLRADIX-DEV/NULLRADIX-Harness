@@ -6,17 +6,22 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
+import type { Range } from '../../shared/lib/fuzzy';
 import { queryWords } from '../../shared/lib/words';
+import { Badge } from '../../shared/ui/Badge';
 import { FormError } from '../../shared/ui/FormError';
 import { SearchIcon } from '../../shared/ui/icons';
 import { Dialog } from '../../shared/ui/Dialog';
 import { boardsQuery, type Board } from '../boards/queries';
 import { dispatcherStatusQuery, useDispatcherCommands } from '../dispatcher/statusQueries';
-import { cardsQuery, type TicketCard } from '../tickets/queries';
+import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
+import { cardsQuery, ticketQuery, type TicketCard } from '../tickets/queries';
 import {
   GROUP_TITLES,
   actionEntries,
@@ -24,9 +29,15 @@ import {
   pageEntries,
   searchEntries,
   settingsEntries,
+  SCOPE_GROUPS,
+  thisTicketEntries,
   ticketEntries,
+  type EntryMarks,
   type PaletteEntry,
+  type PaletteScope,
 } from './entries';
+import { loadRecents, recentEntries } from './recents';
+import { useThisTicket } from './ThisTicket';
 import './palette.css';
 
 // Longer text finds nothing the shorter one would not.
@@ -63,11 +74,87 @@ function useTicketSearch(boards: readonly Board[], enabled: boolean): TicketSear
 
 const NO_BOARDS: readonly Board[] = [];
 
-function markMatches(text: string, pattern: RegExp | null) {
-  if (!pattern) return text;
-  return text
-    .split(pattern)
-    .map((part, at) => (at % 2 === 0 ? part : <mark key={at}>{part}</mark>));
+function markRanges(text: string, ranges: readonly Range[]) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of ranges) {
+    if (start > at) parts.push(text.slice(at, start));
+    parts.push(<mark key={start}>{text.slice(start, end)}</mark>);
+    at = end;
+  }
+  if (ranges.length === 0) return text;
+  if (at < text.length) parts.push(text.slice(at));
+  return parts;
+}
+
+const SCOPE_PREFIX: Readonly<Record<string, PaletteScope>> = { '>': 'commands', '#': 'tickets' };
+const SCOPE_TITLES: Readonly<Record<PaletteScope, string>> = {
+  commands: 'Commands',
+  tickets: 'Tickets',
+};
+
+// Room for a preview beside the list.
+const WIDE_QUERY = '(min-width: 900px)';
+const PREVIEW_DELAY_MS = 150;
+
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      if (typeof window.matchMedia !== 'function') return () => undefined;
+      const list = window.matchMedia(WIDE_QUERY);
+      list.addEventListener('change', onChange);
+      return () => {
+        list.removeEventListener('change', onChange);
+      };
+    },
+    () => typeof window.matchMedia === 'function' && window.matchMedia(WIDE_QUERY).matches,
+    () => false,
+  );
+}
+
+// The value once it has stayed the same for a moment, so a held arrow key asks for nothing.
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSettled(value);
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [value, delay]);
+  return settled;
+}
+
+function TicketPreview({ ticketKey }: { ticketKey: string }) {
+  const { data, isError } = useQuery(ticketQuery(ticketKey));
+  const ticket = data?.ticket;
+  const lines = ticket?.description
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .slice(0, 6)
+    .join('\n');
+  return (
+    <aside className="palette-preview" aria-label="Ticket preview">
+      {ticket ? (
+        <>
+          <span className="palette-preview-key mono">{ticket.key}</span>
+          <h3 className="palette-preview-title">{ticket.title}</h3>
+          <div className="palette-preview-badges">
+            <Badge tone="accent">{COLUMN_LABELS[ticket.column]}</Badge>
+            <Badge tone={ticket.priority === 'urgent' ? 'danger' : 'neutral'}>
+              {PRIORITY_LABELS[ticket.priority]}
+            </Badge>
+          </div>
+          <p className="palette-preview-text muted">
+            {lines === undefined || lines === '' ? 'No description.' : lines}
+          </p>
+        </>
+      ) : (
+        <p className="muted">{isError ? 'Could not load the preview.' : 'Loading...'}</p>
+      )}
+    </aside>
+  );
 }
 
 // Search over boards, tickets, settings and actions; arrows choose, Enter runs, Escape closes.
@@ -75,6 +162,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const id = useId();
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<PaletteScope | null>(null);
+  const [recents] = useState(loadRecents);
+  const thisTicket = useThisTicket();
+  const wide = useWide();
   // the highlighted entry, null until the first row of a query is shown
   const [chosen, setChosen] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -82,33 +173,45 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const status = useQuery(dispatcherStatusQuery());
   const commands = useDispatcherCommands();
   const words = useMemo(() => queryWords(query), [query]);
-  const pattern = useMemo(() => {
-    if (words.length === 0) return null;
-    const literals = [...new Set(words)]
-      .sort((a, b) => b.length - a.length)
-      .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
-    return new RegExp('(' + literals.join('|') + ')', 'iu');
-  }, [words]);
   const boardList = boards.data ?? NO_BOARDS;
-  const tickets = useTicketSearch(boardList, words.length > 0);
+  const searching = words.length > 0 || scope === 'tickets';
+  const tickets = useTicketSearch(boardList, searching);
+  const own = thisTicket?.ticket;
 
   const entries = useMemo(
     () => [
+      ...(own ? thisTicketEntries(own) : []),
+      ...(words.length === 0 && scope === null ? recentEntries(recents) : []),
       ...actionEntries(boardList.length > 0, status.data),
       ...STATIC_ENTRIES,
       ...boardEntries(boardList),
+      ...(searching ? tickets.entries : []),
     ],
-    [boardList, status.data],
+    [own, recents, words.length, scope, boardList, status.data, searching, tickets.entries],
   );
-  const groups = useMemo(
-    () => searchEntries(words.length > 0 ? [...entries, ...tickets.entries] : entries, words),
-    [entries, tickets.entries, words],
-  );
+  const groups = useMemo(() => {
+    const allowed = scope === null ? null : SCOPE_GROUPS[scope];
+    const scoped = allowed ? entries.filter((entry) => allowed.includes(entry.group)) : entries;
+    return searchEntries(scoped, words);
+  }, [entries, scope, words]);
   const hits = groups.flatMap((group) => group.entries);
+  const marks = useMemo(() => {
+    const byId = new Map<string, EntryMarks>();
+    for (const group of groups) {
+      group.entries.forEach((entry, at) => {
+        const found = group.marks[at];
+        if (found) byId.set(entry.id, found);
+      });
+    }
+    return byId;
+  }, [groups]);
   // a highlighted row going away leaves none; Enter must not run a row nobody picked
   const current = hits.findIndex((entry) => entry.id === chosen);
   const first = hits[0];
   if (chosen === null && first) setChosen(first.id);
+  const highlighted = hits[current]?.ticketKey;
+  const previewKey = useSettled(wide ? highlighted : undefined, PREVIEW_DELAY_MS);
+  const showPreview = wide && highlighted !== undefined && previewKey !== undefined;
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const activeId = current >= 0 ? optionId(current) : undefined;
 
@@ -125,6 +228,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       void navigate(target.to);
       return;
     }
+    if (target.kind === 'ticket') {
+      onClose();
+      void thisTicket?.run(target.action);
+      return;
+    }
     if (!commands.busy) commands.run(target.command, { onSuccess: onClose });
   }
 
@@ -136,6 +244,12 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Backspace' && query === '' && scope !== null) {
+      event.preventDefault();
+      setScope(null);
+      setChosen(null);
+      return;
+    }
     if (hits.length === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -159,7 +273,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       labelledBy={`${id}-title`}
-      className="panel db-modal palette"
+      className={wide ? 'panel db-modal palette palette-wide' : 'panel db-modal palette'}
       onEscape={onClose}
       onSubmit={(event) => {
         event.preventDefault();
@@ -172,6 +286,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       </h2>
       <label className="palette-input">
         <SearchIcon />
+        {scope && (
+          <span className="palette-scope" aria-hidden="true">
+            {SCOPE_TITLES[scope]}
+          </span>
+        )}
         <span className="visually-hidden">Search boards, tickets, settings and actions</span>
         <input
           type="search"
@@ -187,14 +306,17 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           placeholder="Search boards, tickets, settings and actions"
           value={query}
           onChange={(event) => {
-            setQuery(event.target.value);
+            const { value } = event.target;
+            const prefixed = scope === null ? SCOPE_PREFIX[value.charAt(0)] : undefined;
+            if (prefixed) setScope(prefixed);
+            setQuery(prefixed ? value.slice(1) : value);
             setChosen(null);
           }}
           onKeyDown={onKeyDown}
         />
       </label>
       <FormError message={problemMessage(commands.error, {}, 'The dispatcher request failed.')} />
-      <div className="palette-body">
+      <div className={showPreview ? 'palette-body has-preview' : 'palette-body'}>
         <div
           ref={listRef}
           role="listbox"
@@ -236,18 +358,18 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                     }}
                   >
                     <span className="palette-option-label">
-                      {markMatches(entry.label, pattern)}
+                      {markRanges(entry.label, marks.get(entry.id)?.label ?? [])}
                     </span>
                     {(Boolean(entry.key) || Boolean(entry.detail)) && (
                       <span className="palette-option-context">
                         {entry.key && (
                           <span className="palette-option-key mono">
-                            {markMatches(entry.key, pattern)}
+                            {markRanges(entry.key, marks.get(entry.id)?.key ?? [])}
                           </span>
                         )}
                         {entry.detail && (
                           <span className="palette-option-detail">
-                            {markMatches(entry.detail, pattern)}
+                            {markRanges(entry.detail, marks.get(entry.id)?.detail ?? [])}
                           </span>
                         )}
                       </span>
@@ -263,17 +385,18 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </div>
-        {words.length > 0 && hits.length === 0 && !tickets.loading && (
+        {showPreview && <TicketPreview ticketKey={previewKey} />}
+        {searching && hits.length === 0 && !tickets.loading && (
           <p className="palette-empty muted">Nothing found.</p>
         )}
       </div>
       {tickets.failed && <p className="form-error">Could not load the tickets of every board.</p>}
       <footer className="palette-footer">
         <span role="status">
-          {words.length > 0 &&
+          {searching &&
             (tickets.loading
               ? 'Loading tickets...'
-              : `${resultCount}${more ? ', more match a narrower search' : ''}`)}
+              : `${scope ? `${SCOPE_TITLES[scope]} only: ` : ''}${resultCount}${more ? ', more match a narrower search' : ''}`)}
         </span>
         <span className="palette-help" id={`${id}-help`}>
           Tickets show after typing. <kbd>&uarr;</kbd> <kbd>&darr;</kbd> Select <kbd>Enter</kbd>{' '}
