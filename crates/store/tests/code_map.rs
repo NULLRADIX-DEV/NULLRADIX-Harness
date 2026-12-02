@@ -15,8 +15,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::code_map::{
-    CodeIndexRepository, CodeMapParts, CodeMapService, CodeSource, HeadState, IndexOutcome,
-    IndexReport, SourceError, SourceFile, SourceScan, StoredFile,
+    CodeIndexRepository, CodeMapParts, CodeMapService, CodeSource, ExtractorVersions, HeadState,
+    IndexOutcome, IndexReport, SourceError, SourceFile, SourceScan, StoredFile,
 };
 use nullradix_app::repositories::{CheckoutRepository, RunnerRepository};
 use nullradix_app::{ChangeSignal, ErrorKind, SystemClock};
@@ -213,6 +213,7 @@ async fn harness_checking(check_every: Duration) -> Harness {
         local: runner,
         shutdown: shutdown.clone(),
         check_every,
+        extractors: ExtractorVersions::default(),
     }));
     Harness {
         store,
@@ -644,6 +645,7 @@ async fn a_run_that_failed_while_matching_is_finished_by_the_next_one_with_no_fi
         local: h.runner,
         shutdown: h.shutdown.clone(),
         check_every: Duration::from_hours(1),
+        extractors: ExtractorVersions::default(),
     }));
     let repository = arches(&h).await;
     let error = h.service.index(repository).await.unwrap_err();
@@ -719,6 +721,7 @@ async fn a_checkout_that_moved_is_indexed_from_nothing() {
         local: runner,
         shutdown: CancellationToken::new(),
         check_every: Duration::from_hours(1),
+        extractors: ExtractorVersions::default(),
     });
     source.set("/work/old", "src/a.rs", A);
     source.set("/work/new", "src/n.rs", "pub fn only_new() {}\n");
@@ -918,6 +921,7 @@ async fn the_real_walker_and_parser_index_a_checkout_on_disk() {
         local: runner,
         shutdown: CancellationToken::new(),
         check_every: Duration::from_hours(1),
+        extractors: ExtractorVersions::default(),
     });
     let now = Timestamp::from_millis(1);
     let repository = Repository::new(id(), RepositoryName::parse("arches").unwrap(), now);
@@ -999,6 +1003,7 @@ async fn this_repository_can_be_indexed() {
         local: runner,
         shutdown: CancellationToken::new(),
         check_every: Duration::from_hours(1),
+        extractors: ExtractorVersions::default(),
     });
     let now = Timestamp::from_millis(1);
     let repository = Repository::new(id(), RepositoryName::parse("harness").unwrap(), now);
@@ -1058,6 +1063,17 @@ async fn this_repository_can_be_indexed() {
         store.snapshot(&folder, &name).await.unwrap();
         println!("backup snapshot: {:?}", started.elapsed());
     }
+    let sample: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT e.kind, e.target_path, s.qualified_name FROM code_edges e
+         JOIN code_symbols s ON s.id = e.to_symbol
+         WHERE e.resolution = 'by-name' ORDER BY random() LIMIT 20",
+    )
+    .fetch_all(&mut connection)
+    .await
+    .unwrap();
+    for (kind, path, symbol) in sample {
+        println!("by-name {kind} | {} | {symbol}", path.unwrap_or_default());
+    }
     let size = std::fs::metadata(dir.path().join("nullradix.db"))
         .unwrap()
         .len();
@@ -1075,6 +1091,7 @@ fn with_flaky(h: &mut Harness) -> Arc<Flaky> {
         local: h.runner,
         shutdown: h.shutdown.clone(),
         check_every: Duration::from_hours(1),
+        extractors: ExtractorVersions::default(),
     }));
     flaky
 }
@@ -1201,4 +1218,40 @@ async fn a_repository_resting_after_a_failure_is_tried_again_at_once_when_its_ch
         vec![repository],
         "a moved head ends the rest"
     );
+}
+
+#[tokio::test]
+async fn a_new_extractor_version_parses_files_that_did_not_change() {
+    let h = harness().await;
+    let repository = arches(&h).await;
+    let report = h.indexed(repository).await;
+    assert_eq!((report.parsed, report.unchanged), (2, 0));
+    assert_eq!(h.indexed(repository).await.parsed, 0);
+    let base = ExtractorVersions::default();
+    let with = |versions| {
+        Arc::new(CodeMapService::new(CodeMapParts {
+            indexes: h.store.clone(),
+            checkouts: h.store.clone(),
+            source: h.source.clone(),
+            parser: Arc::new(TreeSitterParser::default()),
+            clock: Arc::new(SystemClock),
+            local: h.runner,
+            shutdown: h.shutdown.clone(),
+            check_every: Duration::from_hours(1),
+            extractors: versions,
+        }))
+    };
+    // a release that extracts Rust differently: the Rust files are read again, nothing else
+    let bumped = with(ExtractorVersions {
+        rust: base.rust + 1,
+        ..base
+    });
+    match bumped.index(repository).await.unwrap() {
+        IndexOutcome::Indexed(report) => assert_eq!((report.parsed, report.unchanged), (2, 0)),
+        other => panic!("not indexed: {other:?}"),
+    }
+    match bumped.index(repository).await.unwrap() {
+        IndexOutcome::Indexed(report) => assert_eq!((report.parsed, report.unchanged), (0, 2)),
+        other => panic!("not indexed: {other:?}"),
+    }
 }

@@ -295,10 +295,20 @@ fn stays_inside(path: &str) -> bool {
 fn real_local(path: &Path) -> Option<PathBuf> {
     let real = fs::canonicalize(path).ok()?;
     let text = real.to_string_lossy().into_owned();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with(r"UNC\") => Some(PathBuf::from(rest)),
-        _ => Some(real),
+    match plain_drive_path(&text) {
+        Some(plain) => Some(PathBuf::from(plain)),
+        None => Some(real),
     }
+}
+
+/// The path of a verbatim `\\?\X:\...` path without its prefix; other verbatim paths stay.
+fn plain_drive_path(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix(r"\\?\")?;
+    let bytes = rest.as_bytes();
+    let drive = bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && bytes.get(2) == Some(&b'\\');
+    drive.then_some(rest)
 }
 
 impl FsCodeSource {
@@ -360,4 +370,25 @@ fn commit_of(git: &Path, common: Option<&Path>) -> Option<String> {
             (name == reference && is_hash(hash)).then(|| hash.to_owned())
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_drive_path;
+
+    #[test]
+    fn only_a_verbatim_drive_path_loses_its_prefix() {
+        assert_eq!(plain_drive_path(r"\\?\C:\work\repo"), Some(r"C:\work\repo"));
+        assert_eq!(plain_drive_path(r"\\?\d:\x"), Some(r"d:\x"));
+        for kept in [
+            r"\\?\UNC\server\share\repo",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\repo",
+            r"\\?\C:",
+            r"\\?\C:x",
+            r"C:\work\repo",
+            "/work/repo",
+        ] {
+            assert_eq!(plain_drive_path(kept), None, "{kept}");
+        }
+    }
 }

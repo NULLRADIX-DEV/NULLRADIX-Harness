@@ -22,6 +22,42 @@ use crate::auth::hex;
 use crate::repositories::CheckoutRepository;
 use crate::{AppError, ChangeFeed, ChangeOp, ChangeSignal, Clock, Entity, FieldProblem};
 
+/// Version of what the Rust extraction makes of a file; bump it with every change to it.
+pub const RUST_EXTRACTOR_VERSION: u32 = 1;
+/// Version of what the TypeScript and JavaScript extraction makes of a file; bump it likewise.
+pub const SCRIPT_EXTRACTOR_VERSION: u32 = 1;
+
+/// The versions of the extraction, mixed into the hash of every file stored under them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtractorVersions {
+    pub rust: u32,
+    pub script: u32,
+}
+
+impl Default for ExtractorVersions {
+    fn default() -> Self {
+        Self {
+            rust: RUST_EXTRACTOR_VERSION,
+            script: SCRIPT_EXTRACTOR_VERSION,
+        }
+    }
+}
+
+/// What a file's hash is mixed with besides its content, per language family.
+struct HashKeys {
+    rust: String,
+    script: String,
+}
+
+impl HashKeys {
+    fn new(versions: ExtractorVersions, packages: &[CodePackage]) -> Self {
+        Self {
+            rust: format!("{}\n{}", versions.rust, package_key(packages)),
+            script: versions.script.to_string(),
+        }
+    }
+}
+
 /// How often the checkouts are looked at for a moved `HEAD` or git index.
 pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// Files read, parsed and stored in one step.
@@ -208,6 +244,7 @@ pub struct CodeMapParts {
     pub shutdown: CancellationToken,
     /// How often the checkouts are looked at for a moved `HEAD` or git index.
     pub check_every: Duration,
+    pub extractors: ExtractorVersions,
 }
 
 /// Indexes repositories one at a time and keeps them current.
@@ -220,6 +257,7 @@ pub struct CodeMapService {
     local: Id<Runner>,
     shutdown: CancellationToken,
     check_every: Duration,
+    extractors: ExtractorVersions,
     pending: Mutex<BTreeSet<Id<Repository>>>,
     fingerprints: Mutex<HashMap<Id<Repository>, String>>,
     retries: Mutex<Retries>,
@@ -288,6 +326,7 @@ impl CodeMapService {
             local: parts.local,
             shutdown: parts.shutdown,
             check_every: parts.check_every,
+            extractors: parts.extractors,
             pending: Mutex::new(BTreeSet::new()),
             fingerprints: Mutex::new(HashMap::new()),
             retries: Mutex::new(Retries::default()),
@@ -497,7 +536,7 @@ impl CodeMapService {
                 pass.old_names.extend(dropped);
             }
         }
-        let package_key = Arc::new(package_key(&scan.packages));
+        let keys = Arc::new(HashKeys::new(self.extractors, &scan.packages));
         let packages = Arc::new(scan.packages);
         let known = Arc::new(known);
         for chunk in scan.files.chunks(CHUNK) {
@@ -505,7 +544,7 @@ impl CodeMapService {
                 return Err(stopped());
             }
             let processed = self
-                .process(&root_path, chunk.to_vec(), &packages, &package_key, &known)
+                .process(&root_path, chunk.to_vec(), &packages, &keys, &known)
                 .await?;
             self.take_in(index.id(), processed, &known, &mut pass)
                 .await?;
@@ -593,12 +632,12 @@ impl CodeMapService {
         root: &Path,
         files: Vec<SourceFile>,
         packages: &Arc<Vec<CodePackage>>,
-        package_key: &Arc<String>,
+        keys: &Arc<HashKeys>,
         known: &Arc<HashMap<String, String>>,
     ) -> Result<Vec<Processed>, AppError> {
         let (source, parser) = (Arc::clone(&self.source), Arc::clone(&self.parser));
         let (root, packages, known) = (root.to_path_buf(), Arc::clone(packages), Arc::clone(known));
-        let (key, shutdown) = (Arc::clone(package_key), self.shutdown.clone());
+        let (keys, shutdown) = (Arc::clone(keys), self.shutdown.clone());
         let processed = task::spawn_blocking(move || {
             let mut processed = Vec::with_capacity(files.len());
             for file in files {
@@ -611,7 +650,7 @@ impl CodeMapService {
                     parser.as_ref(),
                     &root,
                     &packages,
-                    &key,
+                    &keys,
                     &known,
                     file,
                 ));
@@ -811,14 +850,17 @@ fn package_key(packages: &[CodePackage]) -> String {
     entries.join("\n")
 }
 
-/// What a file is stored under: its content, and for Rust the packages its names depend on.
-fn content_hash(language: CodeLanguage, bytes: &[u8], package_key: &str) -> String {
+/// What a file is stored under: its content and the extraction version, for Rust the packages too.
+fn content_hash(language: CodeLanguage, bytes: &[u8], keys: &HashKeys) -> String {
+    let key = if language == CodeLanguage::Rust {
+        &keys.rust
+    } else {
+        &keys.script
+    };
     let mut digest = Sha256::new();
     digest.update(bytes);
-    if language == CodeLanguage::Rust {
-        digest.update(b"\0");
-        digest.update(package_key.as_bytes());
-    }
+    digest.update(b"\0");
+    digest.update(key.as_bytes());
     hex(&digest.finalize())
 }
 
@@ -828,7 +870,7 @@ fn read_and_parse(
     parser: &dyn CodeParser,
     root: &Path,
     packages: &[CodePackage],
-    package_key: &str,
+    keys: &HashKeys,
     known: &HashMap<String, String>,
     file: SourceFile,
 ) -> Processed {
@@ -848,7 +890,7 @@ fn read_and_parse(
             };
         }
     };
-    let hash = content_hash(file.language, &bytes, package_key);
+    let hash = content_hash(file.language, &bytes, keys);
     if known.get(&file.path) == Some(&hash) {
         return Processed::Unchanged;
     }
@@ -969,7 +1011,7 @@ mod tests {
             &Empty,
             Path::new("/root"),
             &[],
-            "",
+            &keys(ExtractorVersions::default(), &[]),
             known,
             file(path),
         )
@@ -977,7 +1019,11 @@ mod tests {
 
     #[test]
     fn a_file_with_a_known_hash_is_not_parsed_again() {
-        let hash = content_hash(CodeLanguage::Rust, b"fn a() {}", "");
+        let hash = content_hash(
+            CodeLanguage::Rust,
+            b"fn a() {}",
+            &keys(ExtractorVersions::default(), &[]),
+        );
         let known = HashMap::from([("a.rs".to_owned(), hash)]);
         assert!(matches!(
             read(b"fn a() {}", &known, "a.rs"),
@@ -1010,14 +1056,46 @@ mod tests {
         ));
     }
 
+    fn keys(versions: ExtractorVersions, packages: &[CodePackage]) -> HashKeys {
+        HashKeys::new(versions, packages)
+    }
+
+    #[test]
+    fn bumping_an_extractor_version_changes_the_hash_of_its_language_family_only() {
+        let bytes = b"fn a() {}";
+        let base = ExtractorVersions::default();
+        let rust = |versions| content_hash(CodeLanguage::Rust, bytes, &keys(versions, &[]));
+        let script = |versions| content_hash(CodeLanguage::Tsx, bytes, &keys(versions, &[]));
+        let rust_bumped = ExtractorVersions {
+            rust: base.rust + 1,
+            ..base
+        };
+        let script_bumped = ExtractorVersions {
+            script: base.script + 1,
+            ..base
+        };
+        assert_ne!(rust(base), rust(rust_bumped));
+        assert_eq!(script(base), script(rust_bumped));
+        assert_ne!(script(base), script(script_bumped));
+        assert_eq!(rust(base), rust(script_bumped));
+    }
+
     #[test]
     fn only_the_hash_of_rust_files_depends_on_the_packages() {
         let bytes = b"fn a() {}";
-        let rust = |key: &str| content_hash(CodeLanguage::Rust, bytes, key);
-        let script = |key: &str| content_hash(CodeLanguage::Tsx, bytes, key);
-        assert_ne!(rust("a"), rust("b"));
-        assert_eq!(script("a"), script("b"));
-        assert_eq!(script("a"), hex(&Sha256::digest(bytes)));
+        let versions = ExtractorVersions::default();
+        let one_package = [CodePackage {
+            dir: String::new(),
+            name: "x".to_owned(),
+        }];
+        let rust = |packages: &[CodePackage]| {
+            content_hash(CodeLanguage::Rust, bytes, &keys(versions, packages))
+        };
+        let script = |packages: &[CodePackage]| {
+            content_hash(CodeLanguage::Tsx, bytes, &keys(versions, packages))
+        };
+        assert_ne!(rust(&[]), rust(&one_package));
+        assert_eq!(script(&[]), script(&one_package));
         let package = |dir: &str, name: &str| CodePackage {
             dir: dir.to_owned(),
             name: name.to_owned(),

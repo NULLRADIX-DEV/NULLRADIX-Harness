@@ -13,7 +13,7 @@ use nullradix_app::autostart::{Autostart, AutostartService, NoAutostart};
 use nullradix_app::backups::{RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::claude_theme::ClaudeThemeService;
-use nullradix_app::code_map::{CHECK_EVERY, CodeMapParts, CodeMapService};
+use nullradix_app::code_map::{CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions};
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
@@ -518,6 +518,7 @@ fn start_code_map(
         local: runners.local().id(),
         shutdown: shutdown.clone(),
         check_every: CHECK_EVERY,
+        extractors: ExtractorVersions::default(),
     });
     let (feed, signal) = (store.clone(), signal.clone());
     tokio::spawn(async move { service.run_worker(&feed, &signal).await })
