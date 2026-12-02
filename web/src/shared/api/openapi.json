@@ -18314,6 +18314,13 @@
           "scope": {
             "$ref": "#/components/schemas/MemoryScopeDto"
           },
+          "sourcePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file of a sync source the entry comes from, relative to the source."
+          },
           "state": {
             "$ref": "#/components/schemas/MemoryStateDto"
           },
@@ -18612,6 +18619,13 @@
               "null"
             ],
             "description": "Text around a search hit; each match runs from U+0002 to U+0003."
+          },
+          "sourcePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file of a sync source the entry comes from, relative to the source."
           },
           "state": {
             "$ref": "#/components/schemas/MemoryStateDto"

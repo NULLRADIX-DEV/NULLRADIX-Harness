@@ -3934,6 +3934,8 @@ export interface components {
             /** @description `run:<id>` or `session:<id>` for entries an agent proposed. */
             proposedBy?: string | null;
             scope: components["schemas"]["MemoryScopeDto"];
+            /** @description The file of a sync source the entry comes from, relative to the source. */
+            sourcePath?: string | null;
             state: components["schemas"]["MemoryStateDto"];
             tags: string[];
             title: string;
@@ -4022,6 +4024,8 @@ export interface components {
             scope: components["schemas"]["MemoryScopeDto"];
             /** @description Text around a search hit; each match runs from U+0002 to U+0003. */
             snippet?: string | null;
+            /** @description The file of a sync source the entry comes from, relative to the source. */
+            sourcePath?: string | null;
             state: components["schemas"]["MemoryStateDto"];
             tags: string[];
             title: string;

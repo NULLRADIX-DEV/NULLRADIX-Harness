@@ -192,6 +192,40 @@ describe('MemoryPage entry', () => {
     expect(router.state.location.search).not.toContain('entry=');
   });
 
+  it('names the file of an entry from a source and marks imports', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ origin: 'file', sourcePath: 'docs/sub/guide.md' }),
+          summary({ id: OTHER_ID, title: 'From elsewhere', origin: 'import' }),
+        ]),
+    });
+    renderApp('/memory');
+    const file = within(await screen.findByRole('button', { name: /Use pnpm/ }));
+    expect(file.getByText('File (guide.md)')).toBeInTheDocument();
+    const imported = within(screen.getByRole('button', { name: /From elsewhere/ }));
+    expect(imported.getByText('Import')).toBeInTheDocument();
+  });
+
+  it('tells why a synced entry was archived or kept even without a decision time', async () => {
+    memoryServer({
+      [`GET ${DETAIL}`]: () =>
+        json(
+          200,
+          entry({
+            state: 'archived',
+            origin: 'file',
+            decisionNote: 'The file is gone from its source.',
+          }),
+        ),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory');
+    await user.click(await screen.findByRole('button', { name: /Use pnpm/ }));
+    const detail = within(await screen.findByRole('article', { name: /Use pnpm/ }));
+    expect(await detail.findByText('The file is gone from its source.')).toBeInTheDocument();
+  });
+
   it('confirms a proposal with a note', async () => {
     const api = memoryServer({
       [`GET ${DETAIL}`]: () => json(200, entry({ state: 'proposed', origin: 'agent' })),

@@ -3,6 +3,7 @@ import { api, type components } from '../../../shared/api/client';
 import { unwrap, unwrapEmpty } from '../../../shared/api/errors';
 import type { ChangeRegistry } from '../../../shared/live/registry';
 import { useInvalidate } from '../../../shared/query/useInvalidate';
+import { memoryKeys } from '../queries';
 
 export type MemorySource = components['schemas']['MemorySourceDto'];
 export type MemorySourceKind = components['schemas']['MemorySourceKindDto'];
@@ -12,9 +13,6 @@ export type CreateMemorySourceInput = components['schemas']['CreateMemorySource'
 
 // The import takes at most this many bytes.
 export const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
-
-// The lists of entries; an import or a sync changes them, whoever keeps them under this key.
-const MEMORY_ENTRIES_KEY = ['memory'] as const;
 
 export const memorySourceKeys = {
   all: ['memory-sources'] as const,
@@ -35,7 +33,7 @@ export function memorySourcesQuery() {
 
 export function useCreateMemorySource() {
   const invalidate = useInvalidate(memorySourceKeys.all);
-  const invalidateEntries = useInvalidate(MEMORY_ENTRIES_KEY);
+  const invalidateEntries = useInvalidate(memoryKeys.all);
   return useMutation({
     mutationFn: async (body: CreateMemorySourceInput) =>
       unwrap(await api.POST('/api/v1/memory/sources', { body })),
@@ -47,7 +45,7 @@ export function useCreateMemorySource() {
 
 export function useSyncMemorySource() {
   const invalidate = useInvalidate(memorySourceKeys.all);
-  const invalidateEntries = useInvalidate(MEMORY_ENTRIES_KEY);
+  const invalidateEntries = useInvalidate(memoryKeys.all);
   return useMutation({
     mutationFn: async (id: string) =>
       unwrap(await api.POST('/api/v1/memory/sources/{id}/sync', { params: { path: { id } } })),
@@ -72,7 +70,7 @@ export function useDeleteMemorySource() {
 }
 
 export function useImportMemory() {
-  const invalidate = useInvalidate(MEMORY_ENTRIES_KEY);
+  const invalidate = useInvalidate(memoryKeys.all);
   return useMutation({
     mutationFn: async (file: File) =>
       unwrap(
