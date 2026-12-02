@@ -7,7 +7,7 @@ import { isActive, runKeys, type Run } from '../runs/queries';
 import { ticketKeys, type Ticket } from '../tickets/queries';
 import { Button } from '../../shared/ui/Button';
 
-const MESSAGES: ProblemMessages = {
+export const PLANNING_MESSAGES: ProblemMessages = {
   'plan-not-possible':
     'This ticket cannot be planned now: it is being worked on, done or not needed, or another run of it is under way.',
   'plan-waiting-question': 'An open question holds this ticket back; decide it first.',
@@ -36,7 +36,7 @@ function isPlanning(runs: readonly Run[]): boolean {
   return runs.some((run) => isActive(run.status) || run.result?.outcome == null);
 }
 
-function useStartPlanning() {
+export function useStartPlanning() {
   const tickets = useInvalidate(ticketKeys.all);
   const runs = useInvalidate(runKeys.all);
   return useMutation({
@@ -54,13 +54,17 @@ function useStartPlanning() {
 
 const NOT_PLANNED = new Set(['in-progress', 'done', 'not-needed']);
 
+export function canStartPlanning(ticket: Ticket): boolean {
+  return !NOT_PLANNED.has(ticket.status);
+}
+
 // Starts a planning run by hand; the dispatcher settles it and the plan arrives as live updates.
 export function TicketPlanning({ ticket }: { ticket: Ticket }) {
   const runs = useQuery(planRunsQuery(ticket.key));
   const start = useStartPlanning();
-  if (NOT_PLANNED.has(ticket.status)) return null;
+  if (!canStartPlanning(ticket)) return null;
   const planning = runs.data !== undefined && isPlanning(runs.data);
-  const error = problemMessage(start.error, MESSAGES, 'Could not start the planning.');
+  const error = problemMessage(start.error, PLANNING_MESSAGES, 'Could not start the planning.');
   return (
     <section className="db-side-section" aria-label="Planning">
       <h3 className="db-side-title">Planning</h3>

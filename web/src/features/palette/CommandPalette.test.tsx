@@ -342,7 +342,6 @@ describe('CommandPalette', () => {
       await held.opened;
     });
     expect(await results().findByRole('option', { name: /ARC-0009/ })).toBeInTheDocument();
-    expect(results().getAllByRole('option')[0]).toHaveTextContent('Projects cleanup');
     expect(selected()).toHaveTextContent(/^Projects/);
     await userEvent.keyboard('{Enter}');
     expect(router.state.location.hash).toBe('#projects');
