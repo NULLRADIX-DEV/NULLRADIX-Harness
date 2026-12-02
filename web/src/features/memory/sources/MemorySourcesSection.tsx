@@ -55,7 +55,9 @@ const MESSAGES = {
   'memory-sync-running': 'This source is being synced right now.',
   'version-conflict': 'This source changed in the meantime. The list is up to date now.',
   'decision-needs-person': 'Only the person in the app can do this.',
-  'memory-import-too-large': 'The file is larger than 8 MiB.',
+  'memory-import-too-large': 'The file is larger than 64 MiB.',
+  'memory-export-too-large':
+    'The export is larger than 64 MiB. Narrow it with scope, project or board on the API.',
   'memory-import-invalid': 'The file is not UTF-8 text.',
 };
 
@@ -110,12 +112,20 @@ function scopeBody(choice: string): Pick<CreateMemorySourceInput, 'scope' | 'pro
 
 function AddDialog({ onClose }: { onClose: () => void }) {
   const hintId = useId();
+  const kindErrorId = useId();
+  const scopeErrorId = useId();
   const [kind, setKind] = useState<MemorySourceKind>('doc-repo');
   const [path, setPath] = useState('');
   const [scope, setScope] = useState(GLOBAL);
   const projects = useQuery(projectsQuery());
   const boards = useQuery(boardsQuery());
   const create = useCreateMemorySource();
+  const pathError = fieldError(create.error, 'path');
+  const kindError = fieldError(create.error, 'kind');
+  const scopeError =
+    fieldError(create.error, 'scope') ??
+    fieldError(create.error, 'project') ??
+    fieldError(create.error, 'board');
   const options: SelectItem[] = [
     { value: GLOBAL, label: 'Everywhere' },
     {
@@ -151,12 +161,19 @@ function AddDialog({ onClose }: { onClose: () => void }) {
         <span>{MEMORY_SOURCE_LABEL.kind}</span>
         <Select
           value={kind}
+          aria-describedby={kindError === undefined ? undefined : kindErrorId}
+          aria-invalid={kindError === undefined ? undefined : true}
           onChange={(value) => {
             setKind(value as MemorySourceKind);
           }}
           options={KINDS.map((value) => ({ value, label: KIND_TEXT[value] }))}
         />
       </label>
+      {kindError !== undefined && (
+        <p id={kindErrorId} className="form-error">
+          {kindError}
+        </p>
+      )}
       <label className="field">
         <span>{MEMORY_SOURCE_LABEL.path}</span>
         <input
@@ -166,22 +183,33 @@ function AddDialog({ onClose }: { onClose: () => void }) {
           spellCheck={false}
           placeholder="/home/anna/project/docs"
           aria-describedby={hintId}
-          aria-invalid={fieldError(create.error, 'path') === undefined ? undefined : true}
+          aria-invalid={pathError === undefined ? undefined : true}
           onChange={(event) => {
             setPath(event.target.value);
           }}
         />
       </label>
       <p id={hintId} className="setting-hint">
-        {fieldError(create.error, 'path') ?? KIND_HINT[kind]}
+        {pathError ?? KIND_HINT[kind]}
       </p>
       <label className="field">
         <span>{MEMORY_SOURCE_LABEL.scope}</span>
-        <Select value={scope} onChange={setScope} options={options} />
+        <Select
+          value={scope}
+          aria-describedby={scopeError === undefined ? undefined : scopeErrorId}
+          aria-invalid={scopeError === undefined ? undefined : true}
+          onChange={setScope}
+          options={options}
+        />
       </label>
+      {scopeError !== undefined && (
+        <p id={scopeErrorId} className="form-error">
+          {scopeError}
+        </p>
+      )}
       <FormError
         message={
-          fieldError(create.error, 'path') === undefined
+          pathError === undefined && kindError === undefined && scopeError === undefined
             ? problemMessage(create.error, MESSAGES, 'Could not add the source.')
             : null
         }
@@ -318,7 +346,7 @@ function Transfer() {
           }}
         />
       </div>
-      <FormError message={problemMessage(exportError, {}, 'Could not export the entries.')} />
+      <FormError message={problemMessage(exportError, MESSAGES, 'Could not export the entries.')} />
       <FormError message={tooLarge ? MESSAGES['memory-import-too-large'] : null} />
       <FormError message={problemMessage(upload.error, MESSAGES, 'Could not import the file.')} />
       {done && (

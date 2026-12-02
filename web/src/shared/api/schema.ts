@@ -9097,14 +9097,21 @@ export interface operations {
     };
     export_memory: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `global`, `project` with `project` or `board` with `board`; everything when left out. */
+                scope?: components["schemas"]["MemoryScopeDto"];
+                /** @description Entries of this project id or key, its boards included; not together with `board`. */
+                project?: string;
+                /** @description Entries of this board id; not together with `project`. */
+                board?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Every entry that is not rejected as one Markdown document */
+            /** @description The entries that are not rejected as one Markdown document of at most 64 MiB */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9130,6 +9137,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Bad scope, or `memory-export-too-large`: narrow it with the filters */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     import_memory: {
@@ -9139,7 +9155,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description An export document of at most 8 MiB */
+        /** @description An export document of at most 64 MiB */
         requestBody: {
             content: {
                 "text/markdown": string;
@@ -9152,6 +9168,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryImportDto"];
+                };
+            };
+            /** @description `request-body-unreadable`: the body was broken off */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             401: {

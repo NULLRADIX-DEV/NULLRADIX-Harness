@@ -316,15 +316,87 @@ describe('MemorySourcesSection', () => {
     expect(await panel.findByText('The file is not UTF-8 text.')).toBeInTheDocument();
   });
 
-  it('refuses a file over 8 MiB without sending it', async () => {
+  it('refuses a file over 64 MiB without sending it', async () => {
     const api = fakeApi({ [LIST]: () => json(200, { items: [] }) });
     renderApp('/settings#memory-sources');
     const panel = await section();
     const big = new File(['x'], 'big.md');
-    Object.defineProperty(big, 'size', { value: 8 * 1024 * 1024 + 1 });
+    Object.defineProperty(big, 'size', { value: 64 * 1024 * 1024 + 1 });
     await userEvent.upload(await panel.findByLabelText('Markdown file to import'), big);
-    expect(await panel.findByText('The file is larger than 8 MiB.')).toBeInTheDocument();
+    expect(await panel.findByText('The file is larger than 64 MiB.')).toBeInTheDocument();
     expect(api.requests('POST /api/v1/memory/import')).toHaveLength(0);
+  });
+
+  it('says an export is too large and where to narrow it', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'GET /api/v1/memory/export': () =>
+        problem(422, 'memory-export-too-large', 'too large', [
+          { field: 'scope', message: 'too large' },
+        ]),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Export Markdown' }));
+    expect(
+      await panel.findByText(/The export is larger than 64 MiB\. Narrow it with scope/),
+    ).toBeInTheDocument();
+  });
+
+  it('marks the lists of entries as stale after an import', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/import': () =>
+        json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+    });
+    const { queryClient } = renderApp('/settings#memory-sources');
+    queryClient.setQueryData(['memory', 'list'], { items: [] });
+    const panel = await section();
+    await userEvent.upload(
+      await panel.findByLabelText('Markdown file to import'),
+      new File(['x'], 'memory.md'),
+    );
+    await panel.findByText(/Imported: 1 added/);
+    expect(queryClient.getQueryState(['memory', 'list'])?.isInvalidated).toBe(true);
+  });
+
+  it('shows a refused kind and a refused scope at their fields', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      [PROJECTS]: () => json(200, { items: [] }),
+      [BOARDS]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/sources': async (request) => {
+        const body = (await request.json()) as { path: string };
+        return body.path === '/kind'
+          ? problem(422, 'memory-source-kind-invalid', 'kind', [
+              { field: 'kind', message: 'source kind zip is invalid' },
+            ])
+          : problem(422, 'memory-scope-invalid', 'scope', [
+              { field: 'project', message: 'there is no project NOPE' },
+            ]);
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Add source' }));
+    const form = within(screen.getByRole('dialog', { name: 'Add source' }));
+    const path = form.getByRole('textbox', { name: 'Path' });
+    await userEvent.type(path, '/kind');
+    await userEvent.click(form.getByRole('button', { name: 'Add source' }));
+    const kind = await form.findByText('source kind zip is invalid');
+    expect(form.getByRole('combobox', { name: 'Kind' })).toHaveAttribute(
+      'aria-describedby',
+      kind.id,
+    );
+    expect(form.getByRole('combobox', { name: 'Kind' })).toHaveAttribute('aria-invalid', 'true');
+    await userEvent.clear(path);
+    await userEvent.type(path, '/scope');
+    await userEvent.click(form.getByRole('button', { name: 'Add source' }));
+    const scope = await form.findByText('there is no project NOPE');
+    expect(form.getByRole('combobox', { name: 'Scope' })).toHaveAttribute(
+      'aria-describedby',
+      scope.id,
+    );
   });
 
   it('is found by the filter of the settings', async () => {

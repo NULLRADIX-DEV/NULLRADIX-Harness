@@ -3981,9 +3981,38 @@
           "memory"
         ],
         "operationId": "export_memory",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`global`, `project` with `project` or `board` with `board`; everything when left out.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryScopeDto"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Entries of this project id or key, its boards included; not together with `board`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "board",
+            "in": "query",
+            "description": "Entries of this board id; not together with `project`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Every entry that is not rejected as one Markdown document",
+            "description": "The entries that are not rejected as one Markdown document of at most 64 MiB",
             "content": {
               "text/markdown": {
                 "schema": {
@@ -4010,6 +4039,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Bad scope, or `memory-export-too-large`: narrow it with the filters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -4021,7 +4060,7 @@
         ],
         "operationId": "import_memory",
         "requestBody": {
-          "description": "An export document of at most 8 MiB",
+          "description": "An export document of at most 64 MiB",
           "content": {
             "text/markdown": {
               "schema": {
@@ -4037,6 +4076,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MemoryImportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`request-body-unreadable`: the body was broken off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
