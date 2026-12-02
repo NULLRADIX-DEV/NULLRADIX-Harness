@@ -135,8 +135,9 @@ pub use memory::{
 pub use memory_source::{
     EntrySource, FolderRules, MemorySource, MemorySourceChanges, MemorySourceKind,
     MemorySourceRecord, SOURCE_ERROR_MAX, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
-    SOURCE_GONE_NOTE, SOURCE_PATH_MAX, SourceEntry, SourceError, SourceFrontMatter, content_hash,
-    parse_source_file, source_error_text, source_path,
+    SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, SOURCE_PATH_MAX, SourceEntry, SourceError,
+    SourceFrontMatter, content_hash, parse_source_file, source_error_text, source_path,
+    source_path_key,
 };
 pub use merge::{
     HOLD_FILES_MAX, HOLD_NOTICE_MINUTES, HoldKind, MERGE_PROBLEM_MAX, MERGE_REASON_MAX, MergeJob,

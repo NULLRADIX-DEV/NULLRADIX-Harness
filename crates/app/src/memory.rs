@@ -17,7 +17,7 @@ use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod transfer;
 
-pub use transfer::{IMPORT_MAX, ImportReport, import_too_large};
+pub use transfer::{IMPORT_MAX, ImportReport, export_too_large, import_too_large};
 
 /// Entries one page holds at most.
 pub const MEMORY_PAGE_MAX: u32 = 500;
@@ -211,6 +211,8 @@ pub struct SourceFileState {
     pub path: String,
     pub hash: String,
     pub state: MemoryState,
+    /// Active although the file was gone: the person restored it.
+    pub kept: bool,
 }
 
 #[async_trait]
@@ -231,8 +233,8 @@ pub trait MemoryRepository: Send + Sync {
         &self,
         source: Id<MemorySource>,
     ) -> Result<Vec<SourceFileState>, AppError>;
-    /// Every entry that is not rejected, oldest first, for the Markdown export.
-    async fn export_entries(&self) -> Result<Vec<MemoryView>, AppError>;
+    /// Every entry of `scope` that is not rejected, oldest first, for the Markdown export.
+    async fn export_entries(&self, scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError>;
 }
 
 /// Who writes: the person, or an agent whose writes are proposals.
@@ -1022,7 +1024,7 @@ mod tests {
             unreachable!()
         }
 
-        async fn export_entries(&self) -> Result<Vec<MemoryView>, AppError> {
+        async fn export_entries(&self, _scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError> {
             unreachable!()
         }
     }

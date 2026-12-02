@@ -1,4 +1,3 @@
-// one file fewer than the cap holds: the sync is whole again
 #![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
 
 mod common;
@@ -11,17 +10,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    MemoryActor, MemoryPatch, MemoryRepository, MemoryService, ScopeInput, SourceFileState,
+    MemoryActor, MemoryPatch, MemoryRepository, MemoryService, ScopeFilter, ScopeInput,
+    SourceFileState,
 };
 use nullradix_app::memory_sources::{
-    FileListing, FileText, MemorySourceService, SourceFiles, SourceInput, SourcePatch,
-    SourceProblem, SourceView, SyncOutcome,
+    FileListing, FileText, MemorySourceRepository, MemorySourceService, SourceFiles, SourceInput,
+    SourcePatch, SourceProblem, SourceView, SyncOutcome,
 };
 use nullradix_app::projects::ProjectService;
-use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
+use nullradix_app::{AppError, ChangeSignal, Clock, IdGenerator, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Board, FolderRules, Id, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemoryState,
-    Project, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX, SOURCE_GONE_NOTE, Version,
+    Board, FolderRules, Id, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource,
+    MemorySourceKind, MemoryState, Project, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
+    SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, Version, source_path,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -180,10 +181,21 @@ fn input(kind: &str, path: &Path) -> SourceInput {
     }
 }
 
+/// A source stored without the sync that adding one does, so a test syncs when it wants.
 async fn add(fx: &Fixture, kind: &str, path: &Path) -> SourceView {
-    fx.sources
-        .create(&PERSON, &input(kind, path))
+    let source = MemorySource::new(
+        Id::from_uuid(UuidV7Generator.next_uuid()),
+        MemorySourceKind::parse(kind).unwrap(),
+        source_path(path.to_str().unwrap()).unwrap(),
+        MemoryScope::Global,
+        SystemClock.now(),
+    );
+    MemorySourceRepository::insert(fx.store.as_ref(), &source)
         .await
+        .unwrap();
+    MemorySourceRepository::get(fx.store.as_ref(), source.id())
+        .await
+        .unwrap()
         .unwrap()
 }
 
@@ -790,7 +802,7 @@ async fn agents_may_not_touch_sources_sync_export_or_import() {
             .map(|_| ()),
         fx.sources.delete(&agent, id, Version::INITIAL).await,
         fx.sources.sync(&agent, id).await.map(|_| ()),
-        fx.memory.export(&agent).await.map(|_| ()),
+        fx.memory.export(&agent, ScopeFilter::Any).await.map(|_| ()),
         fx.memory.import(&agent, Vec::new()).await.map(|_| ()),
     ];
     for result in denied {
@@ -1011,4 +1023,211 @@ async fn the_store_lists_what_it_holds_of_a_sources_files() {
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "a.md");
     assert_eq!(files[0].state, MemoryState::Active);
+}
+
+#[tokio::test]
+async fn a_restored_gone_entry_stays_until_its_file_returns_and_goes_again() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\nbody\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    sync(&fx, &source).await;
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    assert_eq!(sync(&fx, &source).await.report.archived, 1);
+    let gone = entry(&fx, &source, "a.md").await;
+    assert_eq!(gone.decision_note.as_deref(), Some(SOURCE_GONE_NOTE));
+    fx.memory
+        .restore(&PERSON, &gone.id.to_string(), gone.version)
+        .await
+        .unwrap();
+    // the file is still missing: the person's restore holds
+    let again = sync(&fx, &source).await;
+    assert_eq!(again.report.archived, 0);
+    let kept = entry(&fx, &source, "a.md").await;
+    assert_eq!(kept.state, MemoryState::Active);
+    assert_eq!(kept.decision_note.as_deref(), Some(SOURCE_KEPT_NOTE));
+    assert_eq!(sync(&fx, &source).await.report.archived, 0);
+    // the file returns: the entry follows it again
+    write(dir.path(), "a.md", "# A\nbody\n");
+    sync(&fx, &source).await;
+    let back = entry(&fx, &source, "a.md").await;
+    assert_eq!(back.state, MemoryState::Active);
+    assert_eq!(back.decision_note, None);
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    assert_eq!(sync(&fx, &source).await.report.archived, 1);
+    assert_eq!(
+        entry(&fx, &source, "a.md").await.decision_note.as_deref(),
+        Some(SOURCE_GONE_NOTE)
+    );
+}
+
+/// Lists through the store, but can show a walk that could not read everything.
+struct Partial {
+    inner: Arc<Store>,
+    unread: AtomicBool,
+    fail: AtomicBool,
+}
+
+#[async_trait]
+impl SourceFiles for Partial {
+    async fn list(
+        &self,
+        path: &str,
+        rules: Option<FolderRules>,
+    ) -> Result<FileListing, SourceProblem> {
+        let mut listing = SourceFiles::list(self.inner.as_ref(), path, rules).await?;
+        if self.unread.load(Ordering::SeqCst) {
+            listing.files.clear();
+            listing.problems = 2;
+        }
+        Ok(listing)
+    }
+
+    async fn read(
+        &self,
+        path: &str,
+        rules: Option<FolderRules>,
+        relative: &str,
+    ) -> Result<FileText, AppError> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(AppError::internal(std::io::Error::other("disk on fire")));
+        }
+        SourceFiles::read(self.inner.as_ref(), path, rules, relative).await
+    }
+}
+
+fn partial(fx: &Fixture) -> (Arc<Partial>, Arc<MemorySourceService>) {
+    let files = Arc::new(Partial {
+        inner: fx.store.clone(),
+        unread: AtomicBool::new(false),
+        fail: AtomicBool::new(false),
+    });
+    let service = fx.over(files.clone());
+    (files, service)
+}
+
+#[tokio::test]
+async fn a_walk_that_could_not_read_everything_archives_nothing_and_says_so() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let (files, service) = partial(&fx);
+    let id = source.source.id().to_string();
+    service.sync(&PERSON, &id).await.unwrap();
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    files.unread.store(true, Ordering::SeqCst);
+    let outcome = service.sync(&PERSON, &id).await.unwrap();
+    assert_eq!(outcome.report.archived, 0);
+    assert!(outcome.report.truncated);
+    let warning = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(
+        warning.contains("2 folders or files could not be read"),
+        "{warning}"
+    );
+    assert_eq!(entry(&fx, &source, "a.md").await.state, MemoryState::Active);
+    files.unread.store(false, Ordering::SeqCst);
+    let whole = service.sync(&PERSON, &id).await.unwrap();
+    assert_eq!(whole.report.archived, 1);
+    assert_eq!(whole.source.source.record().last_error, None);
+}
+
+#[tokio::test]
+async fn a_sync_failing_inside_leaves_its_error_on_the_source() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let (files, service) = partial(&fx);
+    files.fail.store(true, Ordering::SeqCst);
+    let error = service
+        .sync(&PERSON, &source.source.id().to_string())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "internal");
+    let stored = fx.sources.list(&PERSON).await.unwrap();
+    let message = stored[0].source.record().last_error.clone().unwrap();
+    assert!(message.contains("The sync failed"), "{message}");
+}
+
+#[tokio::test]
+async fn a_new_source_is_synced_once_when_it_is_added() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    write(dir.path(), "b.md", "# B\n");
+    let added = fx
+        .sources
+        .create(&PERSON, &input("doc-repo", dir.path()))
+        .await
+        .unwrap();
+    assert!(added.source.record().last_synced_at.is_some());
+    assert_eq!(added.source.record().last_error, None);
+    assert_eq!(files(&fx).await, 2);
+    assert_eq!(sync(&fx, &added).await.report.unchanged, 2);
+    let missing = fx
+        .sources
+        .create(&PERSON, &input("doc-repo", &dir.path().join("nowhere")))
+        .await
+        .unwrap();
+    let error = missing.source.record().last_error.clone().unwrap();
+    assert!(error.contains("does not exist"), "{error}");
+}
+
+#[tokio::test]
+async fn windows_spellings_of_one_path_are_one_source() {
+    let fx = fixture().await;
+    let create = |path: &'static str| {
+        let sources = fx.sources.clone();
+        async move {
+            sources
+                .create(
+                    &PERSON,
+                    &SourceInput {
+                        kind: String::from("doc-repo"),
+                        path: path.to_owned(),
+                        scope: global(),
+                    },
+                )
+                .await
+        }
+    };
+    let first = create("C:\\Docs").await.unwrap();
+    assert_eq!(first.source.record().path, "C:\\Docs");
+    for same in ["c:\\docs", "C:/docs/", "c:/Docs//"] {
+        assert_eq!(
+            create(same).await.unwrap_err().code(),
+            "memory-source-exists"
+        );
+    }
+    let other = create("C:\\Docs\\sub").await.unwrap();
+    let clash = fx
+        .sources
+        .update(
+            &PERSON,
+            &other.source.id().to_string(),
+            &SourcePatch {
+                path: Some(String::from("c:/DOCS")),
+                ..SourcePatch::default()
+            },
+            other.source.record().version,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(clash.code(), "memory-source-exists");
+    // moving a source onto its own path in another spelling is no clash
+    let same = fx
+        .sources
+        .update(
+            &PERSON,
+            &first.source.id().to_string(),
+            &SourcePatch {
+                path: Some(String::from("c:/docs")),
+                ..SourcePatch::default()
+            },
+            first.source.record().version,
+        )
+        .await
+        .unwrap();
+    assert_eq!(same.source.record().path, "C:\\docs");
 }

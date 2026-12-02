@@ -7,7 +7,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
-use crate::memory_source::{EntrySource, SOURCE_GONE_NOTE, SourceEntry};
+use crate::memory_source::{EntrySource, SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, SourceEntry};
 use crate::{Board, DEFAULT_ALLOWED_TOOLS, Id, Project, RunKind, Timestamp, Version, utf16_len};
 
 const MEMORY_TITLE_MAX: usize = 200;
@@ -629,8 +629,10 @@ impl MemoryEntry {
         }
         let mut record = self.0.clone();
         record.state = MemoryState::Active;
-        // a restore by the person ends the sync's claim on the entry
-        record.decision_note = record.decision_note.filter(|note| note != SOURCE_GONE_NOTE);
+        // the person keeps what the sync archived: the sync leaves it while the file is missing
+        if self.is_gone() {
+            record.decision_note = Some(String::from(SOURCE_KEPT_NOTE));
+        }
         Ok(Self::touched(record, now))
     }
 
@@ -641,10 +643,17 @@ impl MemoryEntry {
             && self.0.decision_note.as_deref() == Some(SOURCE_GONE_NOTE)
     }
 
-    /// The entry a sync archives when its file is gone; none when it is not active.
+    /// Whether the person restored the entry although its file is gone.
+    #[must_use]
+    pub fn is_kept(&self) -> bool {
+        self.0.state == MemoryState::Active
+            && self.0.decision_note.as_deref() == Some(SOURCE_KEPT_NOTE)
+    }
+
+    /// The entry a sync archives when its file is gone; none when it is not active or kept.
     #[must_use]
     pub fn gone(&self, now: Timestamp) -> Option<Self> {
-        if self.0.state != MemoryState::Active {
+        if self.0.state != MemoryState::Active || self.is_kept() {
             return None;
         }
         let mut record = self.0.clone();
@@ -666,6 +675,9 @@ impl MemoryEntry {
         }
         if self.is_gone() {
             record.state = MemoryState::Active;
+        }
+        // the file is there: the entry follows it again
+        if self.is_gone() || self.is_kept() {
             record.decision_note = None;
         }
         if record == self.0 {
@@ -1599,11 +1611,30 @@ mod tests {
     }
 
     #[test]
-    fn restoring_a_gone_entry_ends_the_claim_of_the_sync() {
+    fn restoring_a_gone_entry_keeps_it_while_its_file_is_missing() {
         let gone = file_entry("h1").gone(at(20)).unwrap();
-        let restored = gone.restored(at(30)).unwrap();
-        assert_eq!(restored.record().decision_note, None);
-        let archived_again = restored.archived(at(40)).unwrap();
-        assert!(!archived_again.is_gone());
+        let kept = gone.restored(at(30)).unwrap();
+        assert!(kept.is_kept());
+        assert_eq!(kept.record().state, MemoryState::Active);
+        assert_eq!(
+            kept.record().decision_note.as_deref(),
+            Some(SOURCE_KEPT_NOTE)
+        );
+        assert!(kept.gone(at(40)).is_none());
+        let archived = kept.archived(at(50)).unwrap();
+        assert!(!archived.is_gone() && !archived.is_kept());
+    }
+
+    #[test]
+    fn a_kept_entry_follows_its_file_again_once_the_file_is_back() {
+        let kept = file_entry("h1")
+            .gone(at(20))
+            .unwrap()
+            .restored(at(30))
+            .unwrap();
+        let back = kept.synced(&file("Old title", "Old body"), "h1", at(40));
+        assert!(!back.is_kept());
+        assert_eq!(back.record().decision_note, None);
+        assert!(back.gone(at(50)).is_some());
     }
 }

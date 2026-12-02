@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use nullradix_domain::{
     FolderRules, Id, MemoryDraft, MemoryEntry, MemoryScope, MemorySource, MemorySourceChanges,
     MemorySourceKind, MemoryState, SOURCE_FILES_MAX, SourceError, Timestamp, Validity, Version,
-    content_hash, parse_source_file, source_error_text, source_path,
+    content_hash, parse_source_file, source_error_text, source_path, source_path_key,
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -85,6 +85,8 @@ pub struct FileListing {
     pub skipped: Vec<String>,
     /// Entries left out because their name is not text.
     pub unnamed: u64,
+    /// Folders and entries that could not be read or vanished during the walk.
+    pub problems: u64,
     /// The walk stopped at a limit before it saw everything.
     pub truncated: bool,
 }
@@ -288,10 +290,33 @@ impl MemorySourceService {
         let kind = MemorySourceKind::parse(&input.kind).map_err(|error| source_invalid(&error))?;
         let path = source_path(&input.path).map_err(|error| source_invalid(&error))?;
         let scope = self.memory.scope(&input.scope).await?;
+        self.refuse_known_path(&path, None).await?;
         let source = MemorySource::new(self.ids.next(), kind, path, scope, self.clock.now());
+        let id = source.id();
         let change = self.sources.insert(&source).await?;
         self.signal.notify(&change);
-        self.stored(source.id()).await
+        // the entries are there when the person sees the source; a failure shows on the source
+        if let Err(error) = self.sync_source(id).await {
+            tracing::warn!(%error, source = %id, "cannot sync a new memory source");
+        }
+        self.stored(id).await
+    }
+
+    /// Refuses a path another source has, with Windows paths compared without letter case.
+    async fn refuse_known_path(
+        &self,
+        path: &str,
+        own: Option<Id<MemorySource>>,
+    ) -> Result<(), AppError> {
+        let key = source_path_key(path);
+        let taken = self.sources.list().await?.into_iter().any(|view| {
+            let record = view.source.record();
+            Some(record.id) != own && source_path_key(&record.path) == key
+        });
+        if taken {
+            return Err(path_taken(path));
+        }
+        Ok(())
     }
 
     pub async fn update(
@@ -322,6 +347,9 @@ impl MemorySourceService {
         let current = self.stored(id).await?.source;
         if current.record().version != expected {
             return Err(AppError::version_conflict("memory source", id));
+        }
+        if let Some(path) = &changes.path {
+            self.refuse_known_path(path, Some(id)).await?;
         }
         let next = current.edited(changes, self.clock.now());
         if next != current {
@@ -358,7 +386,25 @@ impl MemorySourceService {
     async fn sync_source(&self, id: Id<MemorySource>) -> Result<SyncOutcome, AppError> {
         let _running = Running::acquire(&self.running, id).ok_or_else(|| running(id))?;
         let view = self.stored(id).await?;
-        let (report, warning) = match self.run(&view.source).await? {
+        let ran = match self.run(&view.source).await {
+            Ok(ran) => ran,
+            Err(error) => {
+                // a failed sync leaves its mark on the source too
+                let record = SyncRecord {
+                    at: self.clock.now(),
+                    synced: false,
+                    error: Some(source_error_text(&format!(
+                        "The sync failed: {}",
+                        error.code()
+                    ))),
+                };
+                if let Err(next) = self.finish(id, &record).await {
+                    tracing::warn!(error = %next, source = %id, "cannot record a failed sync");
+                }
+                return Err(error);
+            }
+        };
+        let (report, warning) = match ran {
             Ok(done) => done,
             Err(problem) => {
                 let record = SyncRecord {
@@ -412,7 +458,8 @@ impl MemorySourceService {
             .collect();
         let mut report = SyncReport {
             skipped: listing.skipped.len() as u64 + listing.unnamed,
-            truncated: listing.truncated,
+            // a walk with unread parts saw as little as one cut short
+            truncated: listing.truncated || listing.problems > 0,
             ..SyncReport::default()
         };
         let mut seen: HashSet<&str> = listing.skipped.iter().map(String::as_str).collect();
@@ -430,7 +477,7 @@ impl MemorySourceService {
                 }
             }
         }
-        if !listing.truncated {
+        if !report.truncated {
             for state in known.values() {
                 if state.state == MemoryState::Active && !seen.contains(state.path.as_str()) {
                     self.archive_gone(record.id, &state.path, &mut report)
@@ -438,15 +485,25 @@ impl MemorySourceService {
                 }
             }
         }
-        let warning = match (report.truncated, report.skipped) {
-            (true, _) => Some(format!(
+        let mut notes = Vec::new();
+        if listing.truncated {
+            notes.push(format!(
                 "More than {SOURCE_FILES_MAX} files or folders: the rest is ignored."
-            )),
-            (false, 0) => None,
-            (false, skipped) => Some(format!(
-                "{skipped} files skipped: too large, not plain text or not valid entries."
-            )),
-        };
+            ));
+        }
+        if listing.problems > 0 {
+            notes.push(format!(
+                "{} folders or files could not be read: nothing was archived.",
+                listing.problems
+            ));
+        }
+        if report.skipped > 0 {
+            notes.push(format!(
+                "{} files skipped: too large, not plain text or not valid entries.",
+                report.skipped
+            ));
+        }
+        let warning = (!notes.is_empty()).then(|| notes.join(" "));
         Ok(Ok((report, warning)))
     }
 
@@ -460,7 +517,10 @@ impl MemorySourceService {
         report: &mut SyncReport,
     ) -> Result<(), AppError> {
         let hash = content_hash(text);
-        if known.is_some_and(|state| state.hash == hash && state.state == MemoryState::Active) {
+        let unchanged = |state: &SourceFileState| {
+            state.hash == hash && state.state == MemoryState::Active && !state.kept
+        };
+        if known.is_some_and(unchanged) {
             report.unchanged += 1;
             return Ok(());
         }

@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use nullradix_app::AppError;
 use nullradix_app::memory::{IMPORT_MAX, ImportReport, ScopeInput, import_too_large};
 use nullradix_app::memory_sources::{
@@ -16,7 +17,8 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::AgentContext;
-use crate::memory::{MemoryScopeDto, actor};
+use crate::body_guard::unreadable;
+use crate::memory::{MemoryScopeDto, actor, scope_filter_of};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -377,23 +379,46 @@ pub(crate) async fn sync_memory_source(
     Ok(Json(outcome.into()))
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct ExportQuery {
+    /// `global`, `project` with `project` or `board` with `board`; everything when left out.
+    #[param(value_type = Option<MemoryScopeDto>)]
+    scope: Option<String>,
+    /// Entries of this project id or key, its boards included; not together with `board`.
+    project: Option<String>,
+    /// Entries of this board id; not together with `project`.
+    board: Option<String>,
+}
+
 #[utoipa::path(
     get,
     path = "/memory/export",
     tag = "memory",
+    params(ExportQuery),
     responses(
-        (status = 200, description = "Every entry that is not rejected as one Markdown document", content_type = "text/markdown", body = String),
+        (status = 200, description = "The entries that are not rejected as one Markdown document of at most 64 MiB", content_type = "text/markdown", body = String),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
+        (status = 422, description = "Bad scope, or `memory-export-too-large`: narrow it with the filters", body = Problem),
     )
 )]
 pub(crate) async fn export_memory(
     State(state): State<ApiState>,
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
+    ApiQuery(query): ApiQuery<ExportQuery>,
 ) -> Result<Response, ApiError> {
     let person = actor(&state, context, &headers).await?;
-    let text = state.memory.export(&person).await?;
+    person.require_person("exporting memory entries")?;
+    let scope = scope_filter_of(
+        &state,
+        query.scope.as_deref(),
+        query.project.as_deref(),
+        query.board.as_deref(),
+    )
+    .await?;
+    let text = state.memory.export(&person, scope).await?;
     Ok((
         [
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
@@ -407,13 +432,47 @@ pub(crate) async fn export_memory(
         .into_response())
 }
 
+/// Why an import body was not taken: a refusal of the daemon, or a body broken off.
+enum BodyFailure {
+    Refused(ApiError),
+    Broken,
+}
+
+impl IntoResponse for BodyFailure {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Refused(error) => error.into_response(),
+            Self::Broken => unreadable(),
+        }
+    }
+}
+
+/// The body up to `limit` bytes, or nothing kept when `keep` is false; more is the import cap.
+async fn read_body(body: Body, limit: usize, keep: bool) -> Result<Vec<u8>, BodyFailure> {
+    let mut stream = body.into_data_stream();
+    let mut bytes = Vec::new();
+    let mut seen = 0usize;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| BodyFailure::Broken)?;
+        seen += chunk.len();
+        if seen > limit {
+            return Err(BodyFailure::Refused(import_too_large().into()));
+        }
+        if keep {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    Ok(bytes)
+}
+
 #[utoipa::path(
     post,
     path = "/memory/import",
     tag = "memory",
-    request_body(content = String, content_type = "text/markdown", description = "An export document of at most 8 MiB"),
+    request_body(content = String, content_type = "text/markdown", description = "An export document of at most 64 MiB"),
     responses(
         (status = 200, body = MemoryImportDto),
+        (status = 400, description = "`request-body-unreadable`: the body was broken off", body = Problem),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 422, description = "`memory-import-too-large` or `memory-import-invalid`", body = Problem),
@@ -424,13 +483,125 @@ pub(crate) async fn import_memory(
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
     body: Body,
-) -> Result<Json<MemoryImportDto>, ApiError> {
-    let person = actor(&state, context, &headers).await?;
-    // a refused agent gets its answer before the body is read
-    person.require_person("importing memory entries")?;
-    let bytes = axum::body::to_bytes(body, IMPORT_MAX + 1)
+) -> Result<Json<MemoryImportDto>, Response> {
+    let person = actor(&state, context, &headers)
         .await
-        .map_err(|_| import_too_large())?;
-    let report = state.memory.import(&person, bytes.to_vec()).await?;
+        .map_err(|error| ApiError::from(error).into_response())?;
+    if let Err(error) = person.require_person("importing memory entries") {
+        // the refused body is read and dropped, so a large one does not cut the answer off
+        let _ = read_body(body, IMPORT_MAX, false).await;
+        return Err(ApiError::from(error).into_response());
+    }
+    let bytes = read_body(body, IMPORT_MAX, true)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let report = state
+        .memory
+        .import(&person, bytes)
+        .await
+        .map_err(|error| ApiError::from(error).into_response())?;
     Ok(Json(report.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use axum::http::{Request, header};
+    use nullradix_app::memory::IMPORT_MAX;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+    use tower::ServiceExt;
+
+    use crate::Limits;
+    use crate::server::wire::{read_response, start};
+    use crate::tests::{bearer, send, test_api};
+
+    fn import(token: &nullradix_app::auth::Secret, body: Body) -> Request<Body> {
+        bearer(Request::post("/api/v1/memory/import"), token)
+            .header(header::CONTENT_TYPE, "text/markdown")
+            .body(body)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_import_of_exactly_the_cap_is_read_and_one_byte_more_is_refused() {
+        let api = test_api().await;
+        let exact = Body::from(vec![b' '; IMPORT_MAX]);
+        let (status, _, json) = send(&api.router, import(&api.token, exact)).await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["added"], 0);
+        let over = Body::from(vec![b' '; IMPORT_MAX + 1]);
+        let (status, _, json) = send(&api.router, import(&api.token, over)).await;
+        assert_eq!(status, 422);
+        assert_eq!(json["code"], "memory-import-too-large");
+    }
+
+    #[tokio::test]
+    async fn a_body_broken_off_is_unreadable_and_no_import_too_large() {
+        let api = test_api().await;
+        let broken = Body::from_stream(futures_util::stream::iter([
+            Ok(axum::body::Bytes::from_static(b"text")),
+            Err(std::io::Error::other("cut")),
+        ]));
+        let (status, _, json) = send(&api.router, import(&api.token, broken)).await;
+        assert_eq!(status, 400);
+        assert_eq!(json["code"], "request-body-unreadable");
+    }
+
+    #[tokio::test]
+    async fn an_agent_refused_for_a_large_body_still_gets_its_answer() {
+        let api = test_api().await;
+        let address = start(api.router, Limits::default()).await;
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let body = vec![b'x'; 3 * 1024 * 1024];
+        let head = format!(
+            "POST /api/v1/memory/import HTTP/1.1\r\nHost: 127.0.0.1:4711\r\n\
+             Authorization: Bearer {}\r\nX-Nullradix-Session: s-1\r\n\
+             Content-Type: text/markdown\r\nContent-Length: {}\r\n\r\n",
+            api.token.expose(),
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        // the body goes after the head; a server that answered without reading it may reset
+        let _ = stream.write_all(&body).await;
+        let answer = tokio::time::timeout(Duration::from_secs(10), read_response(&mut stream))
+            .await
+            .unwrap();
+        assert_eq!(answer.as_deref(), Some("HTTP/1.1 403 Forbidden"));
+    }
+
+    #[tokio::test]
+    async fn an_export_names_its_filters_and_refuses_a_bad_one() {
+        let api = test_api().await;
+        let request = |query: &str| {
+            bearer(
+                Request::get(format!("/api/v1/memory/export{query}")),
+                &api.token,
+            )
+            .body(Body::empty())
+            .unwrap()
+        };
+        let ok = api
+            .router
+            .clone()
+            .oneshot(request("?scope=global"))
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), 200);
+        let kind = ok
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(kind.starts_with("text/markdown"), "{kind}");
+        let (status, _, json) = send(&api.router, request("?scope=nowhere")).await;
+        assert_eq!(status, 422);
+        assert_eq!(json["code"], "memory-scope-invalid");
+        let (status, _, json) = send(&api.router, request("?project=NOPE")).await;
+        assert_eq!(status, 422);
+        assert_eq!(json["code"], "memory-scope-invalid");
+    }
 }

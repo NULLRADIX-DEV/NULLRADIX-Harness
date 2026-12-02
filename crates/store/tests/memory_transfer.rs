@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    IMPORT_MAX, MemoryActor, MemoryFilter, MemoryInput, MemoryService, ScopeInput,
+    IMPORT_MAX, MemoryActor, MemoryFilter, MemoryInput, MemoryService, ScopeFilter, ScopeInput,
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{ChangeSignal, SystemClock, UuidV7Generator};
@@ -137,7 +137,7 @@ async fn bodies_with_marker_lines_and_backslashes_survive_export_and_import() {
     for (n, body) in TRICKY.iter().enumerate() {
         ids.push(create(&fx, &entry("global", "knowledge", &format!("T{n}"), body)).await);
     }
-    let text = fx.memory.export(&PERSON).await.unwrap();
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
     assert_eq!(marker_lines(&text), TRICKY.len());
     for id in &ids {
         let version = fx
@@ -182,7 +182,7 @@ async fn an_import_updates_by_id_adds_the_rest_and_counts_each() {
     let removed = create(&fx, &entry("global", "knowledge", "Removed", "gone soon")).await;
     let project_id = create(&fx, &project).await;
     let board_id = create(&fx, &board).await;
-    let text = fx.memory.export(&PERSON).await.unwrap();
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
     assert!(text.contains("\"project\":\"ARC\""));
     assert!(text.contains(&format!("\"board\":\"{}\"", fx.board)));
     let version = |id: &str| {
@@ -285,7 +285,7 @@ async fn export_holds_every_entry_but_rejected_ones_and_import_keeps_states() {
         )
         .await
         .unwrap();
-    let text = fx.memory.export(&PERSON).await.unwrap();
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
     assert_eq!(marker_lines(&text), 3);
     assert!(!text.contains("Rejected one"));
     assert!(text.contains("\"state\":\"archived\""));
@@ -373,7 +373,11 @@ async fn a_scope_that_does_not_exist_here_skips_its_block_and_a_project_key_maps
     create(&source, &entry("global", "knowledge", "Global", "g")).await;
     create(&source, &project).await;
     create(&source, &board).await;
-    let text = source.memory.export(&PERSON).await.unwrap();
+    let text = source
+        .memory
+        .export(&PERSON, ScopeFilter::Any)
+        .await
+        .unwrap();
     // a second installation has the project key but other ids
     let other = fixture().await;
     assert_ne!(other.project, source.project);
@@ -403,7 +407,7 @@ async fn a_scope_that_does_not_exist_here_skips_its_block_and_a_project_key_maps
 }
 
 #[tokio::test]
-async fn an_import_is_capped_at_8_mib_and_must_be_text() {
+async fn an_import_is_capped_at_64_mib_and_must_be_text() {
     let fx = fixture().await;
     let exact = vec![b' '; IMPORT_MAX];
     let report = fx.memory.import(&PERSON, exact).await.unwrap();
@@ -423,11 +427,113 @@ async fn an_import_is_capped_at_8_mib_and_must_be_text() {
 #[tokio::test]
 async fn an_empty_installation_exports_a_document_without_entries() {
     let fx = fixture().await;
-    let text = fx.memory.export(&PERSON).await.unwrap();
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
     assert_eq!(marker_lines(&text), 0);
     let report = fx.memory.import(&PERSON, text.into_bytes()).await.unwrap();
     assert_eq!(
         report.added + report.updated + report.unchanged + report.skipped,
         0
     );
+}
+
+#[tokio::test]
+async fn an_export_can_be_narrowed_to_global_a_project_with_its_boards_or_a_board() {
+    let fx = fixture().await;
+    let mut project = entry("project", "knowledge", "In project", "p");
+    project.scope.project = Some(String::from("ARC"));
+    let mut board = entry("board", "knowledge", "On board", "b");
+    board.scope.board = Some(fx.board.to_string());
+    create(&fx, &entry("global", "knowledge", "Global one", "g")).await;
+    create(&fx, &project).await;
+    create(&fx, &board).await;
+    let titles = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| line.starts_with("<!-- memory "))
+            .map(|line| {
+                let start = line.find("\"title\":\"").unwrap() + 9;
+                line[start..].split('"').next().unwrap().to_owned()
+            })
+            .collect()
+    };
+    let export = |scope| {
+        let memory = &fx.memory;
+        async move { memory.export(&PERSON, scope).await.unwrap() }
+    };
+    assert_eq!(titles(&export(ScopeFilter::Any).await).len(), 3);
+    assert_eq!(titles(&export(ScopeFilter::Global).await), ["Global one"]);
+    assert_eq!(
+        titles(&export(ScopeFilter::Project(fx.project)).await),
+        ["In project", "On board"]
+    );
+    assert_eq!(
+        titles(&export(ScopeFilter::Board(fx.board)).await),
+        ["On board"]
+    );
+}
+
+#[tokio::test]
+async fn an_export_of_more_than_64_mib_is_refused_and_one_just_under_is_written() {
+    let fx = fixture().await;
+    let kib = |n: usize| "x".repeat(n * 1024);
+    // 255 entries of 256 KiB and their headers stay under 64 MiB
+    for n in 0..255 {
+        create(
+            &fx,
+            &entry("global", "knowledge", &format!("Big {n}"), &kib(256)),
+        )
+        .await;
+    }
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
+    assert!(text.len() < 64 * 1024 * 1024);
+    assert!(text.len() > 63 * 1024 * 1024);
+    for n in 255..257 {
+        create(
+            &fx,
+            &entry("global", "knowledge", &format!("Big {n}"), &kib(256)),
+        )
+        .await;
+    }
+    let error = fx
+        .memory
+        .export(&PERSON, ScopeFilter::Any)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "memory-export-too-large");
+    assert!(error.message().contains("scope=global"));
+    // a narrower export of the same entries goes through
+    let none = fx
+        .memory
+        .export(&PERSON, ScopeFilter::Project(fx.project))
+        .await
+        .unwrap();
+    assert_eq!(marker_lines(&none), 0);
+}
+
+#[tokio::test]
+async fn a_block_naming_a_project_or_board_without_a_scope_gets_that_scope() {
+    let fx = fixture().await;
+    let doc = format!(
+        "<!-- memory {{\"id\":\"00000000-0000-7000-8000-000000000001\",\"project\":\"ARC\",\"kind\":\"rule\",\"title\":\"P\"}} -->\np\n<!-- /memory -->\n\
+         <!-- memory {{\"id\":\"00000000-0000-7000-8000-000000000002\",\"board\":\"{}\",\"kind\":\"rule\",\"title\":\"B\"}} -->\nb\n<!-- /memory -->\n\
+         <!-- memory {{\"id\":\"00000000-0000-7000-8000-000000000003\",\"kind\":\"rule\",\"title\":\"G\"}} -->\ng\n<!-- /memory -->\n",
+        fx.board
+    );
+    let report = fx.memory.import(&PERSON, doc.into_bytes()).await.unwrap();
+    assert_eq!((report.added, report.skipped), (3, 0));
+    let scope_of = |n: u32| {
+        let memory = &fx.memory;
+        async move {
+            memory
+                .get(&PERSON, &format!("00000000-0000-7000-8000-{n:012}"))
+                .await
+                .unwrap()
+                .entry
+                .record()
+                .scope
+        }
+    };
+    assert_eq!(scope_of(1).await.project(), Some(fx.project));
+    assert_eq!(scope_of(1).await.board(), None);
+    assert_eq!(scope_of(2).await.board(), Some(fx.board));
+    assert_eq!(scope_of(3).await.project(), None);
 }

@@ -751,7 +751,8 @@ impl MemoryRepository for Store {
         let source = source.as_uuid();
         let rows = sqlx::query!(
             r#"SELECT id AS "id: Uuid", source_path AS "path!: String",
-                   source_hash AS "hash!: String", state
+                   source_hash AS "hash!: String", state,
+                   (state = 'active' AND decision_note IS NOT NULL) AS "kept!: bool"
                FROM memory_entries
                WHERE source_id = ? AND source_path IS NOT NULL AND source_hash IS NOT NULL
                ORDER BY seq"#,
@@ -767,24 +768,38 @@ impl MemoryRepository for Store {
                     path: row.path,
                     hash: row.hash,
                     state: MemoryState::parse(&row.state).map_err(|_| corrupt("state"))?,
+                    kept: row.kept,
                 })
             })
             .collect()
     }
 
-    async fn export_entries(&self) -> Result<Vec<MemoryView>, AppError> {
+    async fn export_entries(&self, scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError> {
+        let filter = MemoryFilter {
+            scope,
+            ..MemoryFilter::default()
+        };
+        let mut builder = QueryBuilder::<Sqlite>::new(
+            "SELECT m.seq FROM memory_entries m WHERE m.state <> 'rejected'",
+        );
+        push_conditions(&mut builder, &filter);
+        builder.push(" ORDER BY m.seq");
         let mut read = self.reader.begin().await.map_err(database)?;
-        let seqs = sqlx::query_scalar!(
-            r#"SELECT seq AS "seq!: i64" FROM memory_entries WHERE state <> 'rejected' ORDER BY seq"#
-        )
-        .fetch_all(&mut *read)
-        .await
-        .map_err(database)?;
-        let mut views_read = Vec::with_capacity(seqs.len());
+        let rows = builder
+            .build()
+            .fetch_all(&mut *read)
+            .await
+            .map_err(database)?;
+        let seqs = rows
+            .iter()
+            .map(|row| row.try_get::<i64, _>(0))
+            .collect::<Result<Vec<i64>, _>>()
+            .map_err(database)?;
+        let mut loaded = Vec::with_capacity(seqs.len());
         for chunk in seqs.chunks(EXPORT_CHUNK) {
-            views_read.extend(views(&mut read, chunk).await?);
+            loaded.extend(views(&mut read, chunk).await?);
         }
         read.commit().await.map_err(database)?;
-        Ok(views_read)
+        Ok(loaded)
     }
 }

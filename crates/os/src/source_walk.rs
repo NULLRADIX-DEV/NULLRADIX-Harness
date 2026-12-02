@@ -1,5 +1,6 @@
 //! Lists and reads the Markdown files of a folder without following links.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -27,6 +28,8 @@ pub struct Walked {
     pub skipped: Vec<String>,
     /// Entries whose name is not UTF-8.
     pub unnamed: u64,
+    /// Folders and entries that could not be read, or vanished during the walk.
+    pub problems: u64,
     /// A limit stopped the walk before it saw everything.
     pub truncated: bool,
 }
@@ -53,6 +56,60 @@ pub enum ReadText {
     Gone,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    File,
+    Dir,
+    Link,
+    Other,
+}
+
+/// One entry of a folder as a walk sees it.
+struct Child {
+    name: OsString,
+    path: PathBuf,
+    kind: io::Result<Kind>,
+}
+
+/// The folders a walk reads; the real one is the disk.
+trait Folders {
+    /// The entries of `dir`; one that cannot be read is an error of its own.
+    fn children(&self, dir: &Path) -> io::Result<Vec<io::Result<Child>>>;
+    fn size(&self, file: &Path) -> io::Result<u64>;
+}
+
+struct Disk;
+
+impl Folders for Disk {
+    fn children(&self, dir: &Path) -> io::Result<Vec<io::Result<Child>>> {
+        Ok(fs::read_dir(dir)?
+            .map(|entry| {
+                let entry = entry?;
+                let kind = entry.file_type().map(|kind| {
+                    if kind.is_symlink() {
+                        Kind::Link
+                    } else if kind.is_dir() {
+                        Kind::Dir
+                    } else if kind.is_file() {
+                        Kind::File
+                    } else {
+                        Kind::Other
+                    }
+                });
+                Ok(Child {
+                    name: entry.file_name(),
+                    path: entry.path(),
+                    kind,
+                })
+            })
+            .collect())
+    }
+
+    fn size(&self, file: &Path) -> io::Result<u64> {
+        Ok(fs::symlink_metadata(file)?.len())
+    }
+}
+
 fn matches_name(name: &str, list: &[&str]) -> bool {
     list.iter().any(|item| item.eq_ignore_ascii_case(name))
 }
@@ -64,7 +121,7 @@ fn is_markdown(name: &str) -> bool {
             .is_some_and(|end| end.eq_ignore_ascii_case(".md"))
 }
 
-/// The `*.md` files below `root`: no link is followed and the walk uses no recursion.
+/// The `*.md` files below `root`, no link followed; unreadable parts count in `problems`.
 pub fn walk_markdown(root: &Path, rules: &WalkRules<'_>) -> Result<Walked, WalkError> {
     let meta = match fs::symlink_metadata(root) {
         Ok(meta) => meta,
@@ -77,6 +134,10 @@ pub fn walk_markdown(root: &Path, rules: &WalkRules<'_>) -> Result<Walked, WalkE
     if !meta.is_dir() {
         return Err(WalkError::NotFolder);
     }
+    walk_on(&Disk, root, rules)
+}
+
+fn walk_on(folders: &dyn Folders, root: &Path, rules: &WalkRules<'_>) -> Result<Walked, WalkError> {
     let root_name = root
         .file_name()
         .and_then(|name| name.to_str())
@@ -90,10 +151,24 @@ pub fn walk_markdown(root: &Path, rules: &WalkRules<'_>) -> Result<Walked, WalkE
     let mut pending: Vec<(PathBuf, String, bool)> =
         vec![(root.to_path_buf(), String::new(), inside)];
     while let Some((dir, prefix, inside)) = pending.pop() {
-        let mut children: Vec<_> = fs::read_dir(&dir)?.collect::<Result<_, _>>()?;
-        children.sort_by_key(fs::DirEntry::file_name);
-        // pushed in reverse so folders come off the stack in name order
-        let mut folders = Vec::new();
+        let listed = match folders.children(&dir) {
+            Ok(listed) => listed,
+            // the folder the person named must be readable; one below it may not be
+            Err(error) if dir == root => return Err(error.into()),
+            Err(_) => {
+                walked.problems += 1;
+                continue;
+            }
+        };
+        let mut children = Vec::with_capacity(listed.len());
+        for child in listed {
+            match child {
+                Ok(child) => children.push(child),
+                Err(_) => walked.problems += 1,
+            }
+        }
+        children.sort_by(|left, right| left.name.cmp(&right.name));
+        let mut subfolders = Vec::new();
         for child in children {
             looked += 1;
             if looked > rules.max_entries {
@@ -101,77 +176,137 @@ pub fn walk_markdown(root: &Path, rules: &WalkRules<'_>) -> Result<Walked, WalkE
                 walked.files.sort();
                 return Ok(walked);
             }
-            let Ok(name) = child.file_name().into_string() else {
+            let Ok(name) = child.name.into_string() else {
                 walked.unnamed += 1;
                 continue;
             };
-            let kind = child.file_type()?;
-            if kind.is_symlink() {
+            let Ok(kind) = child.kind else {
+                walked.problems += 1;
                 continue;
-            }
+            };
             let relative = if prefix.is_empty() {
                 name.clone()
             } else {
                 format!("{prefix}/{name}")
             };
-            if kind.is_dir() {
-                if !matches_name(&name, rules.skip_dirs) {
-                    let here = inside
-                        || rules
-                            .only_in_dir
-                            .is_some_and(|only| only.eq_ignore_ascii_case(&name));
-                    folders.push((child.path(), relative, here));
+            match kind {
+                Kind::Link | Kind::Other => {}
+                Kind::Dir => {
+                    if !matches_name(&name, rules.skip_dirs) {
+                        let here = inside
+                            || rules
+                                .only_in_dir
+                                .is_some_and(|only| only.eq_ignore_ascii_case(&name));
+                        subfolders.push((child.path, relative, here));
+                    }
                 }
-                continue;
-            }
-            if !kind.is_file()
-                || !inside
-                || !is_markdown(&name)
-                || matches_name(&name, rules.skip_files)
-            {
-                continue;
-            }
-            if child.metadata()?.len() > rules.max_bytes {
-                walked.skipped.push(relative);
-            } else if walked.files.len() >= rules.max_files {
-                walked.truncated = true;
-                walked.files.sort();
-                return Ok(walked);
-            } else {
-                walked.files.push(relative);
+                Kind::File => {
+                    if !inside || !is_markdown(&name) || matches_name(&name, rules.skip_files) {
+                        continue;
+                    }
+                    match folders.size(&child.path) {
+                        Ok(size) if size > rules.max_bytes => walked.skipped.push(relative),
+                        Ok(_) if walked.files.len() >= rules.max_files => {
+                            walked.truncated = true;
+                            walked.files.sort();
+                            return Ok(walked);
+                        }
+                        Ok(_) => walked.files.push(relative),
+                        Err(_) => walked.problems += 1,
+                    }
+                }
             }
         }
-        pending.extend(folders.into_iter().rev());
+        pending.extend(subfolders.into_iter().rev());
     }
     walked.files.sort();
     Ok(walked)
 }
 
-/// The file at `relative` below `root` as text; `relative` holds plain names only.
+/// The file at `relative` below `root` as text; the root and its folders must be no links.
 pub fn read_markdown(root: &Path, relative: &str, max_bytes: u64) -> io::Result<ReadText> {
+    match fs::symlink_metadata(root) {
+        Ok(meta) if meta.file_type().is_symlink() => return Ok(ReadText::Gone),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ReadText::Gone),
+        Err(error) => return Err(error),
+    }
+    let names: Vec<Component<'_>> = Path::new(relative).components().collect();
     let mut path = root.to_path_buf();
-    for part in Path::new(relative).components() {
-        match part {
-            Component::Normal(name) => path.push(name),
-            _ => return Ok(ReadText::Gone),
+    for (at, part) in names.iter().enumerate() {
+        let Component::Normal(name) = part else {
+            return Ok(ReadText::Gone);
+        };
+        path.push(name);
+        if at + 1 < names.len() {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+                Ok(_) => return Ok(ReadText::Gone),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(ReadText::Gone);
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
     read_file(&path, max_bytes)
 }
 
-/// The file `path` itself as text.
+/// `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself instead of what it points to.
+#[cfg(windows)]
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+/// `FILE_ATTRIBUTE_REPARSE_POINT`.
+#[cfg(windows)]
+const REPARSE_POINT: u32 = 0x0400;
+
+/// Opens `path` for reading without following a link in its last part.
+fn open_no_follow(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
+/// Whether an opened file is a plain file, no link and no folder.
+fn is_plain(file: &fs::File) -> io::Result<bool> {
+    let meta = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & REPARSE_POINT != 0 {
+            return Ok(false);
+        }
+    }
+    Ok(meta.is_file())
+}
+
+/// The file `path` itself as text; a link in its last part is never followed.
 pub fn read_file(path: &Path, max_bytes: u64) -> io::Result<ReadText> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ReadText::Gone),
-        Err(error) => return Err(error),
+    let file = match open_no_follow(path) {
+        Ok(file) => file,
+        Err(error) => {
+            // a link, a folder or nothing: tell them from a file that cannot be read
+            return match fs::symlink_metadata(path) {
+                Ok(meta) if meta.file_type().is_symlink() || meta.is_dir() => Ok(ReadText::Gone),
+                Err(gone) if gone.kind() == io::ErrorKind::NotFound => Ok(ReadText::Gone),
+                _ => Err(error),
+            };
+        }
     };
-    if !meta.is_file() || meta.file_type().is_symlink() {
+    if !is_plain(&file)? {
         return Ok(ReadText::Gone);
     }
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(max_bytes.saturating_add(1))
+    file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max_bytes {
         return Ok(ReadText::Skipped);
@@ -393,5 +528,163 @@ mod tests {
         let walked = walk_markdown(dir.path(), &RULES).unwrap();
         assert_eq!(walked.files, ["real.md"]);
         assert!(matches!(walk_markdown(&link, &RULES), Err(WalkError::Link)));
+    }
+
+    /// A name, its kind and its size or the error reading it.
+    type Entry = (&'static str, Kind, io::Result<u64>);
+
+    /// Folders in memory: a folder maps to its entries, a missing key cannot be read.
+    struct Faulty {
+        folders: Vec<(PathBuf, Vec<Entry>)>,
+    }
+
+    impl Folders for Faulty {
+        fn children(&self, dir: &Path) -> io::Result<Vec<io::Result<Child>>> {
+            let Some((_, entries)) = self.folders.iter().find(|(path, _)| path == dir) else {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            };
+            Ok(entries
+                .iter()
+                .map(|(name, kind, _)| {
+                    Ok(Child {
+                        name: OsString::from(name),
+                        path: dir.join(name),
+                        kind: Ok(*kind),
+                    })
+                })
+                .collect())
+        }
+
+        fn size(&self, file: &Path) -> io::Result<u64> {
+            let name = file.file_name().unwrap().to_str().unwrap();
+            let parent = file.parent().unwrap();
+            let (_, entries) = self
+                .folders
+                .iter()
+                .find(|(path, _)| path == parent)
+                .unwrap();
+            let (_, _, size) = entries.iter().find(|(entry, _, _)| *entry == name).unwrap();
+            match size {
+                Ok(size) => Ok(*size),
+                Err(error) => Err(io::Error::from(error.kind())),
+            }
+        }
+    }
+
+    #[test]
+    fn an_unreadable_folder_is_counted_and_the_rest_is_still_listed() {
+        let root = PathBuf::from("/repo");
+        let faulty = Faulty {
+            folders: vec![(
+                root.clone(),
+                vec![
+                    ("a.md", Kind::File, Ok(1)),
+                    ("locked", Kind::Dir, Ok(0)),
+                    ("z.md", Kind::File, Ok(1)),
+                ],
+            )],
+        };
+        let walked = walk_on(&faulty, &root, &RULES).unwrap();
+        assert_eq!(walked.files, ["a.md", "z.md"]);
+        assert_eq!(walked.problems, 1);
+        assert!(!walked.truncated);
+    }
+
+    #[test]
+    fn a_file_that_vanishes_during_the_walk_is_counted_not_fatal() {
+        let root = PathBuf::from("/repo");
+        let faulty = Faulty {
+            folders: vec![(
+                root.clone(),
+                vec![
+                    ("a.md", Kind::File, Ok(1)),
+                    (
+                        "gone.md",
+                        Kind::File,
+                        Err(io::Error::from(io::ErrorKind::NotFound)),
+                    ),
+                ],
+            )],
+        };
+        let walked = walk_on(&faulty, &root, &RULES).unwrap();
+        assert_eq!(walked.files, ["a.md"]);
+        assert_eq!(walked.problems, 1);
+    }
+
+    #[test]
+    fn the_folder_the_person_named_must_be_readable() {
+        let faulty = Faulty { folders: vec![] };
+        let error = walk_on(&faulty, Path::new("/repo"), &RULES).unwrap_err();
+        assert!(matches!(error, WalkError::Io(_)));
+    }
+
+    #[test]
+    fn a_link_in_a_folder_on_the_way_reads_as_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(outside.path(), "secret.md", "s");
+        touch(dir.path(), "real/a.md", "a");
+        make_dir_link(outside.path(), &dir.path().join("linked"));
+        assert_eq!(
+            read_markdown(dir.path(), "linked/secret.md", 100).unwrap(),
+            ReadText::Gone
+        );
+        assert_eq!(
+            read_markdown(dir.path(), "real/a.md", 100).unwrap(),
+            ReadText::Text(String::from("a"))
+        );
+    }
+
+    #[test]
+    fn a_link_as_the_root_reads_as_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(outside.path(), "secret.md", "s");
+        let link = dir.path().join("rootlink");
+        make_dir_link(outside.path(), &link);
+        assert_eq!(
+            read_markdown(&link, "secret.md", 100).unwrap(),
+            ReadText::Gone
+        );
+    }
+
+    #[cfg(unix)]
+    fn make_dir_link(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn make_dir_link(target: &Path, link: &Path) {
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_link_swapped_in_after_the_check_fails_without_following_it() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "secret.md", "s");
+        let link = dir.path().join("l.md");
+        std::os::unix::fs::symlink(dir.path().join("secret.md"), &link).unwrap();
+        assert!(open_no_follow(&link).is_err());
+        assert_eq!(read_file(&link, 100).unwrap(), ReadText::Gone);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "creating a file symlink needs the symlink privilege of Windows"]
+    fn opening_a_file_link_swapped_in_after_the_check_reads_as_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "secret.md", "s");
+        let link = dir.path().join("l.md");
+        std::os::windows::fs::symlink_file(dir.path().join("secret.md"), &link).unwrap();
+        assert_eq!(read_file(&link, 100).unwrap(), ReadText::Gone);
     }
 }

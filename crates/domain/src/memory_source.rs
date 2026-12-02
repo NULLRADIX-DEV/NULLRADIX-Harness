@@ -21,6 +21,8 @@ pub const SOURCE_FILE_BYTES_MAX: usize = crate::MEMORY_BODY_MAX;
 pub const SOURCE_ERROR_MAX: usize = 2000;
 /// Why an entry was archived: its file left the source.
 pub const SOURCE_GONE_NOTE: &str = "The file is gone from its source.";
+/// Why an active entry stays although its file is gone: the person restored it.
+pub const SOURCE_KEPT_NOTE: &str = "The person kept this entry although its file is gone.";
 const TITLE_UNITS: usize = 200;
 const FRONT_MATTER_LINES_MAX: usize = 100;
 const TITLE_FALLBACK: &str = "Untitled";
@@ -109,7 +111,37 @@ fn is_absolute(text: &str) -> bool {
     }
 }
 
-/// The trimmed absolute local path without trailing separators and within the length limit.
+/// Whether the text starts with a drive: `C:\` or `C:/`.
+fn is_drive_path(text: &str) -> bool {
+    let mut letters = text.chars();
+    matches!(
+        (letters.next(), letters.next(), letters.next()),
+        (Some(drive), Some(':'), Some(separator))
+            if drive.is_ascii_alphabetic() && is_separator(separator)
+    )
+}
+
+/// A drive path with an upper case drive, `\` between names and no empty names or end.
+fn drive_path(text: &str) -> String {
+    let drive = text[..1].to_ascii_uppercase();
+    let names: Vec<&str> = text[3..]
+        .split(is_separator)
+        .filter(|name| !name.is_empty())
+        .collect();
+    format!("{drive}:\\{}", names.join("\\"))
+}
+
+/// What two paths of sources must not share: Windows paths do not tell letter cases apart.
+#[must_use]
+pub fn source_path_key(path: &str) -> String {
+    if is_drive_path(path) {
+        path.to_lowercase()
+    } else {
+        path.to_owned()
+    }
+}
+
+/// The trimmed absolute local path in one spelling, within the length limit.
 pub fn source_path(text: &str) -> Result<String, SourceError> {
     let path = text.trim();
     if path.is_empty() {
@@ -129,6 +161,9 @@ pub fn source_path(text: &str) -> Result<String, SourceError> {
     }
     if !is_absolute(path) {
         return Err(SourceError::PathRelative);
+    }
+    if is_drive_path(path) {
+        return Ok(drive_path(path));
     }
     let trimmed = path.trim_end_matches(is_separator);
     // the filesystem root and a bare drive keep one separator
@@ -489,6 +524,26 @@ mod tests {
         assert_eq!(source_path("C:\\docs\\\\").unwrap(), "C:\\docs");
         assert_eq!(source_path("/").unwrap(), "/");
         assert_eq!(source_path("C:\\").unwrap(), "C:\\");
+    }
+
+    #[test]
+    fn a_windows_path_has_one_spelling_and_one_key_for_letter_case() {
+        for same in [
+            "C:\\Docs",
+            "c:\\Docs",
+            "C:/Docs/",
+            "c:/Docs//",
+            "C:\\\\Docs\\",
+        ] {
+            assert_eq!(source_path(same).unwrap(), "C:\\Docs", "{same}");
+        }
+        assert_eq!(source_path("d:/a//b/c/").unwrap(), "D:\\a\\b\\c");
+        assert_eq!(source_path("c:/").unwrap(), "C:\\");
+        assert_eq!(
+            source_path_key(&source_path("C:\\Docs").unwrap()),
+            source_path_key(&source_path("c:\\docs").unwrap())
+        );
+        assert_ne!(source_path_key("/srv/Docs"), source_path_key("/srv/docs"));
     }
 
     #[test]

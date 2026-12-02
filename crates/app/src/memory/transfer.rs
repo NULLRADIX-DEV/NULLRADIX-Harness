@@ -10,11 +10,13 @@ use nullradix_domain::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{MemoryActor, MemoryService, MemoryView, ScopeInput, field};
+use super::{MemoryActor, MemoryService, MemoryView, ScopeFilter, ScopeInput, field};
 use crate::{AppError, Change};
 
 /// Largest import document in bytes.
-pub const IMPORT_MAX: usize = 8 * 1024 * 1024;
+pub const IMPORT_MAX: usize = 64 * 1024 * 1024;
+/// Largest export document in bytes.
+const EXPORT_MAX: usize = 64 * 1024 * 1024;
 const OPEN: &str = "<!-- memory";
 const CLOSE: &str = "<!-- /memory";
 const TITLE: &str = "# NULLRADIX memory\n\n";
@@ -91,10 +93,20 @@ fn unescape_line(line: &str) -> &str {
     }
 }
 
-/// One Markdown document with every entry between its opening and closing marker.
-pub(super) fn render(views: &[MemoryView]) -> Result<String, serde_json::Error> {
+/// Why a document was not written.
+#[derive(Debug)]
+pub(super) enum RenderError {
+    TooLarge,
+    Json(serde_json::Error),
+}
+
+/// One Markdown document of at most `limit` bytes with every entry between its markers.
+pub(super) fn render(views: &[MemoryView], limit: usize) -> Result<String, RenderError> {
     let mut text = String::from(TITLE);
     for view in views {
+        if text.len() > limit {
+            return Err(RenderError::TooLarge);
+        }
         let record = view.entry.record();
         let header = Header {
             id: record.id.to_string(),
@@ -111,7 +123,7 @@ pub(super) fn render(views: &[MemoryView]) -> Result<String, serde_json::Error> 
         };
         text.push_str(OPEN);
         text.push(' ');
-        text.push_str(&serde_json::to_string(&header)?);
+        text.push_str(&serde_json::to_string(&header).map_err(RenderError::Json)?);
         text.push_str(" -->\n");
         for (n, line) in record.body.split('\n').enumerate() {
             if n > 0 {
@@ -122,6 +134,9 @@ pub(super) fn render(views: &[MemoryView]) -> Result<String, serde_json::Error> 
         text.push('\n');
         text.push_str(CLOSE);
         text.push_str(" -->\n\n");
+    }
+    if text.len() > limit {
+        return Err(RenderError::TooLarge);
     }
     Ok(text)
 }
@@ -195,6 +210,18 @@ pub fn import_too_large() -> AppError {
     )
 }
 
+#[must_use]
+pub fn export_too_large() -> AppError {
+    field(
+        "memory-export-too-large",
+        "scope",
+        format!(
+            "the export has more than {EXPORT_MAX} bytes; narrow it with scope=global, \
+             project=KEY or board=ID"
+        ),
+    )
+}
+
 fn not_text() -> AppError {
     field(
         "memory-import-invalid",
@@ -212,14 +239,31 @@ struct Prepared {
 type ScopeKey = (String, Option<String>, Option<String>);
 
 impl MemoryService {
-    /// Every entry that is not rejected as one Markdown document; the person only.
-    pub async fn export(&self, actor: &MemoryActor) -> Result<String, AppError> {
+    /// The entries of `scope` that are not rejected as one Markdown document; the person only.
+    pub async fn export(
+        &self,
+        actor: &MemoryActor,
+        scope: ScopeFilter,
+    ) -> Result<String, AppError> {
+        self.export_within(actor, scope, EXPORT_MAX).await
+    }
+
+    async fn export_within(
+        &self,
+        actor: &MemoryActor,
+        scope: ScopeFilter,
+        limit: usize,
+    ) -> Result<String, AppError> {
         actor.require_person("exporting memory entries")?;
-        let views = self.repository.export_entries().await?;
-        tokio::task::spawn_blocking(move || render(&views))
+        let views = self.repository.export_entries(scope).await?;
+        let rendered = tokio::task::spawn_blocking(move || render(&views, limit))
             .await
-            .map_err(AppError::internal)?
-            .map_err(AppError::internal)
+            .map_err(AppError::internal)?;
+        match rendered {
+            Ok(text) => Ok(text),
+            Err(RenderError::TooLarge) => Err(export_too_large()),
+            Err(RenderError::Json(error)) => Err(AppError::internal(error)),
+        }
     }
 
     /// The scope a block names, resolved once per distinct spelling; none when it is invalid.
@@ -228,14 +272,15 @@ impl MemoryService {
         cache: &mut HashMap<ScopeKey, Option<MemoryScope>>,
         fields: &Fields,
     ) -> Result<Option<MemoryScope>, AppError> {
-        let key = (
-            fields
-                .scope
-                .clone()
-                .unwrap_or_else(|| String::from("global")),
-            fields.project.clone(),
-            fields.board.clone(),
-        );
+        // a block that names a project or board but no scope means that scope
+        let scope = fields.scope.clone().unwrap_or_else(|| {
+            String::from(match (&fields.project, &fields.board) {
+                (_, Some(_)) => "board",
+                (Some(_), None) => "project",
+                (None, None) => "global",
+            })
+        });
+        let key = (scope, fields.project.clone(), fields.board.clone());
         if let Some(known) = cache.get(&key) {
             return Ok(*known);
         }
@@ -397,7 +442,7 @@ mod tests {
     }
 
     fn bodies_of(views: &[MemoryView]) -> Vec<String> {
-        let text = render(views).unwrap();
+        let text = render(views, usize::MAX).unwrap();
         parse(&text)
             .blocks
             .into_iter()
@@ -437,7 +482,7 @@ mod tests {
     fn a_marker_line_gets_one_more_backslash_and_other_lines_stay() {
         let body =
             "<!-- memory a\n\\<!-- /memory b\n\\\\<!-- memory c\nplain \\ line\nx <!-- memory";
-        let text = render(&[view(1, MemoryScope::Global, None, "T", body)]).unwrap();
+        let text = render(&[view(1, MemoryScope::Global, None, "T", body)], usize::MAX).unwrap();
         for line in [
             "\\<!-- memory a",
             "\\\\<!-- /memory b",
@@ -472,7 +517,7 @@ mod tests {
                 "b",
             ),
         ];
-        let text = render(&views).unwrap();
+        let text = render(&views, usize::MAX).unwrap();
         let heads: Vec<&str> = text.lines().filter(|l| l.starts_with(OPEN)).collect();
         assert_eq!(heads.len(), 3);
         assert!(heads[0].contains("\"scope\":\"global\"") && !heads[0].contains("project"));
@@ -491,7 +536,11 @@ mod tests {
     #[test]
     fn a_title_with_marker_text_stays_on_its_line() {
         let title = "ends with --> and <!-- /memory --> and \\ and \"quotes\"";
-        let text = render(&[view(1, MemoryScope::Global, None, title, "body")]).unwrap();
+        let text = render(
+            &[view(1, MemoryScope::Global, None, title, "body")],
+            usize::MAX,
+        )
+        .unwrap();
         let parsed = parse(&text);
         assert_eq!(parsed.damaged, 0);
         assert_eq!(parsed.blocks.len(), 1);
@@ -533,7 +582,7 @@ mod tests {
     #[test]
     fn an_empty_document_has_no_blocks() {
         assert!(parse("").blocks.is_empty());
-        let none = render(&[]).unwrap();
+        let none = render(&[], usize::MAX).unwrap();
         assert_eq!(none, TITLE);
         assert!(parse(&none).blocks.is_empty());
     }
@@ -543,5 +592,24 @@ mod tests {
         assert_eq!(import_too_large().code(), "memory-import-too-large");
         assert_eq!(import_too_large().fields()[0].field, "body");
         assert_eq!(not_text().code(), "memory-import-invalid");
+    }
+
+    #[test]
+    fn an_export_one_byte_over_the_limit_is_refused() {
+        let views = [view(1, MemoryScope::Global, None, "T", "body")];
+        let text = render(&views, usize::MAX).unwrap();
+        assert!(render(&views, text.len()).is_ok());
+        assert!(matches!(
+            render(&views, text.len() - 1),
+            Err(RenderError::TooLarge)
+        ));
+        assert_eq!(export_too_large().code(), "memory-export-too-large");
+        assert!(export_too_large().message().contains("scope=global"));
+    }
+
+    #[test]
+    fn the_caps_are_64_mib() {
+        assert_eq!(IMPORT_MAX, 64 * 1024 * 1024);
+        assert_eq!(EXPORT_MAX, 64 * 1024 * 1024);
     }
 }

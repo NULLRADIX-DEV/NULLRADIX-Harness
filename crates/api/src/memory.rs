@@ -395,9 +395,23 @@ fn parse_kind(text: Option<&str>) -> Result<Option<MemoryKind>, AppError> {
 }
 
 async fn scope_filter(state: &ApiState, query: &MemoryListQuery) -> Result<ScopeFilter, AppError> {
-    let project = query.project.as_deref();
-    let board = query.board.as_deref();
-    match (query.scope.as_deref(), project, board) {
+    scope_filter_of(
+        state,
+        query.scope.as_deref(),
+        query.project.as_deref(),
+        query.board.as_deref(),
+    )
+    .await
+}
+
+/// The scope filter of `scope`, `project` and `board` as a list or an export names them.
+pub(crate) async fn scope_filter_of(
+    state: &ApiState,
+    scope: Option<&str>,
+    project: Option<&str>,
+    board: Option<&str>,
+) -> Result<ScopeFilter, AppError> {
+    match (scope, project, board) {
         (_, Some(_), Some(_)) => Err(scope_refused(
             "board",
             "filter by a project or by a board, not both",
