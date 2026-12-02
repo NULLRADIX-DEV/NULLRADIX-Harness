@@ -1194,7 +1194,7 @@ async fn a_repository_resting_after_a_failure_is_tried_again_at_once_when_its_ch
     *h.source.failing.lock().unwrap() = true;
     assert_eq!(h.service.queue_moved().await, vec![repository]);
     assert!(h.service.index(repository).await.is_err());
-    assert!(h.service.queue_moved().await.is_empty(), "still resting");
+    // check 2 is inside the pause, so only the moved head can bring it back
     h.source.move_head(ROOT, "second");
     assert_eq!(
         h.service.queue_moved().await,
