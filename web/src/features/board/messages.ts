@@ -41,7 +41,10 @@ const TICKET_MESSAGES: ProblemMessages = {
 };
 
 // Text for a failed change of `ticket`; open dependencies are named.
-export function ticketProblem(error: unknown, ticket: Ticket): string | null {
+export function ticketProblem(
+  error: unknown,
+  ticket: Pick<Ticket, 'key' | 'dependsOpen'>,
+): string | null {
   if (error instanceof FieldConflict) {
     return `${error.label} changed in the meantime. Your text is kept; save again to replace it.`;
   }
