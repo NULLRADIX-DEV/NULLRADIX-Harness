@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { ACCOUNT_LABEL } from './labels';
 import { useSection, useSectionLabel } from '../settings/sectionContext';
 import { useUnsavedChanges } from '../settings/unsaved';
@@ -783,10 +785,28 @@ function AccountRow({
 }
 
 function AccountList() {
-  const { status, data } = useQuery(accountsQuery());
+  const accounts = useQuery(accountsQuery());
+  const { status, data } = accounts;
   const { data: usage } = useQuery(usageQuery());
-  if (status === 'pending') return <p className="muted">Loading accounts...</p>;
-  if (status === 'error') return <p className="form-error">Could not load the accounts.</p>;
+  if (status === 'pending') {
+    return (
+      <SkeletonGroup label="accounts" className="skeleton-stack">
+        <Skeleton variant="block" height="56px" />
+        <Skeleton variant="block" height="56px" />
+      </SkeletonGroup>
+    );
+  }
+  if (status === 'error') {
+    return (
+      <Alert
+        tone="danger"
+        title="Could not load the accounts."
+        onRetry={() => {
+          void accounts.refetch();
+        }}
+      />
+    );
+  }
   return (
     <ul className="account-tiles" aria-label="Accounts">
       {data.items.map((account) => (

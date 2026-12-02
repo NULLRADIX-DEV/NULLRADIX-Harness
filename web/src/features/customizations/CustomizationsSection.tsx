@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { CUSTOMIZATION_LABEL } from './labels';
 import { useSectionLabel } from '../settings/sectionContext';
 import { useState } from 'react';
@@ -271,9 +274,26 @@ export function CustomizationsSection() {
           }}
         />
       </div>
-      {customizations.isError && <FormError message="Could not load the customizations." />}
+      {customizations.isPending && (
+        <SkeletonGroup label="customizations" className="skeleton-stack">
+          <Skeleton variant="block" height="56px" />
+          <Skeleton variant="block" height="56px" />
+        </SkeletonGroup>
+      )}
+      {customizations.isError && (
+        <Alert
+          tone="danger"
+          title="Could not load the customizations."
+          onRetry={() => {
+            void customizations.refetch();
+          }}
+        />
+      )}
       {customizations.data && items.length === 0 && (
-        <p className="muted">Nothing is customized yet.</p>
+        <EmptyState
+          title="Nothing is customized yet."
+          hint="Customized files of the interface show up here."
+        />
       )}
       <ul className="customization-list" aria-label="Customizations">
         {items.map((item) => (

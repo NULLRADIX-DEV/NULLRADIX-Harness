@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { PROJECT_LABEL } from './labels';
 import { useSectionLabel } from '../settings/sectionContext';
 import { useId, useState } from 'react';
@@ -170,10 +173,32 @@ function ProjectRow({ project }: { project: Project }) {
 }
 
 function ProjectList() {
-  const { status, data } = useQuery(projectsQuery());
-  if (status === 'pending') return <p className="muted">Loading projects...</p>;
-  if (status === 'error') return <p className="form-error">Could not load the projects.</p>;
-  if (data.length === 0) return <p className="muted">No projects yet.</p>;
+  const projects = useQuery(projectsQuery());
+  const { status, data } = projects;
+  if (status === 'pending') {
+    return (
+      <SkeletonGroup label="projects" className="skeleton-stack">
+        <Skeleton variant="block" height="56px" />
+        <Skeleton variant="block" height="56px" />
+      </SkeletonGroup>
+    );
+  }
+  if (status === 'error') {
+    return (
+      <Alert
+        tone="danger"
+        title="Could not load the projects."
+        onRetry={() => {
+          void projects.refetch();
+        }}
+      />
+    );
+  }
+  if (data.length === 0) {
+    return (
+      <EmptyState title="No projects yet." hint="A project holds the boards of one codebase." />
+    );
+  }
   return (
     <ul className="project-list record-list" aria-label="Projects">
       {data.map((project) => (

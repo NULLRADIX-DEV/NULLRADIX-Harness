@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { THEME_LABEL } from './labels';
 import { useState } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
@@ -176,12 +179,26 @@ export function ThemesSection() {
           <AddIcon />
         </button>
       </div>
-      {themes.isError && <FormError message="Could not load the themes." />}
+      {themes.isPending && (
+        <SkeletonGroup label="themes" className="skeleton-stack">
+          <Skeleton variant="block" height="56px" />
+          <Skeleton variant="block" height="56px" />
+        </SkeletonGroup>
+      )}
+      {themes.isError && (
+        <Alert
+          tone="danger"
+          title="Could not load the themes."
+          onRetry={() => {
+            void themes.refetch();
+          }}
+        />
+      )}
       {themes.data && items.length === 0 && (
-        <p className="muted">
-          No theme package is installed. Install one from a {PACKAGE_EXTENSION} file or with
-          `nullradix theme install FILE`.
-        </p>
+        <EmptyState
+          title="No theme package is installed."
+          hint={`Install one from a ${PACKAGE_EXTENSION} file or with \`nullradix theme install FILE\`.`}
+        />
       )}
       <ul className="theme-list" aria-label={THEME_LABEL.installed}>
         {items.map((theme) => (

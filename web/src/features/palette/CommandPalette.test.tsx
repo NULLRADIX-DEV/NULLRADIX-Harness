@@ -19,6 +19,15 @@ function server() {
   });
   result.api.set('GET /api/v1/dispatcher', () => json(200, statusDto()));
   result.api.set('GET /api/v1/dispatcher/config', () => json(200, configView()));
+  // an empty inbox keeps the page from showing its own failure beside the one a test expects
+  result.api.set('GET /api/v1/me/inbox', () =>
+    json(200, {
+      items: [],
+      counts: { merge: 0, setup: 0, question: 0, accept: 0, blocked: 0, planning: 0, note: 0 },
+      total: 0,
+      orderVersion: 1,
+    }),
+  );
   return result;
 }
 

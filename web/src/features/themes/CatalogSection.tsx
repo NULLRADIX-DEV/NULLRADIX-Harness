@@ -1,4 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { THEME_LABEL } from './labels';
 import { useState } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
@@ -295,11 +298,26 @@ export function CatalogSection() {
           <AddIcon />
         </button>
       </div>
-      {sources.isError && <FormError message="Could not load the catalog sources." />}
+      {sources.isPending && (
+        <SkeletonGroup label="catalog sources" className="skeleton-stack">
+          <Skeleton variant="block" height="56px" />
+          <Skeleton variant="block" height="56px" />
+        </SkeletonGroup>
+      )}
+      {sources.isError && (
+        <Alert
+          tone="danger"
+          title="Could not load the catalog sources."
+          onRetry={() => {
+            void sources.refetch();
+          }}
+        />
+      )}
       {sources.data && items.length === 0 && (
-        <p className="muted">
-          No source yet. A source is the https address of an index file that lists themes.
-        </p>
+        <EmptyState
+          title="No source yet."
+          hint="A source is the https address of an index file that lists themes."
+        />
       )}
       <ul className="theme-list" aria-label="Catalog sources">
         {items.map((source) => (

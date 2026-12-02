@@ -16,6 +16,8 @@ import { chooseBoardId, useBoardChoice } from './useBoardChoice';
 import { NewTicketDialog } from './NewTicketDialog';
 import { TicketPanel } from './TicketPanel';
 import './board.css';
+import { Alert } from '../../shared/ui/Alert';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 
@@ -219,8 +221,20 @@ export function BoardPage() {
           {notice}
         </div>
       )}
-      {boards.status === 'pending' && <p className="muted">Loading boards...</p>}
-      {boards.status === 'error' && <p className="form-error">Could not load the boards.</p>}
+      {boards.status === 'pending' && (
+        <SkeletonGroup label="boards">
+          <Skeleton variant="block" height="48px" />
+        </SkeletonGroup>
+      )}
+      {boards.status === 'error' && (
+        <Alert
+          tone="danger"
+          title="Could not load the boards."
+          onRetry={() => {
+            void boards.refetch();
+          }}
+        />
+      )}
       {boards.data?.length === 0 && (
         <NoBoard
           onCreate={() => {

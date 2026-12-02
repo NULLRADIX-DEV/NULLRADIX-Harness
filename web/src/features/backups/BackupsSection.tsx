@@ -1,4 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert } from '../../shared/ui/Alert';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useEffect, useState } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
@@ -336,7 +339,21 @@ export function BackupsSection() {
 
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
-      {backups.isError && !waiting && <FormError message="Could not load the backups." />}
+      {backups.isPending && (
+        <SkeletonGroup label="backups" className="skeleton-stack">
+          <Skeleton variant="block" height="56px" />
+          <Skeleton variant="block" height="56px" />
+        </SkeletonGroup>
+      )}
+      {backups.isError && !waiting && (
+        <Alert
+          tone="danger"
+          title="Could not load the backups."
+          onRetry={() => {
+            void backups.refetch();
+          }}
+        />
+      )}
       {data && (
         <>
           <p className="setting-hint">
@@ -382,7 +399,12 @@ export function BackupsSection() {
           </div>
           <FormError message={problemMessage(create.error, {}, 'Could not write the backup.')} />
           {data.items.length === 0 ? (
-            !data.folderProblem && <p className="muted">No backups yet.</p>
+            !data.folderProblem && (
+              <EmptyState
+                title="No backups yet."
+                hint="Make the first one with the button above."
+              />
+            )
           ) : (
             <div className="backup-list-wrap">
               <table className="backup-list">
