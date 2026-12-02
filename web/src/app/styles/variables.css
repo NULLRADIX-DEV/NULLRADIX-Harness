@@ -39,8 +39,8 @@
   --elevation-3: 0 8px 24px var(--shadow-mid);
   --z-base: 0;
   --z-sticky: 10;
-  --z-popover: 100;
-  --z-modal: 200;
+  --z-modal: 100;
+  --z-popover: 200;
   --z-toast: 300;
   --z-escape: 2147483000;
 }
