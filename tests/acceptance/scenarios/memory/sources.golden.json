@@ -152,7 +152,7 @@
         "id": "<ID-2>",
         "kind": "doc-repo",
         "lastError": null,
-        "lastSyncedAt": "<TIME>",
+        "lastSyncedAt": null,
         "path": "<WORK>/docs",
         "projectId": "<ID-1>",
         "projectKey": "ARC",
@@ -202,7 +202,7 @@
         "id": "<ID-3>",
         "kind": "claude-md",
         "lastError": null,
-        "lastSyncedAt": "<TIME>",
+        "lastSyncedAt": null,
         "path": "<WORK>/CLAUDE.md",
         "projectId": null,
         "projectKey": null,
@@ -213,6 +213,18 @@
       "location": "/api/v1/memory/sources/<ID-3>",
       "status": 201
     }
+  },
+  {
+    "field": "items.0.lastSyncedAt",
+    "name": "the first source finishes its own first sync",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
+    "field": "items.1.lastSyncedAt",
+    "name": "so does the second",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
   },
   {
     "name": "the sources, oldest first",
@@ -257,7 +269,7 @@
     }
   },
   {
-    "name": "the sync after adding finds the files already in",
+    "name": "the sync after the first one finds the files already in",
     "request": {
       "method": "POST",
       "path": "/api/v1/memory/sources/<ID-2>/sync"
@@ -342,6 +354,7 @@
             "projectKey": null,
             "proposedBy": null,
             "scope": "global",
+            "sourcePath": "CLAUDE.md",
             "state": "active",
             "tags": [],
             "title": "House rules",
@@ -361,6 +374,7 @@
             "projectKey": "ARC",
             "proposedBy": null,
             "scope": "project",
+            "sourcePath": "sub/b.md",
             "state": "active",
             "tags": [],
             "title": "b",
@@ -380,6 +394,7 @@
             "projectKey": "ARC",
             "proposedBy": null,
             "scope": "project",
+            "sourcePath": "a.md",
             "state": "active",
             "tags": [],
             "title": "Alpha",
@@ -416,6 +431,7 @@
             "proposedBy": null,
             "scope": "project",
             "snippet": "# \u0002Alpha\u0003\nFirst file...",
+            "sourcePath": "a.md",
             "state": "active",
             "tags": [],
             "title": "Alpha",
@@ -459,6 +475,7 @@
         "projectKey": "ARC",
         "proposedBy": null,
         "scope": "project",
+        "sourcePath": "a.md",
         "state": "active",
         "tags": [
           "mine"
@@ -564,6 +581,7 @@
         "projectKey": "ARC",
         "proposedBy": null,
         "scope": "project",
+        "sourcePath": "a.md",
         "state": "active",
         "tags": [
           "mine"
@@ -870,6 +888,7 @@
             "projectKey": "ARC",
             "proposedBy": null,
             "scope": "project",
+            "sourcePath": "sub/b.md",
             "state": "archived",
             "tags": [],
             "title": "b",

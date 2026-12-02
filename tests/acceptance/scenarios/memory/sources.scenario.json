@@ -89,11 +89,19 @@
       "save": { "claude": "json.id" }
     },
     {
+      "name": "the first source finishes its own first sync",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.0.lastSyncedAt", "notNull": true }
+    },
+    {
+      "name": "so does the second",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.1.lastSyncedAt", "notNull": true }
+    },
+    {
       "name": "the sources, oldest first",
       "http": { "method": "GET", "path": "/api/v1/memory/sources" }
     },
     {
-      "name": "the sync after adding finds the files already in",
+      "name": "the sync after the first one finds the files already in",
       "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
     },
     {
