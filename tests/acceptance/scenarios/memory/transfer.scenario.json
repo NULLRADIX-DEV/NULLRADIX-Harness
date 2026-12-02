@@ -60,6 +60,18 @@
       }
     },
     {
+      "name": "the export can be narrowed to global entries",
+      "http": { "method": "GET", "path": "/api/v1/memory/export?scope=global" }
+    },
+    {
+      "name": "or to a project",
+      "http": { "method": "GET", "path": "/api/v1/memory/export?project=arc" }
+    },
+    {
+      "name": "a filter that names nothing is refused",
+      "http": { "method": "GET", "path": "/api/v1/memory/export?project=NOPE" }
+    },
+    {
       "name": "a document to import: one update, two additions, two bad blocks",
       "file": {
         "path": "{{WORK}}/import.md",

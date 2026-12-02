@@ -179,6 +179,51 @@
     }
   },
   {
+    "name": "the export can be narrowed to global entries",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/export?scope=global"
+    },
+    "response": {
+      "status": 200,
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n\\<!-- memory {\"id\":\"x\"} -->\n\\\\<!-- /memory -->\nC:\\dir\\new\n\\<!-- /memory -->\nlast line\n\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"proposed\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
+    }
+  },
+  {
+    "name": "or to a project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/export?project=arc"
+    },
+    "response": {
+      "status": 200,
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Ports\",\"tags\":[],\"always\":false} -->\nThe daemon picks a free loopback port.\n<!-- /memory -->\n\n"
+    }
+  },
+  {
+    "name": "a filter that names nothing is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/export?project=NOPE"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "there is no project NOPE",
+        "errors": [
+          {
+            "field": "project",
+            "message": "there is no project NOPE"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
     "file": "<WORK>/import.md",
     "lines": 0,
     "name": "a document to import: one update, two additions, two bad blocks"

@@ -93,11 +93,11 @@
       "http": { "method": "GET", "path": "/api/v1/memory/sources" }
     },
     {
-      "name": "the first sync adds the files",
+      "name": "the sync after adding finds the files already in",
       "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
     },
     {
-      "name": "the CLAUDE.md becomes an always rule",
+      "name": "the CLAUDE.md became an always rule when it was added",
       "http": { "method": "POST", "path": "/api/v1/memory/sources/{{claude}}/sync" }
     },
     {

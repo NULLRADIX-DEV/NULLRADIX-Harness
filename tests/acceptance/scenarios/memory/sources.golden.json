@@ -152,7 +152,7 @@
         "id": "<ID-2>",
         "kind": "doc-repo",
         "lastError": null,
-        "lastSyncedAt": null,
+        "lastSyncedAt": "<TIME>",
         "path": "<WORK>/docs",
         "projectId": "<ID-1>",
         "projectKey": "ARC",
@@ -202,7 +202,7 @@
         "id": "<ID-3>",
         "kind": "claude-md",
         "lastError": null,
-        "lastSyncedAt": null,
+        "lastSyncedAt": "<TIME>",
         "path": "<WORK>/CLAUDE.md",
         "projectId": null,
         "projectKey": null,
@@ -229,7 +229,7 @@
             "id": "<ID-2>",
             "kind": "doc-repo",
             "lastError": null,
-            "lastSyncedAt": null,
+            "lastSyncedAt": "<TIME>",
             "path": "<WORK>/docs",
             "projectId": "<ID-1>",
             "projectKey": "ARC",
@@ -243,7 +243,7 @@
             "id": "<ID-3>",
             "kind": "claude-md",
             "lastError": null,
-            "lastSyncedAt": null,
+            "lastSyncedAt": "<TIME>",
             "path": "<WORK>/CLAUDE.md",
             "projectId": null,
             "projectKey": null,
@@ -257,14 +257,14 @@
     }
   },
   {
-    "name": "the first sync adds the files",
+    "name": "the sync after adding finds the files already in",
     "request": {
       "method": "POST",
       "path": "/api/v1/memory/sources/<ID-2>/sync"
     },
     "response": {
       "json": {
-        "added": 2,
+        "added": 0,
         "archived": 0,
         "restored": 0,
         "skipped": 0,
@@ -283,21 +283,21 @@
           "version": 1
         },
         "truncated": false,
-        "unchanged": 0,
+        "unchanged": 2,
         "updated": 0
       },
       "status": 200
     }
   },
   {
-    "name": "the CLAUDE.md becomes an always rule",
+    "name": "the CLAUDE.md became an always rule when it was added",
     "request": {
       "method": "POST",
       "path": "/api/v1/memory/sources/<ID-3>/sync"
     },
     "response": {
       "json": {
-        "added": 1,
+        "added": 0,
         "archived": 0,
         "restored": 0,
         "skipped": 0,
@@ -316,7 +316,7 @@
           "version": 1
         },
         "truncated": false,
-        "unchanged": 0,
+        "unchanged": 1,
         "updated": 0
       },
       "status": 200
