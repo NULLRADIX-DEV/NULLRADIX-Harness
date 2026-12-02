@@ -1,17 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { accountsQuery } from '../accounts/queries';
+import { ticketQuery } from '../tickets/queries';
 import { useActiveWork, type ActiveWork } from '../runs/activeWork';
 import { RunningRow } from '../runs/RunningRow';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 
 function WorkCard({ work, accountName }: { work: ActiveWork; accountName: string | null }) {
   const detail = [accountName, work.model].filter(Boolean).join(' / ');
+  // Dispatcher runs carry only the key; the title comes from the ticket itself
+  const ticket = useQuery({ ...ticketQuery(work.ticketKey), enabled: work.title === null });
+  const title = work.title ?? ticket.data?.ticket.title ?? work.label;
   return (
     <li className="running-card">
       <Link to={`/board?ticket=${encodeURIComponent(work.ticketKey)}`} className="running-link">
         <span className="card-id">{work.ticketKey}</span>
-        <span className="running-title">{work.title ?? work.label}</span>
+        <span className="running-title">{title}</span>
       </Link>
       <RunningRow work={work} />
       {detail && <span className="muted running-detail">{detail}</span>}
