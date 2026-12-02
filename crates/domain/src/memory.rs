@@ -650,6 +650,17 @@ impl MemoryEntry {
             && self.0.decision_note.as_deref() == Some(SOURCE_KEPT_NOTE)
     }
 
+    /// The entry after a sync saw its file again without taking it: the kept note ends.
+    #[must_use]
+    pub fn seen_again(&self, now: Timestamp) -> Self {
+        if !self.is_kept() {
+            return self.clone();
+        }
+        let mut record = self.0.clone();
+        record.decision_note = None;
+        Self::touched(record, now)
+    }
+
     /// The entry a sync archives when its file is gone; none when it is not active or kept.
     #[must_use]
     pub fn gone(&self, now: Timestamp) -> Option<Self> {
@@ -1623,6 +1634,21 @@ mod tests {
         assert!(kept.gone(at(40)).is_none());
         let archived = kept.archived(at(50)).unwrap();
         assert!(!archived.is_gone() && !archived.is_kept());
+    }
+
+    #[test]
+    fn a_kept_entry_seen_again_without_being_taken_follows_its_file_once_more() {
+        let kept = file_entry("h1")
+            .gone(at(20))
+            .unwrap()
+            .restored(at(30))
+            .unwrap();
+        let followed = kept.seen_again(at(40));
+        assert!(!followed.is_kept());
+        assert_eq!(followed.record().body, kept.record().body);
+        assert!(followed.gone(at(50)).is_some());
+        let plain = file_entry("h1");
+        assert_eq!(plain.seen_again(at(40)), plain);
     }
 
     #[test]

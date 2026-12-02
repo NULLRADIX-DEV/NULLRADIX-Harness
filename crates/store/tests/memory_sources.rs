@@ -5,13 +5,13 @@ mod common;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    MemoryActor, MemoryPatch, MemoryRepository, MemoryService, ScopeFilter, ScopeInput,
-    SourceFileState,
+    MemoryActor, MemoryFilter, MemoryPage, MemoryPatch, MemoryRepository, MemoryService,
+    MemoryView, MemoryWrite, ScopeFilter, ScopeInput, SourceFileState,
 };
 use nullradix_app::memory_sources::{
     FileListing, FileText, MemorySourceRepository, MemorySourceService, SourceFiles, SourceInput,
@@ -20,9 +20,9 @@ use nullradix_app::memory_sources::{
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{AppError, ChangeSignal, Clock, IdGenerator, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Board, FolderRules, Id, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource,
-    MemorySourceKind, MemoryState, Project, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
-    SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, Version, source_path,
+    Board, FolderRules, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
+    MemorySource, MemorySourceKind, MemoryState, Project, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
+    SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, Timestamp, Version, source_path,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -1066,6 +1066,7 @@ struct Partial {
     inner: Arc<Store>,
     unread: AtomicBool,
     fail: AtomicBool,
+    vanish: AtomicBool,
 }
 
 #[async_trait]
@@ -1092,6 +1093,9 @@ impl SourceFiles for Partial {
         if self.fail.load(Ordering::SeqCst) {
             return Err(AppError::internal(std::io::Error::other("disk on fire")));
         }
+        if self.vanish.load(Ordering::SeqCst) {
+            return Ok(FileText::Gone);
+        }
         SourceFiles::read(self.inner.as_ref(), path, rules, relative).await
     }
 }
@@ -1101,6 +1105,7 @@ fn partial(fx: &Fixture) -> (Arc<Partial>, Arc<MemorySourceService>) {
         inner: fx.store.clone(),
         unread: AtomicBool::new(false),
         fail: AtomicBool::new(false),
+        vanish: AtomicBool::new(false),
     });
     let service = fx.over(files.clone());
     (files, service)
@@ -1151,18 +1156,31 @@ async fn a_sync_failing_inside_leaves_its_error_on_the_source() {
 }
 
 #[tokio::test]
-async fn a_new_source_is_synced_once_when_it_is_added() {
+async fn a_new_source_is_added_at_once_and_synced_on_its_own() {
     let fx = fixture().await;
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "a.md", "# A\n");
-    write(dir.path(), "b.md", "# B\n");
+    write(
+        dir.path(),
+        "a.md",
+        "# A
+",
+    );
+    write(
+        dir.path(),
+        "b.md",
+        "# B
+",
+    );
+    let mut changes = fx.signal.subscribe();
     let added = fx
         .sources
         .create(&PERSON, &input("doc-repo", dir.path()))
         .await
         .unwrap();
-    assert!(added.source.record().last_synced_at.is_some());
-    assert_eq!(added.source.record().last_error, None);
+    // the answer does not wait for the files
+    assert_eq!(added.source.record().last_synced_at, None);
+    let synced = synced_source(&fx, &mut changes, added.source.id()).await;
+    assert_eq!(synced.source.record().last_error, None);
     assert_eq!(files(&fx).await, 2);
     assert_eq!(sync(&fx, &added).await.report.unchanged, 2);
     let missing = fx
@@ -1170,7 +1188,8 @@ async fn a_new_source_is_synced_once_when_it_is_added() {
         .create(&PERSON, &input("doc-repo", &dir.path().join("nowhere")))
         .await
         .unwrap();
-    let error = missing.source.record().last_error.clone().unwrap();
+    let failed = synced_source(&fx, &mut changes, missing.source.id()).await;
+    let error = failed.source.record().last_error.clone().unwrap();
     assert!(error.contains("does not exist"), "{error}");
 }
 
@@ -1230,4 +1249,164 @@ async fn windows_spellings_of_one_path_are_one_source() {
         .await
         .unwrap();
     assert_eq!(same.source.record().path, "C:\\docs");
+}
+
+/// The source once a sync has left its mark on it, by time or by error.
+async fn synced_source(
+    fx: &Fixture,
+    changes: &mut tokio::sync::watch::Receiver<i64>,
+    id: Id<MemorySource>,
+) -> SourceView {
+    loop {
+        let view = MemorySourceRepository::get(fx.store.as_ref(), id)
+            .await
+            .unwrap()
+            .unwrap();
+        let record = view.source.record();
+        if record.last_synced_at.is_some() || record.last_error.is_some() {
+            return view;
+        }
+        changes.changed().await.unwrap();
+    }
+}
+
+/// A kept entry: synced, its file removed, archived by the sync and restored by the person.
+async fn kept_entry(fx: &Fixture, dir: &Path) -> (SourceView, MemoryRecord) {
+    write(dir, "a.md", "# A\nbody\n");
+    let source = add(fx, "doc-repo", dir).await;
+    sync(fx, &source).await;
+    fs::remove_file(dir.join("a.md")).unwrap();
+    sync(fx, &source).await;
+    let gone = entry(fx, &source, "a.md").await;
+    fx.memory
+        .restore(&PERSON, &gone.id.to_string(), gone.version)
+        .await
+        .unwrap();
+    let kept = entry(fx, &source, "a.md").await;
+    assert_eq!(kept.decision_note.as_deref(), Some(SOURCE_KEPT_NOTE));
+    (source, kept)
+}
+
+#[tokio::test]
+async fn a_kept_entry_whose_file_is_back_but_too_large_follows_the_file_again() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _) = kept_entry(&fx, dir.path()).await;
+    write(
+        dir.path(),
+        "a.md",
+        &format!("# A\n{}", "x".repeat(SOURCE_FILE_BYTES_MAX)),
+    );
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.skipped, 1);
+    let followed = entry(&fx, &source, "a.md").await;
+    assert_eq!(followed.decision_note, None);
+    assert_eq!(followed.state, MemoryState::Active);
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    assert_eq!(sync(&fx, &source).await.report.archived, 1);
+}
+
+#[tokio::test]
+async fn a_kept_entry_whose_file_is_back_but_not_a_valid_entry_follows_the_file_again() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _) = kept_entry(&fx, dir.path()).await;
+    write(dir.path(), "a.md", "bell \u{7} inside\n");
+    assert_eq!(sync(&fx, &source).await.report.skipped, 1);
+    assert_eq!(entry(&fx, &source, "a.md").await.decision_note, None);
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    assert_eq!(sync(&fx, &source).await.report.archived, 1);
+}
+
+#[tokio::test]
+async fn a_listed_file_that_is_gone_when_read_leaves_the_sync_incomplete() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.md", "# A\n");
+    write(dir.path(), "b.md", "# B\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let (files, service) = partial(&fx);
+    let id = source.source.id().to_string();
+    service.sync(&PERSON, &id).await.unwrap();
+    fs::remove_file(dir.path().join("b.md")).unwrap();
+    files.vanish.store(true, Ordering::SeqCst);
+    let outcome = service.sync(&PERSON, &id).await.unwrap();
+    assert_eq!(outcome.report.archived, 0);
+    assert!(outcome.report.truncated);
+    let warning = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(
+        warning.contains("1 folders or files could not be read"),
+        "{warning}"
+    );
+    assert_eq!(entry(&fx, &source, "b.md").await.state, MemoryState::Active);
+    files.vanish.store(false, Ordering::SeqCst);
+    assert_eq!(service.sync(&PERSON, &id).await.unwrap().report.archived, 1);
+}
+
+/// The store, counting the writes it is asked to begin.
+struct Counting {
+    inner: Arc<Store>,
+    begins: AtomicUsize,
+}
+
+#[async_trait]
+impl MemoryRepository for Counting {
+    async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError> {
+        self.begins.fetch_add(1, Ordering::SeqCst);
+        MemoryRepository::begin(self.inner.as_ref()).await
+    }
+
+    async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError> {
+        MemoryRepository::get(self.inner.as_ref(), id).await
+    }
+
+    async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError> {
+        MemoryRepository::list(self.inner.as_ref(), filter).await
+    }
+
+    async fn always_for(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<Vec<MemoryView>, AppError> {
+        MemoryRepository::always_for(self.inner.as_ref(), project, board, now).await
+    }
+
+    async fn source_files(
+        &self,
+        source: Id<MemorySource>,
+    ) -> Result<Vec<SourceFileState>, AppError> {
+        MemoryRepository::source_files(self.inner.as_ref(), source).await
+    }
+
+    async fn export_entries(&self, scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError> {
+        MemoryRepository::export_entries(self.inner.as_ref(), scope).await
+    }
+}
+
+#[tokio::test]
+async fn a_sync_opens_no_write_for_a_kept_entry_whose_file_is_still_missing() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _) = kept_entry(&fx, dir.path()).await;
+    let counting = Arc::new(Counting {
+        inner: fx.store.clone(),
+        begins: AtomicUsize::new(0),
+    });
+    let service = Arc::new(MemorySourceService::new(
+        fx.store.clone(),
+        counting.clone(),
+        fx.store.clone(),
+        fx.memory.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        fx.signal.clone(),
+    ));
+    let outcome = service
+        .sync(&PERSON, &source.source.id().to_string())
+        .await
+        .unwrap();
+    assert_eq!(outcome.report.archived, 0);
+    assert_eq!(counting.begins.load(Ordering::SeqCst), 0);
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.seq AS \"seq!: i64\", m.id AS \"id: Uuid\", m.scope,\n               m.project_id AS \"project_id: Uuid\", m.board_id AS \"board_id: Uuid\", m.kind,\n               m.state, m.title, substr(m.body, 1, ?2) AS \"excerpt!: String\", m.tags,\n               m.always, m.origin, m.proposed_by, m.valid_from, m.valid_until, m.updated_at,\n               m.version, p.key AS \"project_key?\"\n           FROM json_each(?1) j\n           JOIN memory_entries m ON m.seq = j.value\n           LEFT JOIN projects p ON p.id = m.project_id\n           ORDER BY j.key",
+  "query": "SELECT m.seq AS \"seq!: i64\", m.id AS \"id: Uuid\", m.scope,\n               m.project_id AS \"project_id: Uuid\", m.board_id AS \"board_id: Uuid\", m.kind,\n               m.state, m.title, substr(m.body, 1, ?2) AS \"excerpt!: String\", m.tags,\n               m.always, m.origin, m.proposed_by, m.source_path, m.valid_from, m.valid_until,\n               m.updated_at, m.version, p.key AS \"project_key?\"\n           FROM json_each(?1) j\n           JOIN memory_entries m ON m.seq = j.value\n           LEFT JOIN projects p ON p.id = m.project_id\n           ORDER BY j.key",
   "describe": {
     "columns": [
       {
@@ -142,8 +142,19 @@
         }
       },
       {
-        "name": "valid_from",
+        "name": "source_path",
         "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_path"
+          }
+        }
+      },
+      {
+        "name": "valid_from",
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -154,7 +165,7 @@
       },
       {
         "name": "valid_until",
-        "ordinal": 14,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -165,7 +176,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 15,
+        "ordinal": 16,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -176,7 +187,7 @@
       },
       {
         "name": "version",
-        "ordinal": 16,
+        "ordinal": 17,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -187,7 +198,7 @@
       },
       {
         "name": "project_key?",
-        "ordinal": 17,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -216,10 +227,11 @@
       true,
       true,
       true,
+      true,
       false,
       false,
       true
     ]
   },
-  "hash": "9795cfba0e1d3157c5fbd04ad6a2aa139885810bd49b665e668caf57647abc16"
+  "hash": "7e6f1253c18c313b21337d644430ed8b763b0dc942382e3fc1195594c994664e"
 }

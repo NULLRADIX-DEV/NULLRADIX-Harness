@@ -277,7 +277,7 @@ impl MemorySourceService {
     }
 
     pub async fn create(
-        &self,
+        self: &Arc<Self>,
         actor: &MemoryActor,
         input: &SourceInput,
     ) -> Result<SourceView, AppError> {
@@ -286,7 +286,7 @@ impl MemorySourceService {
     }
 
     /// The one place a source is made; a later auto-discovery calls it for the sources it finds.
-    pub async fn add_source(&self, input: &SourceInput) -> Result<SourceView, AppError> {
+    pub async fn add_source(self: &Arc<Self>, input: &SourceInput) -> Result<SourceView, AppError> {
         let kind = MemorySourceKind::parse(&input.kind).map_err(|error| source_invalid(&error))?;
         let path = source_path(&input.path).map_err(|error| source_invalid(&error))?;
         let scope = self.memory.scope(&input.scope).await?;
@@ -295,11 +295,15 @@ impl MemorySourceService {
         let id = source.id();
         let change = self.sources.insert(&source).await?;
         self.signal.notify(&change);
-        // the entries are there when the person sees the source; a failure shows on the source
-        if let Err(error) = self.sync_source(id).await {
-            tracing::warn!(%error, source = %id, "cannot sync a new memory source");
-        }
-        self.stored(id).await
+        let view = self.stored(id).await?;
+        // the first sync runs on its own: the answer does not wait for the files
+        let service = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = service.sync_source(id).await {
+                tracing::warn!(%error, source = %id, "cannot sync a new memory source");
+            }
+        });
+        Ok(view)
     }
 
     /// Refuses a path another source has, with Windows paths compared without letter case.
@@ -463,12 +467,21 @@ impl MemorySourceService {
             ..SyncReport::default()
         };
         let mut seen: HashSet<&str> = listing.skipped.iter().map(String::as_str).collect();
+        // a file left out as too large is still the file of its entry
+        for relative in &listing.skipped {
+            self.follow_again(record.id, relative, known.get(relative))
+                .await?;
+        }
+        // listed files that were gone when they were read
+        let mut vanished = 0u64;
         for relative in &listing.files {
             match self.files.read(&record.path, rules, relative).await? {
-                FileText::Gone => {}
+                FileText::Gone => vanished += 1,
                 FileText::Skipped => {
                     seen.insert(relative.as_str());
                     report.skipped += 1;
+                    self.follow_again(record.id, relative, known.get(relative))
+                        .await?;
                 }
                 FileText::Text(text) => {
                     seen.insert(relative.as_str());
@@ -477,9 +490,15 @@ impl MemorySourceService {
                 }
             }
         }
+        // what could not be read leaves the sync incomplete: nothing is archived
+        let unread = listing.problems + vanished;
+        report.truncated |= unread > 0;
         if !report.truncated {
             for state in known.values() {
-                if state.state == MemoryState::Active && !seen.contains(state.path.as_str()) {
+                if state.state == MemoryState::Active
+                    && !state.kept
+                    && !seen.contains(state.path.as_str())
+                {
                     self.archive_gone(record.id, &state.path, &mut report)
                         .await?;
                 }
@@ -491,10 +510,9 @@ impl MemorySourceService {
                 "More than {SOURCE_FILES_MAX} files or folders: the rest is ignored."
             ));
         }
-        if listing.problems > 0 {
+        if unread > 0 {
             notes.push(format!(
-                "{} folders or files could not be read: nothing was archived.",
-                listing.problems
+                "{unread} folders or files could not be read: nothing was archived."
             ));
         }
         if report.skipped > 0 {
@@ -527,7 +545,7 @@ impl MemorySourceService {
         let record = source.record();
         let Ok(file) = parse_source_file(record.kind, relative, text) else {
             report.skipped += 1;
-            return Ok(());
+            return self.follow_again(record.id, relative, known).await;
         };
         let now = self.clock.now();
         let mut write = self.entries.begin().await?;
@@ -563,6 +581,30 @@ impl MemorySourceService {
                 write.update(&next, current.record().version).await?
             }
         };
+        write.commit().await?;
+        self.signal.notify(&change);
+        Ok(())
+    }
+
+    /// A kept entry whose file is back but not taken follows the file again.
+    async fn follow_again(
+        &self,
+        source: Id<MemorySource>,
+        relative: &str,
+        known: Option<&SourceFileState>,
+    ) -> Result<(), AppError> {
+        if !known.is_some_and(|state| state.kept) {
+            return Ok(());
+        }
+        let mut write = self.entries.begin().await?;
+        let Some(current) = write.source_entry(source, relative).await? else {
+            return Ok(());
+        };
+        let next = current.seen_again(self.clock.now());
+        if next == current {
+            return Ok(());
+        }
+        let change = write.update(&next, current.record().version).await?;
         write.commit().await?;
         self.signal.notify(&change);
         Ok(())

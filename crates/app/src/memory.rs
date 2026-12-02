@@ -189,6 +189,8 @@ pub struct MemorySummary {
     pub always: bool,
     pub origin: MemoryOrigin,
     pub proposed_by: Option<String>,
+    /// The file of a sync source the entry comes from, relative to the source.
+    pub source_path: Option<String>,
     pub validity: Validity,
     pub updated_at: Timestamp,
     pub version: Version,
@@ -984,6 +986,7 @@ mod tests {
                         always: record.always,
                         origin: record.origin,
                         proposed_by: record.proposed_by.clone(),
+                        source_path: record.source.as_ref().map(|source| source.path.clone()),
                         validity: record.validity,
                         updated_at: record.updated_at,
                         version: record.version,

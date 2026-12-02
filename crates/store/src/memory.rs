@@ -8,7 +8,7 @@ use nullradix_app::memory::{
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Board, EntrySource, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
-    MemorySource, MemoryState, Project, Timestamp, Validity, Version,
+    MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, Timestamp, Validity, Version,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -175,6 +175,7 @@ struct SummaryRow {
     always: i64,
     origin: String,
     proposed_by: Option<String>,
+    source_path: Option<String>,
     valid_from: Option<i64>,
     valid_until: Option<i64>,
     updated_at: i64,
@@ -196,6 +197,7 @@ impl SummaryRow {
             always: self.always != 0,
             origin: MemoryOrigin::parse(&self.origin).map_err(|_| corrupt("origin"))?,
             proposed_by: self.proposed_by,
+            source_path: self.source_path,
             validity: validity_of(self.valid_from, self.valid_until),
             updated_at: Timestamp::from_millis(self.updated_at),
             version: Version::from_stored(self.version),
@@ -215,8 +217,8 @@ async fn summaries(
         r#"SELECT m.seq AS "seq!: i64", m.id AS "id: Uuid", m.scope,
                m.project_id AS "project_id: Uuid", m.board_id AS "board_id: Uuid", m.kind,
                m.state, m.title, substr(m.body, 1, ?2) AS "excerpt!: String", m.tags,
-               m.always, m.origin, m.proposed_by, m.valid_from, m.valid_until, m.updated_at,
-               m.version, p.key AS "project_key?"
+               m.always, m.origin, m.proposed_by, m.source_path, m.valid_from, m.valid_until,
+               m.updated_at, m.version, p.key AS "project_key?"
            FROM json_each(?1) j
            JOIN memory_entries m ON m.seq = j.value
            LEFT JOIN projects p ON p.id = m.project_id
@@ -752,11 +754,12 @@ impl MemoryRepository for Store {
         let rows = sqlx::query!(
             r#"SELECT id AS "id: Uuid", source_path AS "path!: String",
                    source_hash AS "hash!: String", state,
-                   (state = 'active' AND decision_note IS NOT NULL) AS "kept!: bool"
+                   COALESCE(state = 'active' AND decision_note = ?2, 0) AS "kept!: bool"
                FROM memory_entries
-               WHERE source_id = ? AND source_path IS NOT NULL AND source_hash IS NOT NULL
+               WHERE source_id = ?1 AND source_path IS NOT NULL AND source_hash IS NOT NULL
                ORDER BY seq"#,
             source,
+            SOURCE_KEPT_NOTE,
         )
         .fetch_all(&self.reader)
         .await

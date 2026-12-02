@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", source_path AS \"path!: String\",\n                   source_hash AS \"hash!: String\", state,\n                   (state = 'active' AND decision_note IS NOT NULL) AS \"kept!: bool\"\n               FROM memory_entries\n               WHERE source_id = ? AND source_path IS NOT NULL AND source_hash IS NOT NULL\n               ORDER BY seq",
+  "query": "SELECT id AS \"id: Uuid\", source_path AS \"path!: String\",\n                   source_hash AS \"hash!: String\", state,\n                   COALESCE(state = 'active' AND decision_note = ?2, 0) AS \"kept!: bool\"\n               FROM memory_entries\n               WHERE source_id = ?1 AND source_path IS NOT NULL AND source_hash IS NOT NULL\n               ORDER BY seq",
   "describe": {
     "columns": [
       {
@@ -55,7 +55,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -65,5 +65,5 @@
       false
     ]
   },
-  "hash": "aacaa10bcec96892e368ed0062feeade7dd748b1248419630578b83566d74055"
+  "hash": "c9647b3ab89d109ffbea2cfaa607c755a011a140a35ed936c6e80a7234c94c4a"
 }

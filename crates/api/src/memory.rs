@@ -125,6 +125,9 @@ pub struct MemoryDto {
     pub origin: MemoryOriginDto,
     /// `run:<id>` or `session:<id>` for entries an agent proposed.
     pub proposed_by: Option<String>,
+    /// The file of a sync source the entry comes from, relative to the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
     pub decided_at: Option<i64>,
@@ -151,6 +154,7 @@ impl From<MemoryView> for MemoryDto {
             always: record.always,
             origin: record.origin.into(),
             proposed_by: record.proposed_by.clone(),
+            source_path: record.source.as_ref().map(|source| source.path.clone()),
             valid_from: record.validity.from.map(Timestamp::as_millis),
             valid_until: record.validity.until.map(Timestamp::as_millis),
             decided_at: record.decided_at.map(Timestamp::as_millis),
@@ -180,6 +184,9 @@ pub struct MemorySummaryDto {
     pub always: bool,
     pub origin: MemoryOriginDto,
     pub proposed_by: Option<String>,
+    /// The file of a sync source the entry comes from, relative to the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
     /// Text around a search hit; each match runs from U+0002 to U+0003.
@@ -205,6 +212,7 @@ impl From<MemorySummary> for MemorySummaryDto {
             always: summary.always,
             origin: summary.origin.into(),
             proposed_by: summary.proposed_by,
+            source_path: summary.source_path,
             valid_from: summary.validity.from.map(Timestamp::as_millis),
             valid_until: summary.validity.until.map(Timestamp::as_millis),
             snippet: summary.snippet,
