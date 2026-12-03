@@ -8,6 +8,7 @@ export const MEMORY_SOURCE_LABEL = {
   remove: 'Delete',
   exportMarkdown: 'Export Markdown',
   importMarkdown: 'Import Markdown',
+  importTarget: 'Target',
   claudeMd: 'CLAUDE.md file',
   docRepo: 'Folder of Markdown docs',
   claudeMemory: 'Claude memory folders',

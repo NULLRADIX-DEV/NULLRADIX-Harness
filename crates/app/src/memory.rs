@@ -17,7 +17,9 @@ use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod transfer;
 
-pub use transfer::{IMPORT_MAX, ImportReport, export_too_large, import_too_large};
+pub use transfer::{
+    IMPORT_MAX, IMPORT_NAME_MAX, ImportOptions, ImportReport, export_too_large, import_too_large,
+};
 
 /// Entries one page holds at most.
 pub const MEMORY_PAGE_MAX: u32 = 500;
