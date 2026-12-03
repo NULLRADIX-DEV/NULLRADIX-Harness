@@ -703,6 +703,39 @@ async fn lists_carry_an_excerpt_and_not_the_whole_body() {
 }
 
 #[tokio::test]
+async fn lists_carry_a_summary_from_the_front_matter() {
+    let fx = fixture().await;
+    let described = "---\nname: n\ndescription: D\n---\nText";
+    fx.memory
+        .create(
+            &MemoryActor::Person,
+            &input("global", "Described", described),
+        )
+        .await
+        .unwrap();
+    let wide = format!("---\nname: n\nnote: {}\n---\nText", "x".repeat(5000));
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Wide", &wide))
+        .await
+        .unwrap();
+    let page = fx
+        .memory
+        .list(&MemoryActor::Person, &filter(""))
+        .await
+        .unwrap();
+    let summary_of = |title: &str| {
+        page.items
+            .iter()
+            .find(|item| item.title == title)
+            .unwrap()
+            .summary
+            .clone()
+    };
+    assert_eq!(summary_of("Described"), "D");
+    assert_eq!(summary_of("Wide"), "");
+}
+
+#[tokio::test]
 async fn parallel_proposals_of_one_run_stop_at_the_limit() {
     let fx = Arc::new(fixture().await);
     let agent = MemoryActor::Agent {

@@ -180,6 +180,8 @@ pub struct MemorySummaryDto {
     pub title: String,
     /// The first 300 characters of the body.
     pub excerpt: String,
+    /// Front matter description or first text line, at most 200 characters.
+    pub summary: String,
     pub tags: Vec<String>,
     pub always: bool,
     pub origin: MemoryOriginDto,
@@ -208,6 +210,7 @@ impl From<MemorySummary> for MemorySummaryDto {
             state: summary.state.into(),
             title: summary.title,
             excerpt: summary.excerpt,
+            summary: summary.summary,
             tags: summary.tags,
             always: summary.always,
             origin: summary.origin.into(),
