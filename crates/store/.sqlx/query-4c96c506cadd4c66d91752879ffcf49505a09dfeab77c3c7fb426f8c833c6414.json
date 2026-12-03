@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO code_symbols (id, file_id, parent_id, kind, name, qualified_name,\n                                       start_line, end_line, signature, doc)\n             SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'),\n                    json_extract(value, '$[2]'), json_extract(value, '$[3]'),\n                    json_extract(value, '$[4]'), json_extract(value, '$[5]'),\n                    json_extract(value, '$[6]'), json_extract(value, '$[7]'),\n                    json_extract(value, '$[8]')\n             FROM json_each(?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4c96c506cadd4c66d91752879ffcf49505a09dfeab77c3c7fb426f8c833c6414"
+}

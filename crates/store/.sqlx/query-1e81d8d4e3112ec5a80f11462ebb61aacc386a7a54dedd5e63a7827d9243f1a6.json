@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\", repository_id AS \"repository_id: Uuid\", root,\n                      indexed_commit, state, last_error, indexed_at, file_count, symbol_count,\n                      edge_count, skipped_count, created_at, updated_at, version\n               FROM code_indexes WHERE state = 'indexing'",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "repository_id: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "repository_id"
+          }
+        }
+      },
+      {
+        "name": "root",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "root"
+          }
+        }
+      },
+      {
+        "name": "indexed_commit",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "indexed_commit"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "last_error",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "last_error"
+          }
+        }
+      },
+      {
+        "name": "indexed_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "indexed_at"
+          }
+        }
+      },
+      {
+        "name": "file_count",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "file_count"
+          }
+        }
+      },
+      {
+        "name": "symbol_count",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "symbol_count"
+          }
+        }
+      },
+      {
+        "name": "edge_count",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "edge_count"
+          }
+        }
+      },
+      {
+        "name": "skipped_count",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "skipped_count"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1e81d8d4e3112ec5a80f11462ebb61aacc386a7a54dedd5e63a7827d9243f1a6"
+}

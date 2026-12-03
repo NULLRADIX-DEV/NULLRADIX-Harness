@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO code_indexes (repository_id, root, state, created_at, updated_at)\n             VALUES (?, ?, 'idle', ?, ?)\n             ON CONFLICT (repository_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "8f0c29299f514b872c46817b80936c88d3de168142528ed9f104efc72719b795"
+}

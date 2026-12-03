@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM code_files\n             WHERE index_id = ?1 AND path IN (SELECT value FROM json_each(?2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b4a0b2903e1f4d3c38861a55ca27b2490148dcfcbdbdba1835e655265dd12276"
+}

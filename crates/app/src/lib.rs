@@ -9,6 +9,7 @@ pub mod boards;
 mod changes;
 pub mod claude_theme;
 mod clock;
+pub mod code_map;
 pub mod comments;
 pub mod customizations;
 pub mod dependency_graph;

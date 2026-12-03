@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'code_symbols'), 0) + 1\n               AS \"next!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "next!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e688797c381d5e158e59cbfc0143518f05580fe278b692fae912c3aad9dff064"
+}

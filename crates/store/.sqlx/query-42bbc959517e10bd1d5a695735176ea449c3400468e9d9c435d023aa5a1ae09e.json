@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.id AS \"id!: i64\", e.kind, f.language, e.target_name, e.target_path\n               FROM code_edges e INDEXED BY ix_code_edges_open\n               JOIN code_symbols s ON s.id = e.from_symbol\n               JOIN code_files f ON f.id = s.file_id\n               WHERE e.index_id = ? AND e.to_symbol IS NULL AND e.match_mode = 0 AND e.id > ?\n               ORDER BY e.id LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "language",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_files",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "target_name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "target_name"
+          }
+        }
+      },
+      {
+        "name": "target_path",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "target_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "42bbc959517e10bd1d5a695735176ea449c3400468e9d9c435d023aa5a1ae09e"
+}

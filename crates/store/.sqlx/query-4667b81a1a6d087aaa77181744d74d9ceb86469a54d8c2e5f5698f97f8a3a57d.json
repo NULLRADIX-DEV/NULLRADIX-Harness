@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO code_edges (index_id, from_symbol, target_name, target_path, kind, line,\n                                     match_mode)\n             SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'),\n                    json_extract(value, '$[2]'), json_extract(value, '$[3]'),\n                    json_extract(value, '$[4]'),\n                    CASE\n                      -- a call on a receiver of unknown type is known by its name only\n                      WHEN json_extract(value, '$[2]') IS NULL\n                           AND json_extract(value, '$[3]') = 'calls'\n                           AND instr(json_extract(value, '$[1]'), '::') = 0 THEN 2\n                      -- a package, or a path with its module in the name, is no symbol of ours\n                      WHEN json_extract(value, '$[2]') IS NULL\n                           AND (instr(json_extract(value, '$[1]'), '::') > 0\n                                OR json_extract(value, '$[3]') = 'imports') THEN 1\n                      ELSE 0\n                    END\n             FROM json_each(?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4667b81a1a6d087aaa77181744d74d9ceb86469a54d8c2e5f5698f97f8a3a57d"
+}
