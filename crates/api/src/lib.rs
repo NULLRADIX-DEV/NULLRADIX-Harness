@@ -644,9 +644,25 @@ pub(crate) const APP_CSP: &str = concat!(
 /// Bodies up to this many bytes fit in one packet, so compressing them only costs time.
 const COMPRESS_ABOVE: u64 = 1400;
 
-pub fn router(state: ApiState) -> Router {
+/// The routes before their layers and state; the daemon builds them while it opens the store.
+#[derive(Debug)]
+pub struct Routes(Router<ApiState>);
+
+/// Builds every route with its OpenAPI parts, which takes a while.
+#[must_use]
+pub fn build_routes() -> Routes {
     let (router, _) = routes().split_for_parts();
-    router
+    Routes(router)
+}
+
+pub fn router(state: ApiState) -> Router {
+    with_layers(build_routes(), state)
+}
+
+/// The routes of `build_routes` with their layers, serving `state`.
+pub fn with_layers(routes: Routes, state: ApiState) -> Router {
+    routes
+        .0
         .fallback(fallback)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn_with_state(

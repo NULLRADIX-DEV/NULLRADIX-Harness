@@ -268,6 +268,8 @@ async fn serve(
     restored: Option<Report>,
     stop: &Stop,
 ) -> anyhow::Result<Served> {
+    // the routes take a while to build; they need nothing of what the start opens
+    let routes = task::spawn_blocking(nullradix_api::build_routes);
     let database = database_backups::database_path(config);
     // never past here while a swap is marked: no empty database may replace the one aside
     let settled = database_backups::before_open(config).await?;
@@ -450,9 +452,10 @@ async fn serve(
     tokio::spawn(async move {
         stop_signal::stop_round(asked, &stopping, &trigger).await;
     });
+    let routes = routes.await.context("cannot build the routes")?;
     let http = nullradix_api::serve(
         listener,
-        nullradix_api::router(state),
+        nullradix_api::with_layers(routes, state),
         &limits,
         shutdown.clone().cancelled_owned(),
     );
