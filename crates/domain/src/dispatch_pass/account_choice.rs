@@ -433,7 +433,7 @@ fn least_loaded<'a, 'b>(pool: &[&'a Free<'b>]) -> &'a Free<'b> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AccountName, ConfigDir, Limit, Version};
+    use crate::{AccountKind, AccountName, ConfigDir, Limit, Version};
 
     const NOW: i64 = 1_800_000_000_000;
     const HOUR: i64 = 3_600_000;
@@ -446,7 +446,7 @@ mod tests {
         let limit = |value: Option<i64>| value.map(|v| Limit::parse(v, "window").unwrap());
         Account::restore(
             Id::from_uuid(uuid::Uuid::from_u128(n)),
-            AccountSlug::parse(slug).unwrap(),
+            (AccountSlug::parse(slug).unwrap(), AccountKind::Claude),
             AccountName::parse(slug).unwrap(),
             Some(ConfigDir::parse("/a").unwrap()),
             true,
@@ -597,7 +597,7 @@ mod tests {
     fn disabled_logged_out_and_paused_accounts_are_skipped() {
         let off = Account::restore(
             Id::from_uuid(uuid::Uuid::from_u128(1)),
-            AccountSlug::parse("a").unwrap(),
+            (AccountSlug::parse("a").unwrap(), AccountKind::Claude),
             AccountName::parse("a").unwrap(),
             None,
             false,
@@ -854,7 +854,7 @@ mod tests {
         // an account out without an end makes the resume time unknown
         case.accounts[1] = Account::restore(
             Id::from_uuid(uuid::Uuid::from_u128(2)),
-            AccountSlug::parse("b").unwrap(),
+            (AccountSlug::parse("b").unwrap(), AccountKind::Claude),
             AccountName::parse("b").unwrap(),
             None,
             false,

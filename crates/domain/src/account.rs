@@ -1,4 +1,7 @@
 use std::fmt;
+use std::str::FromStr;
+
+use strum::{EnumString, IntoStaticStr};
 
 use crate::worktree::slug_from;
 use crate::{Id, TextError, Timestamp, Version, required_text};
@@ -25,6 +28,28 @@ pub enum AccountError {
     Limit(&'static str),
     #[error("a run token starts with {TOKEN_PREFIX} and has no spaces")]
     Token,
+    #[error("an account kind is claude, codex or openrouter")]
+    Kind,
+}
+
+/// Provider an account belongs to; fixed when the account is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub enum AccountKind {
+    Claude,
+    Codex,
+    Openrouter,
+}
+
+impl AccountKind {
+    pub fn parse(text: &str) -> Result<Self, AccountError> {
+        Self::from_str(text).map_err(|_| AccountError::Kind)
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
 }
 
 /// Identifier of an account in labels and on the command line, such as `max-private`.
@@ -192,6 +217,7 @@ pub struct AccountChanges {
 pub struct Account {
     id: Id<Account>,
     slug: AccountSlug,
+    kind: AccountKind,
     name: AccountName,
     config_dir: Option<ConfigDir>,
     enabled: bool,
@@ -218,6 +244,7 @@ impl Account {
         Self {
             id,
             slug,
+            kind: AccountKind::Claude,
             name,
             config_dir: Some(config_dir),
             enabled: true,
@@ -237,7 +264,7 @@ impl Account {
     #[allow(clippy::too_many_arguments, reason = "mirrors the stored columns")]
     pub fn restore(
         id: Id<Self>,
-        slug: AccountSlug,
+        (slug, kind): (AccountSlug, AccountKind),
         name: AccountName,
         config_dir: Option<ConfigDir>,
         enabled: bool,
@@ -251,6 +278,7 @@ impl Account {
         Self {
             id,
             slug,
+            kind,
             name,
             config_dir,
             enabled,
@@ -313,6 +341,11 @@ impl Account {
     #[must_use]
     pub const fn slug(&self) -> &AccountSlug {
         &self.slug
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> AccountKind {
+        self.kind
     }
 
     #[must_use]
@@ -391,6 +424,31 @@ mod tests {
             1,
             Timestamp::from_millis(5),
         )
+    }
+
+    #[test]
+    fn kinds_use_their_kebab_case_names() {
+        for (kind, name) in [
+            (AccountKind::Claude, "claude"),
+            (AccountKind::Codex, "codex"),
+            (AccountKind::Openrouter, "openrouter"),
+        ] {
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(AccountKind::parse(name), Ok(kind));
+        }
+        for bad in ["", "Claude", "open-router", "claude "] {
+            assert_eq!(AccountKind::parse(bad), Err(AccountError::Kind), "{bad}");
+        }
+    }
+
+    #[test]
+    fn new_accounts_are_claude_accounts_and_keep_their_kind() {
+        let original = account();
+        assert_eq!(original.kind(), AccountKind::Claude);
+        let changed = original
+            .with_token_ref(Some(String::from("t")), Timestamp::from_millis(6))
+            .unwrap();
+        assert_eq!(changed.kind(), AccountKind::Claude);
     }
 
     #[test]

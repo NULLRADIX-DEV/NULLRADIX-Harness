@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO claude_accounts\n               (id, slug, kind, name, config_dir, enabled, is_fallback, position,\n                limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                created_at, updated_at, version)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "972cfe762ca38fe83a303e662dd3de8e1897ea7f8de72380c241f1e6e1b90297"
+}

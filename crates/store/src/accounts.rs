@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use nullradix_app::accounts::{self, AccountRepository};
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Account, AccountName, AccountSlug, ConfigDir, Id, Limit, Timestamp, Version,
+    Account, AccountKind, AccountName, AccountSlug, ConfigDir, Id, Limit, Timestamp, Version,
 };
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard, unique_violation};
@@ -13,6 +13,7 @@ use crate::{Store, StoreError, change_feed};
 struct Row {
     id: Uuid,
     slug: String,
+    kind: String,
     name: String,
     config_dir: Option<String>,
     enabled: i64,
@@ -39,11 +40,13 @@ impl Row {
     fn into_account(self) -> Result<Account, StoreError> {
         let slug = AccountSlug::parse(&self.slug)
             .map_err(|_| StoreError::Corrupt(format!("invalid account id `{}`", self.slug)))?;
+        let kind = AccountKind::parse(&self.kind)
+            .map_err(|_| StoreError::Corrupt(format!("invalid account kind `{}`", self.kind)))?;
         let name = AccountName::parse(&self.name)
             .map_err(|_| StoreError::Corrupt(String::from("invalid account name")))?;
         Ok(Account::restore(
             Id::from_uuid(self.id),
-            slug,
+            (slug, kind),
             name,
             self.config_dir.map(ConfigDir::from_stored),
             self.enabled != 0,
@@ -75,11 +78,34 @@ async fn missed(connection: &mut SqliteConnection, id: Id<Account>) -> AppError 
     )
 }
 
+/// Accounts with a token reference and no sealed run token yet, in list order.
+pub(crate) async fn legacy_token_accounts(reader: &SqlitePool) -> Result<Vec<Account>, AppError> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
+                  limit_five_hour_pct, limit_week_pct, token_secret_ref,
+                  created_at, updated_at, version
+           FROM claude_accounts
+           WHERE token_secret_ref IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM account_secrets
+                             WHERE account_id = claude_accounts.id AND purpose = 'run-token')
+           ORDER BY position, created_at, slug"#
+    )
+    .fetch_all(reader)
+    .await
+    .map_err(database)?;
+    Ok(rows
+        .into_iter()
+        .map(Row::into_account)
+        .collect::<Result<_, _>>()?)
+}
+
 #[async_trait]
 impl AccountRepository for Store {
     async fn insert(&self, account: &Account) -> Result<Change, AppError> {
         let id = account.id().as_uuid();
         let slug = account.slug().as_str();
+        let kind = account.kind().as_str();
         let name = account.name().as_str();
         let config_dir = account.config_dir().map(ConfigDir::as_str);
         let enabled = i64::from(account.enabled());
@@ -92,12 +118,13 @@ impl AccountRepository for Store {
         let mut tx = self.begin().await?;
         let inserted = sqlx::query!(
             "INSERT INTO claude_accounts
-               (id, slug, name, config_dir, enabled, is_fallback, position,
+               (id, slug, kind, name, config_dir, enabled, is_fallback, position,
                 limit_five_hour_pct, limit_week_pct, token_secret_ref,
                 created_at, updated_at, version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             slug,
+            kind,
             name,
             config_dir,
             enabled,
@@ -133,7 +160,7 @@ impl AccountRepository for Store {
     async fn list(&self) -> Result<Vec<Account>, AppError> {
         let rows = sqlx::query_as!(
             Row,
-            r#"SELECT id AS "id: Uuid", slug, name, config_dir, enabled, is_fallback, position,
+            r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
                       limit_five_hour_pct, limit_week_pct, token_secret_ref,
                       created_at, updated_at, version
                FROM claude_accounts ORDER BY position, created_at, slug"#
@@ -151,7 +178,7 @@ impl AccountRepository for Store {
         let uuid = id.as_uuid();
         let row = sqlx::query_as!(
             Row,
-            r#"SELECT id AS "id: Uuid", slug, name, config_dir, enabled, is_fallback, position,
+            r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
                       limit_five_hour_pct, limit_week_pct, token_secret_ref,
                       created_at, updated_at, version
                FROM claude_accounts WHERE id = ?"#,

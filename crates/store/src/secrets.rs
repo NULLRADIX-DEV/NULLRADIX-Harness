@@ -1,0 +1,647 @@
+use async_trait::async_trait;
+use nullradix_app::secrets::repository::{SecretRepository, SecretWrite, StoredSecret};
+use nullradix_app::secrets::vault::{KeyVersion, NONCE_LEN, Sealed, SecretPurpose};
+use nullradix_app::{AppError, ChangeOp, Entity};
+use nullradix_domain::{Account, Id, Timestamp, Version};
+use sqlx::SqliteConnection;
+use uuid::Uuid;
+
+use crate::error::database;
+use crate::{Store, StoreError, accounts, change_feed};
+
+/// Moves the account to the version after `expected`; `Err(outcome)` when it cannot.
+async fn bump_account(
+    connection: &mut SqliteConnection,
+    id: Uuid,
+    expected: Version,
+    at: Timestamp,
+) -> Result<Result<Version, SecretWrite>, AppError> {
+    let expected_value = expected.value();
+    let next = expected.next();
+    let next_value = next.value();
+    let millis = at.as_millis();
+    let bumped = sqlx::query!(
+        "UPDATE claude_accounts SET version = ?, updated_at = max(updated_at, ?)
+         WHERE id = ? AND version = ?",
+        next_value,
+        millis,
+        id,
+        expected_value,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    if bumped.rows_affected() == 1 {
+        return Ok(Ok(next));
+    }
+    let exists = sqlx::query_scalar!("SELECT 1 FROM claude_accounts WHERE id = ?", id)
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(database)?;
+    Ok(Err(if exists.is_some() {
+        SecretWrite::Stale
+    } else {
+        SecretWrite::NoAccount
+    }))
+}
+
+fn corrupt(what: &str) -> StoreError {
+    StoreError::Corrupt(format!("invalid stored secret {what}"))
+}
+
+#[async_trait]
+impl SecretRepository for Store {
+    async fn get_secret(
+        &self,
+        account: Id<Account>,
+        purpose: SecretPurpose,
+    ) -> Result<Option<StoredSecret>, AppError> {
+        let id = account.as_uuid();
+        let purpose = purpose.as_str();
+        let row = sqlx::query!(
+            "SELECT key_version, nonce, ciphertext FROM account_secrets
+             WHERE account_id = ? AND purpose = ?",
+            id,
+            purpose,
+        )
+        .fetch_optional(&self.reader)
+        .await
+        .map_err(database)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let key_version = u32::try_from(row.key_version)
+            .ok()
+            .and_then(KeyVersion::new)
+            .ok_or_else(|| corrupt("key version"))?;
+        let nonce = <[u8; NONCE_LEN]>::try_from(row.nonce).map_err(|_| corrupt("nonce"))?;
+        Ok(Some(StoredSecret {
+            key_version,
+            sealed: Sealed::new(nonce, row.ciphertext),
+        }))
+    }
+
+    async fn has_secret(
+        &self,
+        account: Id<Account>,
+        purpose: SecretPurpose,
+    ) -> Result<bool, AppError> {
+        let id = account.as_uuid();
+        let purpose = purpose.as_str();
+        let found = sqlx::query_scalar!(
+            "SELECT 1 FROM account_secrets WHERE account_id = ? AND purpose = ?",
+            id,
+            purpose,
+        )
+        .fetch_optional(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(found.is_some())
+    }
+
+    async fn put_secret(
+        &self,
+        account: Id<Account>,
+        purpose: SecretPurpose,
+        secret: &StoredSecret,
+        expected: Version,
+        at: Timestamp,
+    ) -> Result<SecretWrite, AppError> {
+        let id = account.as_uuid();
+        let purpose = purpose.as_str();
+        let key_version = i64::from(secret.key_version.get());
+        let nonce = secret.sealed.nonce().as_slice();
+        let ciphertext = secret.sealed.ciphertext();
+        let millis = at.as_millis();
+        let mut tx = self.begin().await?;
+        let version = match bump_account(&mut tx, id, expected, at).await? {
+            Ok(version) => version,
+            Err(outcome) => return Ok(outcome),
+        };
+        sqlx::query!(
+            "INSERT INTO account_secrets
+               (account_id, purpose, key_version, nonce, ciphertext, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT (account_id, purpose) DO UPDATE SET
+               key_version = excluded.key_version, nonce = excluded.nonce,
+               ciphertext = excluded.ciphertext, updated_at = excluded.updated_at",
+            id,
+            purpose,
+            key_version,
+            nonce,
+            ciphertext,
+            millis,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        let change =
+            change_feed::record(&mut tx, Entity::Account, id, ChangeOp::Update, at).await?;
+        tx.commit().await.map_err(database)?;
+        Ok(SecretWrite::Applied { version, change })
+    }
+
+    async fn delete_secret(
+        &self,
+        account: Id<Account>,
+        purpose: SecretPurpose,
+        expected: Version,
+        at: Timestamp,
+    ) -> Result<SecretWrite, AppError> {
+        let id = account.as_uuid();
+        let purpose = purpose.as_str();
+        let mut tx = self.begin().await?;
+        let version = match bump_account(&mut tx, id, expected, at).await? {
+            Ok(version) => version,
+            Err(outcome) => return Ok(outcome),
+        };
+        let removed = sqlx::query!(
+            "DELETE FROM account_secrets WHERE account_id = ? AND purpose = ?",
+            id,
+            purpose,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        if removed.rows_affected() == 0 {
+            tx.rollback().await.map_err(database)?;
+            return Ok(SecretWrite::Absent);
+        }
+        let change =
+            change_feed::record(&mut tx, Entity::Account, id, ChangeOp::Update, at).await?;
+        tx.commit().await.map_err(database)?;
+        Ok(SecretWrite::Applied { version, change })
+    }
+
+    async fn list_legacy(&self) -> Result<Vec<Account>, AppError> {
+        accounts::legacy_token_accounts(&self.reader).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nullradix_app::ChangeFeed;
+    use nullradix_app::accounts::AccountRepository;
+    use nullradix_domain::{AccountChanges, AccountKind, AccountName, AccountSlug, ConfigDir};
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    use super::*;
+    use crate::MIGRATOR;
+
+    const RUN_TOKEN: SecretPurpose = SecretPurpose::RunToken;
+    const API_KEY: SecretPurpose = SecretPurpose::ApiKey;
+    const ID: &str = "x'11111111111111111111111111111111'";
+
+    fn at(millis: i64) -> Timestamp {
+        Timestamp::from_millis(millis)
+    }
+
+    fn account(n: u128, slug: &str, kind: AccountKind) -> Account {
+        Account::restore(
+            Id::from_uuid(Uuid::from_u128(n)),
+            (AccountSlug::parse(slug).unwrap(), kind),
+            AccountName::parse(slug).unwrap(),
+            Some(ConfigDir::parse("/accounts/x").unwrap()),
+            true,
+            false,
+            1,
+            (None, None),
+            None,
+            (at(5), at(5)),
+            Version::INITIAL,
+        )
+    }
+
+    async fn store_with(account: &Account) -> Store {
+        let store = Store::in_memory().await.unwrap();
+        store.insert(account).await.unwrap();
+        store
+    }
+
+    fn secret(byte: u8, ciphertext_len: usize) -> StoredSecret {
+        StoredSecret {
+            key_version: KeyVersion::FIRST,
+            sealed: Sealed::new([byte; NONCE_LEN], vec![byte; ciphertext_len]),
+        }
+    }
+
+    async fn version_of(store: &Store, account: &Account) -> Version {
+        store.get(account.id()).await.unwrap().unwrap().version()
+    }
+
+    fn applied(write: Result<SecretWrite, AppError>) -> Version {
+        match write.unwrap() {
+            SecretWrite::Applied { version, .. } => version,
+            other => panic!("not applied: {other:?}"),
+        }
+    }
+
+    async fn rows(store: &Store) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM account_secrets")
+            .fetch_one(&store.writer)
+            .await
+            .unwrap()
+    }
+
+    async fn feed_len(store: &Store) -> usize {
+        store.changes_since(0, 100).await.unwrap().len()
+    }
+
+    async fn refused(store: &Store, sql: &str) -> bool {
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&store.writer)
+            .await
+            .is_err()
+    }
+
+    fn account_row(kind: &str) -> String {
+        format!(
+            "INSERT INTO claude_accounts (id, slug, name, position, created_at, updated_at, kind)
+             VALUES ({ID}, 'max', 'Max', 1, 1, 1, '{kind}')"
+        )
+    }
+
+    fn secret_row(nonce_len: usize, ciphertext_len: usize) -> String {
+        format!(
+            "INSERT INTO account_secrets
+               (account_id, purpose, key_version, nonce, ciphertext, created_at, updated_at)
+             VALUES ({ID}, 'api-key', 1, zeroblob({nonce_len}), zeroblob({ciphertext_len}), 1, 1)"
+        )
+    }
+
+    #[tokio::test]
+    async fn the_kind_check_rejects_an_unknown_kind() {
+        let store = Store::in_memory().await.unwrap();
+        assert!(refused(&store, &account_row("gemini")).await);
+        assert!(refused(&store, &account_row("Claude")).await);
+        assert!(refused(&store, "UPDATE claude_accounts SET kind = 'gemini'").await);
+        assert!(!refused(&store, &account_row("codex")).await);
+    }
+
+    #[tokio::test]
+    async fn accounts_keep_the_kind_they_were_created_with() {
+        let codex = account(1, "codex-one", AccountKind::Codex);
+        let store = store_with(&codex).await;
+        store
+            .insert(&account(2, "router", AccountKind::Openrouter))
+            .await
+            .unwrap();
+        let kinds: Vec<(String, AccountKind)> = store
+            .list()
+            .await
+            .unwrap()
+            .iter()
+            .map(|account| (account.slug().to_string(), account.kind()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("default".to_owned(), AccountKind::Claude),
+                ("codex-one".to_owned(), AccountKind::Codex),
+                ("router".to_owned(), AccountKind::Openrouter),
+            ]
+        );
+        let renamed = codex
+            .changed(
+                AccountChanges {
+                    name: Some(AccountName::parse("Renamed").unwrap()),
+                    ..AccountChanges::default()
+                },
+                at(9),
+            )
+            .unwrap();
+        store.update(&renamed, codex.version()).await.unwrap();
+        let stored = store.get(codex.id()).await.unwrap().unwrap();
+        assert_eq!(stored.kind(), AccountKind::Codex);
+        assert_eq!(stored.name().as_str(), "Renamed");
+    }
+
+    #[tokio::test]
+    async fn rows_from_before_the_migration_read_as_claude_and_the_default_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nullradix.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .unwrap();
+        MIGRATOR.run_to(20_261_202_000_000, &pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO claude_accounts
+               (id, slug, name, config_dir, position, created_at, updated_at, version)
+             VALUES (x'22222222222222222222222222222222', 'max', 'Max', '/accounts/max', 1, 7, 8, 4)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before: (i64, i64) = sqlx::query_as(
+            "SELECT created_at, version FROM claude_accounts WHERE slug = 'default'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let store = Store::open(&path).await.unwrap();
+        let accounts = store.list().await.unwrap();
+        let seen: Vec<_> = accounts
+            .iter()
+            .map(|account| {
+                (
+                    account.slug().to_string(),
+                    account.kind(),
+                    account.version().value(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("default".to_owned(), AccountKind::Claude, before.1),
+                ("max".to_owned(), AccountKind::Claude, 4),
+            ]
+        );
+        assert_eq!(accounts[0].created_at().as_millis(), before.0);
+        assert!(accounts[0].config_dir().is_none());
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn deleting_an_account_removes_its_secrets() {
+        let max = account(1, "max", AccountKind::Claude);
+        let other = account(2, "other", AccountKind::Claude);
+        let store = store_with(&max).await;
+        store.insert(&other).await.unwrap();
+        for (account, purpose) in [(&max, RUN_TOKEN), (&max, API_KEY), (&other, RUN_TOKEN)] {
+            let version = version_of(&store, account).await;
+            let write = store
+                .put_secret(account.id(), purpose, &secret(1, 20), version, at(6))
+                .await;
+            applied(write);
+        }
+        assert_eq!(rows(&store).await, 3);
+        let version = version_of(&store, &max).await;
+        AccountRepository::delete(&store, max.id(), version, at(7))
+            .await
+            .unwrap();
+        assert_eq!(rows(&store).await, 1);
+        assert!(!store.has_secret(max.id(), RUN_TOKEN).await.unwrap());
+        assert!(store.has_secret(other.id(), RUN_TOKEN).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_vault_table_holds_a_single_valid_row() {
+        let store = Store::in_memory().await.unwrap();
+        let vault = |id: i64| {
+            format!(
+                "INSERT INTO secret_vault (id, vault_id, key_version, canary_nonce, canary, created_at)
+                 VALUES ({id}, zeroblob(16), 1, zeroblob(24), zeroblob(20), 1)"
+            )
+        };
+        assert!(!refused(&store, &vault(1)).await);
+        assert!(refused(&store, &vault(2)).await);
+        assert!(refused(&store, &vault(1)).await);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM secret_vault")
+            .fetch_one(&store.writer)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        for bad in [
+            "vault_id = zeroblob(15)",
+            "canary_nonce = zeroblob(23)",
+            "canary = zeroblob(16)",
+            "canary = zeroblob(65)",
+            "key_version = 0",
+        ] {
+            assert!(
+                refused(&store, &format!("UPDATE secret_vault SET {bad}")).await,
+                "{bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_secret_table_checks_sizes_purposes_and_owners() {
+        let store = Store::in_memory().await.unwrap();
+        assert!(!refused(&store, &account_row("claude")).await);
+        assert!(refused(&store, &secret_row(23, 20)).await);
+        assert!(refused(&store, &secret_row(25, 20)).await);
+        assert!(refused(&store, &secret_row(24, 16)).await);
+        assert!(refused(&store, &secret_row(24, 8209)).await);
+        assert!(!refused(&store, &secret_row(24, 17)).await);
+        assert!(
+            refused(&store, &secret_row(24, 20)).await,
+            "one row per purpose"
+        );
+        assert!(!refused(&store, "DELETE FROM account_secrets").await);
+        assert!(!refused(&store, &secret_row(24, 8208)).await);
+        for bad in [
+            "key_version = 0",
+            "purpose = 'password'",
+            "account_id = x'33333333333333333333333333333333'",
+        ] {
+            assert!(
+                refused(&store, &format!("UPDATE account_secrets SET {bad}")).await,
+                "{bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stored_secret_reads_back_and_a_second_put_replaces_it() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        assert_eq!(store.get_secret(max.id(), API_KEY).await.unwrap(), None);
+        let first = secret(1, 30);
+        let write = store
+            .put_secret(max.id(), API_KEY, &first, Version::INITIAL, at(6))
+            .await
+            .unwrap();
+        let SecretWrite::Applied { version, change } = write else {
+            panic!("not applied: {write:?}");
+        };
+        assert_eq!(version, Version::INITIAL.next());
+        assert_eq!(version_of(&store, &max).await, version);
+        assert_eq!(
+            (change.entity, change.op, change.entity_id),
+            (Entity::Account, ChangeOp::Update, max.id().as_uuid())
+        );
+        assert_eq!(
+            store.get_secret(max.id(), API_KEY).await.unwrap(),
+            Some(first)
+        );
+        assert!(store.has_secret(max.id(), API_KEY).await.unwrap());
+        assert!(!store.has_secret(max.id(), RUN_TOKEN).await.unwrap());
+
+        let second = StoredSecret {
+            key_version: KeyVersion::new(2).unwrap(),
+            sealed: Sealed::new([9; NONCE_LEN], vec![9; 40]),
+        };
+        let write = store
+            .put_secret(max.id(), API_KEY, &second, version, at(8))
+            .await;
+        applied(write);
+        assert_eq!(
+            store.get_secret(max.id(), API_KEY).await.unwrap(),
+            Some(second)
+        );
+        let times: (i64, i64) =
+            sqlx::query_as("SELECT created_at, updated_at FROM account_secrets")
+                .fetch_one(&store.writer)
+                .await
+                .unwrap();
+        assert_eq!(times, (6, 8));
+        assert_eq!(rows(&store).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_stale_put_leaves_no_row_no_bump_and_no_change() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        let feed = feed_len(&store).await;
+        let write = store
+            .put_secret(
+                max.id(),
+                RUN_TOKEN,
+                &secret(1, 20),
+                Version::from_stored(7),
+                at(6),
+            )
+            .await
+            .unwrap();
+        assert_eq!(write, SecretWrite::Stale);
+        assert_eq!(rows(&store).await, 0);
+        assert_eq!(version_of(&store, &max).await, Version::INITIAL);
+        assert_eq!(feed_len(&store).await, feed);
+    }
+
+    #[tokio::test]
+    async fn a_missing_account_gets_no_secret() {
+        let store = Store::in_memory().await.unwrap();
+        let missing = Id::from_uuid(Uuid::from_u128(99));
+        let put = store
+            .put_secret(missing, RUN_TOKEN, &secret(1, 20), Version::INITIAL, at(6))
+            .await
+            .unwrap();
+        assert_eq!(put, SecretWrite::NoAccount);
+        let delete = store
+            .delete_secret(missing, RUN_TOKEN, Version::INITIAL, at(6))
+            .await
+            .unwrap();
+        assert_eq!(delete, SecretWrite::NoAccount);
+        assert_eq!(rows(&store).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_put_the_table_refuses_rolls_the_version_back() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        let feed = feed_len(&store).await;
+        let too_short = secret(1, 3);
+        let write = store
+            .put_secret(max.id(), RUN_TOKEN, &too_short, Version::INITIAL, at(6))
+            .await;
+        assert!(write.is_err());
+        assert_eq!(rows(&store).await, 0);
+        assert_eq!(version_of(&store, &max).await, Version::INITIAL);
+        assert_eq!(feed_len(&store).await, feed);
+    }
+
+    #[tokio::test]
+    async fn a_stale_delete_keeps_the_row_and_a_fresh_one_removes_it() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        let put = store
+            .put_secret(max.id(), RUN_TOKEN, &secret(1, 20), Version::INITIAL, at(6))
+            .await;
+        let version = applied(put);
+        let feed = feed_len(&store).await;
+        let stale = store
+            .delete_secret(max.id(), RUN_TOKEN, Version::INITIAL, at(7))
+            .await
+            .unwrap();
+        assert_eq!(stale, SecretWrite::Stale);
+        assert!(store.has_secret(max.id(), RUN_TOKEN).await.unwrap());
+        assert_eq!(version_of(&store, &max).await, version);
+        assert_eq!(feed_len(&store).await, feed);
+
+        let fresh = store
+            .delete_secret(max.id(), RUN_TOKEN, version, at(8))
+            .await;
+        let next = applied(fresh);
+        assert_eq!(next, version.next());
+        assert_eq!(version_of(&store, &max).await, next);
+        assert!(!store.has_secret(max.id(), RUN_TOKEN).await.unwrap());
+        assert_eq!(feed_len(&store).await, feed + 1);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_secret_that_is_not_there_changes_nothing() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        let put = store
+            .put_secret(max.id(), API_KEY, &secret(1, 20), Version::INITIAL, at(6))
+            .await;
+        let version = applied(put);
+        let feed = feed_len(&store).await;
+        let write = store
+            .delete_secret(max.id(), RUN_TOKEN, version, at(7))
+            .await
+            .unwrap();
+        assert_eq!(write, SecretWrite::Absent);
+        assert_eq!(version_of(&store, &max).await, version);
+        assert_eq!(feed_len(&store).await, feed);
+        assert!(store.has_secret(max.id(), API_KEY).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_account_time_never_moves_backwards() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        let put = store
+            .put_secret(max.id(), RUN_TOKEN, &secret(1, 20), Version::INITIAL, at(1))
+            .await;
+        applied(put);
+        let stored = store.get(max.id()).await.unwrap().unwrap();
+        assert_eq!(stored.updated_at(), at(5));
+    }
+
+    #[tokio::test]
+    async fn legacy_lists_only_accounts_with_a_reference_and_no_sealed_run_token() {
+        let store = Store::in_memory().await.unwrap();
+        let mut accounts = Vec::new();
+        for (n, slug) in [(1, "plain"), (2, "legacy"), (3, "sealed"), (4, "key-only")] {
+            let base = account(n, slug, AccountKind::Claude);
+            store.insert(&base).await.unwrap();
+            if slug == "plain" {
+                accounts.push(base);
+                continue;
+            }
+            let reference = format!("account-token/{n}");
+            let next = base.with_token_ref(Some(reference), at(6)).unwrap();
+            store.update(&next, base.version()).await.unwrap();
+            accounts.push(next);
+        }
+        for (index, purpose) in [(2, RUN_TOKEN), (3, API_KEY)] {
+            let account = &accounts[index];
+            let version = version_of(&store, account).await;
+            let write = store
+                .put_secret(account.id(), purpose, &secret(1, 20), version, at(7))
+                .await;
+            applied(write);
+        }
+        let legacy = store.list_legacy().await.unwrap();
+        let slugs: Vec<&str> = legacy
+            .iter()
+            .map(|account| account.slug().as_str())
+            .collect();
+        assert_eq!(slugs, ["key-only", "legacy"]);
+        assert_eq!(legacy[1].token_ref(), Some("account-token/2"));
+        assert_eq!(legacy[1].kind(), AccountKind::Claude);
+    }
+}

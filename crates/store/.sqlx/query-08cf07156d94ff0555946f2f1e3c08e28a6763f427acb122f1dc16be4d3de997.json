@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claude_accounts SET version = ?, updated_at = max(updated_at, ?)\n         WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "08cf07156d94ff0555946f2f1e3c08e28a6763f427acb122f1dc16be4d3de997"
+}
