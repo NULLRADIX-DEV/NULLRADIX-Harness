@@ -3,7 +3,7 @@
 
 [package]
 name = "nullradix-desktop"
-version = "0.10.2"
+version = "0.10.3"
 edition = "2024"
 rust-version = "1.100"
 license = "LicenseRef-NULLRADIX"
