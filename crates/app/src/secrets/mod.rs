@@ -8,6 +8,9 @@ use parking_lot::Mutex;
 
 use crate::AppError;
 
+pub mod testing;
+pub mod vault;
+
 /// A stored secret; it never shows in debug output.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretValue(String);
