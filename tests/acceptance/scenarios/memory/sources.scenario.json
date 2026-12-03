@@ -72,6 +72,10 @@
       "save": { "docs": "json.id" }
     },
     {
+      "name": "the first source finishes its own first sync",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.0.lastSyncedAt", "notNull": true }
+    },
+    {
       "name": "a second source for the same path is a conflict",
       "http": {
         "method": "POST",
@@ -87,10 +91,6 @@
         "body": { "kind": "claude-md", "path": "{{WORK}}/CLAUDE.md" }
       },
       "save": { "claude": "json.id" }
-    },
-    {
-      "name": "the first source finishes its own first sync",
-      "wait": { "path": "/api/v1/memory/sources", "field": "items.0.lastSyncedAt", "notNull": true }
     },
     {
       "name": "so does the second",

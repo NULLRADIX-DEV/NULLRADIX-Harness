@@ -15,10 +15,12 @@ use nullradix_app::memory::{
 };
 use nullradix_app::memory_sources::{
     FileListing, FileText, MemorySourceRepository, MemorySourceService, SourceFiles, SourceInput,
-    SourcePatch, SourceProblem, SourceView, SyncOutcome,
+    SourcePatch, SourceProblem, SourceView, SyncOutcome, SyncRecord,
 };
 use nullradix_app::projects::ProjectService;
-use nullradix_app::{AppError, ChangeSignal, Clock, IdGenerator, SystemClock, UuidV7Generator};
+use nullradix_app::{
+    AppError, Change, ChangeSignal, Clock, IdGenerator, SystemClock, UuidV7Generator,
+};
 use nullradix_domain::{
     Board, FolderRules, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
     MemorySource, MemorySourceKind, MemoryState, Project, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
@@ -78,6 +80,55 @@ impl SourceFiles for Gated {
             self.release.notified().await;
         }
         SourceFiles::read(self.inner.as_ref(), path, rules, relative).await
+    }
+}
+
+/// Stores through the store, but the first recorded sync waits after it shows until released.
+struct Held {
+    inner: Arc<Store>,
+    armed: AtomicBool,
+    shown: Notify,
+    release: Notify,
+}
+
+#[async_trait]
+impl MemorySourceRepository for Held {
+    async fn list(&self) -> Result<Vec<SourceView>, AppError> {
+        MemorySourceRepository::list(self.inner.as_ref()).await
+    }
+
+    async fn get(&self, id: Id<MemorySource>) -> Result<Option<SourceView>, AppError> {
+        MemorySourceRepository::get(self.inner.as_ref(), id).await
+    }
+
+    async fn insert(&self, source: &MemorySource) -> Result<Change, AppError> {
+        MemorySourceRepository::insert(self.inner.as_ref(), source).await
+    }
+
+    async fn update(&self, source: &MemorySource, previous: Version) -> Result<Change, AppError> {
+        MemorySourceRepository::update(self.inner.as_ref(), source, previous).await
+    }
+
+    async fn delete(
+        &self,
+        id: Id<MemorySource>,
+        expected: Version,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        MemorySourceRepository::delete(self.inner.as_ref(), id, expected, at).await
+    }
+
+    async fn record_sync(
+        &self,
+        id: Id<MemorySource>,
+        outcome: &SyncRecord,
+    ) -> Result<Option<Change>, AppError> {
+        let change = MemorySourceRepository::record_sync(self.inner.as_ref(), id, outcome).await;
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.shown.notify_one();
+            self.release.notified().await;
+        }
+        change
     }
 }
 
@@ -1153,6 +1204,51 @@ async fn a_sync_failing_inside_leaves_its_error_on_the_source() {
     let stored = fx.sources.list(&PERSON).await.unwrap();
     let message = stored[0].source.record().last_error.clone().unwrap();
     assert!(message.contains("The sync failed"), "{message}");
+}
+
+#[tokio::test]
+async fn a_source_that_shows_as_synced_takes_the_next_sync() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "a.md",
+        "# A
+",
+    );
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let held = Arc::new(Held {
+        inner: fx.store.clone(),
+        armed: AtomicBool::new(true),
+        shown: Notify::new(),
+        release: Notify::new(),
+    });
+    let service = Arc::new(MemorySourceService::new(
+        held.clone(),
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.memory.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        fx.signal.clone(),
+    ));
+    let id = source.source.id().to_string();
+    let first = {
+        let service = service.clone();
+        let id = id.clone();
+        tokio::spawn(async move { service.sync(&PERSON, &id).await })
+    };
+    held.shown.notified().await;
+    // the first sync shows in the store and has not returned yet
+    let shown = MemorySourceRepository::get(fx.store.as_ref(), source.source.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(shown.source.record().last_synced_at.is_some());
+    let next = service.sync(&PERSON, &id).await.unwrap();
+    assert_eq!(next.report.unchanged, 1);
+    held.release.notify_one();
+    assert_eq!(first.await.unwrap().unwrap().report.added, 1);
 }
 
 #[tokio::test]

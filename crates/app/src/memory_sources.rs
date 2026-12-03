@@ -388,9 +388,12 @@ impl MemorySourceService {
     }
 
     async fn sync_source(&self, id: Id<MemorySource>) -> Result<SyncOutcome, AppError> {
-        let _running = Running::acquire(&self.running, id).ok_or_else(|| running(id))?;
+        let mark = Running::acquire(&self.running, id).ok_or_else(|| running(id))?;
         let view = self.stored(id).await?;
-        let ran = match self.run(&view.source).await {
+        let ran = self.run(&view.source).await;
+        // the files are written, so a source that shows as synced is free for the next sync
+        drop(mark);
+        let ran = match ran {
             Ok(ran) => ran,
             Err(error) => {
                 // a failed sync leaves its mark on the source too
