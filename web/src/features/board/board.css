@@ -55,7 +55,8 @@
   align-items: stretch;
   grid-template-columns: repeat(8, minmax(180px, 1fr));
   overflow-x: auto;
-  padding-bottom: var(--space-2);
+  /* room for the drop outline, which sits outside the columns */
+  padding: 2px 2px var(--space-2);
 }
 
 .column {
@@ -1504,15 +1505,16 @@
   transform: scale(1.02);
 }
 
+/* Outside the column, so the sticky column head cannot cover it */
 .db-column[data-drop='ok'] {
   outline: 1px dashed var(--accent);
-  outline-offset: -1px;
+  outline-offset: 0;
 }
 
 .db-column[data-drop='over'] {
   background: var(--accent-soft);
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 0;
 }
 
 .db-column[data-drop='no'] {
