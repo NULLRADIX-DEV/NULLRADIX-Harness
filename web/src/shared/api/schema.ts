@@ -3954,7 +3954,7 @@ export interface components {
             added: number;
             /**
              * Format: int64
-             * @description Damaged or invalid blocks, and blocks naming a rejected entry.
+             * @description Damaged or invalid blocks, blocks naming a rejected entry, and files left out.
              */
             skipped: number;
             /** Format: int64 */
@@ -9154,12 +9154,21 @@ export interface operations {
     };
     import_memory: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `global`, `project` or `board`; replaces the scope of every entry. */
+                scope?: components["schemas"]["MemoryScopeDto"];
+                /** @description Project id or key of the target scope. */
+                project?: string;
+                /** @description Board id of the target scope. */
+                board?: string;
+                /** @description File name or relative path the client read, at most 1024 characters, no control characters. */
+                name?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description An export document of at most 64 MiB */
+        /** @description An export document or one plain Markdown file of at most 64 MiB */
         requestBody: {
             content: {
                 "text/markdown": string;
@@ -9200,7 +9209,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-import-too-large` or `memory-import-invalid` */
+            /** @description `memory-import-too-large`, `memory-import-invalid`, `memory-import-file-invalid` (a plain file that cannot be an entry), `memory-import-name-invalid`, `query-invalid` or a bad target scope */
             422: {
                 headers: {
                     [name: string]: unknown;
