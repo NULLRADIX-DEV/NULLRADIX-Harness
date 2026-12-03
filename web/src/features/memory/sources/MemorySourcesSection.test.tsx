@@ -640,6 +640,50 @@ describe('MemorySourcesSection', () => {
     ).toBeInTheDocument();
   });
 
+  it('counts a file that failed before a refused target once after the retry', async () => {
+    let refuse = true;
+    fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': (request) => {
+          const name = new URL(request.url).searchParams.get('name');
+          if (name === 'bad.md') {
+            return problem(422, 'memory-import-invalid', 'the import is not UTF-8 text');
+          }
+          if (name === 'c.md' && refuse) {
+            refuse = false;
+            return problem(422, 'memory-scope-invalid', 'scope', [
+              { field: 'board', message: 'there is no board' },
+            ]);
+          }
+          return json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 });
+        },
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel, 'ARC / Main');
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('bad.md'),
+      markdown('b.md'),
+      markdown('c.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(await dialog.findByText('there is no board')).toBeInTheDocument();
+    expect(
+      await panel.findByText('Imported: 1 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
+    await choose(dialog.getByRole('combobox', { name: 'Target' }), 'Everywhere');
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(
+      await panel.findByText(
+        '1 of 3 files failed. First error: bad.md: The file is not UTF-8 text.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      panel.getByText('Imported: 2 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
+  });
+
   it('says an export is too large and where to narrow it', async () => {
     fakeApi({
       [LIST]: () => json(200, { items: [] }),

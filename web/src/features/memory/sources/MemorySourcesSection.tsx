@@ -418,9 +418,11 @@ function ImportDialog({
           setTargetError(refused);
           setProgress(null);
           void refresh();
-          // what went through is reported and not sent again on a retry
+          // what went through is reported and not sent again; failed files stay for the retry
           setPicked((current) => current.filter((item) => !succeeded.has(item.key)));
-          if (index > 0) onReport({ ...outcome, files: index });
+          if (succeeded.size > 0) {
+            onReport({ ...outcome, files: succeeded.size, failed: 0, firstError: null });
+          }
           return;
         }
         fail(path, problemMessage(error, MESSAGES, 'Could not import the file.') ?? '');
