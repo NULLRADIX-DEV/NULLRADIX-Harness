@@ -333,15 +333,7 @@
     {
       "name": "a new ticket with the auto label",
       "cli": {
-        "args": [
-          "ticket",
-          "create",
-          "Print the invoice",
-          "--board",
-          "{{board}}",
-          "--label",
-          "auto"
-        ]
+        "args": ["ticket", "create", "Print the invoice", "--board", "{{board}}", "--label", "auto"]
       }
     },
     {
