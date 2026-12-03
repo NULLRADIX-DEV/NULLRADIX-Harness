@@ -207,6 +207,12 @@ enum Delivery {
     Unreachable(String),
 }
 
+/// How long the daemon may take to answer, or none when asking would eat the spool's time.
+fn ask_timeout(wanted: Duration, remaining: Duration) -> Option<Duration> {
+    let timeout = wanted.min(remaining.saturating_sub(SPOOL_RESERVE));
+    (timeout >= CONNECT_TIMEOUT).then_some(timeout)
+}
+
 fn deliver(paths: &Paths, kind: HookKindDto, event: &HookEventDto, deadline: Instant) -> Delivery {
     let discovery = match DiscoveryFile::in_dir(&paths.data).read() {
         Ok(Some(discovery)) if discovery.process_alive() => discovery,
@@ -223,13 +229,10 @@ fn deliver(paths: &Paths, kind: HookKindDto, event: &HookEventDto, deadline: Ins
     } else {
         NOTICE_TIMEOUT
     };
-    let left = deadline
-        .saturating_duration_since(Instant::now())
-        .saturating_sub(SPOOL_RESERVE);
-    let timeout = wanted.min(left);
-    if timeout < CONNECT_TIMEOUT {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let Some(timeout) = ask_timeout(wanted, remaining) else {
         return Delivery::Unreachable(String::from("no time left to ask the daemon"));
-    }
+    };
     let client = Client::new(discovery.address, CONNECT_TIMEOUT, timeout).with_token(token);
     match client.post_hook(kind, event) {
         Ok(reply) => Delivery::Answered(reply),
@@ -427,5 +430,20 @@ mod tests {
         let nothing = dir.path().join("untouched");
         append_env(&nothing, &BTreeMap::new(), |_| None).unwrap();
         assert!(!nothing.exists());
+    }
+    #[test]
+    fn the_daemon_is_asked_only_while_the_spool_keeps_its_time() {
+        let ms = Duration::from_millis;
+        let least = SPOOL_RESERVE + CONNECT_TIMEOUT;
+        assert_eq!(ask_timeout(ANSWER_TIMEOUT, ms(900)), None);
+        assert_eq!(ask_timeout(NOTICE_TIMEOUT, Duration::ZERO), None);
+        assert_eq!(
+            ask_timeout(ANSWER_TIMEOUT, least.saturating_sub(ms(1))),
+            None
+        );
+        assert_eq!(ask_timeout(ANSWER_TIMEOUT, least), Some(CONNECT_TIMEOUT));
+        assert_eq!(ask_timeout(ANSWER_TIMEOUT, ms(1500)), Some(ms(700)));
+        assert_eq!(ask_timeout(ANSWER_TIMEOUT, DEADLINE), Some(ANSWER_TIMEOUT));
+        assert_eq!(ask_timeout(NOTICE_TIMEOUT, DEADLINE), Some(NOTICE_TIMEOUT));
     }
 }
