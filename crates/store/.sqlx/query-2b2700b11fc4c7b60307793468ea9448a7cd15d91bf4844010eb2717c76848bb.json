@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT q.id AS \"id: Uuid\", p.key AS project_key, q.project_id AS \"project_id: Uuid\",\n                  q.number, q.title, q.description, q.state, q.occasion,\n                  q.origin_actor_id AS \"origin_actor_id: Uuid\", o.name AS origin_name,\n                  o.kind AS origin_kind, q.origin_session, q.decision_option, q.decision_text,\n                  q.decision_reason, q.decided_by AS \"decided_by: Uuid\",\n                  d.name AS \"decided_by_name?\", q.decided_at,\n                  q.created_by AS \"created_by: Uuid\", q.created_at, q.updated_at, q.version\n           FROM questions q\n           JOIN projects p ON p.id = q.project_id\n           JOIN actors o ON o.id = q.origin_actor_id\n           LEFT JOIN actors d ON d.id = q.decided_by\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY q.number",
+  "query": "SELECT q.id AS \"id: Uuid\", p.key AS project_key, q.project_id AS \"project_id: Uuid\",\n                  q.number, q.title, q.description, q.state, q.occasion,\n                  q.origin_actor_id AS \"origin_actor_id: Uuid\", o.name AS origin_name,\n                  o.kind AS origin_kind, q.origin_session, q.decision_option, q.decision_text,\n                  q.decision_reason, q.decided_by AS \"decided_by: Uuid\",\n                  d.name AS \"decided_by_name?\", q.decided_at,\n                  q.created_by AS \"created_by: Uuid\", q.created_at, q.updated_at, q.version\n           FROM questions q\n           JOIN projects p ON p.id = q.project_id\n           JOIN actors o ON o.id = q.origin_actor_id\n           LEFT JOIN actors d ON d.id = q.decided_by\n           WHERE q.rid IN (SELECT value FROM json_each(?1))\n           ORDER BY q.project_id, q.number",
   "describe": {
     "columns": [
       {
@@ -274,5 +274,5 @@
       false
     ]
   },
-  "hash": "f3670fe028949c138f28f7c087a5ccb6ec5fa4261f9dd00bec6b266a33016d5e"
+  "hash": "2b2700b11fc4c7b60307793468ea9448a7cd15d91bf4844010eb2717c76848bb"
 }

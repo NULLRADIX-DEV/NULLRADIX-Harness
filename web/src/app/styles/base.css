@@ -842,6 +842,11 @@ input[type='file']::file-selector-button {
   overflow-wrap: anywhere;
 }
 
+/* Rows of a long log are placed inline; themes must not set display, position or margins on them */
+.run-line {
+  min-height: 1.5em;
+}
+
 .run-line.stderr {
   color: var(--test-fail);
 }

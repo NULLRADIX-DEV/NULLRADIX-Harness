@@ -5,6 +5,7 @@ import { problemMessage } from '../../shared/api/problemMessage';
 import { useNow } from '../../shared/lib/useNow';
 import { FormError } from '../../shared/ui/FormError';
 import { STATUS_LABELS, formatStart, runDuration } from './format';
+import { RunLines } from './RunLines';
 import { isActive, runsQuery, useCancelRun, useRunOutput, type Run } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
@@ -59,30 +60,10 @@ function RunRow({
   );
 }
 
-// Keeps the view at the newest line while the reader has not scrolled up.
-function useStickToBottom(newest: number) {
-  const ref = useRef<HTMLPreElement>(null);
-  const atBottom = useRef(true);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (element && atBottom.current) element.scrollTop = element.scrollHeight;
-  }, [newest]);
-
-  function onScroll() {
-    const element = ref.current;
-    if (!element) return;
-    atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
-  }
-
-  return { ref, onScroll };
-}
-
 function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
   const output = useRunOutput(run.id);
   const cancel = useCancelRun();
   const headingId = useId();
-  const { ref, onScroll } = useStickToBottom(output.lines.at(-1)?.seq ?? 0);
   // the output may report the end before the list does
   const active = isActive(run.status) && !output.finished;
 
@@ -112,27 +93,8 @@ function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
       {active && (
         <FormError message={problemMessage(cancel.error, MESSAGES, 'Could not cancel the run.')} />
       )}
-      {output.truncated && <p className="muted">Earlier lines are not shown.</p>}
-      <pre
-        ref={ref}
-        className="run-lines"
-        role="log"
-        aria-live="off"
-        tabIndex={0}
-        aria-label={`Output of ${run.label}`}
-        onScroll={onScroll}
-      >
-        {output.lines.map((line) => (
-          <span
-            key={line.seq}
-            className={line.stream === 'stderr' ? 'run-line stderr' : 'run-line'}
-          >
-            {line.text}
-            {'\n'}
-          </span>
-        ))}
-      </pre>
-      {output.lines.length === 0 && !output.refused && (
+      <RunLines lines={output.lines} count={output.count} label={`Output of ${run.label}`} />
+      {output.count === 0 && !output.refused && (
         <p className="muted">{output.finished ? 'The run printed nothing.' : 'No output yet.'}</p>
       )}
       <FormError message={problemMessage(output.refused, MESSAGES, 'Could not load the output.')} />
