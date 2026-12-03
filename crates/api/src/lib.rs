@@ -644,13 +644,11 @@ pub(crate) const APP_CSP: &str = concat!(
 /// Bodies up to this many bytes fit in one packet, so compressing them only costs time.
 const COMPRESS_ABOVE: u64 = 1400;
 
-/// The routes before their layers and state.
-///
-/// Building them builds the OpenAPI document of every route along, which takes a while, so the
-/// daemon builds them on a blocking thread while it opens the store.
+/// The routes before their layers and state; the daemon builds them while it opens the store.
 #[derive(Debug)]
 pub struct Routes(Router<ApiState>);
 
+/// Builds every route with its OpenAPI parts, which takes a while.
 #[must_use]
 pub fn build_routes() -> Routes {
     let (router, _) = routes().split_for_parts();
