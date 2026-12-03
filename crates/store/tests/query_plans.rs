@@ -671,6 +671,76 @@ async fn questions_are_read_by_project_and_by_id_through_indexes() {
     }
 }
 
+#[tokio::test]
+async fn deleting_a_ticket_reads_the_questions_naming_it_in_one_query_through_indexes() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let questions = QuestionService::new(
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        board.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    );
+    board
+        .tickets
+        .create(
+            board.main.project(),
+            board.main.id(),
+            &titled("Gone", &[], &[]),
+            &board.person,
+            PERSON,
+        )
+        .await
+        .unwrap();
+    let person = Author {
+        by_person: true,
+        name: None,
+        session: None,
+    };
+    let named = [String::from("ARC-2")];
+    for (title, tickets, depends_on) in [
+        ("One", named.to_vec(), Vec::new()),
+        ("Two", named.to_vec(), Vec::new()),
+        ("Three", Vec::new(), named.to_vec()),
+    ] {
+        let asked = NewQuestion {
+            title: title.to_owned(),
+            tickets,
+            depends_on,
+            ..NewQuestion::default()
+        };
+        questions
+            .create(board.main.project(), &asked, person, &board.person)
+            .await
+            .unwrap();
+    }
+    let statements = recorder();
+    statements.take();
+    board
+        .tickets
+        .delete("ARC-2", &board.person, None, false)
+        .await
+        .unwrap();
+    let seen = statements.take();
+    board.store.close().await;
+
+    assert_indexed(
+        &board.path,
+        seen.clone(),
+        &["FROM question_tickets l", "FROM question_dependencies d"],
+    )
+    .await;
+    let reads = seen
+        .iter()
+        .filter(|sql| sql.contains("JOIN actors o ON o.id = q.origin_actor_id"))
+        .count();
+    assert_eq!(reads, 1, "{seen:#?}");
+}
+
 /// A repository bound board with two sessions, one linked to `ARC-1` and running a subagent.
 struct Sessions {
     repository: Id<nullradix_domain::Repository>,
