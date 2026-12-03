@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT q.rid AS \"rid!\" FROM question_tickets l\n                   JOIN questions q ON q.id = l.question_id WHERE l.ticket_id = ?1\n                   UNION\n                   SELECT q.rid FROM question_dependencies d\n                   JOIN questions q ON q.id = d.question_id WHERE d.depends_on_ticket_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "questions",
+            "name": "rid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7bac59431f8b5c3dc62e07dca089e361c89bc5456c71e62756d290a661c2b6ac"
+}
