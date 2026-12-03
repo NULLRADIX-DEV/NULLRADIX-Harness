@@ -1,44 +1,43 @@
 use async_trait::async_trait;
-use nullradix_app::secrets::repository::{SecretRepository, SecretWrite, StoredSecret};
+use nullradix_app::secrets::repository::{
+    LegacyToken, SecretRepository, SecretWrite, StoredSecret,
+};
 use nullradix_app::secrets::vault::{KeyVersion, NONCE_LEN, Sealed, SecretPurpose};
 use nullradix_app::{AppError, ChangeOp, Entity};
-use nullradix_domain::{Account, Id, Timestamp, Version};
+use nullradix_domain::{Account, Id, Version};
 use sqlx::SqliteConnection;
-use uuid::Uuid;
 
 use crate::error::database;
 use crate::{Store, StoreError, accounts, change_feed};
 
-/// Moves the account to the version after `expected`; `Err(outcome)` when it cannot.
-async fn bump_account(
+/// Writes the account row as `next` if it still has version `expected`; `Some` is the refusal.
+async fn move_account(
     connection: &mut SqliteConnection,
-    id: Uuid,
+    next: &Account,
     expected: Version,
-    at: Timestamp,
-) -> Result<Result<Version, SecretWrite>, AppError> {
-    let expected_value = expected.value();
-    let next = expected.next();
-    let next_value = next.value();
-    let millis = at.as_millis();
-    let bumped = sqlx::query!(
-        "UPDATE claude_accounts SET version = ?, updated_at = max(updated_at, ?)
-         WHERE id = ? AND version = ?",
-        next_value,
-        millis,
+) -> Result<Option<SecretWrite>, AppError> {
+    let id = next.id().as_uuid();
+    let version = next.version().value();
+    let updated_at = next.updated_at().as_millis();
+    let expected = expected.value();
+    let moved = sqlx::query!(
+        "UPDATE claude_accounts SET version = ?, updated_at = ? WHERE id = ? AND version = ?",
+        version,
+        updated_at,
         id,
-        expected_value,
+        expected,
     )
     .execute(&mut *connection)
     .await
     .map_err(database)?;
-    if bumped.rows_affected() == 1 {
-        return Ok(Ok(next));
+    if moved.rows_affected() == 1 {
+        return Ok(None);
     }
     let exists = sqlx::query_scalar!("SELECT 1 FROM claude_accounts WHERE id = ?", id)
         .fetch_optional(&mut *connection)
         .await
         .map_err(database)?;
-    Ok(Err(if exists.is_some() {
+    Ok(Some(if exists.is_some() {
         SecretWrite::Stale
     } else {
         SecretWrite::NoAccount
@@ -101,23 +100,21 @@ impl SecretRepository for Store {
 
     async fn put_secret(
         &self,
-        account: Id<Account>,
+        next: &Account,
         purpose: SecretPurpose,
         secret: &StoredSecret,
         expected: Version,
-        at: Timestamp,
     ) -> Result<SecretWrite, AppError> {
-        let id = account.as_uuid();
+        let id = next.id().as_uuid();
         let purpose = purpose.as_str();
         let key_version = i64::from(secret.key_version.get());
         let nonce = secret.sealed.nonce().as_slice();
         let ciphertext = secret.sealed.ciphertext();
-        let millis = at.as_millis();
+        let millis = next.updated_at().as_millis();
         let mut tx = self.begin().await?;
-        let version = match bump_account(&mut tx, id, expected, at).await? {
-            Ok(version) => version,
-            Err(outcome) => return Ok(outcome),
-        };
+        if let Some(refused) = move_account(&mut tx, next, expected).await? {
+            return Ok(refused);
+        }
         sqlx::query!(
             "INSERT INTO account_secrets
                (account_id, purpose, key_version, nonce, ciphertext, created_at, updated_at)
@@ -135,26 +132,30 @@ impl SecretRepository for Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
-        let change =
-            change_feed::record(&mut tx, Entity::Account, id, ChangeOp::Update, at).await?;
+        let change = change_feed::record(
+            &mut tx,
+            Entity::Account,
+            id,
+            ChangeOp::Update,
+            next.updated_at(),
+        )
+        .await?;
         tx.commit().await.map_err(database)?;
-        Ok(SecretWrite::Applied { version, change })
+        Ok(SecretWrite::Applied(change))
     }
 
     async fn delete_secret(
         &self,
-        account: Id<Account>,
+        next: &Account,
         purpose: SecretPurpose,
         expected: Version,
-        at: Timestamp,
     ) -> Result<SecretWrite, AppError> {
-        let id = account.as_uuid();
+        let id = next.id().as_uuid();
         let purpose = purpose.as_str();
         let mut tx = self.begin().await?;
-        let version = match bump_account(&mut tx, id, expected, at).await? {
-            Ok(version) => version,
-            Err(outcome) => return Ok(outcome),
-        };
+        if let Some(refused) = move_account(&mut tx, next, expected).await? {
+            return Ok(refused);
+        }
         let removed = sqlx::query!(
             "DELETE FROM account_secrets WHERE account_id = ? AND purpose = ?",
             id,
@@ -164,29 +165,40 @@ impl SecretRepository for Store {
         .await
         .map_err(database)?;
         if removed.rows_affected() == 0 {
-            tx.rollback().await.map_err(database)?;
             return Ok(SecretWrite::Absent);
         }
-        let change =
-            change_feed::record(&mut tx, Entity::Account, id, ChangeOp::Update, at).await?;
+        let change = change_feed::record(
+            &mut tx,
+            Entity::Account,
+            id,
+            ChangeOp::Update,
+            next.updated_at(),
+        )
+        .await?;
         tx.commit().await.map_err(database)?;
-        Ok(SecretWrite::Applied { version, change })
+        Ok(SecretWrite::Applied(change))
     }
 
-    async fn list_legacy(&self) -> Result<Vec<Account>, AppError> {
-        accounts::legacy_token_accounts(&self.reader).await
+    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
+        accounts::legacy_tokens(&self.reader).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use nullradix_app::ChangeFeed;
     use nullradix_app::accounts::AccountRepository;
-    use nullradix_domain::{AccountChanges, AccountKind, AccountName, AccountSlug, ConfigDir};
+    use nullradix_app::secrets::vault::{MAX_PLAINTEXT_LEN, TAG_LEN};
+    use nullradix_app::{Change, ChangeFeed};
+    use nullradix_domain::{
+        AccountChanges, AccountKind, AccountName, AccountSlug, ConfigDir, Timestamp,
+    };
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use uuid::Uuid;
 
     use super::*;
     use crate::MIGRATOR;
+
+    const MAX_CIPHERTEXT_LEN: usize = MAX_PLAINTEXT_LEN + TAG_LEN;
 
     const RUN_TOKEN: SecretPurpose = SecretPurpose::RunToken;
     const API_KEY: SecretPurpose = SecretPurpose::ApiKey;
@@ -225,15 +237,49 @@ mod tests {
         }
     }
 
-    async fn version_of(store: &Store, account: &Account) -> Version {
-        store.get(account.id()).await.unwrap().unwrap().version()
+    async fn stored(store: &Store, account: &Account) -> Account {
+        store.get(account.id()).await.unwrap().unwrap()
     }
 
-    fn applied(write: Result<SecretWrite, AppError>) -> Version {
-        match write.unwrap() {
-            SecretWrite::Applied { version, .. } => version,
+    async fn version_of(store: &Store, account: &Account) -> Version {
+        stored(store, account).await.version()
+    }
+
+    fn applied(write: SecretWrite) -> Change {
+        match write {
+            SecretWrite::Applied(change) => change,
             other => panic!("not applied: {other:?}"),
         }
+    }
+
+    /// Puts a secret as the service will: next state from the domain, guard on what is stored.
+    async fn put(
+        store: &Store,
+        account: &Account,
+        purpose: SecretPurpose,
+        secret: &StoredSecret,
+        millis: i64,
+    ) -> SecretWrite {
+        let current = stored(store, account).await;
+        let next = current.secret_changed(at(millis));
+        store
+            .put_secret(&next, purpose, secret, current.version())
+            .await
+            .unwrap()
+    }
+
+    async fn remove(
+        store: &Store,
+        account: &Account,
+        purpose: SecretPurpose,
+        millis: i64,
+    ) -> SecretWrite {
+        let current = stored(store, account).await;
+        let next = current.secret_changed(at(millis));
+        store
+            .delete_secret(&next, purpose, current.version())
+            .await
+            .unwrap()
     }
 
     async fn rows(store: &Store) -> i64 {
@@ -378,11 +424,7 @@ mod tests {
         let store = store_with(&max).await;
         store.insert(&other).await.unwrap();
         for (account, purpose) in [(&max, RUN_TOKEN), (&max, API_KEY), (&other, RUN_TOKEN)] {
-            let version = version_of(&store, account).await;
-            let write = store
-                .put_secret(account.id(), purpose, &secret(1, 20), version, at(6))
-                .await;
-            applied(write);
+            applied(put(&store, account, purpose, &secret(1, 20), 6).await);
         }
         assert_eq!(rows(&store).await, 3);
         let version = version_of(&store, &max).await;
@@ -431,15 +473,15 @@ mod tests {
         assert!(!refused(&store, &account_row("claude")).await);
         assert!(refused(&store, &secret_row(23, 20)).await);
         assert!(refused(&store, &secret_row(25, 20)).await);
-        assert!(refused(&store, &secret_row(24, 16)).await);
-        assert!(refused(&store, &secret_row(24, 8209)).await);
-        assert!(!refused(&store, &secret_row(24, 17)).await);
+        assert!(refused(&store, &secret_row(24, TAG_LEN)).await);
+        assert!(refused(&store, &secret_row(24, MAX_CIPHERTEXT_LEN + 1)).await);
+        assert!(!refused(&store, &secret_row(24, TAG_LEN + 1)).await);
         assert!(
             refused(&store, &secret_row(24, 20)).await,
             "one row per purpose"
         );
         assert!(!refused(&store, "DELETE FROM account_secrets").await);
-        assert!(!refused(&store, &secret_row(24, 8208)).await);
+        assert!(!refused(&store, &secret_row(24, MAX_CIPHERTEXT_LEN)).await);
         for bad in [
             "key_version = 0",
             "purpose = 'password'",
@@ -458,15 +500,11 @@ mod tests {
         let store = store_with(&max).await;
         assert_eq!(store.get_secret(max.id(), API_KEY).await.unwrap(), None);
         let first = secret(1, 30);
-        let write = store
-            .put_secret(max.id(), API_KEY, &first, Version::INITIAL, at(6))
-            .await
-            .unwrap();
-        let SecretWrite::Applied { version, change } = write else {
-            panic!("not applied: {write:?}");
-        };
-        assert_eq!(version, Version::INITIAL.next());
+        let change = applied(put(&store, &max, API_KEY, &first, 6).await);
+        let version = Version::INITIAL.next();
         assert_eq!(version_of(&store, &max).await, version);
+        assert_eq!(stored(&store, &max).await.updated_at(), at(6));
+        assert_eq!(change.at, at(6));
         assert_eq!(
             (change.entity, change.op, change.entity_id),
             (Entity::Account, ChangeOp::Update, max.id().as_uuid())
@@ -482,10 +520,8 @@ mod tests {
             key_version: KeyVersion::new(2).unwrap(),
             sealed: Sealed::new([9; NONCE_LEN], vec![9; 40]),
         };
-        let write = store
-            .put_secret(max.id(), API_KEY, &second, version, at(8))
-            .await;
-        applied(write);
+        applied(put(&store, &max, API_KEY, &second, 8).await);
+        assert_eq!(version_of(&store, &max).await, version.next());
         assert_eq!(
             store.get_secret(max.id(), API_KEY).await.unwrap(),
             Some(second)
@@ -504,14 +540,9 @@ mod tests {
         let max = account(1, "max", AccountKind::Claude);
         let store = store_with(&max).await;
         let feed = feed_len(&store).await;
+        let next = max.secret_changed(at(6));
         let write = store
-            .put_secret(
-                max.id(),
-                RUN_TOKEN,
-                &secret(1, 20),
-                Version::from_stored(7),
-                at(6),
-            )
+            .put_secret(&next, RUN_TOKEN, &secret(1, 20), Version::from_stored(7))
             .await
             .unwrap();
         assert_eq!(write, SecretWrite::Stale);
@@ -523,14 +554,15 @@ mod tests {
     #[tokio::test]
     async fn a_missing_account_gets_no_secret() {
         let store = Store::in_memory().await.unwrap();
-        let missing = Id::from_uuid(Uuid::from_u128(99));
+        let ghost = account(99, "ghost", AccountKind::Claude);
+        let next = ghost.secret_changed(at(6));
         let put = store
-            .put_secret(missing, RUN_TOKEN, &secret(1, 20), Version::INITIAL, at(6))
+            .put_secret(&next, RUN_TOKEN, &secret(1, 20), ghost.version())
             .await
             .unwrap();
         assert_eq!(put, SecretWrite::NoAccount);
         let delete = store
-            .delete_secret(missing, RUN_TOKEN, Version::INITIAL, at(6))
+            .delete_secret(&next, RUN_TOKEN, ghost.version())
             .await
             .unwrap();
         assert_eq!(delete, SecretWrite::NoAccount);
@@ -543,8 +575,9 @@ mod tests {
         let store = store_with(&max).await;
         let feed = feed_len(&store).await;
         let too_short = secret(1, 3);
+        let next = max.secret_changed(at(6));
         let write = store
-            .put_secret(max.id(), RUN_TOKEN, &too_short, Version::INITIAL, at(6))
+            .put_secret(&next, RUN_TOKEN, &too_short, Version::INITIAL)
             .await;
         assert!(write.is_err());
         assert_eq!(rows(&store).await, 0);
@@ -556,13 +589,12 @@ mod tests {
     async fn a_stale_delete_keeps_the_row_and_a_fresh_one_removes_it() {
         let max = account(1, "max", AccountKind::Claude);
         let store = store_with(&max).await;
-        let put = store
-            .put_secret(max.id(), RUN_TOKEN, &secret(1, 20), Version::INITIAL, at(6))
-            .await;
-        let version = applied(put);
+        applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 6).await);
+        let version = version_of(&store, &max).await;
         let feed = feed_len(&store).await;
+        let next = max.secret_changed(at(7));
         let stale = store
-            .delete_secret(max.id(), RUN_TOKEN, Version::INITIAL, at(7))
+            .delete_secret(&next, RUN_TOKEN, Version::INITIAL)
             .await
             .unwrap();
         assert_eq!(stale, SecretWrite::Stale);
@@ -570,12 +602,8 @@ mod tests {
         assert_eq!(version_of(&store, &max).await, version);
         assert_eq!(feed_len(&store).await, feed);
 
-        let fresh = store
-            .delete_secret(max.id(), RUN_TOKEN, version, at(8))
-            .await;
-        let next = applied(fresh);
-        assert_eq!(next, version.next());
-        assert_eq!(version_of(&store, &max).await, next);
+        applied(remove(&store, &max, RUN_TOKEN, 8).await);
+        assert_eq!(version_of(&store, &max).await, version.next());
         assert!(!store.has_secret(max.id(), RUN_TOKEN).await.unwrap());
         assert_eq!(feed_len(&store).await, feed + 1);
     }
@@ -584,15 +612,10 @@ mod tests {
     async fn deleting_a_secret_that_is_not_there_changes_nothing() {
         let max = account(1, "max", AccountKind::Claude);
         let store = store_with(&max).await;
-        let put = store
-            .put_secret(max.id(), API_KEY, &secret(1, 20), Version::INITIAL, at(6))
-            .await;
-        let version = applied(put);
+        applied(put(&store, &max, API_KEY, &secret(1, 20), 6).await);
+        let version = version_of(&store, &max).await;
         let feed = feed_len(&store).await;
-        let write = store
-            .delete_secret(max.id(), RUN_TOKEN, version, at(7))
-            .await
-            .unwrap();
+        let write = remove(&store, &max, RUN_TOKEN, 7).await;
         assert_eq!(write, SecretWrite::Absent);
         assert_eq!(version_of(&store, &max).await, version);
         assert_eq!(feed_len(&store).await, feed);
@@ -600,48 +623,71 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_account_time_never_moves_backwards() {
+    async fn the_change_and_the_row_carry_the_time_the_domain_chose() {
         let max = account(1, "max", AccountKind::Claude);
         let store = store_with(&max).await;
-        let put = store
-            .put_secret(max.id(), RUN_TOKEN, &secret(1, 20), Version::INITIAL, at(1))
-            .await;
-        applied(put);
-        let stored = store.get(max.id()).await.unwrap().unwrap();
-        assert_eq!(stored.updated_at(), at(5));
+        let change = applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 1).await);
+        assert_eq!(stored(&store, &max).await.updated_at(), at(5));
+        assert_eq!(change.at, at(5));
     }
 
     #[tokio::test]
-    async fn legacy_lists_only_accounts_with_a_reference_and_no_sealed_run_token() {
+    async fn every_purpose_passes_the_table_check() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        for purpose in [
+            SecretPurpose::RunToken,
+            SecretPurpose::ApiKey,
+            SecretPurpose::OauthCredentials,
+        ] {
+            applied(put(&store, &max, purpose, &secret(1, 20), 6).await);
+            assert!(store.has_secret(max.id(), purpose).await.unwrap());
+        }
+        assert_eq!(rows(&store).await, 3);
+    }
+
+    #[tokio::test]
+    async fn legacy_lists_every_reference_and_says_which_run_tokens_are_sealed() {
         let store = Store::in_memory().await.unwrap();
         let mut accounts = Vec::new();
-        for (n, slug) in [(1, "plain"), (2, "legacy"), (3, "sealed"), (4, "key-only")] {
+        for (n, slug, referenced) in [
+            (1, "plain", false),
+            (2, "legacy", true),
+            (3, "sealed", true),
+            (4, "key-only", true),
+            (5, "cleared", false),
+        ] {
             let base = account(n, slug, AccountKind::Claude);
             store.insert(&base).await.unwrap();
-            if slug == "plain" {
+            if referenced {
+                let reference = format!("account-token/{n}");
+                let next = base.with_token_ref(Some(reference), at(6)).unwrap();
+                store.update(&next, base.version()).await.unwrap();
+                accounts.push(next);
+            } else {
                 accounts.push(base);
-                continue;
             }
-            let reference = format!("account-token/{n}");
-            let next = base.with_token_ref(Some(reference), at(6)).unwrap();
-            store.update(&next, base.version()).await.unwrap();
-            accounts.push(next);
         }
-        for (index, purpose) in [(2, RUN_TOKEN), (3, API_KEY)] {
-            let account = &accounts[index];
-            let version = version_of(&store, account).await;
-            let write = store
-                .put_secret(account.id(), purpose, &secret(1, 20), version, at(7))
-                .await;
-            applied(write);
+        for (index, purpose) in [(2, RUN_TOKEN), (3, API_KEY), (4, RUN_TOKEN)] {
+            applied(put(&store, &accounts[index], purpose, &secret(1, 20), 7).await);
         }
-        let legacy = store.list_legacy().await.unwrap();
-        let slugs: Vec<&str> = legacy
+        let listed: Vec<(String, bool)> = store
+            .list_legacy()
+            .await
+            .unwrap()
             .iter()
-            .map(|account| account.slug().as_str())
+            .map(|legacy| (legacy.account.slug().to_string(), legacy.sealed))
             .collect();
-        assert_eq!(slugs, ["key-only", "legacy"]);
-        assert_eq!(legacy[1].token_ref(), Some("account-token/2"));
-        assert_eq!(legacy[1].kind(), AccountKind::Claude);
+        assert_eq!(
+            listed,
+            [
+                ("key-only".to_owned(), false),
+                ("legacy".to_owned(), false),
+                ("sealed".to_owned(), true),
+            ]
+        );
+        let first = &store.list_legacy().await.unwrap()[1];
+        assert_eq!(first.account.token_ref(), Some("account-token/2"));
+        assert_eq!(first.account.kind(), AccountKind::Claude);
     }
 }

@@ -327,6 +327,12 @@ impl Account {
         })
     }
 
+    /// The account after a change of its secrets, which live outside the row.
+    #[must_use]
+    pub fn secret_changed(&self, now: Timestamp) -> Self {
+        self.clone().stamped(now)
+    }
+
     fn stamped(mut self, now: Timestamp) -> Self {
         self.updated_at = now.max(self.updated_at);
         self.version = self.version.next();
@@ -615,6 +621,19 @@ mod tests {
             )
             .unwrap();
         assert_eq!(changed.updated_at(), Timestamp::from_millis(5));
+    }
+
+    #[test]
+    fn a_secret_change_moves_version_and_time_but_never_the_clock_back() {
+        let original = account();
+        let later = original.secret_changed(Timestamp::from_millis(9));
+        assert_eq!(later.version(), original.version().next());
+        assert_eq!(later.updated_at(), Timestamp::from_millis(9));
+        let earlier = original.secret_changed(Timestamp::from_millis(1));
+        assert_eq!(earlier.version(), original.version().next());
+        assert_eq!(earlier.updated_at(), original.updated_at());
+        assert_eq!(later.created_at(), original.created_at());
+        assert_eq!(later.token_ref(), original.token_ref());
     }
 
     #[test]

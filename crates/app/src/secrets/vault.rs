@@ -23,7 +23,8 @@ pub const VAULT_ID_LEN: usize = 16;
 /// Longest secret the vault seals; the table caps the ciphertext at this plus the tag.
 pub const MAX_PLAINTEXT_LEN: usize = 8192;
 
-const TAG_LEN: usize = 16;
+/// Bytes of the authentication tag the ciphertext carries after the plaintext.
+pub const TAG_LEN: usize = 16;
 const AAD_LABEL: &[u8] = b"nullradix.secret.v1";
 const KEY_ENTRY_PREFIX: &str = "data-key/";
 

@@ -1,7 +1,7 @@
 //! Port to the sealed secrets kept beside their accounts in the database.
 
 use async_trait::async_trait;
-use nullradix_domain::{Account, Id, Timestamp, Version};
+use nullradix_domain::{Account, Id, Version};
 
 use super::vault::{KeyVersion, Sealed, SecretPurpose};
 use crate::{AppError, Change};
@@ -16,8 +16,8 @@ pub struct StoredSecret {
 /// How a write guarded by the account version ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretWrite {
-    /// The secret changed and the account is now at `version`.
-    Applied { version: Version, change: Change },
+    /// The secret changed and the account row moved to the given state.
+    Applied(Change),
     /// The account has no such secret; nothing was written.
     Absent,
     /// The account no longer has the expected version; nothing was written.
@@ -26,7 +26,15 @@ pub enum SecretWrite {
     NoAccount,
 }
 
-/// Secrets by (account, purpose); every change moves the account version in the same transaction.
+/// An account whose run token is still referenced in the platform secret store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyToken {
+    pub account: Account,
+    /// The sealed run token is in the database already; only the old entry and reference remain.
+    pub sealed: bool,
+}
+
+/// Secrets by (account, purpose); every change moves the account row in the same transaction.
 #[async_trait]
 pub trait SecretRepository: Send + Sync {
     async fn get_secret(
@@ -41,25 +49,23 @@ pub trait SecretRepository: Send + Sync {
         purpose: SecretPurpose,
     ) -> Result<bool, AppError>;
 
-    /// Stores or replaces the secret if the account still has version `expected`.
+    /// Stores the secret and moves the row to `next` if the row has version `expected`.
     async fn put_secret(
         &self,
-        account: Id<Account>,
+        next: &Account,
         purpose: SecretPurpose,
         secret: &StoredSecret,
         expected: Version,
-        at: Timestamp,
     ) -> Result<SecretWrite, AppError>;
 
-    /// Removes the secret if the account still has version `expected`; none there is `Absent`.
+    /// Removes the secret like [`put_secret`](Self::put_secret); none there is `Absent`.
     async fn delete_secret(
         &self,
-        account: Id<Account>,
+        next: &Account,
         purpose: SecretPurpose,
         expected: Version,
-        at: Timestamp,
     ) -> Result<SecretWrite, AppError>;
 
-    /// Accounts whose run token still sits in the platform secret store, not in the database.
-    async fn list_legacy(&self) -> Result<Vec<Account>, AppError>;
+    /// Every account with a token reference, and whether its run token is sealed already.
+    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError>;
 }

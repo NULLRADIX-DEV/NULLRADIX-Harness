@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                  limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                  created_at, updated_at, version\n           FROM claude_accounts\n           WHERE token_secret_ref IS NOT NULL\n             AND NOT EXISTS (SELECT 1 FROM account_secrets\n                             WHERE account_id = claude_accounts.id AND purpose = 'run-token')\n           ORDER BY position, created_at, slug",
+  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                  limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                  created_at, updated_at, version\n           FROM claude_accounts\n           WHERE token_secret_ref IS NOT NULL\n           ORDER BY position, created_at, slug",
   "describe": {
     "columns": [
       {
@@ -178,5 +178,5 @@
       false
     ]
   },
-  "hash": "b1e8a8ff7f9d70fb0e3df9b4cabb3071a79cd7b869a46648ef6870050e7c60f9"
+  "hash": "23b2ca0ac9038b1c46c9754974e8884e9e27b1655448f754d4b7b635b4a6447b"
 }

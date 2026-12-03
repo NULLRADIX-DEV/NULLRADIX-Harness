@@ -1,5 +1,9 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use nullradix_app::accounts::{self, AccountRepository};
+use nullradix_app::secrets::repository::LegacyToken;
+use nullradix_app::secrets::vault::SecretPurpose;
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Account, AccountKind, AccountName, AccountSlug, ConfigDir, Id, Limit, Timestamp, Version,
@@ -78,8 +82,10 @@ async fn missed(connection: &mut SqliteConnection, id: Id<Account>) -> AppError 
     )
 }
 
-/// Accounts with a token reference and no sealed run token yet, in list order.
-pub(crate) async fn legacy_token_accounts(reader: &SqlitePool) -> Result<Vec<Account>, AppError> {
+/// Accounts with a token reference, in list order, each with whether its run token is sealed.
+pub(crate) async fn legacy_tokens(reader: &SqlitePool) -> Result<Vec<LegacyToken>, AppError> {
+    let purpose = SecretPurpose::RunToken.as_str();
+    let mut snapshot = reader.begin().await.map_err(database)?;
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
@@ -87,16 +93,29 @@ pub(crate) async fn legacy_token_accounts(reader: &SqlitePool) -> Result<Vec<Acc
                   created_at, updated_at, version
            FROM claude_accounts
            WHERE token_secret_ref IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM account_secrets
-                             WHERE account_id = claude_accounts.id AND purpose = 'run-token')
            ORDER BY position, created_at, slug"#
     )
-    .fetch_all(reader)
+    .fetch_all(&mut *snapshot)
     .await
     .map_err(database)?;
+    let sealed: HashSet<Uuid> = sqlx::query_scalar!(
+        r#"SELECT account_id AS "account_id: Uuid" FROM account_secrets WHERE purpose = ?"#,
+        purpose,
+    )
+    .fetch_all(&mut *snapshot)
+    .await
+    .map_err(database)?
+    .into_iter()
+    .collect();
     Ok(rows
         .into_iter()
-        .map(Row::into_account)
+        .map(|row| {
+            let is_sealed = sealed.contains(&row.id);
+            row.into_account().map(|account| LegacyToken {
+                account,
+                sealed: is_sealed,
+            })
+        })
         .collect::<Result<_, _>>()?)
 }
 
