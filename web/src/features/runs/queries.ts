@@ -15,8 +15,6 @@ export type RunUsage = components['schemas']['RunUsageDto'];
 export type OutputLine = components['schemas']['OutputLineDto'];
 
 export const RUN_LIST_LIMIT = 50;
-// The page keeps this many lines of output; older ones scroll out.
-export const OUTPUT_LINE_LIMIT = 5000;
 export const OUTPUT_PAGE = 500;
 export const OUTPUT_POLL_MS = 1000;
 export const OUTPUT_RETRY_MS = 3000;
@@ -52,9 +50,9 @@ export function useCancelRun() {
 }
 
 export interface RunOutputState {
-  lines: OutputLine[];
-  // Earlier lines were dropped to stay within OUTPUT_LINE_LIMIT.
-  truncated: boolean;
+  // Every line received; only the first `count` are valid, as the array grows in place.
+  lines: readonly OutputLine[];
+  count: number;
   finished: boolean;
   // The daemon cannot be reached right now; polling goes on.
   retrying: boolean;
@@ -67,7 +65,7 @@ export function useRunOutput(runId: string): RunOutputState {
   const client = useQueryClient();
   const [state, setState] = useState<RunOutputState>({
     lines: [],
-    truncated: false,
+    count: 0,
     finished: false,
     retrying: false,
     refused: null,
@@ -77,6 +75,8 @@ export function useRunOutput(runId: string): RunOutputState {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let after = 0;
+    // appended to in place so a page costs its own size, not the size of the log
+    const received: OutputLine[] = [];
 
     async function poll() {
       try {
@@ -88,15 +88,13 @@ export function useRunOutput(runId: string): RunOutputState {
         if (stopped) return;
         const last = page.lines.at(-1);
         if (last) after = last.seq;
-        setState((previous) => {
-          const lines = previous.lines.concat(page.lines);
-          return {
-            lines: lines.length > OUTPUT_LINE_LIMIT ? lines.slice(-OUTPUT_LINE_LIMIT) : lines,
-            truncated: previous.truncated || lines.length > OUTPUT_LINE_LIMIT,
-            finished: page.finished,
-            retrying: false,
-            refused: null,
-          };
+        for (const next of page.lines) received.push(next);
+        setState({
+          lines: received,
+          count: received.length,
+          finished: page.finished,
+          retrying: false,
+          refused: null,
         });
         if (page.finished) {
           // the list may not have heard of the end yet

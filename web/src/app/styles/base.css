@@ -842,6 +842,18 @@ input[type='file']::file-selector-button {
   overflow-wrap: anywhere;
 }
 
+.run-lines-list {
+  position: relative;
+}
+
+.run-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  min-height: 1.5em;
+}
+
 .run-line.stderr {
   color: var(--test-fail);
 }
