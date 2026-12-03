@@ -49,6 +49,8 @@ fn ticket_status(text: &str) -> Result<TicketStatus, StoreError> {
 enum Selection {
     Project(Uuid),
     Question(Uuid),
+    /// Questions that list the ticket or depend on it.
+    Naming(Uuid),
 }
 
 /// Row ids of the selected questions as a JSON list, so the reads below go by primary key.
@@ -66,6 +68,18 @@ async fn selected(connection: &mut SqliteConnection, at: Selection) -> Result<St
             sqlx::query_scalar!(
                 r#"SELECT rid AS "rid!" FROM questions WHERE id = ?"#,
                 question,
+            )
+            .fetch_all(connection)
+            .await?
+        }
+        Selection::Naming(ticket) => {
+            sqlx::query_scalar!(
+                r#"SELECT q.rid AS "rid!" FROM question_tickets l
+                   JOIN questions q ON q.id = l.question_id WHERE l.ticket_id = ?1
+                   UNION
+                   SELECT q.rid FROM question_dependencies d
+                   JOIN questions q ON q.id = d.question_id WHERE d.depends_on_ticket_id = ?1"#,
+                ticket,
             )
             .fetch_all(connection)
             .await?
@@ -188,7 +202,7 @@ async fn rows(connection: &mut SqliteConnection, rids: &str) -> Result<Vec<Row>,
            JOIN actors o ON o.id = q.origin_actor_id
            LEFT JOIN actors d ON d.id = q.decided_by
            WHERE q.rid IN (SELECT value FROM json_each(?1))
-           ORDER BY q.number"#,
+           ORDER BY q.project_id, q.number"#,
         rids,
     )
     .fetch_all(connection)
@@ -746,25 +760,8 @@ impl QuestionWrite for Write {
     }
 
     async fn questions_naming(&mut self, ticket: Id<Ticket>) -> Result<Vec<Question>, AppError> {
-        let uuid = ticket.as_uuid();
-        let ids = sqlx::query_scalar!(
-            r#"SELECT q.id AS "id: Uuid" FROM questions q
-               WHERE q.id IN (SELECT question_id FROM question_tickets WHERE ticket_id = ?1)
-                  OR q.id IN (SELECT question_id FROM question_dependencies
-                              WHERE depends_on_ticket_id = ?1)
-               ORDER BY q.project_id, q.number"#,
-            uuid,
-        )
-        .fetch_all(&mut *self.0)
-        .await
-        .map_err(database)?;
-        let mut questions = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(question) = one(&mut self.0, id).await? {
-                questions.push(question);
-            }
-        }
-        Ok(questions)
+        let (rows, _) = question_rows(&mut self.0, Selection::Naming(ticket.as_uuid())).await?;
+        Ok(rows.into_iter().map(|row| row.question).collect())
     }
 
     async fn note_tickets(&mut self, history: &[HistoryEntry]) -> Result<(), AppError> {

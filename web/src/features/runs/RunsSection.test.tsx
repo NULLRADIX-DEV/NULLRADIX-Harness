@@ -1,9 +1,11 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
+import { layOutLog } from '../../test/logLayout';
 import { renderApp } from '../../test/renderApp';
+import { LINE_ESTIMATE, WINDOW_FROM } from './RunLines';
 import { FINISHED_MESSAGE, GONE_MESSAGE } from './RunsSection';
 import { OUTPUT_PAGE, OUTPUT_POLL_MS, type OutputLine, type Run } from './queries';
 
@@ -75,6 +77,10 @@ function afters(api: ReturnType<typeof fakeApi>, id: string) {
 }
 
 describe('RunsSection', () => {
+  beforeEach(() => {
+    layOutLog(LINE_ESTIMATE);
+  });
+
   it('lists runs with their status on the dashboard', async () => {
     runsServer([
       run(),
@@ -120,6 +126,29 @@ describe('RunsSection', () => {
     const limit = String(OUTPUT_PAGE);
     expect(afters(server.api, BUILD_ID)).toEqual([`0/${limit}`, `2/${limit}`, `3/${limit}`]);
     expect(within(output).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+  });
+
+  it('keeps every line of a log longer than the pages and the old limit', async () => {
+    // pages above the asked size keep the test short; the log crosses the window size on the second
+    const total = WINDOW_FROM + 1000;
+    const all = Array.from({ length: total }, (_, at) => line(at + 1, `out ${String(at + 1)}`));
+    const served = [
+      { lines: all.slice(0, 3000), finished: false },
+      { lines: all.slice(3000), finished: true },
+    ];
+    runsServer([run()], { [BUILD_ID]: pages(...served) });
+    renderApp('/dashboard');
+    await open(/cargo build/);
+    const output = await screen.findByRole('region', { name: 'cargo build' });
+    expect(await within(output).findByText(`out ${String(total)}`)).toBeInTheDocument();
+    const view = within(output).getByRole('log', {
+      name: `Output of cargo build, ${String(total)} lines`,
+    });
+    expect(within(output).queryByText(/not shown/)).not.toBeInTheDocument();
+    expect(view.querySelectorAll('.run-line').length).toBeLessThan(100);
+    view.scrollTop = 0;
+    fireEvent.scroll(view);
+    expect(within(output).getByText('out 1')).toBeInTheDocument();
   });
 
   it('starts empty when switching to another run', async () => {
