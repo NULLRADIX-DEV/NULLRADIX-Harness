@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::dispatcher_config::{opt_in_missing, opted_out};
 use crate::{AccountSlug, DispatcherConfig, TicketKey, TicketStatus};
 
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
@@ -112,10 +113,6 @@ impl fmt::Display for NotReady {
     }
 }
 
-fn has(labels: &[String], wanted: &str) -> bool {
-    labels.iter().any(|label| label == wanted)
-}
-
 /// Who starts the run; a person skips the opt labels and the board switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadinessMode {
@@ -140,17 +137,11 @@ pub fn not_ready(
     if facts.needs_planning {
         return Some(NotReady::NeedsPlanning);
     }
-    if dispatcher
-        && let Some(label) = &config.opt_out_label
-        && has(facts.labels, label)
-    {
-        return Some(NotReady::OptedOut(label.clone()));
+    if dispatcher && let Some(label) = opted_out(config, facts.labels) {
+        return Some(NotReady::OptedOut(label.to_owned()));
     }
-    if dispatcher
-        && let Some(label) = &config.opt_in_label
-        && !has(facts.labels, label)
-    {
-        return Some(NotReady::OptInMissing(label.clone()));
+    if dispatcher && let Some(label) = opt_in_missing(config, facts.labels) {
+        return Some(NotReady::OptInMissing(label.to_owned()));
     }
     if facts.plan.trim().is_empty() {
         return Some(NotReady::NoPlan);

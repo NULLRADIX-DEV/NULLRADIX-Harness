@@ -127,7 +127,7 @@ pub use dispatcher_config::{
     PlaceholderInfo, PlanRun, PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates,
     PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule,
     RuleCondition, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep, allowed_models,
-    default_template, effort_problem, missing_parts, model_problem, placeholder_names,
+    default_template, effort_problem, is_auto, missing_parts, model_problem, placeholder_names,
     placeholders, render_prompt, render_template, required_parts, size_problem,
     unknown_placeholders,
 };
