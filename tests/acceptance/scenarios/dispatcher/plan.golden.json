@@ -1145,12 +1145,27 @@
       "create",
       "Print the invoice",
       "--board",
+      "<ID-2>",
+      "--label",
+      "auto"
+    ],
+    "exitCode": 0,
+    "name": "a new ticket with the auto label",
+    "stderr": "",
+    "stdout": "ARC-0005 created: Print the invoice\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Pack the parcel",
+      "--board",
       "<ID-2>"
     ],
     "exitCode": 0,
-    "name": "a new ticket",
+    "name": "a new ticket without it",
     "stderr": "",
-    "stdout": "ARC-0005 created: Print the invoice\n"
+    "stdout": "ARC-0006 created: Pack the parcel\n"
   },
   {
     "cli": [
@@ -1246,6 +1261,19 @@
             "version": 4
           }
         ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the ticket without the auto label was left alone",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs?ticketKey=ARC-6&kind=plan"
+    },
+    "response": {
+      "json": {
+        "items": []
       },
       "status": 200
     }

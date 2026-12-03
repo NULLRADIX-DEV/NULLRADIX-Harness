@@ -331,8 +331,22 @@
       "cli": { "args": ["dispatcher", "run"] }
     },
     {
-      "name": "a new ticket",
-      "cli": { "args": ["ticket", "create", "Print the invoice", "--board", "{{board}}"] }
+      "name": "a new ticket with the auto label",
+      "cli": {
+        "args": [
+          "ticket",
+          "create",
+          "Print the invoice",
+          "--board",
+          "{{board}}",
+          "--label",
+          "auto"
+        ]
+      }
+    },
+    {
+      "name": "a new ticket without it",
+      "cli": { "args": ["ticket", "create", "Pack the parcel", "--board", "{{board}}"] }
     },
     { "name": "a pass starts its planning", "cli": { "args": ["dispatcher", "run"] } },
     {
@@ -342,6 +356,10 @@
     {
       "name": "the older ticket was left alone",
       "http": { "method": "GET", "path": "/api/v1/runs?ticketKey=ARC-4&kind=plan" }
+    },
+    {
+      "name": "the ticket without the auto label was left alone",
+      "http": { "method": "GET", "path": "/api/v1/runs?ticketKey=ARC-6&kind=plan" }
     }
   ]
 }
