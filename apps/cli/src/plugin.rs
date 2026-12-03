@@ -419,7 +419,11 @@ pub(crate) fn is_after(installed: &str, staged: &str) -> bool {
 
 /// The version of a new content: the workspace version with the staging time as patch.
 fn next_version(now_seconds: u64) -> String {
-    let mut parts = env!("CARGO_PKG_VERSION").split('.');
+    version_at(OWN_VERSION, now_seconds)
+}
+
+fn version_at(workspace: &str, now_seconds: u64) -> String {
+    let mut parts = workspace.split('.');
     let major = parts.next().unwrap_or("0");
     let minor = parts.next().unwrap_or("0");
     format!("{major}.{minor}.{now_seconds}")
@@ -831,6 +835,13 @@ mod tests {
     }
 
     #[test]
+    fn the_staged_version_keeps_major_and_minor_of_any_width() {
+        assert_eq!(version_at("0.9.3", 1000), "0.9.1000");
+        assert_eq!(version_at("0.10.0", 1000), "0.10.1000");
+        assert_eq!(version_at("12.345.6", 7), "12.345.7");
+    }
+
+    #[test]
     fn staging_twice_changes_nothing_and_keeps_the_version() {
         let temp = tempfile::tempdir().unwrap();
         let binary = binary(temp.path(), b"binary one");
@@ -838,10 +849,7 @@ mod tests {
 
         let first = stage(&root, Profile::Dev, &binary, None, &[], 1000, false).unwrap();
         assert!(first.changed());
-        assert_eq!(
-            first.version,
-            format!("{}.1000", &env!("CARGO_PKG_VERSION")[..3])
-        );
+        assert_eq!(first.version, version_at(OWN_VERSION, 1000));
         let skill = root.join("nullradix-dev/skills/board/SKILL.md");
         assert!(skill.is_file());
         assert!(root.join("nullradix-dev/bin").join(BINARY).is_file());
