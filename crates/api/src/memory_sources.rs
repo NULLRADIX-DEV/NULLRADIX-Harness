@@ -7,7 +7,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use nullradix_app::AppError;
-use nullradix_app::memory::{IMPORT_MAX, ImportReport, ScopeInput, import_too_large};
+use nullradix_app::memory::{
+    IMPORT_MAX, ImportOptions, ImportReport, ScopeInput, import_too_large,
+};
 use nullradix_app::memory_sources::{
     SourceInput, SourcePatch, SourceView, SyncOutcome, SyncReport,
 };
@@ -168,7 +170,7 @@ pub struct MemoryImportDto {
     pub added: u64,
     pub updated: u64,
     pub unchanged: u64,
-    /// Damaged or invalid blocks, and blocks naming a rejected entry.
+    /// Damaged or invalid blocks, blocks naming a rejected entry, and files left out.
     pub skipped: u64,
 }
 
@@ -465,23 +467,39 @@ async fn read_body(body: Body, limit: usize, keep: bool) -> Result<Vec<u8>, Body
     Ok(bytes)
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct ImportQuery {
+    /// `global`, `project` or `board`; replaces the scope of every entry.
+    #[param(value_type = Option<MemoryScopeDto>)]
+    scope: Option<String>,
+    /// Project id or key of the target scope.
+    project: Option<String>,
+    /// Board id of the target scope.
+    board: Option<String>,
+    /// File name or relative path the client read, at most 1024 characters, no control characters.
+    name: Option<String>,
+}
+
 #[utoipa::path(
     post,
     path = "/memory/import",
     tag = "memory",
-    request_body(content = String, content_type = "text/markdown", description = "An export document of at most 64 MiB"),
+    params(ImportQuery),
+    request_body(content = String, content_type = "text/markdown", description = "An export document or one plain Markdown file of at most 64 MiB"),
     responses(
         (status = 200, body = MemoryImportDto),
         (status = 400, description = "`request-body-unreadable`: the body was broken off", body = Problem),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
-        (status = 422, description = "`memory-import-too-large` or `memory-import-invalid`", body = Problem),
+        (status = 422, description = "`memory-import-too-large`, `memory-import-invalid`, `memory-import-file-invalid` (a plain file that cannot be an entry), `memory-import-name-invalid`, `query-invalid` or a bad target scope", body = Problem),
     )
 )]
 pub(crate) async fn import_memory(
     State(state): State<ApiState>,
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
+    query: Result<ApiQuery<ImportQuery>, ApiError>,
     body: Body,
 ) -> Result<Json<MemoryImportDto>, BodyFailure> {
     let refused = |error| BodyFailure::Refused(ApiError::from(error));
@@ -491,8 +509,24 @@ pub(crate) async fn import_memory(
         let _ = read_body(body, IMPORT_MAX, false).await;
         return Err(refused(error));
     }
+    let ApiQuery(query) = match query {
+        Ok(query) => query,
+        Err(error) => {
+            // the body is read and dropped here too
+            let _ = read_body(body, IMPORT_MAX, false).await;
+            return Err(BodyFailure::Refused(error));
+        }
+    };
     let bytes = read_body(body, IMPORT_MAX, true).await?;
-    let report = state.memory.import(&person, bytes).await.map_err(refused)?;
+    let options = ImportOptions {
+        scope: scope_input(query.scope, query.project, query.board),
+        name: query.name,
+    };
+    let report = state
+        .memory
+        .import_with(&person, bytes, &options)
+        .await
+        .map_err(refused)?;
     Ok(Json(report.into()))
 }
 
@@ -502,7 +536,8 @@ mod tests {
 
     use axum::body::Body;
     use axum::http::{Request, header};
-    use nullradix_app::memory::IMPORT_MAX;
+    use nullradix_app::memory::{IMPORT_MAX, IMPORT_NAME_MAX};
+    use nullradix_domain::MEMORY_BODY_MAX;
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpStream;
     use tower::ServiceExt;
@@ -516,6 +551,129 @@ mod tests {
             .header(header::CONTENT_TYPE, "text/markdown")
             .body(body)
             .unwrap()
+    }
+
+    fn import_at(token: &nullradix_app::auth::Secret, query: &str, text: &str) -> Request<Body> {
+        bearer(
+            Request::post(format!("/api/v1/memory/import{query}")),
+            token,
+        )
+        .header(header::CONTENT_TYPE, "text/markdown")
+        .body(Body::from(text.to_owned()))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_import_reads_the_file_name_and_the_target_scope_from_the_query() {
+        let api = test_api().await;
+        let file = "# Hello\nbody\n";
+        let (status, _, json) = send(
+            &api.router,
+            import_at(&api.token, "?name=notes%2Fa.md", file),
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(
+            (json["added"].as_u64(), json["skipped"].as_u64()),
+            (Some(1), Some(0))
+        );
+        let (_, _, json) = send(
+            &api.router,
+            import_at(&api.token, "?name=notes%2Fa.md", file),
+        )
+        .await;
+        assert_eq!(
+            (json["added"].as_u64(), json["unchanged"].as_u64()),
+            (Some(0), Some(1))
+        );
+        let (_, _, json) = send(
+            &api.router,
+            import_at(&api.token, "?scope=global&name=notes%2Fa.md", file),
+        )
+        .await;
+        assert_eq!(json["unchanged"], 1);
+        let (_, _, json) = send(&api.router, import_at(&api.token, "?name=MEMORY.md", file)).await;
+        assert_eq!(
+            (json["added"].as_u64(), json["skipped"].as_u64()),
+            (Some(0), Some(1))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_import_query_is_refused_after_its_body_was_read() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures_util::StreamExt;
+
+        let api = test_api().await;
+        let read = Arc::new(AtomicUsize::new(0));
+        let counter = read.clone();
+        let chunks = futures_util::stream::iter(vec![b"# a\n".to_vec(); 4]).map(move |chunk| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, std::io::Error>(axum::body::Bytes::from(chunk))
+        });
+        let request = bearer(
+            Request::post("/api/v1/memory/import?name=a&name=b"),
+            &api.token,
+        )
+        .header(header::CONTENT_TYPE, "text/markdown")
+        .body(Body::from_stream(chunks))
+        .unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        assert_eq!(status, 422, "{json}");
+        assert_eq!(json["code"], "query-invalid");
+        assert_eq!(read.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn a_plain_file_that_cannot_be_an_entry_is_a_body_problem() {
+        let api = test_api().await;
+        let over = "x".repeat(MEMORY_BODY_MAX + 1);
+        let (status, _, json) =
+            send(&api.router, import_at(&api.token, "?name=a%2Fb.md", &over)).await;
+        assert_eq!(status, 422, "{json}");
+        assert_eq!(json["code"], "memory-import-file-invalid");
+        assert_eq!(json["errors"][0]["field"], "body");
+        let exact = "x".repeat(MEMORY_BODY_MAX);
+        let (status, _, json) =
+            send(&api.router, import_at(&api.token, "?name=a%2Fb.md", &exact)).await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["added"], 1);
+    }
+    #[tokio::test]
+    async fn an_import_refuses_a_bad_name_or_target_scope_as_a_field_problem() {
+        let api = test_api().await;
+        let file = "# Hello\nbody\n";
+        let long = "a".repeat(IMPORT_NAME_MAX + 1);
+        for (query, code, field) in [
+            (
+                "?name=a%00b.md".to_owned(),
+                "memory-import-name-invalid",
+                "name",
+            ),
+            (
+                format!("?name={long}"),
+                "memory-import-name-invalid",
+                "name",
+            ),
+            (
+                "?scope=project&project=NOPE".to_owned(),
+                "memory-scope-invalid",
+                "project",
+            ),
+            (
+                "?project=NOPE".to_owned(),
+                "memory-scope-invalid",
+                "project",
+            ),
+            ("?board=NOPE".to_owned(), "memory-scope-invalid", "board"),
+        ] {
+            let (status, _, json) = send(&api.router, import_at(&api.token, &query, file)).await;
+            assert_eq!(status, 422, "{query}: {json}");
+            assert_eq!(json["code"], code, "{query}");
+            assert_eq!(json["errors"][0]["field"], field, "{query}: {json}");
+        }
     }
 
     #[tokio::test]

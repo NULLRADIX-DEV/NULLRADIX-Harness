@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fakeApi, json, problem } from '../../../test/fakeApi';
+import { fakeApi, json, problem, type Handler } from '../../../test/fakeApi';
 import { renderApp } from '../../../test/renderApp';
 import { choose } from '../../../test/select';
 import type { MemoryImport, MemorySource, MemorySync } from './queries';
@@ -47,6 +47,54 @@ async function section() {
 
 const PROJECTS = 'GET /api/v1/projects';
 const BOARDS = 'GET /api/v1/boards';
+
+// The handlers the import dialog needs for its target choices, with those of the test.
+function importApi(handlers: Record<string, Handler>): Record<string, Handler> {
+  return {
+    [LIST]: () => json(200, { items: [] }),
+    [PROJECTS]: () =>
+      json(200, {
+        items: [{ id: 'p1', key: 'ARC', name: 'Arches', createdAt: 1, updatedAt: 1, version: 1 }],
+      }),
+    [BOARDS]: () =>
+      json(200, {
+        items: [
+          {
+            id: 'b1',
+            name: 'Main',
+            projectId: 'p1',
+            projectKey: 'ARC',
+            ownerId: 'u1',
+            ownerName: 'Anna',
+            dispatchEnabled: false,
+            openTickets: 0,
+            createdAt: 1,
+            updatedAt: 1,
+            version: 1,
+          },
+        ],
+      }),
+    ...handlers,
+  };
+}
+
+function markdown(name: string, text = 'body', path?: string, lastModified = 1): File {
+  const file = new File([text], name, { type: 'text/markdown', lastModified });
+  // jsdom has no webkitRelativePath; browsers give an empty string for a plain file
+  Object.defineProperty(file, 'webkitRelativePath', { value: path ?? '' });
+  return file;
+}
+
+// Opens the import dialog and chooses the target; null leaves the choice open.
+async function openImport(
+  panel: Awaited<ReturnType<typeof section>>,
+  target: string | null = 'As in the file',
+) {
+  await userEvent.click(await panel.findByRole('button', { name: 'Import Markdown' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Import Markdown' }));
+  if (target !== null) await choose(dialog.getByRole('combobox', { name: 'Target' }), target);
+  return dialog;
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -275,56 +323,365 @@ describe('MemorySourcesSection', () => {
     expect(await panel.findByText('Could not export the entries.')).toBeInTheDocument();
   });
 
-  it('uploads a Markdown file and shows the counts of the import', async () => {
+  it('imports a Markdown file with its name and shows the counts of the import', async () => {
     const done: MemoryImport = { added: 2, updated: 1, unchanged: 4, skipped: 1 };
     let seen = '';
     let type = '';
-    fakeApi({
-      [LIST]: () => json(200, { items: [] }),
-      'POST /api/v1/memory/import': async (request) => {
-        seen = await request.text();
-        type = request.headers.get('content-type') ?? '';
-        return json(200, done);
-      },
-    });
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': async (request) => {
+          seen = await request.text();
+          type = request.headers.get('content-type') ?? '';
+          return json(200, done);
+        },
+      }),
+    );
     renderApp('/settings#memory-sources');
     const panel = await section();
-    const file = new File(['<!-- memory {} -->\nbody\n<!-- /memory -->'], 'memory.md', {
-      type: 'text/markdown',
-    });
-    await userEvent.upload(await panel.findByLabelText('Markdown file to import'), file);
+    const dialog = await openImport(panel);
+    await userEvent.upload(
+      dialog.getByLabelText('Markdown files to import'),
+      markdown('memory.md', '<!-- memory {} -->\nbody\n<!-- /memory -->'),
+    );
+    expect(dialog.getByText('1 file selected')).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
     expect(
       await panel.findByText('Imported: 2 added, 1 updated, 4 unchanged, 1 skipped.'),
     ).toBeInTheDocument();
-    expect(panel.getByText(/Skipped blocks were damaged/)).toBeInTheDocument();
+    expect(panel.getByText(/Skipped entries were damaged/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(seen).toContain('<!-- memory {} -->');
     expect(type).toContain('text/markdown');
+    const [request] = api.requests('POST /api/v1/memory/import');
+    const query = new URL(request?.url ?? '').searchParams;
+    expect(query.get('name')).toBe('memory.md');
+    expect(query.has('scope')).toBe(false);
   });
 
-  it('shows the problem of an import the daemon refuses', async () => {
-    fakeApi({
-      [LIST]: () => json(200, { items: [] }),
-      'POST /api/v1/memory/import': () =>
-        problem(422, 'memory-import-invalid', 'the import is not UTF-8 text'),
-    });
-    renderApp('/settings#memory-sources');
-    const panel = await section();
-    await userEvent.upload(
-      await panel.findByLabelText('Markdown file to import'),
-      new File(['x'], 'memory.md'),
+  it('imports several files one after another and sums the reports', async () => {
+    const reports: Record<string, MemoryImport> = {
+      'a.md': { added: 1, updated: 0, unchanged: 0, skipped: 0 },
+      'b.md': { added: 0, updated: 2, unchanged: 1, skipped: 0 },
+      'c.md': { added: 0, updated: 0, unchanged: 0, skipped: 1 },
+    };
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': (request) =>
+          json(200, reports[new URL(request.url).searchParams.get('name') ?? '']),
+      }),
     );
-    expect(await panel.findByText('The file is not UTF-8 text.')).toBeInTheDocument();
-  });
-
-  it('refuses a file over 64 MiB without sending it', async () => {
-    const api = fakeApi({ [LIST]: () => json(200, { items: [] }) });
     renderApp('/settings#memory-sources');
     const panel = await section();
-    const big = new File(['x'], 'big.md');
+    const dialog = await openImport(panel);
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('a.md'),
+      markdown('b.md'),
+    ]);
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('b.md'),
+      markdown('c.md'),
+    ]);
+    expect(dialog.getByText('3 files selected')).toBeInTheDocument();
+    expect(dialog.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'a.md',
+      'b.md',
+      'c.md',
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(
+      await panel.findByText('Imported: 1 added, 2 updated, 1 unchanged, 1 skipped.'),
+    ).toBeInTheDocument();
+    const names = api
+      .requests('POST /api/v1/memory/import')
+      .map((request) => new URL(request.url).searchParams.get('name'));
+    expect(names).toEqual(['a.md', 'b.md', 'c.md']);
+  });
+
+  it('shows how far a long import is', async () => {
+    let release: () => void = () => undefined;
+    const second = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': async () => {
+          calls += 1;
+          if (calls === 2) await second;
+          return json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 });
+        },
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel);
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('a.md'),
+      markdown('b.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(await dialog.findByText('Importing 2 of 2')).toBeInTheDocument();
+    expect(dialog.getByRole('status')).toHaveTextContent('Importing 2 of 2');
+    expect(dialog.getByRole('button', { name: 'Import' })).toBeDisabled();
+    expect(dialog.getByRole('combobox', { name: 'Target' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    release();
+    expect(await panel.findByText(/Imported: 2 added/)).toBeInTheDocument();
+  });
+
+  it('sends the chosen project, board or everywhere as the target scope', async () => {
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': () =>
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const query = () =>
+      Object.fromEntries(
+        new URL(api.requests('POST /api/v1/memory/import').at(-1)?.url ?? '').searchParams,
+      );
+    for (const [label, expected] of [
+      ['ARC - Arches', { scope: 'project', project: 'ARC', name: 'a.md' }],
+      ['ARC / Main', { scope: 'board', board: 'b1', name: 'a.md' }],
+      ['Everywhere', { scope: 'global', name: 'a.md' }],
+    ] as const) {
+      const dialog = await openImport(panel);
+      await choose(dialog.getByRole('combobox', { name: 'Target' }), label);
+      await userEvent.upload(dialog.getByLabelText('Markdown files to import'), markdown('a.md'));
+      await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(query()).toEqual(expected);
+    }
+  });
+
+  it('keeps only Markdown files outside .git and node_modules from a folder', async () => {
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': () =>
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel);
+    await userEvent.upload(dialog.getByLabelText('Folder to import'), [
+      markdown('a.md', 'x', 'docs/a.md'),
+      markdown('b.md', 'x', 'docs/.git/b.md'),
+      markdown('c.md', 'x', 'docs/node_modules/pkg/c.md'),
+      markdown('notes.txt', 'x', 'docs/notes.txt'),
+      markdown('d.MARKDOWN', 'x', 'docs/sub/d.MARKDOWN'),
+      markdown('build.cmd', 'x', 'docs/build.cmd'),
+      markdown('x.amd', 'x', 'docs/x.amd'),
+    ]);
+    expect(dialog.getByText('2 files selected')).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(await panel.findByText(/Imported: 2 added/)).toBeInTheDocument();
+    const names = api
+      .requests('POST /api/v1/memory/import')
+      .map((request) => new URL(request.url).searchParams.get('name'));
+    expect(names).toEqual(['docs/a.md', 'docs/sub/d.MARKDOWN']);
+  });
+
+  it('keeps Import off until files and a target are chosen and clears the list', async () => {
+    fakeApi(importApi({}));
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel, null);
+    const importButton = dialog.getByRole('button', { name: 'Import' });
+    expect(importButton).toBeDisabled();
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), markdown('a.md'));
+    expect(importButton).toBeDisabled();
+    await choose(dialog.getByRole('combobox', { name: 'Target' }), 'Everywhere');
+    expect(importButton).toBeEnabled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Clear' }));
+    expect(dialog.queryByText('1 file selected')).not.toBeInTheDocument();
+    expect(importButton).toBeDisabled();
+    expect(dialog.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('keeps files of one name from two folders apart and drops a file picked twice', async () => {
+    fakeApi(importApi({}));
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel);
+    const input = dialog.getByLabelText('Markdown files to import');
+    await userEvent.upload(input, markdown('README.md', 'one', undefined, 1));
+    await userEvent.upload(input, markdown('README.md', 'two!', undefined, 2));
+    expect(dialog.getByText('2 files selected')).toBeInTheDocument();
+    await userEvent.upload(input, markdown('README.md', 'one', undefined, 1));
+    expect(dialog.getByText('2 files selected')).toBeInTheDocument();
+    expect(dialog.getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('goes on after a file fails and says how many failed and why', async () => {
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': (request) =>
+          new URL(request.url).searchParams.get('name') === 'bad.md'
+            ? problem(422, 'memory-import-invalid', 'the import is not UTF-8 text')
+            : json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel);
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('bad.md'),
+      markdown('ok.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(
+      await panel.findByText('Imported: 1 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
+    expect(
+      panel.getByText('1 of 2 files failed. First error: bad.md: The file is not UTF-8 text.'),
+    ).toBeInTheDocument();
+    expect(api.requests('POST /api/v1/memory/import')).toHaveLength(2);
+  });
+
+  it('counts a file over 64 MiB as failed without sending it', async () => {
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': () =>
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel);
+    const big = markdown('big.md');
     Object.defineProperty(big, 'size', { value: 64 * 1024 * 1024 + 1 });
-    await userEvent.upload(await panel.findByLabelText('Markdown file to import'), big);
-    expect(await panel.findByText('The file is larger than 64 MiB.')).toBeInTheDocument();
-    expect(api.requests('POST /api/v1/memory/import')).toHaveLength(0);
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      big,
+      markdown('ok.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(
+      await panel.findByText(
+        '1 of 2 files failed. First error: big.md: The file is larger than 64 MiB.',
+      ),
+    ).toBeInTheDocument();
+    expect(api.requests('POST /api/v1/memory/import')).toHaveLength(1);
+  });
+
+  it('shows a refused target at its field, stops, and clears it on a new choice', async () => {
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': () =>
+          problem(422, 'memory-scope-invalid', 'scope', [
+            { field: 'project', message: 'there is no project ARC' },
+          ]),
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel, 'ARC - Arches');
+    const target = dialog.getByRole('combobox', { name: 'Target' });
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('a.md'),
+      markdown('b.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    const message = await dialog.findByText('there is no project ARC');
+    expect(target).toHaveAttribute('aria-invalid', 'true');
+    expect(target.getAttribute('aria-describedby')).toContain(message.id);
+    expect(api.requests('POST /api/v1/memory/import')).toHaveLength(1);
+    expect(dialog.getByRole('button', { name: 'Import' })).toBeEnabled();
+    await choose(target, 'Everywhere');
+    expect(dialog.queryByText('there is no project ARC')).not.toBeInTheDocument();
+    expect(target).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('reports what went through before a refused target stopped the import', async () => {
+    let calls = 0;
+    const api = fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': () => {
+          calls += 1;
+          return calls !== 2
+            ? json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 })
+            : problem(422, 'memory-scope-invalid', 'scope', [
+                { field: 'board', message: 'there is no board' },
+              ]);
+        },
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel, 'ARC / Main');
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('a.md'),
+      markdown('b.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(await dialog.findByText('there is no board')).toBeInTheDocument();
+    expect(
+      await panel.findByText('Imported: 1 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
+    expect(dialog.getByText('1 file selected')).toBeInTheDocument();
+    expect(dialog.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['b.md']);
+    await choose(dialog.getByRole('combobox', { name: 'Target' }), 'Everywhere');
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    const names = api
+      .requests('POST /api/v1/memory/import')
+      .map((request) => new URL(request.url).searchParams.get('name'));
+    expect(names).toEqual(['a.md', 'b.md', 'b.md']);
+    expect(
+      await panel.findByText('Imported: 2 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
+  });
+
+  it('counts a file that failed before a refused target once after the retry', async () => {
+    let refuse = true;
+    fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': (request) => {
+          const name = new URL(request.url).searchParams.get('name');
+          if (name === 'bad.md') {
+            return problem(422, 'memory-import-invalid', 'the import is not UTF-8 text');
+          }
+          if (name === 'c.md' && refuse) {
+            refuse = false;
+            return problem(422, 'memory-scope-invalid', 'scope', [
+              { field: 'board', message: 'there is no board' },
+            ]);
+          }
+          return json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 });
+        },
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel, 'ARC / Main');
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('bad.md'),
+      markdown('b.md'),
+      markdown('c.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(await dialog.findByText('there is no board')).toBeInTheDocument();
+    expect(
+      await panel.findByText('Imported: 1 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
+    await choose(dialog.getByRole('combobox', { name: 'Target' }), 'Everywhere');
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(
+      await panel.findByText(
+        '1 of 3 files failed. First error: bad.md: The file is not UTF-8 text.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      panel.getByText('Imported: 2 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
   });
 
   it('says an export is too large and where to narrow it', async () => {
@@ -344,20 +701,28 @@ describe('MemorySourcesSection', () => {
   });
 
   it('marks the lists of entries as stale after an import', async () => {
-    fakeApi({
-      [LIST]: () => json(200, { items: [] }),
-      'POST /api/v1/memory/import': () =>
-        json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
-    });
+    fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': () =>
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+      }),
+    );
     const { queryClient } = renderApp('/settings#memory-sources');
     queryClient.setQueryData(['memory', 'list'], { items: [] });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const panel = await section();
-    await userEvent.upload(
-      await panel.findByLabelText('Markdown file to import'),
-      new File(['x'], 'memory.md'),
-    );
-    await panel.findByText(/Imported: 1 added/);
+    const dialog = await openImport(panel);
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('a.md'),
+      markdown('b.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    await panel.findByText(/Imported: 2 added/);
     expect(queryClient.getQueryState(['memory', 'list'])?.isInvalidated).toBe(true);
+    const memoryCalls = invalidate.mock.calls.filter(
+      ([filter]) => filter?.queryKey?.[0] === 'memory',
+    );
+    expect(memoryCalls).toHaveLength(1);
   });
 
   it('shows a refused kind and a refused scope at their fields', async () => {

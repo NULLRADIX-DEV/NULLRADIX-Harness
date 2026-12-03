@@ -4059,8 +4059,46 @@
           "memory"
         ],
         "operationId": "import_memory",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`global`, `project` or `board`; replaces the scope of every entry.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryScopeDto"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Project id or key of the target scope.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "board",
+            "in": "query",
+            "description": "Board id of the target scope.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "File name or relative path the client read, at most 1024 characters, no control characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
-          "description": "An export document of at most 64 MiB",
+          "description": "An export document or one plain Markdown file of at most 64 MiB",
           "content": {
             "text/markdown": {
               "schema": {
@@ -4110,7 +4148,7 @@
             }
           },
           "422": {
-            "description": "`memory-import-too-large` or `memory-import-invalid`",
+            "description": "`memory-import-too-large`, `memory-import-invalid`, `memory-import-file-invalid` (a plain file that cannot be an entry), `memory-import-name-invalid`, `query-invalid` or a bad target scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -18375,7 +18413,7 @@
           "skipped": {
             "type": "integer",
             "format": "int64",
-            "description": "Damaged or invalid blocks, and blocks naming a rejected entry.",
+            "description": "Damaged or invalid blocks, blocks naming a rejected entry, and files left out.",
             "minimum": 0
           },
           "unchanged": {

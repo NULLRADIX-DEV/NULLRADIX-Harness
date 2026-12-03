@@ -390,7 +390,7 @@
     "name": "an empty file"
   },
   {
-    "name": "an empty import does nothing",
+    "name": "an empty file is skipped",
     "request": {
       "bodyFile": "<WORK>/empty.md",
       "method": "POST",
@@ -399,11 +399,134 @@
     "response": {
       "json": {
         "added": 0,
+        "skipped": 1,
+        "unchanged": 0,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "file": "<WORK>/plain.md",
+    "lines": 0,
+    "name": "a plain Markdown file"
+  },
+  {
+    "name": "a plain file becomes one entry of the chosen project",
+    "request": {
+      "bodyFile": "<WORK>/plain.md",
+      "method": "POST",
+      "path": "/api/v1/memory/import?scope=project&project=ARC&name=notes%2Fdeploy.md"
+    },
+    "response": {
+      "json": {
+        "added": 1,
         "skipped": 0,
         "unchanged": 0,
         "updated": 0
       },
       "status": 200
+    }
+  },
+  {
+    "name": "importing the same plain file again changes nothing",
+    "request": {
+      "bodyFile": "<WORK>/plain.md",
+      "method": "POST",
+      "path": "/api/v1/memory/import?scope=project&project=ARC&name=notes%2Fdeploy.md"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "skipped": 0,
+        "unchanged": 1,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the plain file is a feedback experience in the project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?scope=project&project=ARC&q=deploy"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "---\nname: Deploy notes\nmetadata:\n  type: feedback\n---\nUse the blue lane.\n",
+            "id": "<ID-7>",
+            "kind": "experience",
+            "origin": "import",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "snippet": "\u0002Deploy\u0003 notes",
+            "state": "active",
+            "tags": [],
+            "title": "Deploy notes",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a bad file name is a field problem",
+    "request": {
+      "bodyFile": "<WORK>/plain.md",
+      "method": "POST",
+      "path": "/api/v1/memory/import?name=a%00b.md"
+    },
+    "response": {
+      "json": {
+        "code": "memory-import-name-invalid",
+        "detail": "the name holds a control character",
+        "errors": [
+          {
+            "field": "name",
+            "message": "the name holds a control character"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-import-name-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown target project is a field problem",
+    "request": {
+      "bodyFile": "<WORK>/plain.md",
+      "method": "POST",
+      "path": "/api/v1/memory/import?scope=project&project=NOPE"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "there is no project NOPE",
+        "errors": [
+          {
+            "field": "project",
+            "message": "there is no project NOPE"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
     }
   }
 ]
