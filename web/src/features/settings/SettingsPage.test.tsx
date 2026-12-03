@@ -23,6 +23,7 @@ const PANELS: Record<string, string[]> = {
   accounts: ['Accounts'],
   plugin: ['Claude plugin'],
   backups: ['Backups'],
+  'memory-sources': ['Memory sources'],
   customizations: ['Customizations'],
   dispatcher: ['Dispatcher'],
   security: ['Security'],

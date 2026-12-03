@@ -96,13 +96,17 @@ pub(crate) struct File {
     pub(crate) text: Option<String>,
 }
 
-/// Polls `path` until the JSON value at `field` equals `equals`.
+/// Polls `path` until the JSON value at `field` equals `equals`, or is set with `notNull`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Wait {
     pub(crate) path: String,
     pub(crate) field: String,
-    pub(crate) equals: Value,
+    #[serde(default)]
+    pub(crate) equals: Option<Value>,
+    /// Any value but null counts, when `equals` is left out.
+    #[serde(default)]
+    pub(crate) not_null: bool,
     #[serde(default = "default_timeout")]
     pub(crate) timeout_ms: u64,
 }

@@ -8,8 +8,28 @@ export const STATE_TONES: Readonly<Record<MemoryState, BadgeTone>> = {
   rejected: 'blocked',
 };
 
-// Who wrote the entry: the person, or the run or session an agent proposed it from.
-export function sourceLabel(entry: { origin: string; proposedBy?: string | null }): string {
+// The last name of a path, whatever separator it uses.
+function fileName(path: string): string {
+  return (
+    path
+      .split(/[/\\]/)
+      .filter((part) => part !== '')
+      .pop() ?? path
+  );
+}
+
+// Where the entry comes from: person, source file, import, or the run or session of an agent.
+export function sourceLabel(entry: {
+  origin: string;
+  proposedBy?: string | null;
+  sourcePath?: string | null;
+}): string {
+  if (entry.origin === 'import') return 'Import';
+  if (entry.origin === 'file') {
+    return entry.sourcePath == null || entry.sourcePath === ''
+      ? 'File'
+      : `File (${fileName(entry.sourcePath)})`;
+  }
   if (entry.origin !== 'agent') return 'Person';
   return entry.proposedBy == null || entry.proposedBy === ''
     ? 'Agent'

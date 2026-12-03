@@ -1,0 +1,105 @@
+import { queryOptions, useMutation } from '@tanstack/react-query';
+import { api, type components } from '../../../shared/api/client';
+import { unwrap, unwrapEmpty } from '../../../shared/api/errors';
+import type { ChangeRegistry } from '../../../shared/live/registry';
+import { useInvalidate } from '../../../shared/query/useInvalidate';
+import { memoryKeys } from '../queries';
+
+export type MemorySource = components['schemas']['MemorySourceDto'];
+export type MemorySourceKind = components['schemas']['MemorySourceKindDto'];
+export type MemorySync = components['schemas']['MemorySyncDto'];
+export type MemoryImport = components['schemas']['MemoryImportDto'];
+export type CreateMemorySourceInput = components['schemas']['CreateMemorySource'];
+
+// The import takes at most this many bytes.
+export const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
+
+export const memorySourceKeys = {
+  all: ['memory-sources'] as const,
+  list: () => [...memorySourceKeys.all, 'list'] as const,
+};
+
+// A sync writes its outcome onto the source, and the source changes arrive as change events.
+export const memorySourcesLive: ChangeRegistry = {
+  'memory-source': [memorySourceKeys.all],
+};
+
+export function memorySourcesQuery() {
+  return queryOptions({
+    queryKey: memorySourceKeys.list(),
+    queryFn: async () => unwrap(await api.GET('/api/v1/memory/sources')).items,
+  });
+}
+
+export function useCreateMemorySource() {
+  const invalidate = useInvalidate(memorySourceKeys.all);
+  const invalidateEntries = useInvalidate(memoryKeys.all);
+  return useMutation({
+    mutationFn: async (body: CreateMemorySourceInput) =>
+      unwrap(await api.POST('/api/v1/memory/sources', { body })),
+    onSettled: async () => {
+      await Promise.all([invalidate(), invalidateEntries()]);
+    },
+  });
+}
+
+export function useSyncMemorySource() {
+  const invalidate = useInvalidate(memorySourceKeys.all);
+  const invalidateEntries = useInvalidate(memoryKeys.all);
+  return useMutation({
+    mutationFn: async (id: string) =>
+      unwrap(await api.POST('/api/v1/memory/sources/{id}/sync', { params: { path: { id } } })),
+    onSettled: async () => {
+      await Promise.all([invalidate(), invalidateEntries()]);
+    },
+  });
+}
+
+export function useDeleteMemorySource() {
+  const invalidate = useInvalidate(memorySourceKeys.all);
+  return useMutation({
+    mutationFn: async ({ id, version }: { id: string; version: number }) => {
+      unwrapEmpty(
+        await api.DELETE('/api/v1/memory/sources/{id}', {
+          params: { path: { id }, query: { version } },
+        }),
+      );
+    },
+    onSettled: invalidate,
+  });
+}
+
+export function useImportMemory() {
+  const invalidate = useInvalidate(memoryKeys.all);
+  return useMutation({
+    mutationFn: async (file: File) =>
+      unwrap(
+        await api.POST('/api/v1/memory/import', {
+          // the schema types the document as text, the body is the file itself
+          body: '',
+          bodySerializer: () => file,
+          headers: { 'content-type': 'text/markdown' },
+        }),
+      ),
+    onSettled: invalidate,
+  });
+}
+
+// WebKit reads the object URL after the click returns; revoking it at once cancels the download.
+const REVOKE_AFTER_MS = 60_000;
+
+// Fetches the document with the tab key and hands it to the browser as a download.
+export async function downloadMemoryExport(): Promise<void> {
+  const result = await api.GET('/api/v1/memory/export', { parseAs: 'blob' });
+  const blob = unwrap(result);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'nullradix-memory.md';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, REVOKE_AFTER_MS);
+}

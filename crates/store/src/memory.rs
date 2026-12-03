@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use nullradix_app::memory::{
     MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository,
-    MemorySummary, MemoryView, MemoryWrite, ProposalTotals, ScopeFilter, missing,
+    MemorySummary, MemoryView, MemoryWrite, ProposalTotals, ScopeFilter, SourceFileState, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Board, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemoryState,
-    Project, Timestamp, Validity, Version,
+    Board, EntrySource, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
+    MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, Timestamp, Validity, Version,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -18,12 +18,14 @@ use crate::{Store, StoreError, change_feed};
 
 /// Characters of a body a list shows.
 const EXCERPT_CHARS: i64 = 300;
+/// Entries one read of the export loads at once.
+const EXPORT_CHUNK: usize = 500;
 
-fn corrupt(what: &str) -> StoreError {
+pub(crate) fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid memory entry {what}"))
 }
 
-fn scope_of(
+pub(crate) fn scope_of(
     scope: &str,
     project: Option<Uuid>,
     board: Option<Uuid>,
@@ -72,6 +74,9 @@ struct Row {
     always: i64,
     origin: String,
     proposed_by: Option<String>,
+    source_id: Option<Uuid>,
+    source_path: Option<String>,
+    source_hash: Option<String>,
     valid_from: Option<i64>,
     valid_until: Option<i64>,
     decided_at: Option<i64>,
@@ -95,6 +100,14 @@ impl Row {
             always: self.always != 0,
             origin: MemoryOrigin::parse(&self.origin).map_err(|_| corrupt("origin"))?,
             proposed_by: self.proposed_by,
+            source: match (self.source_id, self.source_path, self.source_hash) {
+                (Some(id), Some(path), Some(hash)) => Some(EntrySource {
+                    source: Id::from_uuid(id),
+                    path,
+                    hash,
+                }),
+                _ => None,
+            },
             validity: validity_of(self.valid_from, self.valid_until),
             decided_at: self.decided_at.map(Timestamp::from_millis),
             decision_note: self.decision_note,
@@ -119,7 +132,8 @@ async fn views(
         Row,
         r#"SELECT m.id AS "id: Uuid", m.scope, m.project_id AS "project_id: Uuid",
                m.board_id AS "board_id: Uuid", m.kind, m.state, m.title, m.body, m.tags,
-               m.always, m.origin, m.proposed_by, m.valid_from, m.valid_until, m.decided_at,
+               m.always, m.origin, m.proposed_by, m.source_id AS "source_id: Uuid", m.source_path,
+               m.source_hash, m.valid_from, m.valid_until, m.decided_at,
                m.decision_note, m.created_at, m.updated_at, m.version,
                p.key AS "project_key?"
            FROM json_each(?1) j
@@ -161,6 +175,7 @@ struct SummaryRow {
     always: i64,
     origin: String,
     proposed_by: Option<String>,
+    source_path: Option<String>,
     valid_from: Option<i64>,
     valid_until: Option<i64>,
     updated_at: i64,
@@ -182,6 +197,7 @@ impl SummaryRow {
             always: self.always != 0,
             origin: MemoryOrigin::parse(&self.origin).map_err(|_| corrupt("origin"))?,
             proposed_by: self.proposed_by,
+            source_path: self.source_path,
             validity: validity_of(self.valid_from, self.valid_until),
             updated_at: Timestamp::from_millis(self.updated_at),
             version: Version::from_stored(self.version),
@@ -201,8 +217,8 @@ async fn summaries(
         r#"SELECT m.seq AS "seq!: i64", m.id AS "id: Uuid", m.scope,
                m.project_id AS "project_id: Uuid", m.board_id AS "board_id: Uuid", m.kind,
                m.state, m.title, substr(m.body, 1, ?2) AS "excerpt!: String", m.tags,
-               m.always, m.origin, m.proposed_by, m.valid_from, m.valid_until, m.updated_at,
-               m.version, p.key AS "project_key?"
+               m.always, m.origin, m.proposed_by, m.source_path, m.valid_from, m.valid_until,
+               m.updated_at, m.version, p.key AS "project_key?"
            FROM json_each(?1) j
            JOIN memory_entries m ON m.seq = j.value
            LEFT JOIN projects p ON p.id = m.project_id
@@ -299,11 +315,16 @@ impl MemoryWrite for Write {
         let created_at = record.created_at.as_millis();
         let updated_at = record.updated_at.as_millis();
         let version = record.version.value();
+        let source = record.source.as_ref();
+        let source_id = source.map(|source| source.source.as_uuid());
+        let source_path = source.map(|source| source.path.as_str());
+        let source_hash = source.map(|source| source.hash.as_str());
         sqlx::query!(
             "INSERT INTO memory_entries (id, scope, project_id, board_id, kind, state, title,
-                 body, tags, always, origin, proposed_by, valid_from, valid_until, decided_at,
-                 decision_note, created_at, updated_at, version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 body, tags, always, origin, proposed_by, source_id, source_path, source_hash,
+                 valid_from, valid_until, decided_at, decision_note, created_at, updated_at,
+                 version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             values.scope,
             values.project,
@@ -316,6 +337,9 @@ impl MemoryWrite for Write {
             record.always,
             values.origin,
             record.proposed_by,
+            source_id,
+            source_path,
+            source_hash,
             values.valid_from,
             values.valid_until,
             values.decided_at,
@@ -344,11 +368,13 @@ impl MemoryWrite for Write {
         let updated_at = record.updated_at.as_millis();
         let version = record.version.value();
         let previous = previous.value();
+        let source_hash = record.source.as_ref().map(|source| source.hash.as_str());
         let updated = sqlx::query!(
             "UPDATE memory_entries
              SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,
-                 body = ?, tags = ?, always = ?, valid_from = ?, valid_until = ?,
-                 decided_at = ?, decision_note = ?, updated_at = ?, version = ?
+                 body = ?, tags = ?, always = ?, source_hash = COALESCE(?, source_hash),
+                 valid_from = ?, valid_until = ?, decided_at = ?, decision_note = ?,
+                 updated_at = ?, version = ?
              WHERE id = ? AND version = ?",
             values.scope,
             values.project,
@@ -359,6 +385,7 @@ impl MemoryWrite for Write {
             record.body,
             values.tags,
             record.always,
+            source_hash,
             values.valid_from,
             values.valid_until,
             values.decided_at,
@@ -422,6 +449,41 @@ impl MemoryWrite for Write {
         Ok(Some(
             change_feed::record(&mut self.0, Entity::Memory, uuid, ChangeOp::Delete, at).await?,
         ))
+    }
+
+    async fn source_entry(
+        &mut self,
+        source: Id<MemorySource>,
+        path: &str,
+    ) -> Result<Option<MemoryEntry>, AppError> {
+        let source = source.as_uuid();
+        let seq = sqlx::query_scalar!(
+            "SELECT seq FROM memory_entries WHERE source_id = ? AND source_path = ?",
+            source,
+            path,
+        )
+        .fetch_optional(&mut *self.0)
+        .await
+        .map_err(database)?;
+        match seq {
+            Some(seq) => Ok(views(&mut self.0, &[seq])
+                .await?
+                .pop()
+                .map(|view| view.entry)),
+            None => Ok(None),
+        }
+    }
+
+    async fn source_exists(&mut self, source: Id<MemorySource>) -> Result<bool, AppError> {
+        let source = source.as_uuid();
+        let found = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) AS "count!: i64" FROM memory_sources WHERE id = ?"#,
+            source,
+        )
+        .fetch_one(&mut *self.0)
+        .await
+        .map_err(database)?;
+        Ok(found > 0)
     }
 
     async fn commit(self: Box<Self>) -> Result<(), AppError> {
@@ -682,5 +744,65 @@ impl MemoryRepository for Store {
                 place && record.always && view.entry.in_force(now)
             })
             .collect())
+    }
+
+    async fn source_files(
+        &self,
+        source: Id<MemorySource>,
+    ) -> Result<Vec<SourceFileState>, AppError> {
+        let source = source.as_uuid();
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id: Uuid", source_path AS "path!: String",
+                   source_hash AS "hash!: String", state,
+                   COALESCE(state = 'active' AND decision_note = ?2, 0) AS "kept!: bool"
+               FROM memory_entries
+               WHERE source_id = ?1 AND source_path IS NOT NULL AND source_hash IS NOT NULL
+               ORDER BY seq"#,
+            source,
+            SOURCE_KEPT_NOTE,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(SourceFileState {
+                    entry: Id::from_uuid(row.id),
+                    path: row.path,
+                    hash: row.hash,
+                    state: MemoryState::parse(&row.state).map_err(|_| corrupt("state"))?,
+                    kept: row.kept,
+                })
+            })
+            .collect()
+    }
+
+    async fn export_entries(&self, scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError> {
+        let filter = MemoryFilter {
+            scope,
+            ..MemoryFilter::default()
+        };
+        let mut builder = QueryBuilder::<Sqlite>::new(
+            "SELECT m.seq FROM memory_entries m WHERE m.state <> 'rejected'",
+        );
+        push_conditions(&mut builder, &filter);
+        builder.push(" ORDER BY m.seq");
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let rows = builder
+            .build()
+            .fetch_all(&mut *read)
+            .await
+            .map_err(database)?;
+        let seqs = rows
+            .iter()
+            .map(|row| row.try_get::<i64, _>(0))
+            .collect::<Result<Vec<i64>, _>>()
+            .map_err(database)?;
+        let mut loaded = Vec::with_capacity(seqs.len());
+        for chunk in seqs.chunks(EXPORT_CHUNK) {
+            loaded.extend(views(&mut read, chunk).await?);
+        }
+        read.commit().await.map_err(database)?;
+        Ok(loaded)
     }
 }

@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n               m.board_id AS \"board_id: Uuid\", m.kind, m.state, m.title, m.body, m.tags,\n               m.always, m.origin, m.proposed_by, m.valid_from, m.valid_until, m.decided_at,\n               m.decision_note, m.created_at, m.updated_at, m.version,\n               p.key AS \"project_key?\"\n           FROM json_each(?1) j\n           JOIN memory_entries m ON m.seq = j.value\n           LEFT JOIN projects p ON p.id = m.project_id\n           ORDER BY j.key",
+  "query": "SELECT m.seq AS \"seq!: i64\", m.id AS \"id: Uuid\", m.scope,\n               m.project_id AS \"project_id: Uuid\", m.board_id AS \"board_id: Uuid\", m.kind,\n               m.state, m.title, substr(m.body, 1, ?2) AS \"excerpt!: String\", m.tags,\n               m.always, m.origin, m.proposed_by, m.source_path, m.valid_from, m.valid_until,\n               m.updated_at, m.version, p.key AS \"project_key?\"\n           FROM json_each(?1) j\n           JOIN memory_entries m ON m.seq = j.value\n           LEFT JOIN projects p ON p.id = m.project_id\n           ORDER BY j.key",
   "describe": {
     "columns": [
       {
-        "name": "id: Uuid",
+        "name": "seq!: i64",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "name": "id: Uuid",
+        "ordinal": 1,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "scope",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "project_id: Uuid",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "board_id: Uuid",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "kind",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "state",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "title",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -81,19 +92,14 @@
         }
       },
       {
-        "name": "body",
-        "ordinal": 7,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "memory_entries",
-            "name": "body"
-          }
-        }
+        "name": "excerpt!: String",
+        "ordinal": 8,
+        "type_info": "Null",
+        "origin": "Expression"
       },
       {
         "name": "tags",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +110,7 @@
       },
       {
         "name": "always",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +121,7 @@
       },
       {
         "name": "origin",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +132,7 @@
       },
       {
         "name": "proposed_by",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -136,8 +142,19 @@
         }
       },
       {
+        "name": "source_path",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_path"
+          }
+        }
+      },
+      {
         "name": "valid_from",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +165,7 @@
       },
       {
         "name": "valid_until",
-        "ordinal": 13,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -158,41 +175,8 @@
         }
       },
       {
-        "name": "decided_at",
-        "ordinal": 14,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "memory_entries",
-            "name": "decided_at"
-          }
-        }
-      },
-      {
-        "name": "decision_note",
-        "ordinal": 15,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "memory_entries",
-            "name": "decision_note"
-          }
-        }
-      },
-      {
-        "name": "created_at",
-        "ordinal": 16,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "memory_entries",
-            "name": "created_at"
-          }
-        }
-      },
-      {
         "name": "updated_at",
-        "ordinal": 17,
+        "ordinal": 16,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -203,7 +187,7 @@
       },
       {
         "name": "version",
-        "ordinal": 18,
+        "ordinal": 17,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -214,7 +198,7 @@
       },
       {
         "name": "project_key?",
-        "ordinal": 19,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -225,30 +209,29 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       false,
-      true,
-      true,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
       false,
       true,
       true,
-      true,
-      true,
-      true,
       false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
       false,
       false,
       true
     ]
   },
-  "hash": "47848d862946316fc0a5f4012af7f7ccf9c2871e1661b2ad4b968ff0ce22338d"
+  "hash": "7e6f1253c18c313b21337d644430ed8b763b0dc942382e3fc1195594c994664e"
 }

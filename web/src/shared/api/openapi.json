@@ -3975,6 +3975,153 @@
         }
       }
     },
+    "/api/v1/memory/export": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "export_memory",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`global`, `project` with `project` or `board` with `board`; everything when left out.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryScopeDto"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Entries of this project id or key, its boards included; not together with `board`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "board",
+            "in": "query",
+            "description": "Entries of this board id; not together with `project`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entries that are not rejected as one Markdown document of at most 64 MiB",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad scope, or `memory-export-too-large`: narrow it with the filters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/import": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "import_memory",
+        "requestBody": {
+          "description": "An export document of at most 64 MiB",
+          "content": {
+            "text/markdown": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryImportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`request-body-unreadable`: the body was broken off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-import-too-large` or `memory-import-invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/rpc": {
       "post": {
         "tags": [
@@ -4037,6 +4184,354 @@
           },
           "422": {
             "description": "`mcp-message-too-large`: more than 1 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/sources": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "list_memory_sources",
+        "responses": {
+          "200": {
+            "description": "Oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySourceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "create_memory_source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMemorySource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the source"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySourceDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-source-exists`: another source has the path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad kind, path or scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/sources/{id}": {
+      "delete": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "delete_memory_source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the source.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Version the deletion is based on.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted; the entries made from it stay"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "update_memory_source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the source.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMemorySource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySourceDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, or `memory-source-exists`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/sources/{id}/sync": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "sync_memory_source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the source.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sync went through, or the source's last error says why not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySyncDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-sync-running`: this source is being synced right now",
             "content": {
               "application/json": {
                 "schema": {
@@ -15266,6 +15761,49 @@
         },
         "additionalProperties": false
       },
+      "CreateMemorySource": {
+        "type": "object",
+        "description": "A new source; a `claude-md` source makes an always rule.",
+        "required": [
+          "kind",
+          "path"
+        ],
+        "properties": {
+          "board": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Board id, for board scopes."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemorySourceKindDto"
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute path on this computer, at most 4096 characters; network paths are refused."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Project id or key, for project scopes."
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemoryScopeDto",
+                "description": "Global when left out."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateNote": {
         "type": "object",
         "description": "A new note: a self-explaining title and optional details.",
@@ -16502,6 +17040,7 @@
           "customization",
           "snippet",
           "memory",
+          "memory-source",
           "dispatcher-config",
           "dispatcher-state"
         ]
@@ -17775,6 +18314,13 @@
           "scope": {
             "$ref": "#/components/schemas/MemoryScopeDto"
           },
+          "sourcePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file of a sync source the entry comes from, relative to the source."
+          },
           "state": {
             "$ref": "#/components/schemas/MemoryStateDto"
           },
@@ -17808,6 +18354,39 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "MemoryImportDto": {
+        "type": "object",
+        "description": "What an import did with the entries of the document.",
+        "required": [
+          "added",
+          "updated",
+          "unchanged",
+          "skipped"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Damaged or invalid blocks, and blocks naming a rejected entry.",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -17852,7 +18431,9 @@
         "type": "string",
         "enum": [
           "person",
-          "agent"
+          "agent",
+          "file",
+          "import"
         ]
       },
       "MemoryScopeDto": {
@@ -17862,6 +18443,103 @@
           "project",
           "board"
         ]
+      },
+      "MemorySourceDto": {
+        "type": "object",
+        "description": "A file or folder whose Markdown files become entries; timestamps are Unix milliseconds.",
+        "required": [
+          "id",
+          "kind",
+          "path",
+          "scope",
+          "createdAt",
+          "updatedAt",
+          "version"
+        ],
+        "properties": {
+          "boardId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemorySourceKindDto"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the last sync could not do; none when it went through."
+          },
+          "lastSyncedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "path": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "$ref": "#/components/schemas/MemoryScopeDto",
+            "description": "Where new entries of the source apply."
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MemorySourceKindDto": {
+        "type": "string",
+        "enum": [
+          "claude-md",
+          "doc-repo",
+          "claude-memory"
+        ]
+      },
+      "MemorySourceList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemorySourceDto"
+            }
+          }
+        }
       },
       "MemoryStateDto": {
         "type": "string",
@@ -17942,6 +18620,13 @@
             ],
             "description": "Text around a search hit; each match runs from U+0002 to U+0003."
           },
+          "sourcePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file of a sync source the entry comes from, relative to the source."
+          },
           "state": {
             "$ref": "#/components/schemas/MemoryStateDto"
           },
@@ -17975,6 +18660,62 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "MemorySyncDto": {
+        "type": "object",
+        "description": "What a sync did, with the source as it is afterwards.",
+        "required": [
+          "added",
+          "updated",
+          "unchanged",
+          "archived",
+          "restored",
+          "skipped",
+          "truncated",
+          "source"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "archived": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries archived because their file left the source.",
+            "minimum": 0
+          },
+          "restored": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Archived entries whose file came back.",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files too large, not text or not valid entries.",
+            "minimum": 0
+          },
+          "source": {
+            "$ref": "#/components/schemas/MemorySourceDto"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The walk hit a limit: the rest is ignored and nothing was archived."
+          },
+          "unchanged": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -23516,6 +24257,59 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ValidityDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the change is based on."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateMemorySource": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "board": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemorySourceKindDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemoryScopeDto",
+                "description": "Replaces the scope together with `project` and `board`."
               },
               {
                 "type": "null"

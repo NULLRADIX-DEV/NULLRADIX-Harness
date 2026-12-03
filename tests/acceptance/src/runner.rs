@@ -480,9 +480,11 @@ fn wait_step(
             Payload::Json(json) => field(json, &wait.field).cloned(),
             _ => None,
         };
-        if seen.as_ref() == Some(&wait.equals)
-            && let Payload::Json(json) = reply.payload
-        {
+        let reached = match &wait.equals {
+            Some(expected) => seen.as_ref() == Some(expected),
+            None => wait.not_null && seen.as_ref().is_some_and(|value| !value.is_null()),
+        };
+        if reached && let Payload::Json(json) = reply.payload {
             let entry = json!({ "wait": path, "field": wait.field, "reached": wait.equals });
             return Ok((entry, json!({ "json": json })));
         }
@@ -498,6 +500,8 @@ fn wait_step(
                 "{path} never had {} = {}, last {last}",
                 wait.field,
                 wait.equals
+                    .as_ref()
+                    .map_or_else(|| String::from("a value"), Value::to_string)
             );
         }
         thread::sleep(WAIT_POLL);

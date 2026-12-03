@@ -70,6 +70,10 @@ impl From<MemoryState> for MemoryStateDto {
 pub enum MemoryOriginDto {
     Person,
     Agent,
+    /// A file of a sync source.
+    File,
+    /// A Markdown import.
+    Import,
 }
 
 impl From<MemoryOrigin> for MemoryOriginDto {
@@ -77,6 +81,8 @@ impl From<MemoryOrigin> for MemoryOriginDto {
         match origin {
             MemoryOrigin::Person => Self::Person,
             MemoryOrigin::Agent => Self::Agent,
+            MemoryOrigin::File => Self::File,
+            MemoryOrigin::Import => Self::Import,
         }
     }
 }
@@ -119,6 +125,9 @@ pub struct MemoryDto {
     pub origin: MemoryOriginDto,
     /// `run:<id>` or `session:<id>` for entries an agent proposed.
     pub proposed_by: Option<String>,
+    /// The file of a sync source the entry comes from, relative to the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
     pub decided_at: Option<i64>,
@@ -145,6 +154,7 @@ impl From<MemoryView> for MemoryDto {
             always: record.always,
             origin: record.origin.into(),
             proposed_by: record.proposed_by.clone(),
+            source_path: record.source.as_ref().map(|source| source.path.clone()),
             valid_from: record.validity.from.map(Timestamp::as_millis),
             valid_until: record.validity.until.map(Timestamp::as_millis),
             decided_at: record.decided_at.map(Timestamp::as_millis),
@@ -174,6 +184,9 @@ pub struct MemorySummaryDto {
     pub always: bool,
     pub origin: MemoryOriginDto,
     pub proposed_by: Option<String>,
+    /// The file of a sync source the entry comes from, relative to the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
     /// Text around a search hit; each match runs from U+0002 to U+0003.
@@ -199,6 +212,7 @@ impl From<MemorySummary> for MemorySummaryDto {
             always: summary.always,
             origin: summary.origin.into(),
             proposed_by: summary.proposed_by,
+            source_path: summary.source_path,
             valid_from: summary.validity.from.map(Timestamp::as_millis),
             valid_until: summary.validity.until.map(Timestamp::as_millis),
             snippet: summary.snippet,
@@ -389,9 +403,23 @@ fn parse_kind(text: Option<&str>) -> Result<Option<MemoryKind>, AppError> {
 }
 
 async fn scope_filter(state: &ApiState, query: &MemoryListQuery) -> Result<ScopeFilter, AppError> {
-    let project = query.project.as_deref();
-    let board = query.board.as_deref();
-    match (query.scope.as_deref(), project, board) {
+    scope_filter_of(
+        state,
+        query.scope.as_deref(),
+        query.project.as_deref(),
+        query.board.as_deref(),
+    )
+    .await
+}
+
+/// The scope filter of `scope`, `project` and `board` as a list or an export names them.
+pub(crate) async fn scope_filter_of(
+    state: &ApiState,
+    scope: Option<&str>,
+    project: Option<&str>,
+    board: Option<&str>,
+) -> Result<ScopeFilter, AppError> {
+    match (scope, project, board) {
         (_, Some(_), Some(_)) => Err(scope_refused(
             "board",
             "filter by a project or by a board, not both",

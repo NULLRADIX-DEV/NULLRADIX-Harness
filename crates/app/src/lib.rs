@@ -25,6 +25,7 @@ pub mod inbox;
 pub mod known_values;
 pub mod login;
 pub mod memory;
+pub mod memory_sources;
 pub mod notes;
 pub mod notifier;
 pub mod plugin;

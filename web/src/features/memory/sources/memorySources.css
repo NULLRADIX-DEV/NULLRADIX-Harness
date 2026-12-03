@@ -1,0 +1,19 @@
+.memory-source-error {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+}
+
+.memory-transfer {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line-soft);
+}
+
+.memory-transfer-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-md);
+}
+
+.memory-transfer .alert {
+  margin-top: var(--space-3);
+}

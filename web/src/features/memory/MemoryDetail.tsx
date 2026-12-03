@@ -101,6 +101,12 @@ function Facts({ memory }: { memory: Memory }) {
           </dd>
         </>
       )}
+      {memory.decidedAt == null && memory.decisionNote != null && memory.decisionNote !== '' && (
+        <>
+          <dt>Note</dt>
+          <dd>{memory.decisionNote}</dd>
+        </>
+      )}
       <dt>Changed</dt>
       <dd>{TIME.format(memory.updatedAt)}</dd>
     </dl>
