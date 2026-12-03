@@ -5,8 +5,12 @@ use std::fmt;
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::AppError;
+
+pub mod testing;
+pub mod vault;
 
 /// A stored secret; it never shows in debug output.
 #[derive(Clone, PartialEq, Eq)]
@@ -23,6 +27,20 @@ impl SecretValue {
         &self.0
     }
 }
+
+impl Zeroize for SecretValue {
+    fn zeroize(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl Drop for SecretValue {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for SecretValue {}
 
 impl fmt::Debug for SecretValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -90,6 +108,15 @@ impl SecretStore for MemorySecretStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secret_values_are_wiped_when_dropped() {
+        fn wiped_on_drop<T: ZeroizeOnDrop>() {}
+        wiped_on_drop::<SecretValue>();
+        let mut value = SecretValue::new("sk-ant-oat01-secret");
+        value.zeroize();
+        assert_eq!(value.expose(), "");
+    }
 
     #[test]
     fn secrets_never_show_in_debug_output() {
