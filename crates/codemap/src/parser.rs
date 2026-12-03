@@ -8,7 +8,7 @@ use nullradix_app::code_map::{CodeParser, ParseError, ParseInput};
 use nullradix_domain::{CodeLanguage, ParsedFile};
 use tree_sitter::{Language, ParseOptions, ParseState, Parser};
 
-use crate::{rust, script};
+use crate::{csharp, python, rust, script};
 
 /// How long one file may take before it is given up on.
 const PARSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -23,6 +23,8 @@ fn grammar(language: CodeLanguage) -> Language {
         CodeLanguage::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         CodeLanguage::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         CodeLanguage::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        CodeLanguage::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+        CodeLanguage::Python => tree_sitter_python::LANGUAGE.into(),
     }
 }
 
@@ -80,6 +82,10 @@ impl CodeParser for TreeSitterParser {
             CodeLanguage::Rust => rust::extract(&text, &tree, input.path, input.packages, deadline),
             CodeLanguage::TypeScript | CodeLanguage::Tsx | CodeLanguage::JavaScript => {
                 script::extract(&text, &tree, input.path, deadline)
+            }
+            CodeLanguage::CSharp => csharp::extract(&text, &tree, input.path, deadline),
+            CodeLanguage::Python => {
+                python::extract(&text, &tree, input.path, input.python_roots, deadline)
             }
         };
         parsed.ok_or_else(|| ParseError("reading the tree took too long".to_owned()))

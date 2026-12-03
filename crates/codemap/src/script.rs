@@ -7,7 +7,7 @@ use tree_sitter::{Node, Tree};
 
 use std::time::Instant;
 
-use crate::common::{NewSymbol, Next, Sink, Visit, line_at, walk};
+use crate::common::{ImportTarget, NewSymbol, Next, Sink, Visit, line_at, walk};
 
 /// What an import binds a local name to.
 enum Imported {
@@ -382,38 +382,32 @@ impl<'s> Extractor<'s> {
     fn import_edges(&mut self, statement: Node<'_>, ctx: Ctx) {
         for item in self.import_items(statement) {
             let (module, local) = self.module_of(&item.specifier);
-            let (name, path) = match (&item.imported, local) {
-                (Imported::Named(name), true) => (name.clone(), Some(format!("{module}::{name}"))),
-                (Imported::Named(name), false) => (format!("{module}::{name}"), None),
-                (Imported::Default, true) => {
-                    let local_name = item.local.clone().unwrap_or_default();
-                    (local_name.clone(), Some(format!("{module}::{local_name}")))
-                }
-                (Imported::Namespace, true) => (
-                    module.rsplit('/').next().unwrap_or(&module).to_owned(),
-                    Some(module),
-                ),
-                (Imported::Default | Imported::Namespace, false) => (module, None),
+            // a default import of a file of ours is named by what it is called here
+            let imported = match &item.imported {
+                Imported::Named(name) => Some(name.as_str()),
+                Imported::Default if local => item.local.as_deref(),
+                Imported::Default | Imported::Namespace => None,
             };
-            self.sink
-                .add_edge(ctx.owner, EdgeKind::Imports, &name, path, item.line);
+            let target = ImportTarget {
+                module: &module,
+                item: imported,
+                local,
+                separators: &['/'],
+            };
+            self.sink.add_import(ctx.owner, &target, item.line);
         }
     }
 
     /// `export ... from` and `require` and `import()` name modules too.
     fn module_edge(&mut self, specifier: &str, imported: Option<&str>, ctx: Ctx, line: u32) {
         let (module, local) = self.module_of(specifier);
-        let (name, path) = match (imported, local) {
-            (Some(item), true) => (item.to_owned(), Some(format!("{module}::{item}"))),
-            (Some(item), false) => (format!("{module}::{item}"), None),
-            (None, true) => (
-                module.rsplit('/').next().unwrap_or(&module).to_owned(),
-                Some(module),
-            ),
-            (None, false) => (module, None),
+        let target = ImportTarget {
+            module: &module,
+            item: imported,
+            local,
+            separators: &['/'],
         };
-        self.sink
-            .add_edge(ctx.owner, EdgeKind::Imports, &name, path, line);
+        self.sink.add_import(ctx.owner, &target, line);
     }
 
     fn re_export(&mut self, statement: Node<'_>, ctx: Ctx) {

@@ -964,6 +964,12 @@ fn time_parse_only(root: &Path) {
     let parser = TreeSitterParser::default();
     let started = std::time::Instant::now();
     let scan = source.scan(root).unwrap();
+    let python_roots = nullradix_domain::python_roots(
+        scan.files
+            .iter()
+            .filter(|file| file.language == CodeLanguage::Python)
+            .map(|file| file.path.as_str()),
+    );
     println!("scan: {:?} {} files", started.elapsed(), scan.files.len());
     let started = std::time::Instant::now();
     let mut edges = 0;
@@ -975,6 +981,7 @@ fn time_parse_only(root: &Path) {
                 language: file.language,
                 source: &bytes,
                 packages: &scan.packages,
+                python_roots: &python_roots,
             })
             .unwrap();
         edges += parsed.edges.len();
@@ -1253,5 +1260,99 @@ async fn a_new_extractor_version_parses_files_that_did_not_change() {
     match bumped.index(repository).await.unwrap() {
         IndexOutcome::Indexed(report) => assert_eq!((report.parsed, report.unchanged), (0, 2)),
         other => panic!("not indexed: {other:?}"),
+    }
+}
+
+const INVOICE_CS: &str =
+    "namespace Acme.Billing;\npublic class Invoice { public void Total() { } }\n";
+const BILLER_CS: &str = "using System;\nusing Acme.Core;\nnamespace Acme.Billing;\npublic class Biller\n{\n    public void Bill(Other o)\n    {\n        new Invoice();\n        o.Total();\n        Console.WriteLine();\n    }\n}\n";
+const BILLING_PY: &str = "class Invoice:\n    def total(self): pass\n";
+const TEST_PY: &str = "import os\nfrom acme.billing import Invoice\n\n\ndef test_it(x):\n    Invoice()\n    os.getcwd()\n    x.total()\n";
+
+async fn polyglot(h: &Harness) -> Id<Repository> {
+    h.source.set(ROOT, "src/Billing/Invoice.cs", INVOICE_CS);
+    h.source.set(ROOT, "src/Billing/Biller.cs", BILLER_CS);
+    h.source.set(ROOT, "src/acme/__init__.py", "");
+    h.source.set(ROOT, "src/acme/billing.py", BILLING_PY);
+    h.source.set(ROOT, "tests/test_billing.py", TEST_PY);
+    h.repository("polyglot", ROOT).await
+}
+
+#[tokio::test]
+async fn csharp_and_python_files_are_indexed_and_their_references_matched() {
+    let h = harness().await;
+    let repository = polyglot(&h).await;
+    let report = h.indexed(repository).await;
+    assert_eq!((report.parsed, report.unchanged), (5, 0));
+    assert_eq!(
+        h.target(repository, "Acme.Billing::Biller::Bill", "Invoice")
+            .await,
+        Some(("Acme.Billing::Invoice".to_owned(), Resolution::Exact)),
+        "a constructor of the namespace"
+    );
+    assert_eq!(
+        h.target(repository, "tests.test_billing::test_it", "Invoice")
+            .await,
+        Some(("acme.billing::Invoice".to_owned(), Resolution::Exact)),
+        "a class reached by its absolute name from outside the package"
+    );
+    // a method on an unknown receiver and anything outside the repository are never offered
+    let index = h.service.state(repository).await.unwrap().unwrap().id();
+    let offered = h.store.unresolved(index, None, 1000).await.unwrap();
+    let names: Vec<&str> = offered
+        .iter()
+        .map(|edge| edge.target_name.as_str())
+        .collect();
+    for never in ["Total", "total", "WriteLine", "System", "os", "os::getcwd"] {
+        assert!(!names.contains(&never), "{never} is offered: {names:?}");
+    }
+    assert!(
+        offered
+            .iter()
+            .any(|edge| { edge.language == CodeLanguage::CSharp && edge.target_name == "Other" })
+    );
+}
+
+#[tokio::test]
+async fn a_new_python_package_reads_the_python_files_again_and_nothing_else() {
+    let h = harness().await;
+    let repository = polyglot(&h).await;
+    h.indexed(repository).await;
+    assert_eq!(h.indexed(repository).await.parsed, 0);
+    h.source.set(ROOT, "lib/zeta/__init__.py", "");
+    let report = h.indexed(repository).await;
+    // the three Python files and the new one; the C# files and the package alone keep their rows
+    assert_eq!((report.parsed, report.unchanged), (4, 2));
+    assert_eq!(h.indexed(repository).await.parsed, 0);
+}
+
+#[tokio::test]
+async fn python_packages_of_one_name_in_two_services_are_matched_each_within_its_service() {
+    let h = harness().await;
+    let model = "class User:\n    pass\n";
+    let views = "from app.models import User\n\n\ndef index():\n    User()\n";
+    for service in ["a", "b"] {
+        h.source
+            .set(ROOT, &format!("services/{service}/app/__init__.py"), "");
+        h.source
+            .set(ROOT, &format!("services/{service}/app/models.py"), model);
+        h.source
+            .set(ROOT, &format!("services/{service}/app/views.py"), views);
+    }
+    let repository = h.repository("services", ROOT).await;
+    h.indexed(repository).await;
+    for service in ["a", "b"] {
+        assert_eq!(
+            h.target(
+                repository,
+                &format!("services/{service}/app.views::index"),
+                "User"
+            )
+            .await,
+            Some((
+                format!("services/{service}/app.models::User"),
+                Resolution::Exact
+            ))
+        );
     }
 }

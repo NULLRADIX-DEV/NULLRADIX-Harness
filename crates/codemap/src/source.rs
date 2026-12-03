@@ -12,7 +12,16 @@ use nullradix_domain::{
 };
 
 /// Folders that never hold source worth mapping.
-const SKIPPED_FOLDERS: [&str; 6] = ["node_modules", "target", "bin", "obj", "dist", ".sqlx"];
+const SKIPPED_FOLDERS: [&str; 8] = [
+    "node_modules",
+    "target",
+    "bin",
+    "obj",
+    "dist",
+    ".sqlx",
+    "venv",
+    "site-packages",
+];
 /// Packages one repository may declare.
 const PACKAGES_MAX: usize = 2000;
 /// Bytes at the start of a file that tell whether a tool wrote it.

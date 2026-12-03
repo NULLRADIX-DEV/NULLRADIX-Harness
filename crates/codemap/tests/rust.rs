@@ -415,6 +415,7 @@ fn invalid_utf8_is_read_with_replacement_characters() {
             language: CodeLanguage::Rust,
             source: &source,
             packages: &[],
+            python_roots: &[],
         })
         .unwrap();
     assert!(file.symbols.iter().any(|symbol| symbol.name == "ok"));
@@ -428,6 +429,7 @@ fn a_parse_that_takes_too_long_is_given_up() {
         language: CodeLanguage::Rust,
         source: code.as_bytes(),
         packages: &[],
+        python_roots: &[],
     });
     assert!(result.is_err());
 }
@@ -478,6 +480,7 @@ fn a_deeply_nested_file_is_given_up_at_its_deadline() {
             language: CodeLanguage::Rust,
             source: code.as_bytes(),
             packages: &[],
+            python_roots: &[],
         });
     assert!(result.is_err());
     assert!(started.elapsed() < std::time::Duration::from_secs(30));

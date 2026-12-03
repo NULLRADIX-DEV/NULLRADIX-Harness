@@ -26,7 +26,26 @@ pub(crate) fn packages() -> Vec<CodePackage> {
     ]
 }
 
+/// The top-level Python packages the Python fixtures live in.
+pub(crate) fn python_packages() -> Vec<CodePackage> {
+    vec![
+        CodePackage {
+            dir: "src".to_owned(),
+            name: "acme".to_owned(),
+        },
+        CodePackage {
+            dir: String::new(),
+            name: "tools".to_owned(),
+        },
+    ]
+}
+
 pub(crate) fn parse(path: &str, code: &str) -> ParsedFile {
+    parse_in(&python_packages(), path, code)
+}
+
+/// A file parsed in a checkout whose top-level Python packages are `roots`.
+pub(crate) fn parse_in(roots: &[CodePackage], path: &str, code: &str) -> ParsedFile {
     let language = CodeLanguage::of_path(path).expect("a known language");
     let parsed = TreeSitterParser::default()
         .parse(&ParseInput {
@@ -34,6 +53,7 @@ pub(crate) fn parse(path: &str, code: &str) -> ParsedFile {
             language,
             source: code.as_bytes(),
             packages: &packages(),
+            python_roots: roots,
         })
         .expect("the file parses");
     assert_eq!(parsed.validate(), Ok(()));
@@ -86,10 +106,15 @@ pub(crate) struct Mapped {
 }
 
 pub(crate) fn map(files: &[(&str, &str)]) -> Mapped {
+    map_in(&python_packages(), files)
+}
+
+/// Several files of a checkout with the top-level Python packages `roots`, matched to each other.
+pub(crate) fn map_in(roots: &[CodePackage], files: &[(&str, &str)]) -> Mapped {
     let mut symbols = Vec::new();
     let mut edges = Vec::new();
     for (path, code) in files {
-        let parsed = parse(path, code);
+        let parsed = parse_in(roots, path, code);
         let language = CodeLanguage::of_path(path).unwrap();
         let first = symbols.len();
         for symbol in &parsed.symbols {
