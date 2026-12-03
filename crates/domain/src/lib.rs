@@ -25,6 +25,7 @@ mod image;
 mod inbox;
 mod memory;
 mod memory_source;
+mod memory_summary;
 mod merge;
 mod merge_session;
 mod network_path;
@@ -157,6 +158,7 @@ pub use memory_source::{
     SourceFrontMatter, content_hash, parse_source_file, source_error_text, source_path,
     source_path_key,
 };
+pub use memory_summary::{MEMORY_SUMMARY_MAX, memory_summary};
 pub use merge::{
     HOLD_FILES_MAX, HOLD_NOTICE_MINUTES, HoldKind, MERGE_PROBLEM_MAX, MERGE_REASON_MAX, MergeJob,
     MergeJobRecord, MergePhase, SQUASH_LIST_MAX, conflict_problem, hold_files, merge_block_reason,
