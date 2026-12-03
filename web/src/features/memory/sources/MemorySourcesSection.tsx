@@ -24,7 +24,7 @@ import {
   useDeleteMemorySource,
   useImportMemory,
   useSyncMemorySource,
-  type CreateMemorySourceInput,
+  type ImportTarget,
   type MemoryImport,
   type MemorySource,
   type MemorySourceKind,
@@ -59,7 +59,13 @@ const MESSAGES = {
   'memory-export-too-large':
     'The export is larger than 64 MiB. Narrow it with scope, project or board on the API.',
   'memory-import-invalid': 'The file is not UTF-8 text.',
+  'memory-import-name-invalid': 'The name of the file is too long or holds a control character.',
 };
+
+const AS_IN_FILE = 'file';
+const MARKDOWN_ENDING = /.(md|markdown)$/i;
+const SKIPPED_FOLDERS = ['.git', 'node_modules'];
+const FILES_SHOWN = 100;
 
 const GLOBAL = 'global';
 const PROJECT_PREFIX = 'project:';
@@ -99,8 +105,31 @@ function importText(done: MemoryImport): string {
   );
 }
 
+// What importing a list of files did, summed.
+interface ImportOutcome {
+  report: MemoryImport;
+  files: number;
+  failed: number;
+  firstError: string | null;
+}
+
+interface PickedFile {
+  key: string;
+  file: File;
+}
+
+function pathOf(file: File): string {
+  return file.webkitRelativePath === '' ? file.name : file.webkitRelativePath;
+}
+
+// A Markdown file of a picked folder that is not below .git or node_modules.
+function folderMarkdown(file: File): boolean {
+  const folders = pathOf(file).split('/').slice(0, -1);
+  return MARKDOWN_ENDING.test(file.name) && !folders.some((name) => SKIPPED_FOLDERS.includes(name));
+}
+
 // The scope field as the request names it.
-function scopeBody(choice: string): Pick<CreateMemorySourceInput, 'scope' | 'project' | 'board'> {
+function scopeBody(choice: string): ImportTarget {
   if (choice.startsWith(PROJECT_PREFIX)) {
     return { scope: 'project', project: choice.slice(PROJECT_PREFIX.length) };
   }
@@ -110,23 +139,11 @@ function scopeBody(choice: string): Pick<CreateMemorySourceInput, 'scope' | 'pro
   return { scope: 'global' };
 }
 
-function AddDialog({ onClose }: { onClose: () => void }) {
-  const hintId = useId();
-  const kindErrorId = useId();
-  const scopeErrorId = useId();
-  const [kind, setKind] = useState<MemorySourceKind>('doc-repo');
-  const [path, setPath] = useState('');
-  const [scope, setScope] = useState(GLOBAL);
+// Everywhere, the projects and the boards, as the select of a scope offers them.
+function useScopeOptions(): SelectItem[] {
   const projects = useQuery(projectsQuery());
   const boards = useQuery(boardsQuery());
-  const create = useCreateMemorySource();
-  const pathError = fieldError(create.error, 'path');
-  const kindError = fieldError(create.error, 'kind');
-  const scopeError =
-    fieldError(create.error, 'scope') ??
-    fieldError(create.error, 'project') ??
-    fieldError(create.error, 'board');
-  const options: SelectItem[] = [
+  return [
     { value: GLOBAL, label: 'Everywhere' },
     {
       label: 'Project',
@@ -143,6 +160,23 @@ function AddDialog({ onClose }: { onClose: () => void }) {
       })),
     },
   ].filter((item) => !('options' in item) || item.options.length > 0);
+}
+
+function AddDialog({ onClose }: { onClose: () => void }) {
+  const hintId = useId();
+  const kindErrorId = useId();
+  const scopeErrorId = useId();
+  const [kind, setKind] = useState<MemorySourceKind>('doc-repo');
+  const [path, setPath] = useState('');
+  const [scope, setScope] = useState(GLOBAL);
+  const options = useScopeOptions();
+  const create = useCreateMemorySource();
+  const pathError = fieldError(create.error, 'path');
+  const kindError = fieldError(create.error, 'kind');
+  const scopeError =
+    fieldError(create.error, 'scope') ??
+    fieldError(create.error, 'project') ??
+    fieldError(create.error, 'board');
   return (
     <FormDialog
       title={MEMORY_SOURCE_LABEL.add}
@@ -298,18 +332,196 @@ function Row({ source }: { source: MemorySource }) {
   );
 }
 
+function ImportDialog({
+  onClose,
+  onDone,
+}: {
+  onClose: () => void;
+  onDone: (outcome: ImportOutcome) => void;
+}) {
+  const hintId = useId();
+  const targetErrorId = useId();
+  const [choice, setChoice] = useState(AS_IN_FILE);
+  const [picked, setPicked] = useState<PickedFile[]>([]);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [targetError, setTargetError] = useState<string | null>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const options = useScopeOptions();
+  const upload = useImportMemory();
+
+  function add(list: FileList | null, keep: (file: File) => boolean) {
+    const added = Array.from(list ?? []).filter(keep);
+    setPicked((current) => {
+      const byKey = new Map(current.map((item) => [item.key, item]));
+      for (const file of added) byKey.set(pathOf(file), { key: pathOf(file), file });
+      return [...byKey.values()];
+    });
+  }
+
+  async function run() {
+    const target: ImportTarget | undefined = choice === AS_IN_FILE ? undefined : scopeBody(choice);
+    const outcome: ImportOutcome = {
+      report: { added: 0, updated: 0, unchanged: 0, skipped: 0 },
+      files: picked.length,
+      failed: 0,
+      firstError: null,
+    };
+    const fail = (key: string, message: string) => {
+      outcome.failed += 1;
+      outcome.firstError ??= `${key}: ${message}`;
+    };
+    setTargetError(null);
+    for (const [index, { key, file }] of picked.entries()) {
+      setProgress(index + 1);
+      if (file.size > IMPORT_MAX_BYTES) {
+        fail(key, MESSAGES['memory-import-too-large']);
+        continue;
+      }
+      try {
+        const done = await upload.mutateAsync({ file, name: key, target });
+        outcome.report.added += done.added;
+        outcome.report.updated += done.updated;
+        outcome.report.unchanged += done.unchanged;
+        outcome.report.skipped += done.skipped;
+      } catch (error) {
+        const refused =
+          fieldError(error, 'scope') ?? fieldError(error, 'project') ?? fieldError(error, 'board');
+        if (refused !== undefined) {
+          // the target is refused for every file: stop and let the person choose another
+          setTargetError(refused);
+          setProgress(null);
+          return;
+        }
+        fail(key, problemMessage(error, MESSAGES, 'Could not import the file.') ?? '');
+      }
+    }
+    onDone(outcome);
+  }
+
+  return (
+    <FormDialog
+      title={MEMORY_SOURCE_LABEL.importMarkdown}
+      hint="Pick files or a folder. Each file becomes one entry; an export document brings its own entries."
+      submitLabel="Import"
+      wide
+      ready={picked.length > 0}
+      pending={progress !== null}
+      dirty={picked.length > 0}
+      onSubmit={() => {
+        void run();
+      }}
+      onClose={onClose}
+    >
+      <label className="field">
+        <span>{MEMORY_SOURCE_LABEL.importTarget}</span>
+        <Select
+          value={choice}
+          aria-describedby={targetError === null ? hintId : `${hintId} ${targetErrorId}`}
+          aria-invalid={targetError === null ? undefined : true}
+          onChange={setChoice}
+          options={[{ value: AS_IN_FILE, label: 'As in the file' }, ...options]}
+        />
+      </label>
+      {targetError !== null && (
+        <p id={targetErrorId} className="form-error">
+          {targetError}
+        </p>
+      )}
+      <p id={hintId} className="setting-hint">
+        As in the file: exports keep their scopes, other files go everywhere.
+      </p>
+      <div className="form-row">
+        <Button
+          disabled={progress !== null}
+          onClick={() => {
+            files.current?.click();
+          }}
+        >
+          Choose files
+        </Button>
+        <Button
+          disabled={progress !== null}
+          onClick={() => {
+            folder.current?.click();
+          }}
+        >
+          Choose folder
+        </Button>
+        {picked.length > 0 && (
+          <Button
+            variant="ghost"
+            disabled={progress !== null}
+            onClick={() => {
+              setPicked([]);
+            }}
+          >
+            Clear
+          </Button>
+        )}
+        <input
+          ref={files}
+          type="file"
+          multiple
+          className="visually-hidden"
+          accept=".md,.markdown,text/markdown,text/plain"
+          aria-label="Markdown files to import"
+          tabIndex={-1}
+          onChange={(event) => {
+            add(event.target.files, () => true);
+            event.target.value = '';
+          }}
+        />
+        <input
+          ref={folder}
+          type="file"
+          multiple
+          className="visually-hidden"
+          aria-label="Folder to import"
+          tabIndex={-1}
+          {...{ webkitdirectory: '' }}
+          onChange={(event) => {
+            add(event.target.files, folderMarkdown);
+            event.target.value = '';
+          }}
+        />
+      </div>
+      {picked.length > 0 && (
+        <>
+          <p className="setting-hint">
+            {picked.length === 1 ? '1 file selected' : `${String(picked.length)} files selected`}
+          </p>
+          <ul className="memory-import-files mono" aria-label="Selected files">
+            {picked.slice(0, FILES_SHOWN).map((item) => (
+              <li key={item.key}>{item.key}</li>
+            ))}
+            {picked.length > FILES_SHOWN && (
+              <li>{`and ${String(picked.length - FILES_SHOWN)} more`}</li>
+            )}
+          </ul>
+        </>
+      )}
+      {progress !== null && (
+        <p role="status" className="setting-hint">
+          {`Importing ${String(progress)} of ${String(picked.length)}`}
+        </p>
+      )}
+    </FormDialog>
+  );
+}
+
 function Transfer() {
   const [exportError, setExportError] = useState<unknown>(null);
-  const [done, setDone] = useState<MemoryImport | null>(null);
-  const [tooLarge, setTooLarge] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const upload = useImportMemory();
+  const [done, setDone] = useState<ImportOutcome | null>(null);
+  const [importing, setImporting] = useState(false);
   return (
     <div className="memory-transfer">
       <h3 className="memory-transfer-title">Markdown</h3>
       <p className="muted">
-        Export keeps every entry that is not rejected in one Markdown file. Import updates the
-        entries it names by id and adds the others as active entries.
+        Export keeps every entry that is not rejected in one Markdown file. Import takes export
+        files, which update the entries they name by id and add the others, and plain Markdown files
+        or whole folders, where each file becomes one entry that a second import of the same file
+        updates. Choose the project or board the entries belong to, or keep the scopes of the file.
       </p>
       <div className="form-row">
         <Button
@@ -321,39 +533,41 @@ function Transfer() {
           {MEMORY_SOURCE_LABEL.exportMarkdown}
         </Button>
         <Button
-          disabled={upload.isPending}
+          aria-haspopup="dialog"
           onClick={() => {
-            input.current?.click();
+            setDone(null);
+            setImporting(true);
           }}
         >
           {MEMORY_SOURCE_LABEL.importMarkdown}
         </Button>
-        <input
-          ref={input}
-          type="file"
-          className="visually-hidden"
-          accept=".md,.markdown,text/markdown,text/plain"
-          aria-label="Markdown file to import"
-          tabIndex={-1}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file === undefined) return;
-            setDone(null);
-            setTooLarge(file.size > IMPORT_MAX_BYTES);
-            if (file.size > IMPORT_MAX_BYTES) return;
-            upload.mutate(file, { onSuccess: setDone });
-          }}
-        />
       </div>
       <FormError message={problemMessage(exportError, MESSAGES, 'Could not export the entries.')} />
-      <FormError message={tooLarge ? MESSAGES['memory-import-too-large'] : null} />
-      <FormError message={problemMessage(upload.error, MESSAGES, 'Could not import the file.')} />
       {done && (
-        <Alert tone="info" title={importText(done)}>
-          {done.skipped > 0 &&
-            'Skipped blocks were damaged, named something invalid or a rejected entry.'}
+        <Alert tone={done.failed > 0 ? 'warning' : 'info'} title={importText(done.report)}>
+          {done.failed > 0 && (
+            <p>
+              {`${String(done.failed)} of ${String(done.files)} files failed. First error: ${done.firstError ?? ''}`}
+            </p>
+          )}
+          {done.report.skipped > 0 && (
+            <p>
+              Skipped entries were damaged or invalid blocks, rejected entries, MEMORY.md indexes or
+              empty files.
+            </p>
+          )}
         </Alert>
+      )}
+      {importing && (
+        <ImportDialog
+          onClose={() => {
+            setImporting(false);
+          }}
+          onDone={(outcome) => {
+            setDone(outcome);
+            setImporting(false);
+          }}
+        />
       )}
     </div>
   );

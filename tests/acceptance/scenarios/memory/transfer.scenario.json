@@ -120,11 +120,54 @@
       "file": { "path": "{{WORK}}/empty.md", "text": "" }
     },
     {
-      "name": "an empty import does nothing",
+      "name": "an empty file is skipped",
       "http": {
         "method": "POST",
         "path": "/api/v1/memory/import",
         "bodyFile": "{{WORK}}/empty.md"
+      }
+    },
+    {
+      "name": "a plain Markdown file",
+      "file": {
+        "path": "{{WORK}}/plain.md",
+        "text": "---\nname: Deploy notes\nmetadata:\n  type: feedback\n---\nUse the blue lane.\n"
+      }
+    },
+    {
+      "name": "a plain file becomes one entry of the chosen project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import?scope=project&project=ARC&name=notes%2Fdeploy.md",
+        "bodyFile": "{{WORK}}/plain.md"
+      }
+    },
+    {
+      "name": "importing the same plain file again changes nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import?scope=project&project=ARC&name=notes%2Fdeploy.md",
+        "bodyFile": "{{WORK}}/plain.md"
+      }
+    },
+    {
+      "name": "the plain file is a feedback experience in the project",
+      "http": { "method": "GET", "path": "/api/v1/memory?scope=project&project=ARC&q=deploy" }
+    },
+    {
+      "name": "a bad file name is a field problem",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import?name=a%00b.md",
+        "bodyFile": "{{WORK}}/plain.md"
+      }
+    },
+    {
+      "name": "an unknown target project is a field problem",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import?scope=project&project=NOPE",
+        "bodyFile": "{{WORK}}/plain.md"
       }
     }
   ]

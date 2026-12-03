@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    IMPORT_MAX, MemoryActor, MemoryFilter, MemoryInput, MemoryService, ScopeFilter, ScopeInput,
+    IMPORT_MAX, IMPORT_NAME_MAX, ImportOptions, MemoryActor, MemoryFilter, MemoryInput,
+    MemoryService, MemorySummary, ScopeFilter, ScopeInput,
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{ChangeSignal, SystemClock, UuidV7Generator};
@@ -411,7 +412,7 @@ async fn an_import_is_capped_at_64_mib_and_must_be_text() {
     let fx = fixture().await;
     let exact = vec![b' '; IMPORT_MAX];
     let report = fx.memory.import(&PERSON, exact).await.unwrap();
-    assert_eq!(report.added + report.skipped, 0);
+    assert_eq!((report.added, report.skipped), (0, 1));
     let over = vec![b' '; IMPORT_MAX + 1];
     let error = fx.memory.import(&PERSON, over).await.unwrap_err();
     assert_eq!(error.code(), "memory-import-too-large");
@@ -536,4 +537,219 @@ async fn a_block_naming_a_project_or_board_without_a_scope_gets_that_scope() {
     assert_eq!(scope_of(1).await.board(), None);
     assert_eq!(scope_of(2).await.board(), Some(fx.board));
     assert_eq!(scope_of(3).await.project(), None);
+}
+
+fn file(name: &str) -> ImportOptions {
+    ImportOptions {
+        name: Some(name.to_owned()),
+        ..ImportOptions::default()
+    }
+}
+
+fn into(scope: &str, project: Option<&str>, board: Option<String>) -> ImportOptions {
+    ImportOptions {
+        scope: Some(ScopeInput {
+            scope: scope.to_owned(),
+            project: project.map(str::to_owned),
+            board,
+        }),
+        name: None,
+    }
+}
+
+async fn plain(
+    fx: &Fixture,
+    text: &str,
+    options: &ImportOptions,
+) -> nullradix_app::memory::ImportReport {
+    fx.memory
+        .import_with(&PERSON, text.as_bytes().to_vec(), options)
+        .await
+        .unwrap()
+}
+
+async fn summaries(fx: &Fixture) -> Vec<MemorySummary> {
+    fx.memory
+        .list(
+            &PERSON,
+            &MemoryFilter {
+                limit: 500,
+                ..MemoryFilter::default()
+            },
+        )
+        .await
+        .unwrap()
+        .items
+}
+
+async fn only(fx: &Fixture) -> MemorySummary {
+    let mut all = summaries(fx).await;
+    assert_eq!(all.len(), 1, "{all:?}");
+    all.remove(0)
+}
+
+#[tokio::test]
+async fn a_plain_markdown_file_becomes_one_entry_and_a_reimport_updates_it() {
+    let fx = fixture().await;
+    let text = "---\nname: Deploy notes\nmetadata:\n  type: feedback\n---\nUse the blue lane.\n";
+    let report = plain(&fx, text, &file("notes/deploy.md")).await;
+    assert_eq!(
+        (
+            report.added,
+            report.updated,
+            report.unchanged,
+            report.skipped
+        ),
+        (1, 0, 0, 0)
+    );
+    let first = only(&fx).await;
+    assert_eq!(first.title, "Deploy notes");
+    assert_eq!(first.kind, MemoryKind::Experience);
+    assert_eq!(first.origin, MemoryOrigin::Import);
+    assert_eq!(first.state, MemoryState::Active);
+    assert!(!first.always);
+    assert_eq!(first.scope.project(), None);
+    let again = plain(&fx, text, &file("notes/deploy.md")).await;
+    assert_eq!(
+        (again.added, again.updated, again.unchanged, again.skipped),
+        (0, 0, 1, 0)
+    );
+    let edited = text.replace("blue", "green");
+    let changed = plain(&fx, &edited, &file("notes/deploy.md")).await;
+    assert_eq!(
+        (changed.added, changed.updated, changed.unchanged),
+        (0, 1, 0)
+    );
+    let after = only(&fx).await;
+    assert_eq!(after.id, first.id);
+    assert!(after.excerpt.contains("green lane"), "{}", after.excerpt);
+    let other = plain(&fx, text, &file("other/deploy.md")).await;
+    assert_eq!(other.added, 1);
+    assert_eq!(summaries(&fx).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_plain_file_without_a_name_is_told_apart_by_its_content() {
+    let fx = fixture().await;
+    let none = ImportOptions::default();
+    assert_eq!(plain(&fx, "# One\nbody\n", &none).await.added, 1);
+    assert_eq!(plain(&fx, "# One\nbody\n", &none).await.unchanged, 1);
+    assert_eq!(plain(&fx, "# Two\nbody\n", &none).await.added, 1);
+    assert_eq!(summaries(&fx).await.len(), 2);
+}
+
+#[tokio::test]
+async fn memory_index_and_empty_files_are_skipped_and_claude_md_is_an_always_rule() {
+    let fx = fixture().await;
+    let index = plain(&fx, "- [A](a.md)\n", &file("memory/memory.MD")).await;
+    assert_eq!((index.added, index.skipped), (0, 1));
+    let nested = plain(&fx, "- [A](a.md)\n", &file("C:\\mem\\MEMORY.md")).await;
+    assert_eq!((nested.added, nested.skipped), (0, 1));
+    let empty = plain(&fx, " \n\t\n", &file("empty.md")).await;
+    assert_eq!((empty.added, empty.skipped), (0, 1));
+    let blank = plain(&fx, "", &ImportOptions::default()).await;
+    assert_eq!((blank.added, blank.skipped), (0, 1));
+    assert_eq!(summaries(&fx).await.len(), 0);
+    let rule = plain(&fx, "# House rules\nBe kind.\n", &file("proj/claude.md")).await;
+    assert_eq!(rule.added, 1);
+    let entry = only(&fx).await;
+    assert_eq!(entry.kind, MemoryKind::Rule);
+    assert!(entry.always);
+    assert_eq!(entry.title, "House rules");
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_an_entry_is_skipped() {
+    let fx = fixture().await;
+    let control = plain(&fx, "bad \u{7} text", &file("bell.md")).await;
+    assert_eq!((control.added, control.skipped), (0, 1));
+    assert_eq!(summaries(&fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn a_target_scope_replaces_the_scope_of_plain_files_and_export_blocks() {
+    let fx = fixture().await;
+    let board = Some(fx.board.to_string());
+    let in_project = into("project", Some("ARC"), None);
+    assert_eq!(plain(&fx, "# P\nbody\n", &in_project).await.added, 1);
+    let first = only(&fx).await;
+    assert_eq!(first.scope.project(), Some(fx.project));
+    assert_eq!(first.scope.board(), None);
+    let mut named = in_project.clone();
+    named.name = Some(String::from("p.md"));
+    assert_eq!(plain(&fx, "# P\nbody\n", &named).await.added, 1);
+    assert_eq!(plain(&fx, "# P\nbody\n", &file("p.md")).await.added, 1);
+    let on_board = into("board", None, board);
+    assert_eq!(plain(&fx, "# B\nbody\n", &on_board).await.added, 1);
+    let found = summaries(&fx).await;
+    assert_eq!(found.len(), 4);
+    assert!(
+        found
+            .iter()
+            .any(|item| item.scope.board() == Some(fx.board))
+    );
+    let id = create(&fx, &entry("global", "knowledge", "Moves", "text")).await;
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
+    let moved = fx
+        .memory
+        .import_with(&PERSON, text.into_bytes(), &in_project)
+        .await
+        .unwrap();
+    assert_eq!(
+        (moved.updated, moved.unchanged, moved.skipped, moved.added),
+        (3, 2, 0, 0)
+    );
+    let back = fx.memory.get(&PERSON, &id).await.unwrap();
+    assert_eq!(back.entry.record().scope.project(), Some(fx.project));
+    for item in summaries(&fx).await {
+        assert_eq!(item.scope.project(), Some(fx.project), "{}", item.title);
+        assert_eq!(item.scope.board(), None, "{}", item.title);
+    }
+}
+
+#[tokio::test]
+async fn a_block_naming_an_unknown_scope_is_skipped_without_a_target_and_kept_with_one() {
+    let fx = fixture().await;
+    let doc = "<!-- memory {\"id\":\"00000000-0000-0000-0000-0000000000aa\",\"kind\":\"rule\",\"title\":\"Lost\",\"project\":\"NOPE\"} -->\nbody\n<!-- /memory -->\n";
+    let none = plain(&fx, doc, &ImportOptions::default()).await;
+    assert_eq!((none.added, none.skipped), (0, 1));
+    let kept = plain(&fx, doc, &into("global", None, None)).await;
+    assert_eq!((kept.added, kept.skipped), (1, 0));
+    assert_eq!(only(&fx).await.scope.project(), None);
+}
+
+#[tokio::test]
+async fn a_bad_target_scope_or_name_is_a_field_problem() {
+    let fx = fixture().await;
+    let refuse = |options: ImportOptions| {
+        let memory = &fx.memory;
+        async move {
+            memory
+                .import_with(&PERSON, b"# T\nbody\n".to_vec(), &options)
+                .await
+                .unwrap_err()
+        }
+    };
+    let unknown_project = refuse(into("project", Some("NOPE"), None)).await;
+    assert_eq!(unknown_project.code(), "memory-scope-invalid");
+    assert_eq!(unknown_project.fields()[0].field, "project");
+    let unknown_board = refuse(into(
+        "board",
+        None,
+        Some(String::from("00000000-0000-0000-0000-000000000001")),
+    ))
+    .await;
+    assert_eq!(unknown_board.code(), "memory-scope-invalid");
+    assert_eq!(unknown_board.fields()[0].field, "board");
+    let nowhere = refuse(into("nowhere", None, None)).await;
+    assert!(!nowhere.fields().is_empty() || nowhere.code().contains("scope"));
+    let control = refuse(file("a\u{0}b.md")).await;
+    assert_eq!(control.code(), "memory-import-name-invalid");
+    assert_eq!(control.fields()[0].field, "name");
+    let long = "a".repeat(IMPORT_NAME_MAX);
+    assert_eq!(plain(&fx, "# T\nbody\n", &file(&long)).await.added, 1);
+    let over = refuse(file(&format!("{long}a"))).await;
+    assert_eq!(over.code(), "memory-import-name-invalid");
+    assert_eq!(over.fields()[0].field, "name");
+    assert_eq!(summaries(&fx).await.len(), 1);
 }

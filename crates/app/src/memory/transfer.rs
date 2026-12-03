@@ -4,10 +4,11 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nullradix_domain::{
-    Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryKind, MemoryScope, MemoryState, Timestamp,
-    Validity,
+    Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryKind, MemoryScope, MemorySourceKind,
+    MemoryState, Timestamp, Validity, content_hash, parse_source_file,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{MemoryActor, MemoryService, MemoryView, ScopeFilter, ScopeInput, field};
@@ -15,6 +16,8 @@ use crate::{AppError, Change};
 
 /// Largest import document in bytes.
 pub const IMPORT_MAX: usize = 64 * 1024 * 1024;
+/// Longest name of an imported file in characters.
+pub const IMPORT_NAME_MAX: usize = 1024;
 /// Largest export document in bytes.
 const EXPORT_MAX: usize = 64 * 1024 * 1024;
 const OPEN: &str = "<!-- memory";
@@ -27,8 +30,17 @@ pub struct ImportReport {
     pub added: u64,
     pub updated: u64,
     pub unchanged: u64,
-    /// Blocks that were damaged, named something invalid, or hit a rejected entry.
+    /// Blocks that were damaged, invalid or hit a rejected entry; files that were left out.
     pub skipped: u64,
+}
+
+/// Where an import puts its entries and what the document is called.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportOptions {
+    /// Replaces the scope of every entry; none keeps block scopes and puts files everywhere.
+    pub scope: Option<ScopeInput>,
+    /// File name or relative path as the client read it; a re-import of it updates one entry.
+    pub name: Option<String>,
 }
 
 /// The fields an export writes on the opening line of an entry.
@@ -238,6 +250,82 @@ struct Prepared {
 
 type ScopeKey = (String, Option<String>, Option<String>);
 
+/// A parsed document: the blocks of an export, or the one entry of a plain file.
+enum Document {
+    Export(Parsed),
+    Plain(Option<Prepared>),
+}
+
+fn name_invalid(message: String) -> AppError {
+    field("memory-import-name-invalid", "name", message)
+}
+
+/// The trimmed name; none when it is blank.
+fn checked_name(name: Option<&str>) -> Result<Option<&str>, AppError> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    let length = name.chars().count();
+    if length > IMPORT_NAME_MAX {
+        return Err(name_invalid(format!(
+            "the name has {length} characters, at most {IMPORT_NAME_MAX}"
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(name_invalid(String::from(
+            "the name holds a control character",
+        )));
+    }
+    Ok(Some(name))
+}
+
+/// The id of a plain file: the same scope and name, or content, give the same entry.
+fn plain_id(scope: MemoryScope, key: &str) -> Id<MemoryEntry> {
+    let place = match scope {
+        MemoryScope::Global => String::from("global"),
+        MemoryScope::Project(project) => format!("project:{project}"),
+        MemoryScope::Board { project, board } => format!("board:{project}:{board}"),
+    };
+    let digest = Sha256::digest(format!("nullradix-memory-import\0{place}\0{key}").as_bytes());
+    let mut bytes = [0u8; 16];
+    for (slot, byte) in bytes.iter_mut().zip(digest.iter()) {
+        *slot = *byte;
+    }
+    Id::from_uuid(uuid::Builder::from_custom_bytes(bytes).into_uuid())
+}
+
+/// The entry of a document without blocks; none when the file is left out.
+fn plain_entry(scope: MemoryScope, name: Option<&str>, text: &str) -> Option<Prepared> {
+    let file = name.map_or("", |name| name.rsplit(['/', '\\']).next().unwrap_or(name));
+    if file.eq_ignore_ascii_case("MEMORY.md") || text.trim().is_empty() {
+        return None;
+    }
+    let kind = if file.eq_ignore_ascii_case("CLAUDE.md") {
+        MemorySourceKind::ClaudeMd
+    } else {
+        MemorySourceKind::ClaudeMemory
+    };
+    let parsed = parse_source_file(kind, name.unwrap_or(""), text).ok()?;
+    let draft = MemoryDraft::new::<&str>(
+        scope,
+        parsed.kind,
+        &parsed.title,
+        &parsed.body,
+        &[],
+        parsed.always,
+        Validity::default(),
+    )
+    .ok()?;
+    let key = name.map_or_else(
+        || format!("hash:{}", content_hash(text)),
+        |name| format!("name:{name}"),
+    );
+    Some(Prepared {
+        id: plain_id(scope, &key),
+        draft,
+    })
+}
+
 impl MemoryService {
     /// The entries of `scope` that are not rejected as one Markdown document; the person only.
     pub async fn export(
@@ -301,6 +389,7 @@ impl MemoryService {
     async fn prepared(
         &self,
         cache: &mut HashMap<ScopeKey, Option<MemoryScope>>,
+        target: Option<MemoryScope>,
         block: Block,
     ) -> Result<Option<Prepared>, AppError> {
         let Block { fields, body } = block;
@@ -316,8 +405,12 @@ impl MemoryService {
         let (Some(id), Some(kind), Some(title)) = (id, kind, fields.title.as_deref()) else {
             return Ok(None);
         };
-        let Some(scope) = self.imported_scope(cache, &fields).await? else {
-            return Ok(None);
+        let scope = match target {
+            Some(scope) => scope,
+            None => match self.imported_scope(cache, &fields).await? {
+                Some(scope) => scope,
+                None => return Ok(None),
+            },
         };
         let Ok(validity) = Validity::new(
             fields.valid_from.map(Timestamp::from_millis),
@@ -337,30 +430,59 @@ impl MemoryService {
         Ok(draft.ok().map(|draft| Prepared { id, draft }))
     }
 
-    /// Updates the entries named by id and adds the others; a rejected one is skipped.
+    /// Imports with the scopes the blocks name and no file name.
     pub async fn import(
         &self,
         actor: &MemoryActor,
         bytes: Vec<u8>,
     ) -> Result<ImportReport, AppError> {
+        self.import_with(actor, bytes, &ImportOptions::default())
+            .await
+    }
+
+    /// Updates the entries named by id and adds the others; a rejected one is skipped.
+    pub async fn import_with(
+        &self,
+        actor: &MemoryActor,
+        bytes: Vec<u8>,
+        options: &ImportOptions,
+    ) -> Result<ImportReport, AppError> {
         actor.require_person("importing memory entries")?;
         if bytes.len() > IMPORT_MAX {
             return Err(import_too_large());
         }
-        let text = String::from_utf8(bytes).map_err(|_| not_text())?;
-        let parsed = tokio::task::spawn_blocking(move || parse(&text))
-            .await
-            .map_err(AppError::internal)?;
-        let mut report = ImportReport {
-            skipped: parsed.damaged,
-            ..ImportReport::default()
+        let name = checked_name(options.name.as_deref())?.map(str::to_owned);
+        let target = match &options.scope {
+            Some(input) => Some(self.scope(input).await?),
+            None => None,
         };
-        let mut cache = HashMap::new();
-        let mut entries = Vec::with_capacity(parsed.blocks.len());
-        for block in parsed.blocks {
-            match self.prepared(&mut cache, block).await? {
-                Some(entry) => entries.push(entry),
-                None => report.skipped += 1,
+        let text = String::from_utf8(bytes).map_err(|_| not_text())?;
+        let plain_scope = target.unwrap_or(MemoryScope::Global);
+        let document = tokio::task::spawn_blocking(move || {
+            let parsed = parse(&text);
+            let empty_export = text.trim() == TITLE.trim();
+            if parsed.blocks.is_empty() && parsed.damaged == 0 && !empty_export {
+                Document::Plain(plain_entry(plain_scope, name.as_deref(), &text))
+            } else {
+                Document::Export(parsed)
+            }
+        })
+        .await
+        .map_err(AppError::internal)?;
+        let mut report = ImportReport::default();
+        let mut entries = Vec::new();
+        match document {
+            Document::Plain(Some(entry)) => entries.push(entry),
+            Document::Plain(None) => report.skipped += 1,
+            Document::Export(parsed) => {
+                report.skipped = parsed.damaged;
+                let mut cache = HashMap::new();
+                for block in parsed.blocks {
+                    match self.prepared(&mut cache, target, block).await? {
+                        Some(entry) => entries.push(entry),
+                        None => report.skipped += 1,
+                    }
+                }
             }
         }
         let now = self.clock.now();

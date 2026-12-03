@@ -335,25 +335,66 @@ impl<'a> SourceFrontMatter<'a> {
     #[must_use]
     pub fn get(&self, key: &str) -> Option<String> {
         self.lines.iter().find_map(|line| {
-            if line.starts_with(|letter: char| {
-                letter.is_whitespace() || letter == '#' || letter == '-'
-            }) {
+            if is_nested_or_skipped(line) {
                 return None;
             }
             let (name, value) = line.split_once(':')?;
             if name.trim() != key {
                 return None;
             }
-            let value = value.trim();
-            let unquoted = ['"', '\''].iter().find_map(|quote| {
-                value
-                    .strip_prefix(*quote)
-                    .and_then(|rest| rest.strip_suffix(*quote))
-            });
-            let value = unquoted.unwrap_or(value).trim();
-            (!value.is_empty()).then(|| value.to_owned())
+            clean_value(value)
         })
     }
+
+    /// The value of `key` one level below the top level key `parent`.
+    #[must_use]
+    pub fn get_under(&self, parent: &str, key: &str) -> Option<String> {
+        let mut inside = false;
+        let mut indent: Option<usize> = None;
+        for line in &self.lines {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if !line.starts_with(char::is_whitespace) {
+                inside = !is_nested_or_skipped(line)
+                    && line.split_once(':').is_some_and(|(name, value)| {
+                        name.trim() == parent && value.trim().is_empty()
+                    });
+                indent = None;
+                continue;
+            }
+            if !inside {
+                continue;
+            }
+            let width = line.len() - line.trim_start().len();
+            if *indent.get_or_insert(width) != width {
+                continue;
+            }
+            if let Some((name, value)) = line.trim_start().split_once(':')
+                && name.trim() == key
+            {
+                return clean_value(value);
+            }
+        }
+        None
+    }
+}
+
+/// Whether a front matter line is indented, a comment or a list item.
+fn is_nested_or_skipped(line: &str) -> bool {
+    line.starts_with(|letter: char| letter.is_whitespace() || letter == '#' || letter == '-')
+}
+
+/// The value without surrounding quotes; none when it is blank.
+fn clean_value(value: &str) -> Option<String> {
+    let value = value.trim();
+    let unquoted = ['"', '\''].iter().find_map(|quote| {
+        value
+            .strip_prefix(*quote)
+            .and_then(|rest| rest.strip_suffix(*quote))
+    });
+    let value = unquoted.unwrap_or(value).trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 /// A title line made of the printable characters of `raw`, cut to the title limit.
@@ -418,10 +459,11 @@ fn derived_title(front: &SourceFrontMatter<'_>, text: &str, relative: &str) -> S
         .unwrap_or_else(|| String::from(TITLE_FALLBACK))
 }
 
-/// The kind a Claude memory file names in its front matter `type`; knowledge when it names none.
+/// The kind a Claude memory file names as `type`, also under `metadata`; knowledge when none.
 fn memory_file_kind(front: &SourceFrontMatter<'_>) -> MemoryKind {
     match front
         .get("type")
+        .or_else(|| front.get_under("metadata", "type"))
         .as_deref()
         .map(str::to_ascii_lowercase)
         .as_deref()
@@ -765,6 +807,37 @@ mod tests {
             parse(MemorySourceKind::ClaudeMemory, "m.md", "no front matter\n").kind,
             MemoryKind::Knowledge
         );
+    }
+
+    #[test]
+    fn memory_files_read_the_type_nested_under_metadata() {
+        let kind = |front: &str| {
+            parse(
+                MemorySourceKind::ClaudeMemory,
+                "m.md",
+                &format!("---\n{front}\n---\nbody\n"),
+            )
+            .kind
+        };
+        let nested = "name: n\nmetadata:\n  type: feedback";
+        assert_eq!(kind(nested), MemoryKind::Experience);
+        let quoted = "metadata:\n  note: x\n  type: \"Reference\"\nother: y";
+        assert_eq!(kind(quoted), MemoryKind::Doc);
+        let commented = "metadata:\n# c\n\n  type: feedback\nname: n";
+        assert_eq!(kind(commented), MemoryKind::Experience);
+        assert_eq!(
+            kind("type: user\nmetadata:\n  type: feedback"),
+            MemoryKind::Knowledge
+        );
+        assert_eq!(kind("other:\n  type: feedback"), MemoryKind::Knowledge);
+        assert_eq!(
+            kind("metadata:\n  deeper:\n    type: feedback"),
+            MemoryKind::Knowledge
+        );
+        assert_eq!(kind("metadata: x\n  type: feedback"), MemoryKind::Knowledge);
+        let (front, _) = SourceFrontMatter::split("---\nmetadata:\n  type: a\n---\nx");
+        assert_eq!(front.get("type"), None);
+        assert_eq!(front.get_under("metadata", "type").as_deref(), Some("a"));
     }
 
     #[test]

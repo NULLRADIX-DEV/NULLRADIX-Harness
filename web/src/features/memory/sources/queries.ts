@@ -69,12 +69,27 @@ export function useDeleteMemorySource() {
   });
 }
 
+export interface ImportTarget {
+  scope: components['schemas']['MemoryScopeDto'];
+  project?: string;
+  board?: string;
+}
+
+export interface ImportFileInput {
+  file: File;
+  // the file name or the path below the chosen folder
+  name: string;
+  // none keeps the scopes of an export and puts other files everywhere
+  target?: ImportTarget | undefined;
+}
+
 export function useImportMemory() {
   const invalidate = useInvalidate(memoryKeys.all);
   return useMutation({
-    mutationFn: async (file: File) =>
+    mutationFn: async ({ file, name, target }: ImportFileInput) =>
       unwrap(
         await api.POST('/api/v1/memory/import', {
+          params: { query: { ...target, name } },
           // the schema types the document as text, the body is the file itself
           body: '',
           bodySerializer: () => file,
