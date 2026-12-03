@@ -4,8 +4,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nullradix_domain::{
-    Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryKind, MemoryScope, MemorySourceKind,
-    MemoryState, Timestamp, Validity, content_hash, parse_source_file,
+    Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryScope,
+    MemorySourceKind, MemoryState, Timestamp, Validity, content_hash, parse_source_file,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -246,6 +246,8 @@ fn not_text() -> AppError {
 struct Prepared {
     id: Id<MemoryEntry>,
     draft: MemoryDraft,
+    /// A plain file brings its title and text only; the rest stays as the person left it.
+    text_only: bool,
 }
 
 type ScopeKey = (String, Option<String>, Option<String>);
@@ -253,7 +255,17 @@ type ScopeKey = (String, Option<String>, Option<String>);
 /// A parsed document: the blocks of an export, or the one entry of a plain file.
 enum Document {
     Export(Parsed),
-    Plain(Option<Prepared>),
+    Plain(Result<Option<Prepared>, MemoryError>),
+}
+
+fn file_invalid(error: &MemoryError) -> AppError {
+    field("memory-import-file-invalid", "body", error.to_string())
+}
+
+/// An export starts with its title or holds a well-formed block; anything else is one file.
+fn is_export(text: &str, parsed: &Parsed) -> bool {
+    let first = text.trim_start().lines().next().unwrap_or("");
+    first.trim_end() == TITLE.trim_end() || !parsed.blocks.is_empty()
 }
 
 fn name_invalid(message: String) -> AppError {
@@ -279,8 +291,8 @@ fn checked_name(name: Option<&str>) -> Result<Option<&str>, AppError> {
     Ok(Some(name))
 }
 
-/// The id of a plain file: the same scope and name, or content, give the same entry.
-fn plain_id(scope: MemoryScope, key: &str) -> Id<MemoryEntry> {
+/// The id of an import in a scope: the same scope and key give the same entry.
+fn scoped_id(scope: MemoryScope, key: &str) -> Id<MemoryEntry> {
     let place = match scope {
         MemoryScope::Global => String::from("global"),
         MemoryScope::Project(project) => format!("project:{project}"),
@@ -294,18 +306,22 @@ fn plain_id(scope: MemoryScope, key: &str) -> Id<MemoryEntry> {
     Id::from_uuid(uuid::Builder::from_custom_bytes(bytes).into_uuid())
 }
 
-/// The entry of a document without blocks; none when the file is left out.
-fn plain_entry(scope: MemoryScope, name: Option<&str>, text: &str) -> Option<Prepared> {
+/// The entry of a plain file; none when it is left out, an error when it cannot be an entry.
+fn plain_entry(
+    scope: MemoryScope,
+    name: Option<&str>,
+    text: &str,
+) -> Result<Option<Prepared>, MemoryError> {
     let file = name.map_or("", |name| name.rsplit(['/', '\\']).next().unwrap_or(name));
     if file.eq_ignore_ascii_case("MEMORY.md") || text.trim().is_empty() {
-        return None;
+        return Ok(None);
     }
     let kind = if file.eq_ignore_ascii_case("CLAUDE.md") {
         MemorySourceKind::ClaudeMd
     } else {
         MemorySourceKind::ClaudeMemory
     };
-    let parsed = parse_source_file(kind, name.unwrap_or(""), text).ok()?;
+    let parsed = parse_source_file(kind, name.unwrap_or(""), text)?;
     let draft = MemoryDraft::new::<&str>(
         scope,
         parsed.kind,
@@ -314,16 +330,18 @@ fn plain_entry(scope: MemoryScope, name: Option<&str>, text: &str) -> Option<Pre
         &[],
         parsed.always,
         Validity::default(),
-    )
-    .ok()?;
-    let key = name.map_or_else(
-        || format!("hash:{}", content_hash(text)),
-        |name| format!("name:{name}"),
-    );
-    Some(Prepared {
-        id: plain_id(scope, &key),
+    )?;
+    // only a path names a file for good; a bare name is told apart by its content
+    let key = match name {
+        Some(path) if path.contains(['/', '\\']) => format!("path:{path}"),
+        Some(bare) => format!("file:{bare}\0{}", content_hash(text)),
+        None => format!("hash:{}", content_hash(text)),
+    };
+    Ok(Some(Prepared {
+        id: scoped_id(scope, &key),
         draft,
-    })
+        text_only: true,
+    }))
 }
 
 impl MemoryService {
@@ -405,12 +423,13 @@ impl MemoryService {
         let (Some(id), Some(kind), Some(title)) = (id, kind, fields.title.as_deref()) else {
             return Ok(None);
         };
-        let scope = match target {
-            Some(scope) => scope,
-            None => match self.imported_scope(cache, &fields).await? {
-                Some(scope) => scope,
-                None => return Ok(None),
-            },
+        let own = self.imported_scope(cache, &fields).await?;
+        // a target other than the block's own scope gets a copy, the original stays
+        let (scope, id) = match (target, own) {
+            (Some(target), Some(own)) if target == own => (target, id),
+            (Some(target), _) => (target, scoped_id(target, &format!("id:{id}"))),
+            (None, Some(own)) => (own, id),
+            (None, None) => return Ok(None),
         };
         let Ok(validity) = Validity::new(
             fields.valid_from.map(Timestamp::from_millis),
@@ -427,7 +446,11 @@ impl MemoryService {
             fields.always,
             validity,
         );
-        Ok(draft.ok().map(|draft| Prepared { id, draft }))
+        Ok(draft.ok().map(|draft| Prepared {
+            id,
+            draft,
+            text_only: false,
+        }))
     }
 
     /// Imports with the scopes the blocks name and no file name.
@@ -459,12 +482,12 @@ impl MemoryService {
         let text = String::from_utf8(bytes).map_err(|_| not_text())?;
         let plain_scope = target.unwrap_or(MemoryScope::Global);
         let document = tokio::task::spawn_blocking(move || {
-            let parsed = parse(&text);
-            let empty_export = text.trim() == TITLE.trim();
-            if parsed.blocks.is_empty() && parsed.damaged == 0 && !empty_export {
-                Document::Plain(plain_entry(plain_scope, name.as_deref(), &text))
-            } else {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            let parsed = parse(text);
+            if is_export(text, &parsed) {
                 Document::Export(parsed)
+            } else {
+                Document::Plain(plain_entry(plain_scope, name.as_deref(), text))
             }
         })
         .await
@@ -472,8 +495,9 @@ impl MemoryService {
         let mut report = ImportReport::default();
         let mut entries = Vec::new();
         match document {
-            Document::Plain(Some(entry)) => entries.push(entry),
-            Document::Plain(None) => report.skipped += 1,
+            Document::Plain(Err(error)) => return Err(file_invalid(&error)),
+            Document::Plain(Ok(Some(entry))) => entries.push(entry),
+            Document::Plain(Ok(None)) => report.skipped += 1,
             Document::Export(parsed) => {
                 report.skipped = parsed.damaged;
                 let mut cache = HashMap::new();
@@ -488,7 +512,12 @@ impl MemoryService {
         let now = self.clock.now();
         let mut write = self.repository.begin().await?;
         let mut last: Option<Change> = None;
-        for Prepared { id, draft } in entries {
+        for Prepared {
+            id,
+            draft,
+            text_only,
+        } in entries
+        {
             let change = match write.entry(id).await? {
                 None => {
                     report.added += 1;
@@ -499,14 +528,22 @@ impl MemoryService {
                     None
                 }
                 Some(current) => {
-                    let changes = MemoryChanges {
-                        scope: Some(draft.scope),
-                        kind: Some(draft.kind),
-                        title: Some(draft.title),
-                        body: Some(draft.body),
-                        tags: Some(draft.tags),
-                        always: Some(draft.always),
-                        validity: Some(draft.validity),
+                    let changes = if text_only {
+                        MemoryChanges {
+                            title: Some(draft.title),
+                            body: Some(draft.body),
+                            ..MemoryChanges::default()
+                        }
+                    } else {
+                        MemoryChanges {
+                            scope: Some(draft.scope),
+                            kind: Some(draft.kind),
+                            title: Some(draft.title),
+                            body: Some(draft.body),
+                            tags: Some(draft.tags),
+                            always: Some(draft.always),
+                            validity: Some(draft.validity),
+                        }
                     };
                     let next = current
                         .edited(changes, now)

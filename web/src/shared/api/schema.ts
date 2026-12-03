@@ -9209,7 +9209,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-import-too-large`, `memory-import-invalid`, `memory-import-name-invalid` or a bad target scope */
+            /** @description `memory-import-too-large`, `memory-import-invalid`, `memory-import-file-invalid` (a plain file that cannot be an entry), `memory-import-name-invalid`, `query-invalid` or a bad target scope */
             422: {
                 headers: {
                     [name: string]: unknown;

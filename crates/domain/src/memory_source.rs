@@ -352,7 +352,7 @@ impl<'a> SourceFrontMatter<'a> {
         let mut inside = false;
         let mut indent: Option<usize> = None;
         for line in &self.lines {
-            if line.trim().is_empty() || line.starts_with('#') {
+            if line.trim_start().is_empty() || line.trim_start().starts_with('#') {
                 continue;
             }
             if !line.starts_with(char::is_whitespace) {
@@ -825,6 +825,8 @@ mod tests {
         assert_eq!(kind(quoted), MemoryKind::Doc);
         let commented = "metadata:\n# c\n\n  type: feedback\nname: n";
         assert_eq!(kind(commented), MemoryKind::Experience);
+        let indented_comment = "metadata:\n      # deep comment\n  type: feedback";
+        assert_eq!(kind(indented_comment), MemoryKind::Experience);
         assert_eq!(
             kind("type: user\nmetadata:\n  type: feedback"),
             MemoryKind::Knowledge

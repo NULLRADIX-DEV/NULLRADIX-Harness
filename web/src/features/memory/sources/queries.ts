@@ -83,8 +83,12 @@ export interface ImportFileInput {
   target?: ImportTarget | undefined;
 }
 
+// The lists of entries are marked stale once after a whole import, not after each file.
+export function useRefreshMemory() {
+  return useInvalidate(memoryKeys.all);
+}
+
 export function useImportMemory() {
-  const invalidate = useInvalidate(memoryKeys.all);
   return useMutation({
     mutationFn: async ({ file, name, target }: ImportFileInput) =>
       unwrap(
@@ -96,7 +100,6 @@ export function useImportMemory() {
           headers: { 'content-type': 'text/markdown' },
         }),
       ),
-    onSettled: invalidate,
   });
 }
 

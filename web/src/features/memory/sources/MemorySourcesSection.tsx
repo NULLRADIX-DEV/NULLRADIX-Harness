@@ -23,6 +23,7 @@ import {
   useCreateMemorySource,
   useDeleteMemorySource,
   useImportMemory,
+  useRefreshMemory,
   useSyncMemorySource,
   type ImportTarget,
   type MemoryImport,
@@ -63,7 +64,7 @@ const MESSAGES = {
 };
 
 const AS_IN_FILE = 'file';
-const MARKDOWN_ENDING = /.(md|markdown)$/i;
+const MARKDOWN_ENDING = /\.(md|markdown)$/i;
 const SKIPPED_FOLDERS = ['.git', 'node_modules'];
 const FILES_SHOWN = 100;
 
@@ -114,7 +115,9 @@ interface ImportOutcome {
 }
 
 interface PickedFile {
+  // the relative path, size and change time: two picks of one path stay apart when they differ
   key: string;
+  path: string;
   file: File;
 }
 
@@ -334,14 +337,15 @@ function Row({ source }: { source: MemorySource }) {
 
 function ImportDialog({
   onClose,
-  onDone,
+  onReport,
 }: {
   onClose: () => void;
-  onDone: (outcome: ImportOutcome) => void;
+  onReport: (outcome: ImportOutcome) => void;
 }) {
   const hintId = useId();
   const targetErrorId = useId();
-  const [choice, setChoice] = useState(AS_IN_FILE);
+  // nothing is chosen at first, so a repository's CLAUDE.md never lands everywhere by accident
+  const [choice, setChoice] = useState('');
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
@@ -349,12 +353,17 @@ function ImportDialog({
   const folder = useRef<HTMLInputElement>(null);
   const options = useScopeOptions();
   const upload = useImportMemory();
+  const refresh = useRefreshMemory();
 
   function add(list: FileList | null, keep: (file: File) => boolean) {
     const added = Array.from(list ?? []).filter(keep);
     setPicked((current) => {
       const byKey = new Map(current.map((item) => [item.key, item]));
-      for (const file of added) byKey.set(pathOf(file), { key: pathOf(file), file });
+      for (const file of added) {
+        const path = pathOf(file);
+        const key = JSON.stringify([path, file.size, file.lastModified]);
+        byKey.set(key, { key, path, file });
+      }
       return [...byKey.values()];
     });
   }
@@ -372,14 +381,14 @@ function ImportDialog({
       outcome.firstError ??= `${key}: ${message}`;
     };
     setTargetError(null);
-    for (const [index, { key, file }] of picked.entries()) {
+    for (const [index, { path, file }] of picked.entries()) {
       setProgress(index + 1);
       if (file.size > IMPORT_MAX_BYTES) {
-        fail(key, MESSAGES['memory-import-too-large']);
+        fail(path, MESSAGES['memory-import-too-large']);
         continue;
       }
       try {
-        const done = await upload.mutateAsync({ file, name: key, target });
+        const done = await upload.mutateAsync({ file, name: path, target });
         outcome.report.added += done.added;
         outcome.report.updated += done.updated;
         outcome.report.unchanged += done.unchanged;
@@ -391,12 +400,17 @@ function ImportDialog({
           // the target is refused for every file: stop and let the person choose another
           setTargetError(refused);
           setProgress(null);
+          void refresh();
+          // what went through before the refusal is reported all the same
+          if (index > 0) onReport({ ...outcome, files: index });
           return;
         }
-        fail(key, problemMessage(error, MESSAGES, 'Could not import the file.') ?? '');
+        fail(path, problemMessage(error, MESSAGES, 'Could not import the file.') ?? '');
       }
     }
-    onDone(outcome);
+    void refresh();
+    onReport(outcome);
+    onClose();
   }
 
   return (
@@ -405,7 +419,7 @@ function ImportDialog({
       hint="Pick files or a folder. Each file becomes one entry; an export document brings its own entries."
       submitLabel="Import"
       wide
-      ready={picked.length > 0}
+      ready={picked.length > 0 && choice !== ''}
       pending={progress !== null}
       dirty={picked.length > 0}
       onSubmit={() => {
@@ -417,9 +431,14 @@ function ImportDialog({
         <span>{MEMORY_SOURCE_LABEL.importTarget}</span>
         <Select
           value={choice}
+          placeholder="Choose where the entries go"
+          locked={progress !== null}
           aria-describedby={targetError === null ? hintId : `${hintId} ${targetErrorId}`}
           aria-invalid={targetError === null ? undefined : true}
-          onChange={setChoice}
+          onChange={(value) => {
+            setTargetError(null);
+            setChoice(value);
+          }}
           options={[{ value: AS_IN_FILE, label: 'As in the file' }, ...options]}
         />
       </label>
@@ -429,7 +448,8 @@ function ImportDialog({
         </p>
       )}
       <p id={hintId} className="setting-hint">
-        As in the file: exports keep their scopes, other files go everywhere.
+        As in the file: exports keep their scopes, other files go everywhere. A project or board
+        gets a copy of every exported entry, and a second import updates that copy.
       </p>
       <div className="form-row">
         <Button
@@ -466,6 +486,7 @@ function ImportDialog({
           className="visually-hidden"
           accept=".md,.markdown,text/markdown,text/plain"
           aria-label="Markdown files to import"
+          aria-hidden="true"
           tabIndex={-1}
           onChange={(event) => {
             add(event.target.files, () => true);
@@ -478,6 +499,7 @@ function ImportDialog({
           multiple
           className="visually-hidden"
           aria-label="Folder to import"
+          aria-hidden="true"
           tabIndex={-1}
           {...{ webkitdirectory: '' }}
           onChange={(event) => {
@@ -493,7 +515,7 @@ function ImportDialog({
           </p>
           <ul className="memory-import-files mono" aria-label="Selected files">
             {picked.slice(0, FILES_SHOWN).map((item) => (
-              <li key={item.key}>{item.key}</li>
+              <li key={item.key}>{item.path}</li>
             ))}
             {picked.length > FILES_SHOWN && (
               <li>{`and ${String(picked.length - FILES_SHOWN)} more`}</li>
@@ -501,11 +523,9 @@ function ImportDialog({
           </ul>
         </>
       )}
-      {progress !== null && (
-        <p role="status" className="setting-hint">
-          {`Importing ${String(progress)} of ${String(picked.length)}`}
-        </p>
-      )}
+      <p role="status" className="setting-hint">
+        {progress === null ? '' : `Importing ${String(progress)} of ${String(picked.length)}`}
+      </p>
     </FormDialog>
   );
 }
@@ -520,8 +540,9 @@ function Transfer() {
       <p className="muted">
         Export keeps every entry that is not rejected in one Markdown file. Import takes export
         files, which update the entries they name by id and add the others, and plain Markdown files
-        or whole folders, where each file becomes one entry that a second import of the same file
-        updates. Choose the project or board the entries belong to, or keep the scopes of the file.
+        or whole folders, where each file becomes one entry and a second import of a file from a
+        folder updates its text and title. Choose where the entries go: as in the file, everywhere,
+        or one project or board, which gets a copy of every exported entry.
       </p>
       <div className="form-row">
         <Button
@@ -563,10 +584,7 @@ function Transfer() {
           onClose={() => {
             setImporting(false);
           }}
-          onDone={(outcome) => {
-            setDone(outcome);
-            setImporting(false);
-          }}
+          onReport={setDone}
         />
       )}
     </div>

@@ -78,16 +78,22 @@ function importApi(handlers: Record<string, Handler>): Record<string, Handler> {
   };
 }
 
-function markdown(name: string, text = 'body', path?: string): File {
-  const file = new File([text], name, { type: 'text/markdown' });
+function markdown(name: string, text = 'body', path?: string, lastModified = 1): File {
+  const file = new File([text], name, { type: 'text/markdown', lastModified });
   // jsdom has no webkitRelativePath; browsers give an empty string for a plain file
   Object.defineProperty(file, 'webkitRelativePath', { value: path ?? '' });
   return file;
 }
 
-async function openImport(panel: Awaited<ReturnType<typeof section>>) {
+// Opens the import dialog and chooses the target; null leaves the choice open.
+async function openImport(
+  panel: Awaited<ReturnType<typeof section>>,
+  target: string | null = 'As in the file',
+) {
   await userEvent.click(await panel.findByRole('button', { name: 'Import Markdown' }));
-  return within(await screen.findByRole('dialog', { name: 'Import Markdown' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Import Markdown' }));
+  if (target !== null) await choose(dialog.getByRole('combobox', { name: 'Target' }), target);
+  return dialog;
 }
 
 afterEach(() => {
@@ -415,7 +421,12 @@ describe('MemorySourcesSection', () => {
     ]);
     await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
     expect(await dialog.findByText('Importing 2 of 2')).toBeInTheDocument();
+    expect(dialog.getByRole('status')).toHaveTextContent('Importing 2 of 2');
     expect(dialog.getByRole('button', { name: 'Import' })).toBeDisabled();
+    expect(dialog.getByRole('combobox', { name: 'Target' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     release();
     expect(await panel.findByText(/Imported: 2 added/)).toBeInTheDocument();
   });
@@ -465,6 +476,8 @@ describe('MemorySourcesSection', () => {
       markdown('c.md', 'x', 'docs/node_modules/pkg/c.md'),
       markdown('notes.txt', 'x', 'docs/notes.txt'),
       markdown('d.MARKDOWN', 'x', 'docs/sub/d.MARKDOWN'),
+      markdown('build.cmd', 'x', 'docs/build.cmd'),
+      markdown('x.amd', 'x', 'docs/x.amd'),
     ]);
     expect(dialog.getByText('2 files selected')).toBeInTheDocument();
     await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
@@ -475,17 +488,35 @@ describe('MemorySourcesSection', () => {
     expect(names).toEqual(['docs/a.md', 'docs/sub/d.MARKDOWN']);
   });
 
-  it('clears the list of files and keeps Import off while it is empty', async () => {
+  it('keeps Import off until files and a target are chosen and clears the list', async () => {
+    fakeApi(importApi({}));
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel, null);
+    const importButton = dialog.getByRole('button', { name: 'Import' });
+    expect(importButton).toBeDisabled();
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), markdown('a.md'));
+    expect(importButton).toBeDisabled();
+    await choose(dialog.getByRole('combobox', { name: 'Target' }), 'Everywhere');
+    expect(importButton).toBeEnabled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Clear' }));
+    expect(dialog.queryByText('1 file selected')).not.toBeInTheDocument();
+    expect(importButton).toBeDisabled();
+    expect(dialog.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('keeps files of one name from two folders apart and drops a file picked twice', async () => {
     fakeApi(importApi({}));
     renderApp('/settings#memory-sources');
     const panel = await section();
     const dialog = await openImport(panel);
-    expect(dialog.getByRole('button', { name: 'Import' })).toBeDisabled();
-    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), markdown('a.md'));
-    expect(dialog.getByRole('button', { name: 'Import' })).toBeEnabled();
-    await userEvent.click(dialog.getByRole('button', { name: 'Clear' }));
-    expect(dialog.queryByText('1 file selected')).not.toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Import' })).toBeDisabled();
+    const input = dialog.getByLabelText('Markdown files to import');
+    await userEvent.upload(input, markdown('README.md', 'one', undefined, 1));
+    await userEvent.upload(input, markdown('README.md', 'two!', undefined, 2));
+    expect(dialog.getByText('2 files selected')).toBeInTheDocument();
+    await userEvent.upload(input, markdown('README.md', 'one', undefined, 1));
+    expect(dialog.getByText('2 files selected')).toBeInTheDocument();
+    expect(dialog.getAllByRole('listitem')).toHaveLength(2);
   });
 
   it('goes on after a file fails and says how many failed and why', async () => {
@@ -539,7 +570,7 @@ describe('MemorySourcesSection', () => {
     expect(api.requests('POST /api/v1/memory/import')).toHaveLength(1);
   });
 
-  it('shows a refused target at its field and stops', async () => {
+  it('shows a refused target at its field, stops, and clears it on a new choice', async () => {
     const api = fakeApi(
       importApi({
         'POST /api/v1/memory/import': () =>
@@ -550,9 +581,8 @@ describe('MemorySourcesSection', () => {
     );
     renderApp('/settings#memory-sources');
     const panel = await section();
-    const dialog = await openImport(panel);
+    const dialog = await openImport(panel, 'ARC - Arches');
     const target = dialog.getByRole('combobox', { name: 'Target' });
-    await choose(target, 'ARC - Arches');
     await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
       markdown('a.md'),
       markdown('b.md'),
@@ -563,6 +593,37 @@ describe('MemorySourcesSection', () => {
     expect(target.getAttribute('aria-describedby')).toContain(message.id);
     expect(api.requests('POST /api/v1/memory/import')).toHaveLength(1);
     expect(dialog.getByRole('button', { name: 'Import' })).toBeEnabled();
+    await choose(target, 'Everywhere');
+    expect(dialog.queryByText('there is no project ARC')).not.toBeInTheDocument();
+    expect(target).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('reports what went through before a refused target stopped the import', async () => {
+    let calls = 0;
+    fakeApi(
+      importApi({
+        'POST /api/v1/memory/import': () => {
+          calls += 1;
+          return calls === 1
+            ? json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 })
+            : problem(422, 'memory-scope-invalid', 'scope', [
+                { field: 'board', message: 'there is no board' },
+              ]);
+        },
+      }),
+    );
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel, 'ARC / Main');
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('a.md'),
+      markdown('b.md'),
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(await dialog.findByText('there is no board')).toBeInTheDocument();
+    expect(
+      await panel.findByText('Imported: 1 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
   });
 
   it('says an export is too large and where to narrow it', async () => {
@@ -590,12 +651,20 @@ describe('MemorySourcesSection', () => {
     );
     const { queryClient } = renderApp('/settings#memory-sources');
     queryClient.setQueryData(['memory', 'list'], { items: [] });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const panel = await section();
     const dialog = await openImport(panel);
-    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), markdown('a.md'));
+    await userEvent.upload(dialog.getByLabelText('Markdown files to import'), [
+      markdown('a.md'),
+      markdown('b.md'),
+    ]);
     await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
-    await panel.findByText(/Imported: 1 added/);
+    await panel.findByText(/Imported: 2 added/);
     expect(queryClient.getQueryState(['memory', 'list'])?.isInvalidated).toBe(true);
+    const memoryCalls = invalidate.mock.calls.filter(
+      ([filter]) => filter?.queryKey?.[0] === 'memory',
+    );
+    expect(memoryCalls).toHaveLength(1);
   });
 
   it('shows a refused kind and a refused scope at their fields', async () => {
