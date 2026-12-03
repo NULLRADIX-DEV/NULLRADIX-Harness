@@ -635,6 +635,9 @@ describe('MemorySourcesSection', () => {
       .requests('POST /api/v1/memory/import')
       .map((request) => new URL(request.url).searchParams.get('name'));
     expect(names).toEqual(['a.md', 'b.md', 'b.md']);
+    expect(
+      await panel.findByText('Imported: 2 added, 0 updated, 0 unchanged, 0 skipped.'),
+    ).toBeInTheDocument();
   });
 
   it('says an export is too large and where to narrow it', async () => {

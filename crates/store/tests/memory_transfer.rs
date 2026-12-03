@@ -979,7 +979,7 @@ async fn a_copy_and_its_original_in_one_document_never_overwrite_the_persons_edi
 }
 
 #[tokio::test]
-async fn two_blocks_of_one_id_write_it_once() {
+async fn of_two_blocks_with_one_id_the_last_is_written() {
     let fx = fixture().await;
     let id = "00000000-0000-0000-0000-0000000000b1";
     let doc = format!(
@@ -989,7 +989,7 @@ async fn two_blocks_of_one_id_write_it_once() {
     );
     let report = plain(&fx, &doc, &ImportOptions::default()).await;
     assert_eq!((report.added, report.updated, report.skipped), (1, 0, 1));
-    assert_eq!(body_of(&fx, id).await, "one");
+    assert_eq!(body_of(&fx, id).await, "two");
 }
 
 #[tokio::test]
@@ -1073,4 +1073,58 @@ async fn a_missing_entry_keeps_its_id_when_the_block_names_the_target_and_else_g
         .collect();
     assert_eq!(ids.len(), 2);
     assert!(!ids.iter().any(|id| id == elsewhere));
+}
+
+#[tokio::test]
+async fn among_copies_of_one_entry_the_last_wins_and_a_direct_block_beats_them_all() {
+    let fx = fixture().await;
+    let (original, copy) = copy_of_moves(&fx).await;
+    let in_project = into("project", Some("ARC"), None);
+    let first = block(&original, EVERYWHERE, "Moves", "first");
+    let corrected = block(&original, EVERYWHERE, "Moves", "corrected");
+    let report = plain(&fx, &format!("{first}{corrected}"), &in_project).await;
+    assert_eq!((report.updated, report.skipped), (1, 1));
+    assert_eq!(body_of(&fx, &copy).await, "corrected");
+    let direct_first = block(&copy, IN_ARC, "Moves", "direct one");
+    let direct_last = block(&copy, IN_ARC, "Moves", "direct two");
+    let doc = format!("{direct_first}{first}{direct_last}{corrected}");
+    let report = plain(&fx, &doc, &in_project).await;
+    assert_eq!((report.updated, report.skipped), (1, 3));
+    assert_eq!(body_of(&fx, &copy).await, "direct two");
+    assert_eq!(body_of(&fx, &original).await, "x");
+}
+
+#[tokio::test]
+async fn a_copy_the_person_moved_out_of_the_target_stays_where_it_is() {
+    let fx = fixture().await;
+    let (original, copy) = copy_of_moves(&fx).await;
+    let version = fx
+        .memory
+        .get(&PERSON, &copy)
+        .await
+        .unwrap()
+        .entry
+        .record()
+        .version;
+    fx.memory
+        .update(
+            &PERSON,
+            &copy,
+            &nullradix_app::memory::MemoryPatch {
+                scope: Some(ScopeInput {
+                    scope: String::from("global"),
+                    ..ScopeInput::default()
+                }),
+                ..Default::default()
+            },
+            version,
+        )
+        .await
+        .unwrap();
+    let doc = block(&original, EVERYWHERE, "Moves", "newer");
+    let report = plain(&fx, &doc, &into("project", Some("ARC"), None)).await;
+    assert_eq!((report.updated, report.added), (1, 0));
+    let back = fx.memory.get(&PERSON, &copy).await.unwrap();
+    assert_eq!(back.entry.record().body, "newer");
+    assert_eq!(back.entry.record().scope.project(), None);
 }

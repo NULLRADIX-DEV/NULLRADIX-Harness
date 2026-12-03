@@ -1,7 +1,7 @@
 //! Markdown export and import of memory entries.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use nullradix_domain::{
     Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryScope,
@@ -353,7 +353,7 @@ fn plain_entry(
 }
 
 /// What an import sets on an entry that exists: a plain file brings its title and text only.
-fn changes_of(draft: MemoryDraft, text_only: bool) -> MemoryChanges {
+fn changes_of(draft: MemoryDraft, text_only: bool, keep_scope: bool) -> MemoryChanges {
     if text_only {
         return MemoryChanges {
             title: Some(draft.title),
@@ -362,7 +362,8 @@ fn changes_of(draft: MemoryDraft, text_only: bool) -> MemoryChanges {
         };
     }
     MemoryChanges {
-        scope: Some(draft.scope),
+        // a copy the person moved stays where it is
+        scope: (!keep_scope).then_some(draft.scope),
         kind: Some(draft.kind),
         title: Some(draft.title),
         body: Some(draft.body),
@@ -372,33 +373,74 @@ fn changes_of(draft: MemoryDraft, text_only: bool) -> MemoryChanges {
     }
 }
 
+/// An entry with the id it writes to and what is stored under that id now.
+struct Resolved {
+    id: Id<MemoryEntry>,
+    /// The entry keeps its own id; false for a copy.
+    direct: bool,
+    current: Option<MemoryEntry>,
+    entry: Prepared,
+}
+
 /// Where each entry goes: its own id, or under a target the id of its copy; rejected ones drop out.
 async fn resolve(
     write: &mut dyn MemoryWrite,
     entries: Vec<Prepared>,
     skipped: &mut u64,
-) -> Result<Vec<(Id<MemoryEntry>, bool, Prepared)>, AppError> {
+) -> Result<Vec<Resolved>, AppError> {
     let mut resolved = Vec::with_capacity(entries.len());
     for mut entry in entries {
+        let own = write.entry(entry.id).await?;
         let Some(copy) = entry.copy.take() else {
-            resolved.push((entry.id, true, entry));
+            let id = entry.id;
+            resolved.push(Resolved {
+                id,
+                direct: true,
+                current: own,
+                entry,
+            });
             continue;
         };
-        let current = write.entry(entry.id).await?;
-        if current
+        if own
             .as_ref()
-            .is_some_and(|current| current.record().state == MemoryState::Rejected)
+            .is_some_and(|own| own.record().state == MemoryState::Rejected)
         {
             *skipped += 1;
             continue;
         }
         // the entry itself when it lives in the target now or, if it is new, names the target
-        let direct = current.map_or(copy.declared_here, |current| {
-            current.record().scope == entry.draft.scope
+        let direct = own.as_ref().map_or(copy.declared_here, |own| {
+            own.record().scope == entry.draft.scope
         });
-        resolved.push((if direct { entry.id } else { copy.id }, direct, entry));
+        let (id, current) = if direct {
+            (entry.id, own)
+        } else {
+            (copy.id, write.entry(copy.id).await?)
+        };
+        resolved.push(Resolved {
+            id,
+            direct,
+            current,
+            entry,
+        });
     }
     Ok(resolved)
+}
+
+/// Per entry whether it is the one written to its id: the last direct one, else the last copy.
+fn winners(resolved: &[Resolved]) -> Vec<bool> {
+    let mut best: HashMap<Id<MemoryEntry>, (usize, bool)> = HashMap::new();
+    for (index, item) in resolved.iter().enumerate() {
+        let slot = best.entry(item.id).or_insert((index, item.direct));
+        if item.direct || !slot.1 {
+            *slot = (index, item.direct);
+        }
+    }
+    resolved
+        .iter()
+        .enumerate()
+        .map(|(index, item)| best.get(&item.id).is_some_and(|(won, _)| *won == index))
+        .collect()
 }
 
 impl MemoryService {
@@ -578,26 +620,21 @@ impl MemoryService {
         let mut write = self.repository.begin().await?;
         let mut last: Option<Change> = None;
         let resolved = resolve(write.as_mut(), entries, &mut report.skipped).await?;
-        // an entry that keeps its id beats a copy of another one that derives the same id
-        let direct: HashSet<Id<MemoryEntry>> = resolved
-            .iter()
-            .filter(|(_, direct, _)| *direct)
-            .map(|(id, _, _)| *id)
-            .collect();
-        let mut written = HashSet::new();
-        for (
-            id,
-            is_direct,
-            Prepared {
-                draft, text_only, ..
-            },
-        ) in resolved
-        {
-            if (!is_direct && direct.contains(&id)) || !written.insert(id) {
+        let won = winners(&resolved);
+        for (item, won) in resolved.into_iter().zip(won) {
+            let Resolved {
+                id,
+                direct,
+                current,
+                entry: Prepared {
+                    draft, text_only, ..
+                },
+            } = item;
+            if !won {
                 report.skipped += 1;
                 continue;
             }
-            let change = match write.entry(id).await? {
+            let change = match current {
                 None => {
                     report.added += 1;
                     Some(write.insert(&MemoryEntry::imported(id, draft, now)).await?)
@@ -607,7 +644,7 @@ impl MemoryService {
                     None
                 }
                 Some(current) => {
-                    let changes = changes_of(draft, text_only);
+                    let changes = changes_of(draft, text_only, !direct);
                     let next = current
                         .edited(changes, now)
                         .map_err(|error| super::memory_invalid(&error))?;

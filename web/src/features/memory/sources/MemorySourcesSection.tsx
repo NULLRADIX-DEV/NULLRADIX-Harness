@@ -114,6 +114,21 @@ interface ImportOutcome {
   firstError: string | null;
 }
 
+// A retry after a refused target adds to what went through before.
+function addOutcomes(a: ImportOutcome, b: ImportOutcome): ImportOutcome {
+  return {
+    report: {
+      added: a.report.added + b.report.added,
+      updated: a.report.updated + b.report.updated,
+      unchanged: a.report.unchanged + b.report.unchanged,
+      skipped: a.report.skipped + b.report.skipped,
+    },
+    files: a.files + b.files,
+    failed: a.failed + b.failed,
+    firstError: a.firstError ?? b.firstError,
+  };
+}
+
 interface PickedFile {
   // the relative path, size and change time: two picks of one path stay apart when they differ
   key: string;
@@ -587,7 +602,9 @@ function Transfer() {
           onClose={() => {
             setImporting(false);
           }}
-          onReport={setDone}
+          onReport={(outcome) => {
+            setDone((earlier) => (earlier === null ? outcome : addOutcomes(earlier, outcome)));
+          }}
         />
       )}
     </div>
