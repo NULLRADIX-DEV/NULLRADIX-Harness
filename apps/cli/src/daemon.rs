@@ -86,6 +86,8 @@ use crate::token;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// How often the daemon checks on active runs.
 const RUN_POLL: Duration = Duration::from_millis(500);
+/// The code map waits this long after start, so its first store work does not slow the start.
+const CODE_MAP_DELAY: Duration = Duration::from_secs(2);
 
 /// Creates the daemon folders for the owner only.
 pub(crate) fn private_roots(paths: &Paths) -> anyhow::Result<()> {
@@ -530,8 +532,14 @@ fn start_code_map(
         check_every: CHECK_EVERY,
         extractors: ExtractorVersions::default(),
     });
-    let (feed, signal) = (store.clone(), signal.clone());
-    tokio::spawn(async move { service.run_worker(&feed, &signal).await })
+    let (feed, signal, stop) = (store.clone(), signal.clone(), shutdown.clone());
+    tokio::spawn(async move {
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = tokio::time::sleep(CODE_MAP_DELAY) => {}
+        }
+        service.run_worker(&feed, &signal).await;
+    })
 }
 
 /// Local time as the machine tells it, per moment because daylight saving moves it.
