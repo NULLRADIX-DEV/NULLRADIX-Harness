@@ -5,7 +5,7 @@ import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
 import { layOutLog } from '../../test/logLayout';
 import { renderApp } from '../../test/renderApp';
-import { LINE_ESTIMATE } from './RunLines';
+import { LINE_ESTIMATE, WINDOW_FROM } from './RunLines';
 import { FINISHED_MESSAGE, GONE_MESSAGE } from './RunsSection';
 import { OUTPUT_PAGE, OUTPUT_POLL_MS, type OutputLine, type Run } from './queries';
 
@@ -129,23 +129,23 @@ describe('RunsSection', () => {
   });
 
   it('keeps every line of a log longer than the pages and the old limit', async () => {
-    const total = OUTPUT_PAGE * 12;
+    // pages above the asked size keep the test short; the log crosses the window size on the second
+    const total = WINDOW_FROM + 1000;
     const all = Array.from({ length: total }, (_, at) => line(at + 1, `out ${String(at + 1)}`));
-    const served = Array.from({ length: 12 }, (_, at) => ({
-      lines: all.slice(at * OUTPUT_PAGE, (at + 1) * OUTPUT_PAGE),
-      finished: at === 11,
-    }));
+    const served = [
+      { lines: all.slice(0, 3000), finished: false },
+      { lines: all.slice(3000), finished: true },
+    ];
     runsServer([run()], { [BUILD_ID]: pages(...served) });
     renderApp('/dashboard');
     await open(/cargo build/);
     const output = await screen.findByRole('region', { name: 'cargo build' });
-    const view = within(output).getByRole('log');
-    await waitFor(() => {
-      expect(view.scrollTop).toBe(total * LINE_ESTIMATE);
+    expect(await within(output).findByText(`out ${String(total)}`)).toBeInTheDocument();
+    const view = within(output).getByRole('log', {
+      name: `Output of cargo build, ${String(total)} lines`,
     });
-    fireEvent.scroll(view);
-    expect(within(output).getByText(`out ${String(total)}`)).toBeInTheDocument();
     expect(within(output).queryByText(/not shown/)).not.toBeInTheDocument();
+    expect(view.querySelectorAll('.run-line').length).toBeLessThan(100);
     view.scrollTop = 0;
     fireEvent.scroll(view);
     expect(within(output).getByText('out 1')).toBeInTheDocument();

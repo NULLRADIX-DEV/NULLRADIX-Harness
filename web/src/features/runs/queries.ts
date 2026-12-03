@@ -50,7 +50,7 @@ export function useCancelRun() {
 }
 
 export interface RunOutputState {
-  // Every line received; only the first `count` are valid, as the array grows in place.
+  // Grows in place and keeps its identity; `count` changes with every page, so key memos on it.
   lines: readonly OutputLine[];
   count: number;
   finished: boolean;
@@ -75,7 +75,7 @@ export function useRunOutput(runId: string): RunOutputState {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let after = 0;
-    // appended to in place so a page costs its own size, not the size of the log
+    // appended to in place: a page costs its own size, not the size of the log so far
     const received: OutputLine[] = [];
 
     async function poll() {

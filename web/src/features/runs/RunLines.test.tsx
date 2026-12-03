@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { LOG_VIEW_HEIGHT, layOutLog } from '../../test/logLayout';
-import { LINE_ESTIMATE, RunLines } from './RunLines';
+import { LOG_VIEW_HEIGHT, layOutLog, type LogLayout } from '../../test/logLayout';
+import { FakeResizeObserver } from '../../test/resizeObserver';
+import { LINE_ESTIMATE, RunLines, WINDOW_FROM } from './RunLines';
 import type { OutputLine } from './queries';
 
 const TOTAL = 20_000;
@@ -15,11 +16,16 @@ function lines(count: number): OutputLine[] {
 }
 
 function log() {
-  return screen.getByRole('log', { name: 'Output' });
+  return screen.getByRole('log', { name: /^Output/ });
 }
 
 function drawn() {
   return log().querySelectorAll('.run-line').length;
+}
+
+function listHeight() {
+  const list = log().firstElementChild;
+  return list instanceof HTMLElement ? Number.parseFloat(list.style.height) : Number.NaN;
 }
 
 // jsdom sends no scroll event for a script's own scrolling, as browsers do
@@ -29,29 +35,42 @@ function scrollTo(top: number) {
   fireEvent.scroll(view);
 }
 
-function followEnd() {
-  fireEvent.scroll(log());
-}
+let layout: LogLayout;
 
 describe('RunLines', () => {
   beforeEach(() => {
-    layOutLog(LINE_ESTIMATE);
+    layout = layOutLog(LINE_ESTIMATE);
   });
 
-  it('draws only a window of a long log and follows its end', () => {
-    const all = lines(TOTAL);
-    render(<RunLines lines={all} count={TOTAL} label="Output" />);
-    expect(log().scrollTop).toBe(TOTAL * LINE_ESTIMATE);
-    followEnd();
+  it('draws every line of a log up to the window size as plain text', () => {
+    const all = lines(WINDOW_FROM);
+    render(<RunLines lines={all} count={WINDOW_FROM} label="Output" />);
+    expect(drawn()).toBe(WINDOW_FROM);
+    expect(screen.getByText('line 1')).toBeInTheDocument();
+    expect(screen.getByText(`line ${String(WINDOW_FROM)}`)).toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+    expect(log()).toHaveAccessibleName('Output');
+    expect(log().scrollTop).toBe(WINDOW_FROM * LINE_ESTIMATE);
+  });
+
+  it('draws only a window of a longer log and says how long it is', () => {
+    render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    expect(log()).toHaveAccessibleName(`Output, ${String(TOTAL)} lines`);
     expect(drawn()).toBeGreaterThan(0);
     expect(drawn()).toBeLessThan(100);
     expect(screen.getByText(`line ${String(TOTAL)}`)).toBeInTheDocument();
     expect(screen.queryByText('line 1')).not.toBeInTheDocument();
     expect(screen.queryByText(/not shown|cut/i)).not.toBeInTheDocument();
+    const last = screen.getByText(`line ${String(TOTAL)}`);
+    expect(last).toHaveAttribute('role', 'listitem');
+    expect(last).toHaveAttribute('aria-posinset', String(TOTAL));
+    expect(last).toHaveAttribute('aria-setsize', String(TOTAL));
   });
 
-  it('reaches the first line, the middle and the last line of the log', () => {
+  it('starts at the end of a long log and reaches its first, middle and last line', () => {
     render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    expect(log().scrollTop).toBeGreaterThanOrEqual(TOTAL * LINE_ESTIMATE - LOG_VIEW_HEIGHT);
     scrollTo(0);
     expect(screen.getByText('line 1')).toBeInTheDocument();
     expect(screen.queryByText(`line ${String(TOTAL)}`)).not.toBeInTheDocument();
@@ -63,14 +82,20 @@ describe('RunLines', () => {
     expect(screen.getByText(`line ${String(TOTAL)}`)).toBeInTheDocument();
   });
 
+  it('places the first line at the top of the list, below the padding of the box', () => {
+    render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    scrollTo(0);
+    expect(screen.getByText('line 1').style.transform).toBe('translateY(0px)');
+    expect(screen.getByText('line 2').style.transform).toBe(
+      `translateY(${String(LINE_ESTIMATE)}px)`,
+    );
+  });
+
   it('follows new lines while at the end', () => {
     const all = lines(TOTAL + 500);
     const { rerender } = render(<RunLines lines={all} count={TOTAL} label="Output" />);
-    followEnd();
     expect(screen.getByText(`line ${String(TOTAL)}`)).toBeInTheDocument();
     rerender(<RunLines lines={all} count={TOTAL + 500} label="Output" />);
-    expect(log().scrollTop).toBe((TOTAL + 500) * LINE_ESTIMATE);
-    followEnd();
     expect(screen.getByText(`line ${String(TOTAL + 500)}`)).toBeInTheDocument();
   });
 
@@ -86,7 +111,59 @@ describe('RunLines', () => {
     expect(screen.queryByText(`line ${String(TOTAL + 500)}`)).not.toBeInTheDocument();
   });
 
-  it('marks the lines of stderr and keeps empty lines in the text', () => {
+  it('keeps following when a growing log crosses the window size', () => {
+    const all = lines(WINDOW_FROM + 500);
+    const { rerender } = render(<RunLines lines={all} count={WINDOW_FROM} label="Output" />);
+    expect(drawn()).toBe(WINDOW_FROM);
+    rerender(<RunLines lines={all} count={WINDOW_FROM + 500} label="Output" />);
+    expect(drawn()).toBeLessThan(100);
+    expect(screen.getByText(`line ${String(WINDOW_FROM + 500)}`)).toBeInTheDocument();
+    expect(log()).toHaveAccessibleName(`Output, ${String(WINDOW_FROM + 500)} lines`);
+  });
+
+  it('keeps the reader in place when a growing log crosses the window size', () => {
+    const all = lines(WINDOW_FROM + 500);
+    const { rerender } = render(<RunLines lines={all} count={WINDOW_FROM} label="Output" />);
+    // a browser tells the page that the plain log scrolled to its end
+    fireEvent.scroll(log());
+    const top = LINE_ESTIMATE * 1000;
+    scrollTo(top);
+    rerender(<RunLines lines={all} count={WINDOW_FROM + 500} label="Output" />);
+    expect(log().scrollTop).toBe(top);
+    expect(drawn()).toBeLessThan(100);
+    expect(screen.getByText('line 1001')).toBeInTheDocument();
+    expect(screen.queryByText(`line ${String(WINDOW_FROM + 500)}`)).not.toBeInTheDocument();
+  });
+
+  it('estimates from the line height of the styles and again after a font scale change', async () => {
+    render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    expect(listHeight()).toBe(TOTAL * LINE_ESTIMATE);
+    layout.lineHeight = 24;
+    // the font scale is a data attribute of the root element
+    await act(async () => {
+      document.documentElement.dataset['fontScale'] = 'large';
+      await Promise.resolve();
+    });
+    delete document.documentElement.dataset['fontScale'];
+    // the lines in view are measured, the rest is estimated
+    expect(listHeight()).toBeGreaterThan(TOTAL * 24 - 100 * 24);
+    expect(listHeight()).toBeLessThanOrEqual(TOTAL * 24);
+  });
+
+  it('measures the lines again when the width of the log changes', async () => {
+    render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    const before = listHeight();
+    layout.lineHeight = 36;
+    layout.width = 200;
+    await act(async () => {
+      FakeResizeObserver.resize(log());
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    // earlier sizes are dropped, the lines in view are measured at the wrapped height
+    expect(listHeight()).toBeGreaterThan(before);
+  });
+
+  it('marks the lines of stderr and keeps empty lines', () => {
     const all: OutputLine[] = [
       { seq: 1, stream: 'stdout', text: 'out' },
       { seq: 2, stream: 'stderr', text: 'err' },
