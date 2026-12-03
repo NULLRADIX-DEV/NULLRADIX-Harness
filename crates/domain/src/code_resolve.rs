@@ -84,10 +84,9 @@ impl<'a> Resolver<'a> {
         name: &str,
         path: Option<&str>,
     ) -> Option<(SymbolId, Resolution)> {
-        let script = language.is_script();
-        let fits = |symbol: &SymbolRef| {
-            symbol.language.is_script() == script && accepts(kind, symbol.kind)
-        };
+        let family = language.family();
+        let fits =
+            |symbol: &SymbolRef| symbol.language.family() == family && accepts(kind, symbol.kind);
         if let Some(path) = path {
             if let Some(found) = self.by_path.get(path).and_then(|symbols| {
                 symbols
@@ -370,5 +369,26 @@ mod tests {
             Some((SymbolId::new(2), Resolution::ByName))
         );
         assert_eq!(targets[1].target, None);
+    }
+
+    #[test]
+    fn csharp_and_python_match_within_their_own_family_only() {
+        let symbols = vec![
+            in_language(40, SymbolKind::Class, "Acme::Failure", CodeLanguage::CSharp),
+            in_language(
+                41,
+                SymbolKind::Class,
+                "acme.failure::Failure",
+                CodeLanguage::Python,
+            ),
+            symbol(42, SymbolKind::Struct, "app::Failure"),
+        ];
+        let resolver = Resolver::new(&symbols);
+        let find = |language| resolver.resolve(language, EdgeKind::Extends, "Failure", None);
+        let by_name = |id| Some((SymbolId::new(id), Resolution::ByName));
+        assert_eq!(find(CodeLanguage::CSharp), by_name(40));
+        assert_eq!(find(CodeLanguage::Python), by_name(41));
+        assert_eq!(find(RUST), by_name(42));
+        assert_eq!(find(CodeLanguage::Tsx), None);
     }
 }

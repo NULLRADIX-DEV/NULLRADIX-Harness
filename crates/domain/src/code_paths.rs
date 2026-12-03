@@ -1,5 +1,7 @@
 //! Module names of source files, from their paths alone.
 
+use std::collections::BTreeSet;
+
 /// A package of the repository, found through its manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodePackage {
@@ -128,6 +130,86 @@ pub fn script_import(from: &str, specifier: &str) -> Option<String> {
     Some(script_module(&joined))
 }
 
+/// The module of a C# file: its path without the extension.
+#[must_use]
+pub fn csharp_module(path: &str) -> String {
+    path.rsplit_once('.')
+        .filter(|(stem, extension)| extension.eq_ignore_ascii_case("cs") && !stem.ends_with('/'))
+        .map_or(path, |(stem, _)| stem)
+        .to_owned()
+}
+
+/// Top-level Python packages one repository may declare; further ones count as plain folders.
+const PYTHON_ROOTS_MAX: usize = 2000;
+
+/// The top-level Python packages among `paths`: the folder each lies in and its name.
+#[must_use]
+pub fn python_roots<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<CodePackage> {
+    let packages: BTreeSet<&str> = paths
+        .into_iter()
+        .filter_map(|path| path.strip_suffix("/__init__.py"))
+        .collect();
+    packages
+        .iter()
+        .filter_map(|dir| {
+            let (parent, name) = dir.rsplit_once('/').unwrap_or(("", dir));
+            (!packages.contains(parent)).then(|| CodePackage {
+                dir: parent.to_owned(),
+                name: name.to_owned(),
+            })
+        })
+        .take(PYTHON_ROOTS_MAX)
+        .collect()
+}
+
+/// The dotted module of a path without extension, counted from the package it lies in.
+fn python_stem(stem: &str, roots: &[CodePackage]) -> String {
+    let below = roots
+        .iter()
+        .filter_map(|root| {
+            let rest = if root.dir.is_empty() {
+                stem
+            } else {
+                stem.strip_prefix(root.dir.as_str())?.strip_prefix('/')?
+            };
+            let inside = rest == root.name
+                || rest
+                    .strip_prefix(root.name.as_str())
+                    .is_some_and(|tail| tail.starts_with('/'));
+            inside.then_some((root.dir.len(), rest))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map_or(stem, |(_, rest)| rest);
+    below.replace('/', ".")
+}
+
+/// The module of a Python file: dotted, from its top-level package, else from the root.
+#[must_use]
+pub fn python_module(path: &str, roots: &[CodePackage]) -> String {
+    let stem = path.strip_suffix(".py").unwrap_or(path);
+    python_stem(stem.strip_suffix("/__init__").unwrap_or(stem), roots)
+}
+
+/// The module a relative import of `level` dots names from the file at `from`; none above the root.
+#[must_use]
+pub fn python_import(
+    from: &str,
+    roots: &[CodePackage],
+    level: usize,
+    module: &str,
+) -> Option<String> {
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for _ in 1..level {
+        parts.pop()?;
+    }
+    parts.extend(module.split('.').filter(|segment| !segment.is_empty()));
+    if parts.is_empty() {
+        return None;
+    }
+    Some(python_stem(&parts.join("/"), roots))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +305,98 @@ mod tests {
         assert_eq!(import("@tanstack/react-query"), None);
         assert_eq!(script_import("a.ts", "../x"), None);
         assert_eq!(script_import("a.ts", "."), None);
+    }
+
+    #[test]
+    fn csharp_files_are_named_by_their_path_without_the_extension() {
+        assert_eq!(csharp_module("src/Billing/Biller.cs"), "src/Billing/Biller");
+        assert_eq!(csharp_module("Program.CS"), "Program");
+        assert_eq!(csharp_module("src/a.g.cs"), "src/a.g");
+        assert_eq!(csharp_module("src/.cs"), "src/.cs");
+    }
+
+    fn root(dir: &str, name: &str) -> CodePackage {
+        CodePackage {
+            dir: dir.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn python_roots_are_the_top_level_packages_with_their_folder() {
+        let paths = [
+            "src/acme/__init__.py",
+            "src/acme/billing/__init__.py",
+            "src/acme/billing/invoice.py",
+            "tests/test_invoice.py",
+            "tools/__init__.py",
+            "services/api/common/__init__.py",
+            "services/api/common/db/__init__.py",
+            "__init__.py",
+            "scripts/run.py",
+        ];
+        assert_eq!(
+            python_roots(paths),
+            vec![
+                root("services/api", "common"),
+                root("src", "acme"),
+                root("", "tools"),
+            ]
+        );
+        assert_eq!(python_roots(Vec::new()), Vec::new());
+    }
+
+    #[test]
+    fn a_repository_has_at_most_so_many_python_roots() {
+        let files = |count: usize| -> Vec<String> {
+            (0..count)
+                .map(|number| format!("vendor/p{number:05}/__init__.py"))
+                .collect()
+        };
+        let roots = |count: usize| python_roots(files(count).iter().map(String::as_str)).len();
+        assert_eq!(roots(PYTHON_ROOTS_MAX), PYTHON_ROOTS_MAX);
+        assert_eq!(roots(PYTHON_ROOTS_MAX + 1), PYTHON_ROOTS_MAX);
+    }
+
+    #[test]
+    fn python_files_are_dotted_modules_below_their_package() {
+        let roots = [
+            root("src", "acme"),
+            root("", "tools"),
+            root("services/api", "common"),
+        ];
+        let module = |path: &str| python_module(path, &roots);
+        assert_eq!(
+            module("src/acme/billing/invoice.py"),
+            "acme.billing.invoice"
+        );
+        assert_eq!(module("src/acme/__init__.py"), "acme");
+        assert_eq!(module("src/acme/billing/__init__.py"), "acme.billing");
+        assert_eq!(module("tools/cli.py"), "tools.cli");
+        assert_eq!(module("services/api/common/db.py"), "common.db");
+        assert_eq!(module("tests/test_invoice.py"), "tests.test_invoice");
+        assert_eq!(module("run.py"), "run");
+        assert_eq!(module("src/acmeish/x.py"), "src.acmeish.x");
+        assert_eq!(module("other/src/acme/x.py"), "other.src.acme.x");
+    }
+
+    #[test]
+    fn relative_python_imports_climb_one_package_per_extra_dot() {
+        let roots = [root("src", "acme")];
+        let from = "src/acme/billing/invoice.py";
+        let import = |level: usize, module: &str| python_import(from, &roots, level, module);
+        assert_eq!(import(1, ""), Some("acme.billing".to_owned()));
+        assert_eq!(import(1, "tax"), Some("acme.billing.tax".to_owned()));
+        assert_eq!(import(2, "util.dates"), Some("acme.util.dates".to_owned()));
+        assert_eq!(import(2, ""), Some("acme".to_owned()));
+        assert_eq!(import(3, ""), Some("src".to_owned()));
+        assert_eq!(import(5, "x"), None);
+        assert_eq!(import(usize::MAX, "x"), None);
+        assert_eq!(python_import("a.py", &roots, 1, ""), None);
+        assert_eq!(python_import("a.py", &roots, 1, "b"), Some("b".to_owned()));
+        assert_eq!(
+            python_import("src/acme/__init__.py", &roots, 1, "x"),
+            Some("acme.x".to_owned())
+        );
     }
 }

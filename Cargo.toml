@@ -68,7 +68,9 @@ tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzi
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tree-sitter = "0.27.2"
+tree-sitter-c-sharp = "0.24.0"
 tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }

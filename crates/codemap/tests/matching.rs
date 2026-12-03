@@ -157,3 +157,109 @@ fn run() { record_str(); }
         None
     );
 }
+
+#[test]
+fn a_call_on_an_unknown_receiver_is_not_the_one_method_of_that_name_in_csharp_or_python() {
+    let mapped = map(&[
+        (
+            "src/Billing/Flights.cs",
+            "namespace Acme.Billing;
+public class Flights
+{
+    public int Len() => 0;
+    public int Size() => this.Len();
+}
+",
+        ),
+        (
+            "src/Billing/Other.cs",
+            "namespace Acme.Billing;
+public class Other { public int Run(Values values) => values.Len(); }
+",
+        ),
+        (
+            "src/acme/flights.py",
+            "class Flights:
+    def len(self): return 0
+    def size(self): return self.len()
+",
+        ),
+        (
+            "src/acme/other.py",
+            "def run(values):
+    return values.len()
+",
+        ),
+    ]);
+    assert_eq!(
+        mapped.target("Acme.Billing::Other::Run", EdgeKind::Calls, "Len"),
+        None
+    );
+    assert_eq!(
+        mapped.target("Acme.Billing::Flights::Size", EdgeKind::Calls, "Len"),
+        Some(("Acme.Billing::Flights::Len".to_owned(), Resolution::Exact))
+    );
+    assert_eq!(
+        mapped.target("acme.other::run", EdgeKind::Calls, "len"),
+        None
+    );
+    assert_eq!(
+        mapped.target("acme.flights::Flights::size", EdgeKind::Calls, "len"),
+        Some(("acme.flights::Flights::len".to_owned(), Resolution::Exact))
+    );
+    // the calls on unknown receivers are kept by their bare names, with no path
+    let csharp = support::parse(
+        "src/Billing/Other.cs",
+        "namespace Acme.Billing;
+public class Other { public int Run(Values values) => values.Len(); }
+",
+    );
+    assert_eq!(
+        support::edges(&csharp, "Acme.Billing::Other::Run", EdgeKind::Calls),
+        vec![support::edge("Len", None)]
+    );
+    let python = support::parse(
+        "src/acme/other.py",
+        "def run(values):
+    return values.len()
+",
+    );
+    assert_eq!(
+        support::edges(&python, "acme.other::run", EdgeKind::Calls),
+        vec![support::edge("len", None)]
+    );
+}
+
+#[test]
+fn a_class_of_one_language_is_never_the_base_of_another_languages_class() {
+    let mapped = map(&[
+        ("crates/app/src/error.rs", "pub struct Error;\n"),
+        ("web/src/error.ts", "export class Error { }\n"),
+        (
+            "src/Billing/Error.cs",
+            "namespace Acme.Billing;\npublic class Error { }\n",
+        ),
+        ("src/acme/error.py", "class Error:\n    pass\n"),
+        (
+            "src/Billing/Failure.cs",
+            "namespace Acme.Billing;\npublic class Failure : Error { }\n",
+        ),
+        ("src/acme/failure.py", "class Failure(Error):\n    pass\n"),
+        (
+            "web/src/failure.ts",
+            "export class Failure extends Error { }\n",
+        ),
+    ]);
+    assert_eq!(
+        mapped.target("Acme.Billing::Failure", EdgeKind::Extends, "Error"),
+        Some(("Acme.Billing::Error".to_owned(), Resolution::Exact))
+    );
+    assert_eq!(
+        mapped.target("acme.failure::Failure", EdgeKind::Extends, "Error"),
+        Some(("acme.error::Error".to_owned(), Resolution::ByName))
+    );
+    assert_eq!(
+        mapped.target("web/src/failure::Failure", EdgeKind::Extends, "Error"),
+        Some(("web/src/error::Error".to_owned(), Resolution::ByName))
+    );
+}

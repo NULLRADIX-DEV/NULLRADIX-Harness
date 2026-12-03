@@ -49,6 +49,19 @@ pub enum CodeLanguage {
     Tsx,
     #[strum(serialize = "javascript")]
     JavaScript,
+    #[strum(serialize = "csharp")]
+    CSharp,
+    Python,
+}
+
+/// Languages whose references and definitions may match each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CodeFamily {
+    Rust,
+    /// TypeScript, TSX and JavaScript.
+    Script,
+    CSharp,
+    Python,
 }
 
 impl CodeLanguage {
@@ -70,14 +83,20 @@ impl CodeLanguage {
             "ts" | "mts" | "cts" => Some(Self::TypeScript),
             "tsx" => Some(Self::Tsx),
             "js" | "jsx" | "mjs" | "cjs" => Some(Self::JavaScript),
+            "cs" => Some(Self::CSharp),
+            "py" => Some(Self::Python),
             _ => None,
         }
     }
 
-    /// Whether the language is one of the TypeScript and JavaScript family.
     #[must_use]
-    pub const fn is_script(self) -> bool {
-        !matches!(self, Self::Rust)
+    pub const fn family(self) -> CodeFamily {
+        match self {
+            Self::Rust => CodeFamily::Rust,
+            Self::TypeScript | Self::Tsx | Self::JavaScript => CodeFamily::Script,
+            Self::CSharp => CodeFamily::CSharp,
+            Self::Python => CodeFamily::Python,
+        }
     }
 }
 
@@ -656,8 +675,20 @@ mod tests {
         assert_eq!(language("dist/types.d.ts"), None);
         assert_eq!(language("a/README.md"), None);
         assert_eq!(language("Makefile"), None);
-        assert!(CodeLanguage::Tsx.is_script());
-        assert!(!CodeLanguage::Rust.is_script());
+        assert_eq!(
+            language("src/Billing/Biller.cs"),
+            Some(CodeLanguage::CSharp)
+        );
+        assert_eq!(language("app/Models.CS"), Some(CodeLanguage::CSharp));
+        assert_eq!(language("app/models.py"), Some(CodeLanguage::Python));
+        assert_eq!(language("app/models.pyi"), None);
+        assert_eq!(language("app/models.pyc"), None);
+        assert_eq!(CodeLanguage::Tsx.family(), CodeFamily::Script);
+        assert_eq!(CodeLanguage::TypeScript.family(), CodeFamily::Script);
+        assert_eq!(CodeLanguage::JavaScript.family(), CodeFamily::Script);
+        assert_eq!(CodeLanguage::Rust.family(), CodeFamily::Rust);
+        assert_eq!(CodeLanguage::CSharp.family(), CodeFamily::CSharp);
+        assert_eq!(CodeLanguage::Python.family(), CodeFamily::Python);
     }
 
     #[test]
@@ -669,6 +700,10 @@ mod tests {
         assert_eq!(IndexState::parse("indexing"), Ok(IndexState::Indexing));
         assert_eq!(Direction::parse("both"), Ok(Direction::Both));
         assert_eq!(CodeLanguage::TypeScript.as_str(), "typescript");
+        assert_eq!(CodeLanguage::CSharp.as_str(), "csharp");
+        assert_eq!(CodeLanguage::Python.as_str(), "python");
+        assert_eq!("csharp".parse(), Ok(CodeLanguage::CSharp));
+        assert_eq!("python".parse(), Ok(CodeLanguage::Python));
         assert!(SymbolKind::parse("field").is_err());
         assert!(EdgeKind::parse("reads").is_err());
         assert!(Resolution::parse("guess").is_err());

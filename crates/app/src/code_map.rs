@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    CodeIndex, CodeIndexId, CodeLanguage, CodeMapError, CodePackage, Dependency, DepsQuery, EdgeId,
-    EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState, IndexedFile, NewCodeIndex,
-    ParsedFile, Repository, Resolver, Runner, SymbolQuery, SymbolRef, TextError, Timestamp,
-    Version,
+    CodeFamily, CodeIndex, CodeIndexId, CodeLanguage, CodeMapError, CodePackage, Dependency,
+    DepsQuery, EdgeId, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState,
+    IndexedFile, NewCodeIndex, ParsedFile, Repository, Resolver, Runner, SymbolQuery, SymbolRef,
+    TextError, Timestamp, Version, python_roots,
 };
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -26,12 +26,18 @@ use crate::{AppError, ChangeFeed, ChangeOp, ChangeSignal, Clock, Entity, FieldPr
 pub const RUST_EXTRACTOR_VERSION: u32 = 1;
 /// Version of what the TypeScript and JavaScript extraction makes of a file; bump it likewise.
 pub const SCRIPT_EXTRACTOR_VERSION: u32 = 1;
+/// Version of what the C# extraction makes of a file; bump it likewise.
+pub const CSHARP_EXTRACTOR_VERSION: u32 = 1;
+/// Version of what the Python extraction makes of a file; bump it likewise.
+pub const PYTHON_EXTRACTOR_VERSION: u32 = 1;
 
 /// The versions of the extraction, mixed into the hash of every file stored under them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtractorVersions {
     pub rust: u32,
     pub script: u32,
+    pub csharp: u32,
+    pub python: u32,
 }
 
 impl Default for ExtractorVersions {
@@ -39,6 +45,8 @@ impl Default for ExtractorVersions {
         Self {
             rust: RUST_EXTRACTOR_VERSION,
             script: SCRIPT_EXTRACTOR_VERSION,
+            csharp: CSHARP_EXTRACTOR_VERSION,
+            python: PYTHON_EXTRACTOR_VERSION,
         }
     }
 }
@@ -47,15 +55,28 @@ impl Default for ExtractorVersions {
 struct HashKeys {
     rust: String,
     script: String,
+    csharp: String,
+    python: String,
 }
 
 impl HashKeys {
-    fn new(versions: ExtractorVersions, packages: &[CodePackage]) -> Self {
+    fn new(versions: ExtractorVersions, layout: &Layout) -> Self {
         Self {
-            rust: format!("{}\n{}", versions.rust, package_key(packages)),
+            rust: format!("{}\n{}", versions.rust, package_key(&layout.packages)),
             script: versions.script.to_string(),
+            csharp: versions.csharp.to_string(),
+            python: format!("{}\n{}", versions.python, package_key(&layout.python_roots)),
         }
     }
+}
+
+/// How the files of a checkout are grouped into packages, which decides what a path is called.
+#[derive(Debug, Default)]
+struct Layout {
+    /// Cargo packages, for Rust files.
+    packages: Vec<CodePackage>,
+    /// Top-level Python packages, for Python files.
+    python_roots: Vec<CodePackage>,
 }
 
 /// How often the checkouts are looked at for a moved `HEAD` or git index.
@@ -120,6 +141,8 @@ pub struct ParseInput<'a> {
     pub language: CodeLanguage,
     pub source: &'a [u8],
     pub packages: &'a [CodePackage],
+    /// The top-level Python packages of the checkout, with the folders they lie in.
+    pub python_roots: &'a [CodePackage],
 }
 
 /// Reads definitions and references out of a file; blocks, so it runs on a blocking thread.
@@ -536,15 +559,24 @@ impl CodeMapService {
                 pass.old_names.extend(dropped);
             }
         }
-        let keys = Arc::new(HashKeys::new(self.extractors, &scan.packages));
-        let packages = Arc::new(scan.packages);
+        let layout = Layout {
+            python_roots: python_roots(
+                scan.files
+                    .iter()
+                    .filter(|file| file.language == CodeLanguage::Python)
+                    .map(|file| file.path.as_str()),
+            ),
+            packages: scan.packages,
+        };
+        let keys = Arc::new(HashKeys::new(self.extractors, &layout));
+        let layout = Arc::new(layout);
         let known = Arc::new(known);
         for chunk in scan.files.chunks(CHUNK) {
             if self.shutdown.is_cancelled() {
                 return Err(stopped());
             }
             let processed = self
-                .process(&root_path, chunk.to_vec(), &packages, &keys, &known)
+                .process(&root_path, chunk.to_vec(), &layout, &keys, &known)
                 .await?;
             self.take_in(index.id(), processed, &known, &mut pass)
                 .await?;
@@ -631,12 +663,12 @@ impl CodeMapService {
         &self,
         root: &Path,
         files: Vec<SourceFile>,
-        packages: &Arc<Vec<CodePackage>>,
+        layout: &Arc<Layout>,
         keys: &Arc<HashKeys>,
         known: &Arc<HashMap<String, String>>,
     ) -> Result<Vec<Processed>, AppError> {
         let (source, parser) = (Arc::clone(&self.source), Arc::clone(&self.parser));
-        let (root, packages, known) = (root.to_path_buf(), Arc::clone(packages), Arc::clone(known));
+        let (root, layout, known) = (root.to_path_buf(), Arc::clone(layout), Arc::clone(known));
         let (keys, shutdown) = (Arc::clone(keys), self.shutdown.clone());
         let processed = task::spawn_blocking(move || {
             let mut processed = Vec::with_capacity(files.len());
@@ -649,7 +681,7 @@ impl CodeMapService {
                     source.as_ref(),
                     parser.as_ref(),
                     &root,
-                    &packages,
+                    &layout,
                     &keys,
                     &known,
                     file,
@@ -840,7 +872,7 @@ fn stopped() -> AppError {
     )
 }
 
-/// The packages as one text, so a change of any of them shows in the hash of Rust files.
+/// The packages as one text, so a change of any of them shows in the hash of their files.
 fn package_key(packages: &[CodePackage]) -> String {
     let mut entries: Vec<String> = packages
         .iter()
@@ -850,12 +882,13 @@ fn package_key(packages: &[CodePackage]) -> String {
     entries.join("\n")
 }
 
-/// What a file is stored under: its content and the extraction version, for Rust the packages too.
+/// What a file is stored under: its content, the extraction version, for some the packages too.
 fn content_hash(language: CodeLanguage, bytes: &[u8], keys: &HashKeys) -> String {
-    let key = if language == CodeLanguage::Rust {
-        &keys.rust
-    } else {
-        &keys.script
+    let key = match language.family() {
+        CodeFamily::Rust => &keys.rust,
+        CodeFamily::Script => &keys.script,
+        CodeFamily::CSharp => &keys.csharp,
+        CodeFamily::Python => &keys.python,
     };
     let mut digest = Sha256::new();
     digest.update(bytes);
@@ -869,7 +902,7 @@ fn read_and_parse(
     source: &dyn CodeSource,
     parser: &dyn CodeParser,
     root: &Path,
-    packages: &[CodePackage],
+    layout: &Layout,
     keys: &HashKeys,
     known: &HashMap<String, String>,
     file: SourceFile,
@@ -898,7 +931,8 @@ fn read_and_parse(
         path: &file.path,
         language: file.language,
         source: &bytes,
-        packages,
+        packages: &layout.packages,
+        python_roots: &layout.python_roots,
     };
     let indexed = parser
         .parse(&input)
@@ -1010,7 +1044,7 @@ mod tests {
             &Fixed(content.to_vec()),
             &Empty,
             Path::new("/root"),
-            &[],
+            &Layout::default(),
             &keys(ExtractorVersions::default(), &[]),
             known,
             file(path),
@@ -1057,31 +1091,69 @@ mod tests {
     }
 
     fn keys(versions: ExtractorVersions, packages: &[CodePackage]) -> HashKeys {
-        HashKeys::new(versions, packages)
+        let layout = Layout {
+            packages: packages.to_vec(),
+            python_roots: Vec::new(),
+        };
+        HashKeys::new(versions, &layout)
+    }
+
+    fn python_keys(versions: ExtractorVersions, python_roots: &[CodePackage]) -> HashKeys {
+        let layout = Layout {
+            packages: Vec::new(),
+            python_roots: python_roots.to_vec(),
+        };
+        HashKeys::new(versions, &layout)
     }
 
     #[test]
     fn bumping_an_extractor_version_changes_the_hash_of_its_language_family_only() {
         let bytes = b"fn a() {}";
         let base = ExtractorVersions::default();
-        let rust = |versions| content_hash(CodeLanguage::Rust, bytes, &keys(versions, &[]));
-        let script = |versions| content_hash(CodeLanguage::Tsx, bytes, &keys(versions, &[]));
-        let rust_bumped = ExtractorVersions {
-            rust: base.rust + 1,
-            ..base
+        let hash = |language| move |versions| content_hash(language, bytes, &keys(versions, &[]));
+        let bumped = |family: CodeFamily| {
+            let mut versions = base;
+            match family {
+                CodeFamily::Rust => versions.rust += 1,
+                CodeFamily::Script => versions.script += 1,
+                CodeFamily::CSharp => versions.csharp += 1,
+                CodeFamily::Python => versions.python += 1,
+            }
+            versions
         };
-        let script_bumped = ExtractorVersions {
-            script: base.script + 1,
-            ..base
-        };
-        assert_ne!(rust(base), rust(rust_bumped));
-        assert_eq!(script(base), script(rust_bumped));
-        assert_ne!(script(base), script(script_bumped));
-        assert_eq!(rust(base), rust(script_bumped));
+        let languages = [
+            CodeLanguage::Rust,
+            CodeLanguage::Tsx,
+            CodeLanguage::CSharp,
+            CodeLanguage::Python,
+        ];
+        for language in languages {
+            for family in [
+                CodeFamily::Rust,
+                CodeFamily::Script,
+                CodeFamily::CSharp,
+                CodeFamily::Python,
+            ] {
+                let of = hash(language);
+                if family == language.family() {
+                    assert_ne!(
+                        of(base),
+                        of(bumped(family)),
+                        "{language:?} after {family:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        of(base),
+                        of(bumped(family)),
+                        "{language:?} after {family:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
-    fn only_the_hash_of_rust_files_depends_on_the_packages() {
+    fn only_the_hash_of_rust_files_depends_on_the_packages_and_of_python_files_on_their_roots() {
         let bytes = b"fn a() {}";
         let versions = ExtractorVersions::default();
         let one_package = [CodePackage {
@@ -1096,6 +1168,18 @@ mod tests {
         };
         assert_ne!(rust(&[]), rust(&one_package));
         assert_eq!(script(&[]), script(&one_package));
+        let python = |roots: &[CodePackage]| {
+            content_hash(CodeLanguage::Python, bytes, &python_keys(versions, roots))
+        };
+        let csharp = |roots: &[CodePackage]| {
+            content_hash(CodeLanguage::CSharp, bytes, &python_keys(versions, roots))
+        };
+        assert_ne!(python(&[]), python(&one_package));
+        assert_eq!(csharp(&[]), csharp(&one_package));
+        assert_eq!(
+            content_hash(CodeLanguage::Python, bytes, &keys(versions, &one_package)),
+            python(&[])
+        );
         let package = |dir: &str, name: &str| CodePackage {
             dir: dir.to_owned(),
             name: name.to_owned(),

@@ -26,6 +26,20 @@ pub(crate) fn packages() -> Vec<CodePackage> {
     ]
 }
 
+/// The top-level Python packages the Python fixtures live in.
+pub(crate) fn python_packages() -> Vec<CodePackage> {
+    vec![
+        CodePackage {
+            dir: "src".to_owned(),
+            name: "acme".to_owned(),
+        },
+        CodePackage {
+            dir: String::new(),
+            name: "tools".to_owned(),
+        },
+    ]
+}
+
 pub(crate) fn parse(path: &str, code: &str) -> ParsedFile {
     let language = CodeLanguage::of_path(path).expect("a known language");
     let parsed = TreeSitterParser::default()
@@ -34,6 +48,7 @@ pub(crate) fn parse(path: &str, code: &str) -> ParsedFile {
             language,
             source: code.as_bytes(),
             packages: &packages(),
+            python_roots: &python_packages(),
         })
         .expect("the file parses");
     assert_eq!(parsed.validate(), Ok(()));

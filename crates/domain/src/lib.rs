@@ -68,14 +68,16 @@ pub use check::{
 };
 pub use code_map::{
     CODE_DEPTH_MAX, CODE_ERROR_MAX, CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CODE_LIMIT_DEFAULT,
-    CODE_LIMIT_MAX, CODE_PATH_MAX, CODE_QUERY_MAX, CodeIndex, CodeIndexId, CodeIndexRecord,
-    CodeLanguage, CodeMapError, DOC_LINE_MAX, Dependency, DepsQuery, Direction, EDGES_PER_FILE_MAX,
-    EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexState, IndexedFile, NewCodeIndex, ParsedEdge,
-    ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, Resolution, SIGNATURE_MAX, SYMBOL_NAME_MAX,
-    SYMBOLS_PER_FILE_MAX, SymbolId, SymbolKind, SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
+    CODE_LIMIT_MAX, CODE_PATH_MAX, CODE_QUERY_MAX, CodeFamily, CodeIndex, CodeIndexId,
+    CodeIndexRecord, CodeLanguage, CodeMapError, DOC_LINE_MAX, Dependency, DepsQuery, Direction,
+    EDGES_PER_FILE_MAX, EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexState, IndexedFile,
+    NewCodeIndex, ParsedEdge, ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, Resolution,
+    SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolId, SymbolKind, SymbolQuery,
+    SymbolRef, SymbolSite, clamp_chars,
 };
 pub use code_paths::{
-    CodePackage, RustModule, crate_ident, rust_module, script_import, script_module,
+    CodePackage, RustModule, crate_ident, csharp_module, python_import, python_module,
+    python_roots, rust_module, script_import, script_module,
 };
 pub use code_resolve::{EdgeTarget, EdgeToResolve, Resolver, accepts};
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};

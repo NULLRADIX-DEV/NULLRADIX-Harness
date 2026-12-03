@@ -1,0 +1,689 @@
+//! Definitions and references of Python files.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+use nullradix_domain::{
+    CodePackage, EdgeKind, ParsedFile, SymbolKind, python_import, python_module,
+};
+use tree_sitter::{Node, Tree};
+
+use crate::common::{
+    ImportTarget, NewSymbol, Next, Sink, Visit, children, line_at, named_children, walk,
+};
+
+/// What an import binds a local name to.
+enum Imported {
+    /// An item of a module: a class, a function or a submodule.
+    Named(String),
+    /// A module, or the top-level package of a dotted `import`.
+    Module,
+}
+
+struct Binding {
+    module: String,
+    local: bool,
+    imported: Imported,
+}
+
+/// One name an import statement brings in, or a whole module for `import *`.
+struct ImportItem {
+    bound: Option<(String, Binding)>,
+    module: String,
+    item: Option<String>,
+    local: bool,
+    line: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Ctx {
+    /// The symbol references are attributed to.
+    owner: usize,
+    /// The module or class new definitions hang below.
+    scope: usize,
+    /// The class `self` stands for, as an index into the classes of the file.
+    class: Option<usize>,
+    /// Inside a function body, whose definitions are not mapped.
+    in_fn: bool,
+}
+
+struct Extractor<'s> {
+    sink: Sink<'s>,
+    path: &'s str,
+    roots: &'s [CodePackage],
+    /// The names of the top-level packages of the repository.
+    local_roots: HashSet<&'s str>,
+    module: String,
+    bindings: HashMap<String, Binding>,
+    declared: HashSet<String>,
+    classes: Vec<String>,
+}
+
+pub(crate) fn extract(
+    source: &str,
+    tree: &Tree,
+    path: &str,
+    roots: &[CodePackage],
+    deadline: Instant,
+) -> Option<ParsedFile> {
+    let module = python_module(path, roots);
+    let name = module.rsplit('.').next().unwrap_or(&module).to_owned();
+    let mut extractor = Extractor {
+        sink: Sink::new(source),
+        path,
+        roots,
+        local_roots: roots.iter().map(|root| root.name.as_str()).collect(),
+        module: module.clone(),
+        bindings: HashMap::new(),
+        declared: HashSet::new(),
+        classes: Vec::new(),
+    };
+    let root = tree.root_node();
+    let doc = extractor.docstring(root);
+    let Some(file_module) = extractor.sink.add_symbol(NewSymbol {
+        kind: SymbolKind::Module,
+        name: &name,
+        qualified: module,
+        parent: None,
+        node: root,
+        header_end: Some(root.start_byte()),
+        doc,
+    }) else {
+        return Some(extractor.sink.finish());
+    };
+    extractor.scan(root);
+    let ctx = Ctx {
+        owner: file_module,
+        scope: file_module,
+        class: None,
+        in_fn: false,
+    };
+    if !walk(&mut extractor, root, ctx, deadline) {
+        return None;
+    }
+    Some(extractor.sink.finish())
+}
+
+/// Whether a name is written like a constant: capitals, digits and underscores.
+fn is_constant_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_uppercase())
+        && name.chars().all(|character| {
+            character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_'
+        })
+}
+
+/// Where a signature ends: at the colon in front of the body.
+fn header_end(node: Node<'_>) -> Option<usize> {
+    children(node)
+        .into_iter()
+        .find(|child| child.kind() == ":")
+        .map(|colon| colon.start_byte())
+}
+
+/// Names written after a path, each behind `::`.
+fn path_suffix(parts: &[&str]) -> String {
+    parts.iter().fold(String::new(), |mut text, part| {
+        text.push_str("::");
+        text.push_str(part);
+        text
+    })
+}
+
+/// `name` reached through `rest` below what an import bound.
+fn member_of_import(binding: &Binding, rest: &[&str], name: &str) -> (String, Option<String>) {
+    let inner = path_suffix(rest);
+    match (&binding.imported, binding.local) {
+        (Imported::Module, true) => {
+            let module = std::iter::once(binding.module.as_str())
+                .chain(rest.iter().copied())
+                .collect::<Vec<_>>()
+                .join(".");
+            (name.to_owned(), Some(format!("{module}::{name}")))
+        }
+        (Imported::Named(item), true) => (
+            name.to_owned(),
+            Some(format!("{}::{item}{inner}::{name}", binding.module)),
+        ),
+        (Imported::Module, false) => (format!("{}{inner}::{name}", binding.module), None),
+        (Imported::Named(item), false) => {
+            (format!("{}::{item}{inner}::{name}", binding.module), None)
+        }
+    }
+}
+
+impl<'s> Extractor<'s> {
+    fn text(&self, node: Node<'_>) -> &'s str {
+        self.sink.text(node)
+    }
+
+    fn is_local(&self, module: &str) -> bool {
+        module
+            .split('.')
+            .next()
+            .is_some_and(|first| self.local_roots.contains(first))
+    }
+
+    /// The first line of the string a body starts with.
+    fn docstring(&self, body: Node<'_>) -> String {
+        let string = body
+            .named_child(0)
+            .filter(|first| first.kind() == "expression_statement")
+            .and_then(|statement| statement.named_child(0))
+            .filter(|string| string.kind() == "string");
+        let Some(string) = string else {
+            return String::new();
+        };
+        named_children(string)
+            .into_iter()
+            .find(|part| part.kind() == "string_content")
+            .and_then(|content| {
+                self.text(content)
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+            })
+            .unwrap_or("")
+            .to_owned()
+    }
+
+    /// The names bound at the top of the file by imports, and the names it defines.
+    fn scan(&mut self, root: Node<'_>) {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            match node.kind() {
+                "import_statement" | "import_from_statement" => {
+                    for item in self.import_items(node) {
+                        if let Some((local, binding)) = item.bound {
+                            self.bindings.insert(local, binding);
+                        }
+                    }
+                }
+                "function_definition" | "class_definition" => {
+                    if let Some(name) = node.child_by_field_name("name") {
+                        self.declared.insert(self.text(name).to_owned());
+                    }
+                }
+                "decorated_definition" => {
+                    stack.extend(node.child_by_field_name("definition"));
+                }
+                "expression_statement" => {
+                    if let Some(name) = node
+                        .named_child(0)
+                        .filter(|assignment| assignment.kind() == "assignment")
+                        .and_then(|assignment| assignment.child_by_field_name("left"))
+                        .filter(|left| left.kind() == "identifier")
+                        .map(|left| self.text(left))
+                        .filter(|name| is_constant_name(name))
+                    {
+                        self.declared.insert(name.to_owned());
+                    }
+                }
+                "module"
+                | "block"
+                | "if_statement"
+                | "elif_clause"
+                | "else_clause"
+                | "try_statement"
+                | "except_clause"
+                | "except_group_clause"
+                | "finally_clause"
+                | "with_statement"
+                | "for_statement"
+                | "while_statement"
+                | "match_statement"
+                | "case_clause" => stack.extend(named_children(node).into_iter().rev()),
+                _ => {}
+            }
+        }
+    }
+
+    /// The module a `from` import names and whether it is one of the repository.
+    fn imported_module(&self, node: Node<'_>) -> Option<(String, bool)> {
+        if node.kind() != "relative_import" {
+            let module = self.text(node);
+            return Some((module.to_owned(), self.is_local(module)));
+        }
+        let mut level = 0;
+        let mut module = "";
+        for part in named_children(node) {
+            match part.kind() {
+                "import_prefix" => level = self.text(part).matches('.').count(),
+                "dotted_name" => module = self.text(part),
+                _ => {}
+            }
+        }
+        python_import(self.path, self.roots, level, module).map(|module| (module, true))
+    }
+
+    /// The names an `import` or `from ... import` statement brings in.
+    fn import_items(&self, statement: Node<'_>) -> Vec<ImportItem> {
+        if statement.kind() == "import_statement" {
+            self.plain_imports(statement)
+        } else {
+            self.imports_from(statement)
+        }
+    }
+
+    fn plain_imports(&self, statement: Node<'_>) -> Vec<ImportItem> {
+        let line = line_at(statement);
+        let mut items = Vec::new();
+        for name in named_children(statement) {
+            let (dotted, alias) = match name.kind() {
+                "aliased_import" => (
+                    name.child_by_field_name("name"),
+                    name.child_by_field_name("alias"),
+                ),
+                "dotted_name" => (Some(name), None),
+                _ => continue,
+            };
+            let Some(module) = dotted.map(|dotted| self.text(dotted)) else {
+                continue;
+            };
+            let local = self.is_local(module);
+            // `import a.b` binds `a`, `import a.b as c` binds `c` to the whole module
+            let first = module.split('.').next().unwrap_or(module);
+            let (bound, bound_module) =
+                alias.map_or((first, first), |alias| (self.text(alias), module));
+            items.push(ImportItem {
+                bound: Some((
+                    bound.to_owned(),
+                    Binding {
+                        module: bound_module.to_owned(),
+                        local,
+                        imported: Imported::Module,
+                    },
+                )),
+                module: module.to_owned(),
+                item: None,
+                local,
+                line,
+            });
+        }
+        items
+    }
+
+    fn imports_from(&self, statement: Node<'_>) -> Vec<ImportItem> {
+        let line = line_at(statement);
+        let mut items = Vec::new();
+        let Some(source) = statement.child_by_field_name("module_name") else {
+            return items;
+        };
+        let Some((module, local)) = self.imported_module(source) else {
+            return items;
+        };
+        for name in named_children(statement) {
+            let (item, alias) = match name.kind() {
+                _ if name.id() == source.id() => continue,
+                "aliased_import" => (
+                    name.child_by_field_name("name").map(|item| self.text(item)),
+                    name.child_by_field_name("alias")
+                        .map(|alias| self.text(alias)),
+                ),
+                "dotted_name" => (Some(self.text(name)), None),
+                "wildcard_import" => {
+                    items.push(ImportItem {
+                        bound: None,
+                        module: module.clone(),
+                        item: None,
+                        local,
+                        line,
+                    });
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some(item) = item else {
+                continue;
+            };
+            items.push(ImportItem {
+                bound: Some((
+                    alias.unwrap_or(item).to_owned(),
+                    Binding {
+                        module: module.clone(),
+                        local,
+                        imported: Imported::Named(item.to_owned()),
+                    },
+                )),
+                module: module.clone(),
+                item: Some(item.to_owned()),
+                local,
+                line,
+            });
+        }
+        items
+    }
+
+    /// What a name bound by an import stands for; a module is not something to call.
+    fn imported_target(binding: &Binding) -> Option<(String, Option<String>)> {
+        let Imported::Named(item) = &binding.imported else {
+            return None;
+        };
+        let target = ImportTarget {
+            module: &binding.module,
+            item: Some(item),
+            local: binding.local,
+            separator: '.',
+        };
+        Some(target.stored())
+    }
+
+    /// What a plain name leads to: an import, a definition of the file, or nothing known.
+    fn name_target(&self, name: &str) -> Option<(String, Option<String>)> {
+        if let Some(binding) = self.bindings.get(name) {
+            return Self::imported_target(binding);
+        }
+        self.declared
+            .contains(name)
+            .then(|| (name.to_owned(), Some(format!("{}::{name}", self.module))))
+    }
+
+    /// The names of an expression made of names and attributes, outermost first.
+    fn dotted(&self, mut node: Node<'_>) -> Option<Vec<&'s str>> {
+        let mut reversed = Vec::new();
+        loop {
+            match node.kind() {
+                "identifier" => {
+                    reversed.push(self.text(node));
+                    break;
+                }
+                "attribute" => {
+                    reversed.push(self.text(node.child_by_field_name("attribute")?));
+                    node = node.child_by_field_name("object")?;
+                }
+                _ => return None,
+            }
+        }
+        reversed.reverse();
+        Some(reversed)
+    }
+
+    /// What `object.name` leads to, where `object` may be a chain of attributes.
+    fn attribute_target(&self, attribute: Node<'_>, ctx: Ctx) -> Option<(String, Option<String>)> {
+        let name = self.text(attribute.child_by_field_name("attribute")?);
+        let Some(parts) = attribute
+            .child_by_field_name("object")
+            .and_then(|object| self.dotted(object))
+        else {
+            return Some((name.to_owned(), None));
+        };
+        let (root, rest) = parts.split_first()?;
+        if rest.is_empty() && matches!(*root, "self" | "cls") {
+            let path = ctx
+                .class
+                .map(|class| format!("{}::{name}", self.classes[class]));
+            return Some((name.to_owned(), path));
+        }
+        if let Some(binding) = self.bindings.get(*root) {
+            return Some(member_of_import(binding, rest, name));
+        }
+        if self.declared.contains(*root) {
+            let path = format!("{}::{root}{}::{name}", self.module, path_suffix(rest));
+            return Some((name.to_owned(), Some(path)));
+        }
+        Some((name.to_owned(), None))
+    }
+
+    /// What an expression that is called, or decorates something, leads to.
+    fn expression_target(&self, node: Node<'_>, ctx: Ctx) -> Option<(String, Option<String>)> {
+        match node.kind() {
+            "identifier" => self.name_target(self.text(node)),
+            "attribute" => self.attribute_target(node, ctx),
+            _ => None,
+        }
+    }
+
+    fn mention(&mut self, expression: Node<'_>, ctx: Ctx) {
+        if let Some((name, path)) = self.expression_target(expression, ctx) {
+            self.sink
+                .add_edge(ctx.owner, EdgeKind::Calls, &name, path, line_at(expression));
+        }
+    }
+
+    fn import_edges(&mut self, statement: Node<'_>, ctx: Ctx) {
+        for item in self.import_items(statement) {
+            let target = ImportTarget {
+                module: &item.module,
+                item: item.item.as_deref(),
+                local: item.local,
+                separator: '.',
+            };
+            self.sink.add_import(ctx.owner, &target, item.line);
+        }
+    }
+
+    /// The names a type annotation mentions, as uses of types the file knows the home of.
+    fn type_use(&mut self, annotation: Node<'_>, ctx: Ctx) {
+        let mut stack = vec![annotation];
+        while let Some(node) = stack.pop() {
+            match node.kind() {
+                // a forward reference in a string is not read
+                "string" => {}
+                "identifier" | "attribute" => {
+                    if let Some((name, Some(path))) = self.expression_target(node, ctx) {
+                        self.sink.add_edge(
+                            ctx.owner,
+                            EdgeKind::UsesType,
+                            &name,
+                            Some(path),
+                            line_at(node),
+                        );
+                    }
+                }
+                _ => stack.extend(named_children(node).into_iter().rev()),
+            }
+        }
+    }
+
+    /// A class name nothing explains: looked up by its name, unless it is a builtin.
+    fn bare_name(&self, node: Node<'_>) -> Option<(String, Option<String>)> {
+        let name = self.text(node);
+        (node.kind() == "identifier" && name.starts_with(char::is_uppercase))
+            .then(|| (name.to_owned(), None))
+    }
+
+    /// An edge from a class to a base class.
+    fn base(&mut self, node: Node<'_>, class: usize, ctx: Ctx) {
+        // `Base[T]` extends `Base`
+        let named = if node.kind() == "subscript" {
+            node.child_by_field_name("value")
+        } else {
+            Some(node)
+        };
+        let target = named.and_then(|named| {
+            self.expression_target(named, ctx)
+                .or_else(|| self.bare_name(named))
+        });
+        if let Some((name, path)) = target {
+            self.sink
+                .add_edge(class, EdgeKind::Extends, &name, path, line_at(node));
+        }
+    }
+
+    fn define(
+        &mut self,
+        node: Node<'_>,
+        kind: SymbolKind,
+        ctx: Ctx,
+        body: Option<Node<'_>>,
+    ) -> Option<usize> {
+        let name = self.text(node.child_by_field_name("name")?);
+        let qualified = format!("{}::{name}", self.sink.qualified(ctx.scope));
+        let doc = body.map_or_else(String::new, |body| self.docstring(body));
+        self.sink.add_symbol(NewSymbol {
+            kind,
+            name,
+            qualified,
+            parent: Some(ctx.scope),
+            node,
+            header_end: header_end(node),
+            doc,
+        })
+    }
+
+    /// A class: its bases are extended, its body is mapped below it.
+    fn class_item<'t>(
+        &mut self,
+        node: Node<'t>,
+        ctx: Ctx,
+        decorators: Vec<Node<'t>>,
+    ) -> Next<'t, Ctx> {
+        let body = node.child_by_field_name("body");
+        let Some(symbol) = self.define(node, SymbolKind::Class, ctx, body) else {
+            return Next::Skip;
+        };
+        let superclasses = node.child_by_field_name("superclasses");
+        for base in superclasses.map_or_default(named_children) {
+            self.base(base, symbol, ctx);
+        }
+        self.classes.push(self.sink.qualified(symbol).to_owned());
+        let inner = Ctx {
+            owner: symbol,
+            scope: symbol,
+            class: Some(self.classes.len() - 1),
+            in_fn: false,
+        };
+        let rest = children(node)
+            .into_iter()
+            .filter(|child| Some(child.id()) != superclasses.map(|list| list.id()));
+        Next::Nodes(
+            decorators
+                .into_iter()
+                .chain(rest)
+                .map(|child| (child, inner))
+                .collect(),
+        )
+    }
+
+    /// A function, a method when a class holds it; its body is not mapped.
+    fn function_item<'t>(
+        &mut self,
+        node: Node<'t>,
+        ctx: Ctx,
+        decorators: Vec<Node<'t>>,
+    ) -> Next<'t, Ctx> {
+        let kind = if ctx.class.is_some() {
+            SymbolKind::Method
+        } else {
+            SymbolKind::Function
+        };
+        let body = node.child_by_field_name("body");
+        let Some(symbol) = self.define(node, kind, ctx, body) else {
+            return Next::Skip;
+        };
+        let inner = Ctx {
+            owner: symbol,
+            in_fn: true,
+            ..ctx
+        };
+        Next::Nodes(
+            decorators
+                .into_iter()
+                .chain(children(node))
+                .map(|child| (child, inner))
+                .collect(),
+        )
+    }
+
+    /// An assignment of a constant: a symbol that owns what its value refers to.
+    fn constant<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
+        let Some(name) = node
+            .child_by_field_name("left")
+            .filter(|left| left.kind() == "identifier")
+            .map(|left| self.text(left))
+            .filter(|name| is_constant_name(name))
+        else {
+            return Next::Children(ctx);
+        };
+        let qualified = format!("{}::{name}", self.sink.qualified(ctx.scope));
+        let symbol = self.sink.add_symbol(NewSymbol {
+            kind: SymbolKind::Const,
+            name,
+            qualified,
+            parent: Some(ctx.scope),
+            node,
+            header_end: node
+                .child_by_field_name("right")
+                .map(|value| value.start_byte()),
+            doc: String::new(),
+        });
+        match symbol {
+            Some(symbol) => Next::Children(Ctx {
+                owner: symbol,
+                ..ctx
+            }),
+            None => Next::Skip,
+        }
+    }
+
+    /// A class or function, with the decorators in front of it.
+    fn definition<'t>(
+        &mut self,
+        node: Node<'t>,
+        ctx: Ctx,
+        decorators: Vec<Node<'t>>,
+    ) -> Next<'t, Ctx> {
+        if node.kind() == "class_definition" {
+            self.class_item(node, ctx, decorators)
+        } else {
+            self.function_item(node, ctx, decorators)
+        }
+    }
+
+    /// A decorator that is no call names what is called with the definition.
+    fn decorator(&mut self, node: Node<'_>, ctx: Ctx) {
+        if let Some(expression) = node
+            .named_child(0)
+            .filter(|expression| expression.kind() != "call")
+        {
+            self.mention(expression, ctx);
+        }
+    }
+}
+
+impl<'t> Visit<'t> for Extractor<'_> {
+    type Ctx = Ctx;
+
+    fn visit(&mut self, node: Node<'t>, ctx: Ctx, parent: Option<Node<'t>>) -> Next<'t, Ctx> {
+        match node.kind() {
+            "comment" => Next::Skip,
+            "import_statement" | "import_from_statement" => {
+                self.import_edges(node, ctx);
+                Next::Skip
+            }
+            "call" => {
+                if let Some(function) = node.child_by_field_name("function") {
+                    self.mention(function, ctx);
+                }
+                Next::Children(ctx)
+            }
+            "decorator" => {
+                self.decorator(node, ctx);
+                Next::Children(ctx)
+            }
+            "type" => {
+                self.type_use(node, ctx);
+                Next::Skip
+            }
+            "decorated_definition" if !ctx.in_fn => {
+                let decorators: Vec<Node<'t>> = children(node)
+                    .into_iter()
+                    .filter(|child| child.kind() == "decorator")
+                    .collect();
+                match node.child_by_field_name("definition") {
+                    Some(definition) => self.definition(definition, ctx, decorators),
+                    None => Next::Children(ctx),
+                }
+            }
+            "class_definition" | "function_definition" if !ctx.in_fn => {
+                self.definition(node, ctx, Vec::new())
+            }
+            "assignment"
+                if !ctx.in_fn
+                    && parent.is_some_and(|parent| parent.kind() == "expression_statement") =>
+            {
+                self.constant(node, ctx)
+            }
+            _ => Next::Children(ctx),
+        }
+    }
+}

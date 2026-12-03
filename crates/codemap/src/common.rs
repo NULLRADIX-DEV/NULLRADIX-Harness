@@ -139,6 +139,12 @@ impl<'s> Sink<'s> {
         }
     }
 
+    /// A reference to what an import names: the item of `module`, or the module itself.
+    pub(crate) fn add_import(&mut self, from: usize, target: &ImportTarget<'_>, line: u32) {
+        let (name, path) = target.stored();
+        self.add_edge(from, EdgeKind::Imports, &name, path, line);
+    }
+
     pub(crate) fn finish(self) -> ParsedFile {
         ParsedFile {
             symbols: self.symbols,
@@ -146,6 +152,49 @@ impl<'s> Sink<'s> {
             truncated: self.truncated,
         }
     }
+}
+
+/// What an import brings in, and whether it lives in the repository.
+pub(crate) struct ImportTarget<'a> {
+    pub module: &'a str,
+    /// A name inside the module; none when the import names the module itself.
+    pub item: Option<&'a str>,
+    pub local: bool,
+    /// What separates the segments of a module name.
+    pub separator: char,
+}
+
+impl ImportTarget<'_> {
+    /// The name and path of the reference: a path alone when it leaves the repository.
+    pub(crate) fn stored(&self) -> (String, Option<String>) {
+        let Self {
+            module,
+            item,
+            local,
+            separator,
+        } = *self;
+        match (item, local) {
+            (Some(item), true) => (item.to_owned(), Some(format!("{module}::{item}"))),
+            (Some(item), false) => (format!("{module}::{item}"), None),
+            (None, true) => (
+                module.rsplit(separator).next().unwrap_or(module).to_owned(),
+                Some(module.to_owned()),
+            ),
+            (None, false) => (module.to_owned(), None),
+        }
+    }
+}
+
+/// Every child of a node.
+pub(crate) fn children(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).collect()
+}
+
+/// The children of a node that are more than punctuation and keywords.
+pub(crate) fn named_children(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).collect()
 }
 
 pub(crate) fn line_of(row: usize) -> u32 {
@@ -412,5 +461,35 @@ mod tests {
             seen.0[1],
             ("function_item".to_owned(), Some("source_file".to_owned()))
         );
+    }
+
+    #[test]
+    fn an_import_is_stored_by_its_item_or_module_and_a_path_only_when_it_is_ours() {
+        let stored = |module, item, local, separator| {
+            ImportTarget {
+                module,
+                item,
+                local,
+                separator,
+            }
+            .stored()
+        };
+        assert_eq!(
+            stored("a/b", Some("x"), true, '/'),
+            ("x".to_owned(), Some("a/b::x".to_owned()))
+        );
+        assert_eq!(
+            stored("a/b", Some("x"), false, '/'),
+            ("a/b::x".to_owned(), None)
+        );
+        assert_eq!(
+            stored("a/b", None, true, '/'),
+            ("b".to_owned(), Some("a/b".to_owned()))
+        );
+        assert_eq!(
+            stored("a.b", None, true, '.'),
+            ("b".to_owned(), Some("a.b".to_owned()))
+        );
+        assert_eq!(stored("a.b", None, false, '.'), ("a.b".to_owned(), None));
     }
 }
