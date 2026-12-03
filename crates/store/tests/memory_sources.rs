@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
@@ -83,12 +84,45 @@ impl SourceFiles for Gated {
     }
 }
 
-/// Stores through the store, but the first recorded sync waits after it shows until released.
+/// A point the test can hold the first caller at until it lets go.
+struct Gate {
+    armed: AtomicBool,
+    entered: Notify,
+    release: Notify,
+}
+
+impl Gate {
+    fn new(armed: bool) -> Self {
+        Self {
+            armed: AtomicBool::new(armed),
+            entered: Notify::new(),
+            release: Notify::new(),
+        }
+    }
+
+    async fn pass(&self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+    }
+}
+
+/// Stores through the store, with the first recorded sync held before and after it is written.
 struct Held {
     inner: Arc<Store>,
-    armed: AtomicBool,
-    shown: Notify,
-    release: Notify,
+    before: Gate,
+    after: Gate,
+}
+
+impl Held {
+    fn new(inner: Arc<Store>, hold_before: bool, hold_after: bool) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            before: Gate::new(hold_before),
+            after: Gate::new(hold_after),
+        })
+    }
 }
 
 #[async_trait]
@@ -123,11 +157,9 @@ impl MemorySourceRepository for Held {
         id: Id<MemorySource>,
         outcome: &SyncRecord,
     ) -> Result<Option<Change>, AppError> {
+        self.before.pass().await;
         let change = MemorySourceRepository::record_sync(self.inner.as_ref(), id, outcome).await;
-        if self.armed.swap(false, Ordering::SeqCst) {
-            self.shown.notify_one();
-            self.release.notified().await;
-        }
+        self.after.pass().await;
         change
     }
 }
@@ -1206,6 +1238,27 @@ async fn a_sync_failing_inside_leaves_its_error_on_the_source() {
     assert!(message.contains("The sync failed"), "{message}");
 }
 
+fn held_service(fx: &Fixture, held: &Arc<Held>) -> Arc<MemorySourceService> {
+    Arc::new(MemorySourceService::new(
+        held.clone(),
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.memory.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        fx.signal.clone(),
+    ))
+}
+
+fn spawn_sync(
+    service: &Arc<MemorySourceService>,
+    id: &str,
+) -> tokio::task::JoinHandle<Result<SyncOutcome, AppError>> {
+    let service = service.clone();
+    let id = id.to_owned();
+    tokio::spawn(async move { service.sync(&PERSON, &id).await })
+}
+
 #[tokio::test]
 async fn a_source_that_shows_as_synced_takes_the_next_sync() {
     let fx = fixture().await;
@@ -1217,38 +1270,60 @@ async fn a_source_that_shows_as_synced_takes_the_next_sync() {
 ",
     );
     let source = add(&fx, "doc-repo", dir.path()).await;
-    let held = Arc::new(Held {
-        inner: fx.store.clone(),
-        armed: AtomicBool::new(true),
-        shown: Notify::new(),
-        release: Notify::new(),
-    });
-    let service = Arc::new(MemorySourceService::new(
-        held.clone(),
-        fx.store.clone(),
-        fx.store.clone(),
-        fx.memory.clone(),
-        Arc::new(SystemClock),
-        Arc::new(UuidV7Generator),
-        fx.signal.clone(),
-    ));
+    let held = Held::new(fx.store.clone(), false, true);
+    let service = held_service(&fx, &held);
     let id = source.source.id().to_string();
-    let first = {
-        let service = service.clone();
-        let id = id.clone();
-        tokio::spawn(async move { service.sync(&PERSON, &id).await })
-    };
-    held.shown.notified().await;
+    let first = spawn_sync(&service, &id);
+    held.after.entered.notified().await;
     // the first sync shows in the store and has not returned yet
     let shown = MemorySourceRepository::get(fx.store.as_ref(), source.source.id())
         .await
         .unwrap()
         .unwrap();
     assert!(shown.source.record().last_synced_at.is_some());
-    let next = service.sync(&PERSON, &id).await.unwrap();
-    assert_eq!(next.report.unchanged, 1);
-    held.release.notify_one();
+    let next = spawn_sync(&service, &id);
+    // the current-thread runtime lets the next sync start before the first one goes on
+    tokio::task::yield_now().await;
+    held.after.release.notify_one();
     assert_eq!(first.await.unwrap().unwrap().report.added, 1);
+    assert_eq!(next.await.unwrap().unwrap().report.unchanged, 1);
+}
+
+#[tokio::test]
+async fn a_sync_late_to_record_never_overwrites_the_record_of_a_later_one() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "a.md",
+        "# A
+",
+    );
+    write(dir.path(), "big.md", &"x".repeat(SOURCE_FILE_BYTES_MAX + 1));
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let held = Held::new(fx.store.clone(), true, false);
+    let service = held_service(&fx, &held);
+    let id = source.source.id().to_string();
+    // the first sync has read the folder with the big file and is about to record its warning
+    let first = spawn_sync(&service, &id);
+    held.before.entered.notified().await;
+    fs::remove_file(dir.path().join("big.md")).unwrap();
+    let mut second = spawn_sync(&service, &id);
+    // the second sync must not record ahead of the first, so it is still waiting for its turn
+    let ahead = tokio::time::timeout(Duration::from_millis(300), &mut second).await;
+    assert!(
+        ahead.is_err(),
+        "the second sync recorded while the first was held"
+    );
+    held.before.release.notify_one();
+    let first = first.await.unwrap().unwrap();
+    assert_eq!(first.report.skipped, 1);
+    second.await.unwrap().unwrap();
+    let last = MemorySourceRepository::get(fx.store.as_ref(), source.source.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.source.record().last_error, None);
 }
 
 #[tokio::test]

@@ -223,6 +223,43 @@ impl Drop for Running {
     }
 }
 
+/// Orders what the syncs of one source leave on it: a later sync records after an earlier one.
+#[derive(Default)]
+struct Records {
+    turns: Mutex<HashMap<Id<MemorySource>, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// Holds one source's turn to record a sync until it is dropped; an idle turn leaves no entry.
+struct Turn {
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    records: Arc<Records>,
+    id: Id<MemorySource>,
+}
+
+impl Records {
+    async fn turn(self: &Arc<Self>, id: Id<MemorySource>) -> Turn {
+        let lock = Arc::clone(self.turns.lock().entry(id).or_default());
+        Turn {
+            guard: Some(lock.lock_owned().await),
+            records: self.clone(),
+            id,
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.guard.take();
+        let mut turns = self.records.turns.lock();
+        if turns
+            .get(&self.id)
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
+            turns.remove(&self.id);
+        }
+    }
+}
+
 pub struct MemorySourceService {
     sources: Arc<dyn MemorySourceRepository>,
     entries: Arc<dyn MemoryRepository>,
@@ -232,6 +269,7 @@ pub struct MemorySourceService {
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
     running: Arc<Mutex<HashSet<Id<MemorySource>>>>,
+    records: Arc<Records>,
 }
 
 impl std::fmt::Debug for MemorySourceService {
@@ -261,6 +299,7 @@ impl MemorySourceService {
             ids,
             signal,
             running: Arc::new(Mutex::new(HashSet::new())),
+            records: Arc::new(Records::default()),
         }
     }
 
@@ -391,7 +430,9 @@ impl MemorySourceService {
         let mark = Running::acquire(&self.running, id).ok_or_else(|| running(id))?;
         let view = self.stored(id).await?;
         let ran = self.run(&view.source).await;
-        // the files are written, so a source that shows as synced is free for the next sync
+        // the turn is taken first: a sync that starts once the mark is gone records after this one
+        let turn = self.records.turn(id).await;
+        // the mark goes before the record shows, so a source that shows as synced is free to sync
         drop(mark);
         let ran = match ran {
             Ok(ran) => ran,
@@ -420,6 +461,7 @@ impl MemorySourceService {
                     error: Some(source_error_text(&problem.to_string())),
                 };
                 self.finish(id, &record).await?;
+                drop(turn);
                 return Ok(SyncOutcome {
                     report: SyncReport::default(),
                     source: self.stored(id).await?,
@@ -432,6 +474,7 @@ impl MemorySourceService {
             error: warning.map(|text| source_error_text(&text)),
         };
         self.finish(id, &record).await?;
+        drop(turn);
         Ok(SyncOutcome {
             report,
             source: self.stored(id).await?,
@@ -762,6 +805,33 @@ mod tests {
         assert!(Running::acquire(&set, other).is_some());
         drop(first);
         assert!(Running::acquire(&set, id).is_some());
+    }
+
+    fn polled_once<T>(future: &mut std::pin::Pin<Box<impl Future<Output = T>>>) -> Option<T> {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(value) => Some(value),
+            std::task::Poll::Pending => None,
+        }
+    }
+
+    #[test]
+    fn records_of_one_source_take_turns_and_leave_no_entry_behind() {
+        let records = Arc::new(Records::default());
+        let id = Id::from_uuid(uuid::Uuid::from_u128(1));
+        let other = Id::from_uuid(uuid::Uuid::from_u128(2));
+        let mut first = Box::pin(records.turn(id));
+        let first = polled_once(&mut first).unwrap();
+        let mut second = Box::pin(records.turn(id));
+        assert!(polled_once(&mut second).is_none());
+        let mut elsewhere = Box::pin(records.turn(other));
+        let elsewhere = polled_once(&mut elsewhere).unwrap();
+        drop(first);
+        let second = polled_once(&mut second).unwrap();
+        drop(elsewhere);
+        assert_eq!(records.turns.lock().len(), 1);
+        drop(second);
+        assert!(records.turns.lock().is_empty());
     }
 
     #[test]
