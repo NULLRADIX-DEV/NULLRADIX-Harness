@@ -237,14 +237,17 @@ fn hooks_give_up_on_a_daemon_that_does_not_answer() {
 fn a_hook_short_of_time_spools_without_asking() {
     let home = tempfile::tempdir().unwrap();
     let silent = silent_daemon(home.path());
+    silent.set_nonblocking(true).unwrap();
     let mut short = hook_command(home.path(), &["hook", "user-prompt"]);
     short.env("NULLRADIX_HOOK_DEADLINE_MS", "900");
-    let start = plain_start(home.path());
-    let (output, took) = finish(short, Some(&payload(home.path(), "s-1")));
+    let (output, _) = finish(short, Some(&payload(home.path(), "s-1")));
     assert_silent_success(&output);
-    assert!(
-        took < Duration::from_millis(900) + start,
-        "took {took:?}, a plain start {start:?}"
+    // a connection would wait in the backlog of the silent daemon
+    let asked = silent.accept().map(|_| ()).map_err(|error| error.kind());
+    assert_eq!(
+        asked,
+        Err(std::io::ErrorKind::WouldBlock),
+        "the daemon was asked"
     );
     assert_eq!(spooled(home.path()).len(), 1);
     drop(silent);

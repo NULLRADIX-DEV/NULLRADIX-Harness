@@ -576,6 +576,68 @@ async fn deleting_a_ticket_drops_it_from_its_questions() {
 }
 
 #[tokio::test]
+async fn deleting_a_ticket_updates_every_question_naming_it_once() {
+    let f = fixture().await;
+    let ticket = f.ticket(&f.board, "Gone").await;
+    let other = f.ticket(&f.board, "Stays").await;
+    let listing = f
+        .ask(&NewQuestion {
+            tickets: vec![ticket.clone()],
+            ..titled("Lists it")
+        })
+        .await
+        .unwrap();
+    let both = f
+        .ask(&NewQuestion {
+            tickets: vec![ticket.clone()],
+            depends_on: vec![ticket.clone()],
+            ..titled("Both")
+        })
+        .await
+        .unwrap();
+    let unrelated = f
+        .ask(&NewQuestion {
+            tickets: vec![other.clone()],
+            ..titled("Unrelated")
+        })
+        .await
+        .unwrap();
+    let across = f
+        .questions
+        .create(
+            f.other.project(),
+            &NewQuestion {
+                depends_on: vec![ticket.clone()],
+                ..titled("Across")
+            },
+            agent("claude"),
+            &f.person,
+        )
+        .await
+        .unwrap()
+        .view
+        .row
+        .question
+        .key()
+        .to_string();
+    f.tickets
+        .delete(&ticket, &f.person, None, false)
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    for key in [&listing, &both, &across, &unrelated] {
+        let detail = f.questions.get(key).await.unwrap();
+        let record = detail.view.row.question.record();
+        seen.push((
+            record.tickets.len(),
+            record.depends_on.len(),
+            record.version.value(),
+        ));
+    }
+    assert_eq!(seen, [(0, 0, 2), (0, 0, 2), (0, 0, 2), (1, 0, 1)]);
+}
+
+#[tokio::test]
 async fn a_session_caller_without_a_name_asks_as_a_session_and_never_decides() {
     let f = fixture().await;
     let session_only = Author {
