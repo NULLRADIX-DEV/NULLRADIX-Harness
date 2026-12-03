@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chacha20poly1305::{AeadInOut, Key, KeyInit, XChaCha20Poly1305, XNonce};
-use nullradix_domain::{Account, Id};
+use nullradix_domain::{Account, AccountKind, Id};
 use strum::IntoStaticStr;
 use zeroize::Zeroizing;
 
@@ -23,7 +23,8 @@ pub const VAULT_ID_LEN: usize = 16;
 /// Longest secret the vault seals; the table caps the ciphertext at this plus the tag.
 pub const MAX_PLAINTEXT_LEN: usize = 8192;
 
-const TAG_LEN: usize = 16;
+/// Bytes of the authentication tag the ciphertext carries after the plaintext.
+pub const TAG_LEN: usize = 16;
 const AAD_LABEL: &[u8] = b"nullradix.secret.v1";
 const KEY_ENTRY_PREFIX: &str = "data-key/";
 
@@ -114,15 +115,6 @@ impl fmt::Display for VaultId {
     }
 }
 
-/// Provider an account belongs to; the wire name is bound into the sealed secret.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
-#[strum(serialize_all = "kebab-case")]
-pub enum AccountKind {
-    Claude,
-    Codex,
-    Openrouter,
-}
-
 /// What a secret is for; the wire name is bound into the sealed secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
@@ -130,6 +122,13 @@ pub enum SecretPurpose {
     RunToken,
     ApiKey,
     OauthCredentials,
+}
+
+impl SecretPurpose {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
 }
 
 /// Version of the data key a secret was sealed with, one or more.
@@ -161,8 +160,8 @@ pub struct SecretContext {
 
 impl SecretContext {
     fn associated_data(&self) -> Vec<u8> {
-        let kind: &'static str = self.kind.into();
-        let purpose: &'static str = self.purpose.into();
+        let kind = self.kind.as_str();
+        let purpose = self.purpose.as_str();
         let mut data =
             Vec::with_capacity(AAD_LABEL.len() + 1 + 16 + kind.len() + 1 + purpose.len() + 1 + 4);
         data.extend_from_slice(AAD_LABEL);
@@ -521,12 +520,12 @@ mod tests {
     #[test]
     fn kinds_and_purposes_use_their_kebab_case_names() {
         let names: Vec<&'static str> = [
-            AccountKind::Claude.into(),
-            AccountKind::Codex.into(),
-            AccountKind::Openrouter.into(),
-            SecretPurpose::RunToken.into(),
-            SecretPurpose::ApiKey.into(),
-            SecretPurpose::OauthCredentials.into(),
+            AccountKind::Claude.as_str(),
+            AccountKind::Codex.as_str(),
+            AccountKind::Openrouter.as_str(),
+            SecretPurpose::RunToken.as_str(),
+            SecretPurpose::ApiKey.as_str(),
+            SecretPurpose::OauthCredentials.as_str(),
         ]
         .to_vec();
         assert_eq!(

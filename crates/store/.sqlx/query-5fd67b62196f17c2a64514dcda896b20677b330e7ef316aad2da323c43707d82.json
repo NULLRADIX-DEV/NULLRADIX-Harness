@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT account_id AS \"account_id: Uuid\" FROM account_secrets WHERE purpose = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "account_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "account_secrets",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5fd67b62196f17c2a64514dcda896b20677b330e7ef316aad2da323c43707d82"
+}

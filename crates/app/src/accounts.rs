@@ -72,7 +72,7 @@ impl RemovalHook for NoHook {
 
 fn invalid(error: &AccountError) -> AppError {
     match error {
-        AccountError::Slug | AccountError::Limit(_) => {
+        AccountError::Slug | AccountError::Limit(_) | AccountError::Kind => {
             AppError::invalid("account-invalid", error.to_string())
         }
         AccountError::Name(text) | AccountError::ConfigDir(text) => {

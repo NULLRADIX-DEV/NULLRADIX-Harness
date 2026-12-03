@@ -33,6 +33,7 @@ mod questions;
 mod repositories;
 mod reviews;
 mod runs;
+mod secrets;
 mod sessions;
 mod snippets;
 pub mod swap;

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM account_secrets WHERE account_id = ? AND purpose = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2ac0d7382b1b9824257727da59ce350e0b48169061c186dbcd1bebfa9d7fff64"
+}

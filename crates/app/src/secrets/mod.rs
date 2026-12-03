@@ -9,6 +9,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::AppError;
 
+pub mod repository;
 pub mod testing;
 pub mod vault;
 

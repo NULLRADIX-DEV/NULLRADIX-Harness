@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO account_secrets\n               (account_id, purpose, key_version, nonce, ciphertext, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)\n             ON CONFLICT (account_id, purpose) DO UPDATE SET\n               key_version = excluded.key_version, nonce = excluded.nonce,\n               ciphertext = excluded.ciphertext, updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "dde080a6d792a692b1942b5a124fe7940f7c692ef1327475d88e0f61bb8bc1aa"
+}
