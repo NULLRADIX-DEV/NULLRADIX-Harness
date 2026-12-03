@@ -1325,3 +1325,34 @@ async fn a_new_python_package_reads_the_python_files_again_and_nothing_else() {
     assert_eq!((report.parsed, report.unchanged), (4, 2));
     assert_eq!(h.indexed(repository).await.parsed, 0);
 }
+
+#[tokio::test]
+async fn python_packages_of_one_name_in_two_services_are_matched_each_within_its_service() {
+    let h = harness().await;
+    let model = "class User:\n    pass\n";
+    let views = "from app.models import User\n\n\ndef index():\n    User()\n";
+    for service in ["a", "b"] {
+        h.source
+            .set(ROOT, &format!("services/{service}/app/__init__.py"), "");
+        h.source
+            .set(ROOT, &format!("services/{service}/app/models.py"), model);
+        h.source
+            .set(ROOT, &format!("services/{service}/app/views.py"), views);
+    }
+    let repository = h.repository("services", ROOT).await;
+    h.indexed(repository).await;
+    for service in ["a", "b"] {
+        assert_eq!(
+            h.target(
+                repository,
+                &format!("services/{service}/app.views::index"),
+                "User"
+            )
+            .await,
+            Some((
+                format!("services/{service}/app.models::User"),
+                Resolution::Exact
+            ))
+        );
+    }
+}

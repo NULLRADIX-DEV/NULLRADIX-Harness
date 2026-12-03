@@ -64,6 +64,16 @@ public record Person(string Name) : Base { public void Hi() { } }
 public delegate void Handler(int x);
 ";
 
+/// Where a type that Biller.cs does not declare may live.
+fn in_biller(name: &str) -> String {
+    format!("Acme.Billing::{name}|Acme::{name}|Acme.Core::{name}")
+}
+
+/// Where a type may live that a file of `Acme.Billing` without a `using` does not declare.
+fn in_billing(name: &str) -> String {
+    format!("Acme.Billing::{name}|Acme::{name}")
+}
+
 fn biller() -> nullradix_domain::ParsedFile {
     parse("src/Billing/Biller.cs", BILLER)
 }
@@ -223,7 +233,7 @@ fn types_extend_and_implement() {
     let class = format!("{NS}::Biller");
     assert_eq!(
         edges(&file, &class, EdgeKind::Extends),
-        vec![edge("BaseBiller", Some("Acme.Billing::BaseBiller"))]
+        vec![edge("BaseBiller", Some(&in_biller("BaseBiller")))]
     );
     assert_eq!(
         edges(&file, &class, EdgeKind::Implements),
@@ -232,15 +242,15 @@ fn types_extend_and_implement() {
     );
     assert_eq!(
         edges(&file, &format!("{NS}::Point"), EdgeKind::Implements),
-        vec![edge("IEquatable", Some("Acme.Billing::IEquatable"))]
+        vec![edge("IEquatable", Some(&in_biller("IEquatable")))]
     );
     assert_eq!(
         edges(&file, &format!("{NS}::IBiller"), EdgeKind::Extends),
-        vec![edge("IDisposable", Some("Acme.Billing::IDisposable"))]
+        vec![edge("IDisposable", Some(&in_biller("IDisposable")))]
     );
     assert_eq!(
         edges(&file, &format!("{NS}::Person"), EdgeKind::Extends),
-        vec![edge("Base", Some("Acme.Billing::Base"))],
+        vec![edge("Base", Some(&in_biller("Base")))],
         "a record extends through its primary constructor"
     );
 }
@@ -276,7 +286,7 @@ fn calls_cover_this_own_methods_aliases_constructors_and_unknown_receivers() {
             edge("Run", None),
             edge("Static", None),
             edge("Make", Some("Acme.Billing::Invoice::Make")),
-            edge("Invoice", Some("Acme.Billing::Invoice")),
+            edge("Invoice", Some(&in_biller("Invoice"))),
             edge("Notify", None),
             edge("Inner", None),
         ]
@@ -288,7 +298,7 @@ fn calls_cover_this_own_methods_aliases_constructors_and_unknown_receivers() {
     );
     assert_eq!(
         edges(&file, &format!("{NS}::Biller::Shared"), EdgeKind::Calls),
-        vec![edge("Helper", Some("Acme.Billing::Helper"))],
+        vec![edge("Helper", Some(&in_biller("Helper")))],
         "an initializer belongs to its constant"
     );
 }
@@ -316,9 +326,9 @@ fn types_in_signatures_fields_and_generics_are_uses_of_types() {
     assert_eq!(
         edges(&file, &format!("{NS}::Biller::Bill"), EdgeKind::UsesType),
         vec![
-            edge("Task", Some("Acme.Billing::Task")),
-            edge("Invoice", Some("Acme.Billing::Invoice")),
-            edge("Customer", Some("Acme.Billing::Customer")),
+            edge("Task", Some(&in_biller("Task"))),
+            edge("Invoice", Some(&in_biller("Invoice"))),
+            edge("Customer", Some(&in_biller("Customer"))),
         ],
         "a type parameter is no use of a type"
     );
@@ -329,14 +339,14 @@ fn types_in_signatures_fields_and_generics_are_uses_of_types() {
     assert_eq!(
         edges(&uses, "Acme.Billing::Uses", EdgeKind::UsesType),
         vec![
-            edge("Item", Some("Acme.Billing::Item")),
-            edge("List", Some("Acme.Billing::List")),
+            edge("Item", Some(&in_billing("Item"))),
+            edge("List", Some(&in_billing("List"))),
             edge("Nested", Some("Acme.Billing::Uses::Nested")),
         ]
     );
     assert_eq!(
         edges(&uses, "Acme.Billing::Uses::M", EdgeKind::UsesType),
-        vec![edge("Item", Some("Acme.Billing::Item"))]
+        vec![edge("Item", Some(&in_billing("Item")))]
     );
 }
 
@@ -425,12 +435,12 @@ fn definitions_and_references_resolve_across_files() {
     let class = "Acme.Billing::Biller";
     assert_eq!(
         mapped.target(class, EdgeKind::Extends, "BaseBiller"),
-        Some(("Acme.Core::BaseBiller".to_owned(), Resolution::ByName)),
-        "a base type brought in by a using is found by its name"
+        Some(("Acme.Core::BaseBiller".to_owned(), Resolution::Exact)),
+        "a base type brought in by a using of the file is found in that namespace"
     );
     assert_eq!(
         mapped.target(class, EdgeKind::Implements, "IBiller"),
-        Some(("Acme.Core::IBiller".to_owned(), Resolution::ByName))
+        Some(("Acme.Core::IBiller".to_owned(), Resolution::Exact))
     );
     assert_eq!(
         mapped.target("src/Billing/Biller", EdgeKind::Imports, "Core"),
@@ -615,9 +625,159 @@ namespace {inner} {{ class User {{ Outer o; }} }}
     let (_, found) = uses(60);
     assert_eq!(found, vec![edge("Outer", Some("n0::Outer"))]);
     let (inner, beyond) = uses(100);
-    assert_eq!(
-        beyond,
-        vec![edge("Outer", Some(&format!("{inner}::Outer")))],
-        "past the limit the type is only guessed in the innermost namespace"
+    let guessed = beyond[0].1.as_deref().unwrap();
+    assert!(
+        guessed.starts_with(&format!("{inner}::Outer|")),
+        "past the limit the type is only guessed, innermost namespace first"
     );
+}
+
+#[test]
+fn a_type_of_the_framework_is_not_the_class_of_that_name_in_another_namespace() {
+    let mapped = map(&[
+        (
+            "src/Domain/Task.cs",
+            "namespace Acme.Domain;\npublic class Task { }\npublic class Timer { }\n",
+        ),
+        (
+            "src/Billing/Runner.cs",
+            "namespace Acme.Billing;\npublic class Runner { public async Task Run(List<int> items) { var t = new Timer(); throw new Exception(); } }\n",
+        ),
+        (
+            "src/Billing/Local.cs",
+            "using Acme.Domain;\nnamespace Acme.Billing;\npublic class Local { public Task Make() { return new Timer(); } }\n",
+        ),
+        (
+            "src/Billing/Bills.cs",
+            "namespace Acme.Billing;\npublic class Bill { }\n",
+        ),
+        (
+            "src/Billing/Same.cs",
+            "namespace Acme.Billing;\npublic class Same { public Bill Of() { return new Bill(); } }\n",
+        ),
+        (
+            "src/Acme/Shared.cs",
+            "namespace Acme;\npublic class Shared { }\n",
+        ),
+        (
+            "src/Billing/Outer.cs",
+            "namespace Acme.Billing;\npublic class Outer { public Shared Of() { return new Shared(); } }\n",
+        ),
+    ]);
+    let run = "Acme.Billing::Runner::Run";
+    assert_eq!(
+        mapped.target(run, EdgeKind::UsesType, "Task"),
+        None,
+        "the Task of the framework is not Acme.Domain.Task"
+    );
+    assert_eq!(
+        mapped.target("Acme.Billing::Runner::Run", EdgeKind::Calls, "Timer"),
+        None
+    );
+    assert_eq!(
+        mapped.target("Acme.Billing::Local::Make", EdgeKind::UsesType, "Task"),
+        Some(("Acme.Domain::Task".to_owned(), Resolution::Exact)),
+        "a using of the file brings in the namespace"
+    );
+    assert_eq!(
+        mapped.target("Acme.Billing::Local::Make", EdgeKind::Calls, "Timer"),
+        Some(("Acme.Domain::Timer".to_owned(), Resolution::Exact))
+    );
+    assert_eq!(
+        mapped.target("Acme.Billing::Same::Of", EdgeKind::Calls, "Bill"),
+        Some(("Acme.Billing::Bill".to_owned(), Resolution::Exact)),
+        "the namespace of the use is searched"
+    );
+    assert_eq!(
+        mapped.target("Acme.Billing::Outer::Of", EdgeKind::Calls, "Shared"),
+        Some(("Acme::Shared".to_owned(), Resolution::Exact)),
+        "so is the namespace around it"
+    );
+}
+
+#[test]
+fn the_namespaces_a_type_may_live_in_stay_within_the_bounds_of_a_path() {
+    let usings = (0..40)
+        .map(|number| {
+            format!(
+                "using Acme.{}{number};
+",
+                "Long".repeat(40)
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let file = parse(
+        "src/a.cs",
+        &format!("{usings}namespace Acme.Billing;\nclass A {{ void M() {{ new Thing(); }} }}\n"),
+    );
+    let calls = edges(&file, "Acme.Billing::A::M", EdgeKind::Calls);
+    let path = calls[0].1.as_deref().unwrap();
+    assert!(path.chars().count() <= 1000);
+    assert!(path.starts_with("Acme.Billing::Thing|Acme::Thing|"));
+    assert!(path.matches('|').count() <= 11);
+}
+
+#[test]
+fn local_functions_belong_to_their_member_and_usings_of_any_namespace_of_the_file_are_local() {
+    let file = parse(
+        "src/a.cs",
+        "namespace Acme.Billing { class A { void One() { Local(); void Local() { } } void Two() { Local(); } } }\nnamespace Other.Parts { class B { void M() { Make(); } } }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme.Billing::A::One", EdgeKind::Calls),
+        Vec::new(),
+        "a local function is no call of a method"
+    );
+    assert_eq!(
+        edges(&file, "Acme.Billing::A::Two", EdgeKind::Calls),
+        vec![edge("Local", None)],
+        "another member has no such function"
+    );
+    let imports = parse(
+        "src/b.cs",
+        "using Other.Parts;\nusing Acme.Billing;\nusing System;\nnamespace Acme.Core { class C { } }\nnamespace Other.Core { class D { } }\n",
+    );
+    assert_eq!(
+        edges(&imports, "src/b", EdgeKind::Imports),
+        vec![
+            edge("Parts", Some("Other.Parts")),
+            edge("Billing", Some("Acme.Billing")),
+            edge("System", None)
+        ]
+    );
+}
+
+#[test]
+fn nested_pointer_array_nullable_and_tuple_types_are_read_in_linear_time() {
+    let tuple = |depth: usize| {
+        format!(
+            "class A {{ {}B{} f; }}\n",
+            "(B, ".repeat(depth),
+            ")".repeat(depth)
+        )
+    };
+    let cases = [
+        format!("class A {{ B{} f; }}\n", "*".repeat(20_000)),
+        format!("class A {{ B{} f; }}\n", "[]".repeat(20_000)),
+        "class A { B? f; B*[]? g; }\n".to_owned(),
+        format!(
+            "class A {{ {}B{} f; }}
+",
+            "List<".repeat(3_000),
+            ">".repeat(3_000)
+        ),
+        tuple(3_000),
+    ];
+    for code in cases {
+        let started = std::time::Instant::now();
+        let file = parsed_within(&code, Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("given up on {} bytes", code.len()));
+        assert_eq!(file.symbols[1].name, "A");
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "{:?}",
+            started.elapsed()
+        );
+    }
 }

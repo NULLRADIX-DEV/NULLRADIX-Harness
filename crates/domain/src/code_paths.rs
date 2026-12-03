@@ -162,25 +162,56 @@ pub fn python_roots<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<CodePac
         .collect()
 }
 
+/// The part of `path`, without extension, below the root that holds it.
+fn below_root<'p>(root: &CodePackage, path: &'p str) -> Option<&'p str> {
+    let rest = if root.dir.is_empty() {
+        path
+    } else {
+        path.strip_prefix(root.dir.as_str())?.strip_prefix('/')?
+    };
+    let inside = rest == root.name
+        || rest
+            .strip_prefix(root.name.as_str())
+            .is_some_and(|tail| tail.starts_with('/'));
+    inside.then_some(rest)
+}
+
+/// The module `dotted`, in the package of `root`; roots named alike are told apart by folder.
+fn python_qualified(root: &CodePackage, dotted: &str, roots: &[CodePackage]) -> String {
+    let alike = roots.iter().filter(|other| other.name == root.name).count() > 1;
+    if alike && !root.dir.is_empty() {
+        format!("{}/{dotted}", root.dir)
+    } else {
+        dotted.to_owned()
+    }
+}
+
 /// The dotted module of a path without extension, counted from the package it lies in.
 fn python_stem(stem: &str, roots: &[CodePackage]) -> String {
-    let below = roots
+    let held = roots
         .iter()
-        .filter_map(|root| {
-            let rest = if root.dir.is_empty() {
-                stem
-            } else {
-                stem.strip_prefix(root.dir.as_str())?.strip_prefix('/')?
-            };
-            let inside = rest == root.name
-                || rest
-                    .strip_prefix(root.name.as_str())
-                    .is_some_and(|tail| tail.starts_with('/'));
-            inside.then_some((root.dir.len(), rest))
-        })
-        .max_by_key(|(depth, _)| *depth)
-        .map_or(stem, |(_, rest)| rest);
-    below.replace('/', ".")
+        .filter_map(|root| Some((root, below_root(root, stem)?)))
+        .max_by_key(|(root, _)| root.dir.len());
+    match held {
+        Some((root, rest)) => python_qualified(root, &rest.replace('/', "."), roots),
+        None => stem.replace('/', "."),
+    }
+}
+
+/// The module an absolute import of the file at `from` names, when the repository holds it.
+#[must_use]
+pub fn python_absolute(from: &str, roots: &[CodePackage], module: &str) -> Option<String> {
+    let first = module.split('.').next()?;
+    let named: Vec<&CodePackage> = roots.iter().filter(|root| root.name == first).collect();
+    let root = match named.as_slice() {
+        [] => return None,
+        [only] => only,
+        _ => named
+            .iter()
+            .filter(|root| inside(from, &root.dir))
+            .max_by_key(|root| root.dir.len())?,
+    };
+    Some(python_qualified(root, module, roots))
 }
 
 /// The module of a Python file: dotted, from its top-level package, else from the root.
@@ -398,5 +429,70 @@ mod tests {
             python_import("src/acme/__init__.py", &roots, 1, "x"),
             Some("acme.x".to_owned())
         );
+    }
+
+    fn services() -> Vec<CodePackage> {
+        vec![
+            root("services/a", "app"),
+            root("services/b", "app"),
+            root("services/a", "tests"),
+            root("services/b", "tests"),
+            root("", "tools"),
+            root("lib", "shared"),
+        ]
+    }
+
+    #[test]
+    fn roots_named_alike_are_told_apart_by_their_folder() {
+        let roots = services();
+        let module = |path: &str| python_module(path, &roots);
+        assert_eq!(module("services/a/app/models.py"), "services/a/app.models");
+        assert_eq!(module("services/b/app/models.py"), "services/b/app.models");
+        assert_eq!(module("services/b/app/__init__.py"), "services/b/app");
+        assert_eq!(
+            module("services/b/tests/test_x.py"),
+            "services/b/tests.test_x"
+        );
+        assert_eq!(module("tools/cli.py"), "tools.cli");
+        assert_eq!(module("lib/shared/util.py"), "shared.util");
+        assert_eq!(
+            python_import("services/b/app/views.py", &roots, 1, "models"),
+            Some("services/b/app.models".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_absolute_import_names_the_package_of_its_own_root_first() {
+        let roots = services();
+        let absolute = |from: &str, module: &str| python_absolute(from, &roots, module);
+        assert_eq!(
+            absolute("services/b/app/views.py", "app.models"),
+            Some("services/b/app.models".to_owned())
+        );
+        assert_eq!(
+            absolute("services/a/app/views.py", "app.models"),
+            Some("services/a/app.models".to_owned())
+        );
+        assert_eq!(
+            absolute("services/b/tests/test_x.py", "tests.helpers"),
+            Some("services/b/tests.helpers".to_owned()),
+            "the tests of a service import their own helpers"
+        );
+        assert_eq!(
+            absolute("services/b/tests/test_x.py", "app"),
+            Some("services/b/app".to_owned()),
+            "a test reaches the package of its own service"
+        );
+        assert_eq!(
+            absolute("scripts/run.py", "app.models"),
+            None,
+            "from outside both packages there is no telling which one is meant"
+        );
+        assert_eq!(
+            absolute("scripts/run.py", "shared.util"),
+            Some("shared.util".to_owned()),
+            "a package of one root needs no telling apart"
+        );
+        assert_eq!(absolute("scripts/run.py", "requests.api"), None);
     }
 }

@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use nullradix_app::code_map::{CodeParser, ParseError, ParseInput};
 use nullradix_codemap::TreeSitterParser;
-use nullradix_domain::{CodeLanguage, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind};
-use support::{edge, edges, map, parse, position, symbol};
+use nullradix_domain::{
+    CodeLanguage, CodePackage, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind,
+};
+use support::{edge, edges, map, map_in, parse, position, symbol};
 
 const BILLER: &str = r#""""Bills things.
 
@@ -263,10 +265,13 @@ fn calls_cover_self_imports_modules_classes_and_unknown_receivers() {
             edge("Invoice", Some("acme.billing::Invoice")),
             edge("os::path::join", None),
             edge("sys::exit", None),
-            edge("run", Some("acme.util::run")),
+            edge("run", Some("acme.util::run|acme::util::run")),
             edge("make", Some("acme.billing.invoice::make")),
             edge("call", None),
-            edge("go", Some("acme.billing::sibling::go")),
+            edge(
+                "go",
+                Some("acme.billing::sibling::go|acme.billing.sibling::go")
+            ),
             edge("thing", Some("acme.billing.sub::thing")),
             edge("django.db::models::Model::objects::get", None),
         ]
@@ -566,4 +571,166 @@ fn invalid_utf8_is_read_with_replacement_characters() {
         })
         .unwrap();
     assert!(file.symbols.iter().any(|symbol| symbol.name == "ok"));
+}
+
+fn root(dir: &str, name: &str) -> CodePackage {
+    CodePackage {
+        dir: dir.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn packages_of_one_name_in_two_services_are_never_taken_for_each_other() {
+    let roots = [
+        root("services/a", "app"),
+        root("services/b", "app"),
+        root("services/a", "tests"),
+        root("services/b", "tests"),
+    ];
+    let model = "class User:\n    pass\n";
+    let mapped = map_in(
+        &roots,
+        &[
+            ("services/a/app/__init__.py", ""),
+            ("services/a/app/models.py", model),
+            ("services/b/app/__init__.py", ""),
+            ("services/b/app/models.py", model),
+            (
+                "services/b/app/views.py",
+                "from app.models import User\ndef index():\n    User()\n",
+            ),
+            (
+                "services/a/app/views.py",
+                "from app.models import User\ndef index():\n    User()\n",
+            ),
+            ("services/a/tests/helpers.py", "def make(): pass\n"),
+            ("services/b/tests/helpers.py", "def make(): pass\n"),
+            (
+                "services/b/tests/test_models.py",
+                "from app.models import User\nfrom tests.helpers import make\ndef test_it():\n    User()\n    make()\n",
+            ),
+            (
+                "scripts/run.py",
+                "from app.models import User\ndef go():\n    User()\n",
+            ),
+        ],
+    );
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    for (service, from) in [("b", "services/b/app.views"), ("a", "services/a/app.views")] {
+        let user = format!("services/{service}/app.models::User");
+        assert_eq!(
+            mapped.target(&format!("{from}::index"), EdgeKind::Calls, "User"),
+            exact(&user),
+            "a call in service {service}"
+        );
+        assert_eq!(
+            mapped.target(from, EdgeKind::Imports, "User"),
+            exact(&user),
+            "an import in service {service}"
+        );
+    }
+    assert_eq!(
+        mapped.target(
+            "services/b/tests.test_models::test_it",
+            EdgeKind::Calls,
+            "make"
+        ),
+        exact("services/b/tests.helpers::make"),
+        "the tests of a service use their own helpers"
+    );
+    assert_eq!(
+        mapped.target(
+            "services/b/tests.test_models::test_it",
+            EdgeKind::Calls,
+            "User"
+        ),
+        exact("services/b/app.models::User"),
+        "and the package of their own service"
+    );
+    // from outside both services nobody says which package is meant
+    assert_eq!(
+        mapped.target("scripts.run::go", EdgeKind::Calls, "app.models::User"),
+        None
+    );
+    assert_eq!(
+        mapped.target("scripts.run", EdgeKind::Imports, "app.models::User"),
+        None
+    );
+}
+
+#[test]
+fn a_name_imported_from_a_package_may_be_a_module_of_it_or_something_it_defines() {
+    let mapped = map(&[
+        ("src/acme/__init__.py", ""),
+        ("src/acme/billing/__init__.py", ""),
+        ("src/acme/billing/views.py", "def index(): pass\n"),
+        (
+            "src/acme/billing/models.py",
+            "class Model:\n    @staticmethod\n    def make(): pass\n",
+        ),
+        (
+            "src/acme/billing/handlers.py",
+            "import acme.billing.models\nfrom . import views\nfrom acme.billing import views as v\nfrom acme.billing.models import Model\ndef relative():\n    views.index()\ndef absolute():\n    v.index()\ndef defined():\n    Model.make()\ndef chain():\n    acme.billing.models.Model.make()\n",
+        ),
+    ]);
+    let handler = |name: &str| format!("acme.billing.handlers::{name}");
+    let view = Some(("acme.billing.views::index".to_owned(), Resolution::Exact));
+    assert_eq!(
+        mapped.target(&handler("relative"), EdgeKind::Calls, "index"),
+        view
+    );
+    assert_eq!(
+        mapped.target(&handler("absolute"), EdgeKind::Calls, "index"),
+        view
+    );
+    let make = Some((
+        "acme.billing.models::Model::make".to_owned(),
+        Resolution::Exact,
+    ));
+    assert_eq!(
+        mapped.target(&handler("defined"), EdgeKind::Calls, "make"),
+        make
+    );
+    assert_eq!(
+        mapped.target(&handler("chain"), EdgeKind::Calls, "make"),
+        make,
+        "the chain of an import may run through modules into a class"
+    );
+}
+
+#[test]
+fn a_class_below_a_function_has_a_self_of_its_own() {
+    let file = parse(
+        "src/acme/m.py",
+        "class Outer:\n    def helper(self): pass\n    def direct(self):\n        self.helper()\n    def make(self):\n        def closure():\n            self.helper()\n        class Inner:\n            def run(self):\n                self.helper()\n        return Inner\n",
+    );
+    assert_eq!(
+        edges(&file, "acme.m::Outer::direct", EdgeKind::Calls),
+        vec![edge("helper", Some("acme.m::Outer::helper"))]
+    );
+    assert_eq!(
+        edges(&file, "acme.m::Outer::make", EdgeKind::Calls),
+        vec![
+            edge("helper", Some("acme.m::Outer::helper")),
+            edge("helper", None)
+        ],
+        "a closure shares the self of its method, a class of its own does not"
+    );
+}
+
+#[test]
+fn builtin_exceptions_are_no_bases_of_ours() {
+    let file = parse(
+        "src/acme/errors.py",
+        "class Failed(Exception): pass\nclass Bad(ValueError, Base, KeyError): pass\n",
+    );
+    assert_eq!(
+        edges(&file, "acme.errors::Failed", EdgeKind::Extends),
+        Vec::new()
+    );
+    assert_eq!(
+        edges(&file, "acme.errors::Bad", EdgeKind::Extends),
+        vec![edge("Base", None)]
+    );
 }

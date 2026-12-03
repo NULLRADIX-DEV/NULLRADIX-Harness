@@ -7,11 +7,14 @@ use nullradix_domain::{EdgeKind, ParsedFile, SymbolKind, csharp_module};
 use tree_sitter::{Node, Tree};
 
 use crate::common::{
-    ImportTarget, NewSymbol, Next, Sink, Visit, children, line_at, named_children, walk,
+    ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, children, line_at, named_children,
+    walk,
 };
 
 /// Parts of a dotted namespace whose outer namespaces are searched for a type.
 const NAMESPACE_PARTS_MAX: usize = 64;
+/// Namespaces brought in with a `using` that a type not declared in the file is looked for in.
+const ALTERNATIVES_FROM_USINGS_MAX: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeKind {
@@ -39,10 +42,13 @@ struct Declarations {
     /// Type scopes that may have more members in another file.
     partial: HashSet<usize>,
     type_parameters: HashSet<String>,
-    local_functions: HashSet<String>,
+    /// The local functions of each member, by the id of its node.
+    local_functions: HashMap<usize, HashSet<String>>,
     aliases: HashMap<String, Vec<String>>,
-    /// The first name of the first namespace: what the namespaces of the solution start with.
-    root: Option<String>,
+    /// The namespaces the file brings in with a plain `using`.
+    usings: Vec<String>,
+    /// The first names of the file's namespaces, which those of the solution start with.
+    roots: HashSet<String>,
 }
 
 impl Declarations {
@@ -60,8 +66,8 @@ impl Declarations {
             ScopeKind::Namespace => format!("{}.{name}", self.scopes[parent].qualified),
             ScopeKind::File | ScopeKind::Type => name.to_owned(),
         };
-        if self.root.is_none() {
-            self.root = qualified.split('.').next().map(str::to_owned);
+        if let Some(first) = qualified.split('.').next() {
+            self.roots.insert(first.to_owned());
         }
         let scope = self.open(qualified, ScopeKind::Namespace, Some(parent));
         self.opened.insert(node.id(), scope);
@@ -183,17 +189,60 @@ struct Collector<'s> {
     found: Declarations,
 }
 
+#[derive(Clone, Copy)]
+struct Place {
+    scope: usize,
+    /// The node of the member the code is in.
+    member: usize,
+}
+
 impl Collector<'_> {
     fn namespace(&mut self, node: Node<'_>, scope: usize) -> Option<usize> {
         let name = text_of(self.source, node.child_by_field_name("name")?);
         Some(self.found.open_namespace(node, name, scope))
     }
+
+    /// A plain `using` of a namespace, or an alias.
+    fn using(&mut self, node: Node<'_>) {
+        let alias = node.child_by_field_name("name");
+        let Some(target) = named_children(node)
+            .into_iter()
+            .find(|child| Some(child.id()) != alias.map(|alias| alias.id()))
+        else {
+            return;
+        };
+        let Some(segments) = chain(self.source, target) else {
+            return;
+        };
+        if let Some(alias) = alias {
+            self.found.aliases.insert(
+                text_of(self.source, alias).to_owned(),
+                segments.into_iter().map(str::to_owned).collect(),
+            );
+        } else if !children(node).iter().any(|child| child.kind() == "static") {
+            self.found.usings.push(segments.join("."));
+        }
+    }
+}
+
+/// Whether a node holds code of its own, where local functions may be declared.
+fn is_member(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "method_declaration"
+            | "constructor_declaration"
+            | "destructor_declaration"
+            | "operator_declaration"
+            | "conversion_operator_declaration"
+            | "accessor_declaration"
+    )
 }
 
 impl<'t> Visit<'t> for Collector<'_> {
-    type Ctx = usize;
+    type Ctx = Place;
 
-    fn visit(&mut self, node: Node<'t>, scope: usize, _: Option<Node<'t>>) -> Next<'t, usize> {
+    fn visit(&mut self, node: Node<'t>, place: Place, _: Option<Node<'t>>) -> Next<'t, Place> {
+        let Place { scope, member } = place;
         match node.kind() {
             "compilation_unit" => {
                 let mut current = scope;
@@ -202,12 +251,21 @@ impl<'t> Visit<'t> for Collector<'_> {
                     if child.kind() == "file_scoped_namespace_declaration" {
                         current = self.namespace(child, current).unwrap_or(current);
                     } else {
-                        nodes.push((child, current));
+                        nodes.push((
+                            child,
+                            Place {
+                                scope: current,
+                                member,
+                            },
+                        ));
                     }
                 }
                 Next::Nodes(nodes)
             }
-            "namespace_declaration" => Next::Children(self.namespace(node, scope).unwrap_or(scope)),
+            "namespace_declaration" => Next::Children(Place {
+                scope: self.namespace(node, scope).unwrap_or(scope),
+                member,
+            }),
             "class_declaration"
             | "struct_declaration"
             | "interface_declaration"
@@ -216,7 +274,7 @@ impl<'t> Visit<'t> for Collector<'_> {
             | "delegate_declaration" => {
                 let (Some(name), Some(kind)) = (node.child_by_field_name("name"), type_kind(node))
                 else {
-                    return Next::Children(scope);
+                    return Next::Children(place);
                 };
                 let qualified = format!(
                     "{}::{}",
@@ -225,32 +283,27 @@ impl<'t> Visit<'t> for Collector<'_> {
                 );
                 self.found.types.insert(qualified.clone(), kind);
                 if kind == SymbolKind::Type {
-                    return Next::Children(scope);
+                    return Next::Children(place);
                 }
                 let opened = self.found.open(qualified, ScopeKind::Type, Some(scope));
                 self.found.opened.insert(node.id(), opened);
                 if has_modifier(self.source, node, "partial") {
                     self.found.partial.insert(opened);
                 }
-                Next::Children(opened)
-            }
-            "method_declaration" => {
-                if let Some(name) = node.child_by_field_name("name") {
-                    self.found
-                        .methods
-                        .entry(scope)
-                        .or_default()
-                        .insert(text_of(self.source, name).to_owned());
-                }
-                Next::Children(scope)
+                Next::Children(Place {
+                    scope: opened,
+                    member,
+                })
             }
             "local_function_statement" => {
                 if let Some(name) = node.child_by_field_name("name") {
                     self.found
                         .local_functions
+                        .entry(member)
+                        .or_default()
                         .insert(text_of(self.source, name).to_owned());
                 }
-                Next::Children(scope)
+                Next::Children(place)
             }
             "type_parameter" => {
                 if let Some(name) = node.child_by_field_name("name") {
@@ -261,21 +314,26 @@ impl<'t> Visit<'t> for Collector<'_> {
                 Next::Skip
             }
             "using_directive" => {
-                if let Some(alias) = node.child_by_field_name("name")
-                    && let Some(target) = named_children(node)
-                        .into_iter()
-                        .find(|child| child.id() != alias.id())
-                    && let Some(segments) = chain(self.source, target)
-                {
-                    self.found.aliases.insert(
-                        text_of(self.source, alias).to_owned(),
-                        segments.into_iter().map(str::to_owned).collect(),
-                    );
-                }
+                self.using(node);
                 Next::Skip
             }
             "comment" => Next::Skip,
-            _ => Next::Children(scope),
+            _ if is_member(node) => {
+                if node.kind() == "method_declaration"
+                    && let Some(name) = node.child_by_field_name("name")
+                {
+                    self.found
+                        .methods
+                        .entry(scope)
+                        .or_default()
+                        .insert(text_of(self.source, name).to_owned());
+                }
+                Next::Children(Place {
+                    scope,
+                    member: node.id(),
+                })
+            }
+            _ => Next::Children(place),
         }
     }
 }
@@ -288,6 +346,8 @@ struct Ctx {
     parent: usize,
     /// Where names are looked up from.
     scope: usize,
+    /// The node of the member the code is in.
+    member: usize,
 }
 
 /// A type as a reference names it.
@@ -302,6 +362,8 @@ struct Extractor<'s> {
     source: &'s str,
     file_module: usize,
     declared: Declarations,
+    /// The namespaces of the solution that the file brings in with a `using`.
+    locals: Vec<String>,
 }
 
 pub(crate) fn extract(
@@ -319,7 +381,11 @@ pub(crate) fn extract(
         found: declared,
     };
     let root = tree.root_node();
-    if !walk(&mut collector, root, file_scope, deadline) {
+    let start = Place {
+        scope: file_scope,
+        member: root.id(),
+    };
+    if !walk(&mut collector, root, start, deadline) {
         return None;
     }
     let mut sink = Sink::new(source);
@@ -334,16 +400,31 @@ pub(crate) fn extract(
     }) else {
         return Some(sink.finish());
     };
+    let declared = collector.found;
+    let locals = declared
+        .usings
+        .iter()
+        .filter(|namespace| {
+            namespace
+                .split('.')
+                .next()
+                .is_some_and(|first| declared.roots.contains(first))
+        })
+        .take(ALTERNATIVES_FROM_USINGS_MAX)
+        .cloned()
+        .collect();
     let mut extractor = Extractor {
         sink,
         source,
         file_module,
-        declared: collector.found,
+        declared,
+        locals,
     };
     let ctx = Ctx {
         owner: file_module,
         parent: file_module,
         scope: file_scope,
+        member: root.id(),
     };
     if !walk(&mut extractor, root, ctx, deadline) {
         return None;
@@ -414,7 +495,7 @@ impl<'s> Extractor<'s> {
     }
 
     fn is_local(&self, first: &str) -> bool {
-        self.declared.root.as_deref() == Some(first)
+        self.declared.roots.contains(first)
     }
 
     /// The type at the end of a path that names a namespace and then a type.
@@ -463,15 +544,38 @@ impl<'s> Extractor<'s> {
         if let Some(target) = self.alias_target(name) {
             return Some(self.namespaced(&target));
         }
-        // the type is in the namespace around the use, or comes in through a `using`
-        let path = self
-            .declared
-            .enclosing(scope, ScopeKind::Namespace)
-            .map(|namespace| format!("{}::{name}", self.declared.qualified(namespace)));
         Some(Typed {
             name: name.to_owned(),
-            path,
+            path: self.candidates(name, scope),
         })
+    }
+
+    /// Where an undeclared type may live: the namespaces around the use, then local `using`s.
+    fn candidates(&self, name: &str, scope: usize) -> Option<String> {
+        let mut paths = Vec::new();
+        let mut at = Some(scope);
+        while let Some(index) = at {
+            let current = &self.declared.scopes[index];
+            if current.kind == ScopeKind::Namespace {
+                paths.push(format!("{}::{name}", current.qualified));
+                // `namespace A.B` sees the types of `A` too
+                let mut outer = current.qualified.as_str();
+                for _ in 0..NAMESPACE_PARTS_MAX {
+                    let Some((above, _)) = outer.rsplit_once('.') else {
+                        break;
+                    };
+                    paths.push(format!("{above}::{name}"));
+                    outer = above;
+                }
+            }
+            at = current.parent;
+        }
+        paths.extend(
+            self.locals
+                .iter()
+                .map(|namespace| format!("{namespace}::{name}")),
+        );
+        alternatives(paths)
     }
 
     /// A dotted name used as a type: a nested type of the file, an alias or a namespace path.
@@ -612,7 +716,7 @@ impl<'s> Extractor<'s> {
             module: &module,
             item,
             local,
-            separator: '.',
+            separators: &['.'],
         };
         self.sink.add_import(self.file_module, &import, line);
     }
@@ -704,7 +808,12 @@ impl<'s> Extractor<'s> {
                     return;
                 }
                 let path = self.own_method(name, ctx.scope);
-                if path.is_none() && self.declared.local_functions.contains(name) {
+                let local = self
+                    .declared
+                    .local_functions
+                    .get(&ctx.member)
+                    .is_some_and(|names| names.contains(name));
+                if path.is_none() && local {
                     return;
                 }
                 self.sink
@@ -773,6 +882,7 @@ impl<'s> Extractor<'s> {
             owner: ctx.owner,
             parent: symbol,
             scope,
+            ..ctx
         })
     }
 
@@ -793,6 +903,7 @@ impl<'s> Extractor<'s> {
             owner: symbol,
             parent: symbol,
             scope,
+            ..ctx
         };
         Next::Nodes(
             children(node)
@@ -807,6 +918,7 @@ impl<'s> Extractor<'s> {
     fn owned<'t>(&mut self, node: Node<'t>, symbol: usize, ctx: Ctx) -> Next<'t, Ctx> {
         let inner = Ctx {
             owner: symbol,
+            member: node.id(),
             ..ctx
         };
         if let Some(declared) = type_field(node) {
@@ -881,7 +993,15 @@ impl<'s> Extractor<'s> {
 fn type_field(node: Node<'_>) -> Option<Node<'_>> {
     match node.kind() {
         "as_expression" | "is_expression" => node.child_by_field_name("right"),
-        "object_creation_expression" | "base_list" => None,
+        // the type around them names what is inside, and is read as a whole
+        "object_creation_expression"
+        | "base_list"
+        | "array_type"
+        | "nullable_type"
+        | "pointer_type"
+        | "ref_type"
+        | "scoped_type"
+        | "tuple_element" => None,
         _ => node
             .child_by_field_name("type")
             .or_else(|| node.child_by_field_name("returns")),
@@ -928,6 +1048,10 @@ impl<'t> Visit<'t> for Extractor<'_> {
             | "destructor_declaration"
             | "operator_declaration"
             | "conversion_operator_declaration" => self.method(node, ctx),
+            "accessor_declaration" => Next::Children(Ctx {
+                member: node.id(),
+                ..ctx
+            }),
             "variable_declarator" => self.constant(node, ctx),
             "invocation_expression" => {
                 self.invocation(node, ctx);

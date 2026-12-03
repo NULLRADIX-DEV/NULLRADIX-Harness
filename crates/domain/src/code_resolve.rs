@@ -2,7 +2,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{CodeLanguage, EdgeId, EdgeKind, Resolution, SymbolId, SymbolKind, SymbolRef};
+use crate::{
+    CodeFamily, CodeLanguage, EdgeId, EdgeKind, Resolution, SymbolId, SymbolKind, SymbolRef,
+};
+
+/// Joins the paths a reference may stand for when its file cannot tell which one is meant.
+pub const PATH_ALTERNATIVES_SEPARATOR: char = '|';
 
 /// A reference waiting for its target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +48,8 @@ pub const fn accepts(edge: EdgeKind, symbol: SymbolKind) -> bool {
 pub struct Resolver<'a> {
     by_path: HashMap<&'a str, Vec<&'a SymbolRef>>,
     by_name: HashMap<&'a str, Vec<&'a SymbolRef>>,
-    modules: HashSet<&'a str>,
+    /// Modules and namespaces by the family of their language, as a path names a module of one.
+    modules: HashSet<(CodeFamily, &'a str)>,
 }
 
 impl<'a> Resolver<'a> {
@@ -58,7 +64,7 @@ impl<'a> Resolver<'a> {
                 .or_default()
                 .push(symbol);
             if matches!(symbol.kind, SymbolKind::Module | SymbolKind::Namespace) {
-                modules.insert(symbol.qualified_name.as_str());
+                modules.insert((symbol.language.family(), symbol.qualified_name.as_str()));
             }
             // a method is reached through its type, never by its bare name
             if symbol.kind != SymbolKind::Method {
@@ -75,6 +81,16 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// The first fitting symbol at `path`.
+    fn at(&self, path: &str, fits: impl Fn(&SymbolRef) -> bool) -> Option<SymbolId> {
+        self.by_path
+            .get(path)?
+            .iter()
+            .filter(|symbol| fits(symbol))
+            .map(|symbol| symbol.id)
+            .min()
+    }
+
     /// The symbol at the path of a reference, else the only fitting one; no path on a call, none.
     #[must_use]
     pub fn resolve(
@@ -88,18 +104,20 @@ impl<'a> Resolver<'a> {
         let fits =
             |symbol: &SymbolRef| symbol.language.family() == family && accepts(kind, symbol.kind);
         if let Some(path) = path {
-            if let Some(found) = self.by_path.get(path).and_then(|symbols| {
-                symbols
-                    .iter()
-                    .filter(|symbol| fits(symbol))
-                    .map(|symbol| symbol.id)
-                    .min()
-            }) {
+            if path.contains(PATH_ALTERNATIVES_SEPARATOR) {
+                return path
+                    .split(PATH_ALTERNATIVES_SEPARATOR)
+                    .find_map(|alternative| self.at(alternative, fits))
+                    .map(|found| (found, Resolution::Exact));
+            }
+            if let Some(found) = self.at(path, fits) {
                 return Some((found, Resolution::Exact));
             }
-            let reexport = path
-                .rsplit_once("::")
-                .is_some_and(|(module, _)| self.modules.contains(module));
+            // a module may hand on what another one defines, except in C#, where a path is final
+            let reexport = family != CodeFamily::CSharp
+                && path
+                    .rsplit_once("::")
+                    .is_some_and(|(module, _)| self.modules.contains(&(family, module)));
             if !reexport {
                 return None;
             }
@@ -390,5 +408,61 @@ mod tests {
         assert_eq!(find(CodeLanguage::Python), by_name(41));
         assert_eq!(find(RUST), by_name(42));
         assert_eq!(find(CodeLanguage::Tsx), None);
+    }
+
+    #[test]
+    fn alternative_paths_are_tried_in_order_and_never_fall_back_to_a_name() {
+        let csharp = CodeLanguage::CSharp;
+        let symbols = vec![
+            in_language(50, SymbolKind::Namespace, "Acme.Billing", csharp),
+            in_language(51, SymbolKind::Class, "Acme.Core::Base", csharp),
+            in_language(52, SymbolKind::Class, "Acme.Domain::Task", csharp),
+            in_language(53, SymbolKind::Class, "Acme::Base", csharp),
+        ];
+        let resolver = Resolver::new(&symbols);
+        let find = |path: &str| resolver.resolve(csharp, EdgeKind::Extends, "Base", Some(path));
+        let exact = |id| Some((SymbolId::new(id), Resolution::Exact));
+        assert_eq!(
+            find("Acme.Billing::Base|Acme::Base|Acme.Core::Base"),
+            exact(53)
+        );
+        assert_eq!(
+            find("Acme.Billing::Base|Acme.Core::Base|Acme::Base"),
+            exact(51)
+        );
+        assert_eq!(find("Acme.Billing::Base"), None, "a path in C# is final");
+        let task = |path: &str| resolver.resolve(csharp, EdgeKind::UsesType, "Task", Some(path));
+        assert_eq!(
+            task("Acme.Billing::Task|Acme::Task"),
+            None,
+            "a class of the name in another namespace is not one of the alternatives"
+        );
+        assert_eq!(task("Acme.Domain::Task|Acme::Task"), exact(52));
+    }
+
+    #[test]
+    fn a_module_hands_on_names_only_within_the_family_of_its_language() {
+        let python = CodeLanguage::Python;
+        let symbols = vec![
+            symbol(60, SymbolKind::Module, "app::notes"),
+            in_language(61, SymbolKind::Class, "web/entry::Entry", CodeLanguage::Tsx),
+            in_language(62, SymbolKind::Class, "app.models::Entry", python),
+        ];
+        let resolver = Resolver::new(&symbols);
+        // `app::notes` is a module of Rust, so it does not open a Python path
+        assert_eq!(
+            resolver.resolve(
+                python,
+                EdgeKind::UsesType,
+                "Entry",
+                Some("app::notes::Entry")
+            ),
+            None
+        );
+        assert_eq!(
+            resolver.resolve(RUST, EdgeKind::UsesType, "Entry", Some("app::notes::Entry")),
+            None,
+            "nothing of Rust is called Entry"
+        );
     }
 }

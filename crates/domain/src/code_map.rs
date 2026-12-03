@@ -429,7 +429,7 @@ pub struct ParsedEdge {
     pub kind: EdgeKind,
     /// The name looked up when the exact path is unknown; a path when no name may match.
     pub target_name: String,
-    /// Qualified name of the target when the file tells where it lives.
+    /// Qualified name of the target when the file tells where it lives, or several joined by `|`.
     pub target_path: Option<String>,
     pub line: u32,
 }

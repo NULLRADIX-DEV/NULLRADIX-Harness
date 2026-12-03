@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use nullradix_domain::{
-    DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, ParsedEdge, ParsedFile, ParsedSymbol,
-    QUALIFIED_NAME_MAX, SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolKind,
-    clamp_chars,
+    DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, PATH_ALTERNATIVES_SEPARATOR, ParsedEdge,
+    ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, SIGNATURE_MAX, SYMBOL_NAME_MAX,
+    SYMBOLS_PER_FILE_MAX, SymbolKind, clamp_chars,
 };
 use tree_sitter::Node;
 
@@ -160,8 +160,8 @@ pub(crate) struct ImportTarget<'a> {
     /// A name inside the module; none when the import names the module itself.
     pub item: Option<&'a str>,
     pub local: bool,
-    /// What separates the segments of a module name.
-    pub separator: char,
+    /// What ends the last segment of a module name.
+    pub separators: &'a [char],
 }
 
 impl ImportTarget<'_> {
@@ -171,18 +171,47 @@ impl ImportTarget<'_> {
             module,
             item,
             local,
-            separator,
+            separators,
         } = *self;
         match (item, local) {
             (Some(item), true) => (item.to_owned(), Some(format!("{module}::{item}"))),
             (Some(item), false) => (format!("{module}::{item}"), None),
             (None, true) => (
-                module.rsplit(separator).next().unwrap_or(module).to_owned(),
+                module
+                    .rsplit(separators)
+                    .next()
+                    .unwrap_or(module)
+                    .to_owned(),
                 Some(module.to_owned()),
             ),
             (None, false) => (module.to_owned(), None),
         }
     }
+}
+
+/// Alternatives one reference may stand for.
+const ALTERNATIVES_MAX: usize = 12;
+
+/// The paths as one, most likely first; as many as fit a path of an edge, each once.
+pub(crate) fn alternatives(paths: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut joined = String::new();
+    let mut count = 0;
+    let mut seen = HashSet::new();
+    for path in paths {
+        if count >= ALTERNATIVES_MAX || !seen.insert(path.clone()) {
+            continue;
+        }
+        let length = joined.chars().count() + path.chars().count() + 1;
+        if count > 0 && length > QUALIFIED_NAME_MAX {
+            break;
+        }
+        if count > 0 {
+            joined.push(PATH_ALTERNATIVES_SEPARATOR);
+        }
+        joined.push_str(&path);
+        count += 1;
+    }
+    (count > 0).then_some(joined)
 }
 
 /// Every child of a node.
@@ -465,31 +494,35 @@ mod tests {
 
     #[test]
     fn an_import_is_stored_by_its_item_or_module_and_a_path_only_when_it_is_ours() {
-        let stored = |module, item, local, separator| {
+        let stored = |module, item, local, separators: &[char]| {
             ImportTarget {
                 module,
                 item,
                 local,
-                separator,
+                separators,
             }
             .stored()
         };
         assert_eq!(
-            stored("a/b", Some("x"), true, '/'),
+            stored("a/b", Some("x"), true, &['/']),
             ("x".to_owned(), Some("a/b::x".to_owned()))
         );
         assert_eq!(
-            stored("a/b", Some("x"), false, '/'),
+            stored("a/b", Some("x"), false, &['/']),
             ("a/b::x".to_owned(), None)
         );
         assert_eq!(
-            stored("a/b", None, true, '/'),
+            stored("a/b", None, true, &['/']),
             ("b".to_owned(), Some("a/b".to_owned()))
         );
         assert_eq!(
-            stored("a.b", None, true, '.'),
+            stored("a.b", None, true, &['.']),
             ("b".to_owned(), Some("a.b".to_owned()))
         );
-        assert_eq!(stored("a.b", None, false, '.'), ("a.b".to_owned(), None));
+        assert_eq!(stored("a.b", None, false, &['.']), ("a.b".to_owned(), None));
+        assert_eq!(
+            stored("services/b/app", None, true, &['.', '/']),
+            ("app".to_owned(), Some("services/b/app".to_owned()))
+        );
     }
 }

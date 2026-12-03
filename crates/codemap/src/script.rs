@@ -392,7 +392,7 @@ impl<'s> Extractor<'s> {
                 module: &module,
                 item: imported,
                 local,
-                separator: '/',
+                separators: &['/'],
             };
             self.sink.add_import(ctx.owner, &target, item.line);
         }
@@ -405,7 +405,7 @@ impl<'s> Extractor<'s> {
             module: &module,
             item: imported,
             local,
-            separator: '/',
+            separators: &['/'],
         };
         self.sink.add_import(ctx.owner, &target, line);
     }

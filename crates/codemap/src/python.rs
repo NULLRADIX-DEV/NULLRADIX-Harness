@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use nullradix_domain::{
-    CodePackage, EdgeKind, ParsedFile, SymbolKind, python_import, python_module,
+    CodePackage, EdgeKind, ParsedFile, SymbolKind, python_absolute, python_import, python_module,
 };
 use tree_sitter::{Node, Tree};
 
 use crate::common::{
-    ImportTarget, NewSymbol, Next, Sink, Visit, children, line_at, named_children, walk,
+    ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, children, line_at, named_children,
+    walk,
 };
 
 /// What an import binds a local name to.
@@ -51,8 +52,6 @@ struct Extractor<'s> {
     sink: Sink<'s>,
     path: &'s str,
     roots: &'s [CodePackage],
-    /// The names of the top-level packages of the repository.
-    local_roots: HashSet<&'s str>,
     module: String,
     bindings: HashMap<String, Binding>,
     declared: HashSet<String>,
@@ -72,7 +71,6 @@ pub(crate) fn extract(
         sink: Sink::new(source),
         path,
         roots,
-        local_roots: roots.iter().map(|root| root.name.as_str()).collect(),
         module: module.clone(),
         bindings: HashMap::new(),
         declared: HashSet::new(),
@@ -104,6 +102,41 @@ pub(crate) fn extract(
     Some(extractor.sink.finish())
 }
 
+/// Classes of the language that are no reference to a class of the repository.
+const BUILTIN_CLASSES: [&str; 31] = [
+    "BaseException",
+    "Exception",
+    "ArithmeticError",
+    "AssertionError",
+    "AttributeError",
+    "EOFError",
+    "ImportError",
+    "IndexError",
+    "KeyError",
+    "LookupError",
+    "MemoryError",
+    "NameError",
+    "NotImplementedError",
+    "OSError",
+    "OverflowError",
+    "RecursionError",
+    "RuntimeError",
+    "StopIteration",
+    "SyntaxError",
+    "SystemError",
+    "TimeoutError",
+    "TypeError",
+    "UnicodeError",
+    "ValueError",
+    "ZeroDivisionError",
+    "Warning",
+    "UserWarning",
+    "DeprecationWarning",
+    "RuntimeWarning",
+    "FileNotFoundError",
+    "PermissionError",
+];
+
 /// Whether a name is written like a constant: capitals, digits and underscores.
 fn is_constant_name(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_uppercase())
@@ -129,21 +162,37 @@ fn path_suffix(parts: &[&str]) -> String {
     })
 }
 
+/// The paths of `name` when the first names of `rest` may be modules below `module`.
+fn module_splits(module: &str, rest: &[&str], name: &str) -> Vec<String> {
+    // the longest module first, then what is left of the chain as members of it
+    (0..=rest.len())
+        .rev()
+        .map(|modules| {
+            let (inside, members) = rest.split_at(modules);
+            let owner = std::iter::once(module)
+                .chain(inside.iter().copied())
+                .collect::<Vec<_>>()
+                .join(".");
+            format!("{owner}{}::{name}", path_suffix(members))
+        })
+        .collect()
+}
+
 /// `name` reached through `rest` below what an import bound.
 fn member_of_import(binding: &Binding, rest: &[&str], name: &str) -> (String, Option<String>) {
     let inner = path_suffix(rest);
     match (&binding.imported, binding.local) {
-        (Imported::Module, true) => {
-            let module = std::iter::once(binding.module.as_str())
-                .chain(rest.iter().copied())
-                .collect::<Vec<_>>()
-                .join(".");
-            (name.to_owned(), Some(format!("{module}::{name}")))
-        }
-        (Imported::Named(item), true) => (
+        (Imported::Module, true) => (
             name.to_owned(),
-            Some(format!("{}::{item}{inner}::{name}", binding.module)),
+            alternatives(module_splits(&binding.module, rest, name)),
         ),
+        (Imported::Named(item), true) => {
+            // an item of a package is something it defines or one of its modules
+            let defined = format!("{}::{item}{inner}::{name}", binding.module);
+            let module = format!("{}.{item}", binding.module);
+            let paths = std::iter::once(defined).chain(module_splits(&module, rest, name));
+            (name.to_owned(), alternatives(paths))
+        }
         (Imported::Module, false) => (format!("{}{inner}::{name}", binding.module), None),
         (Imported::Named(item), false) => {
             (format!("{}::{item}{inner}::{name}", binding.module), None)
@@ -156,11 +205,12 @@ impl<'s> Extractor<'s> {
         self.sink.text(node)
     }
 
-    fn is_local(&self, module: &str) -> bool {
-        module
-            .split('.')
-            .next()
-            .is_some_and(|first| self.local_roots.contains(first))
+    /// The module an absolute import names, and whether it is one of the repository.
+    fn absolute(&self, dotted: &str) -> (String, bool) {
+        match python_absolute(self.path, self.roots, dotted) {
+            Some(module) => (module, true),
+            None => (dotted.to_owned(), false),
+        }
     }
 
     /// The first line of the string a body starts with.
@@ -240,8 +290,7 @@ impl<'s> Extractor<'s> {
     /// The module a `from` import names and whether it is one of the repository.
     fn imported_module(&self, node: Node<'_>) -> Option<(String, bool)> {
         if node.kind() != "relative_import" {
-            let module = self.text(node);
-            return Some((module.to_owned(), self.is_local(module)));
+            return Some(self.absolute(self.text(node)));
         }
         let mut level = 0;
         let mut module = "";
@@ -279,21 +328,23 @@ impl<'s> Extractor<'s> {
             let Some(module) = dotted.map(|dotted| self.text(dotted)) else {
                 continue;
             };
-            let local = self.is_local(module);
+            let (qualified, local) = self.absolute(module);
             // `import a.b` binds `a`, `import a.b as c` binds `c` to the whole module
             let first = module.split('.').next().unwrap_or(module);
-            let (bound, bound_module) =
-                alias.map_or((first, first), |alias| (self.text(alias), module));
+            let (bound, bound_module) = match alias {
+                Some(alias) => (self.text(alias), qualified.clone()),
+                None => (first, self.absolute(first).0),
+            };
             items.push(ImportItem {
                 bound: Some((
                     bound.to_owned(),
                     Binding {
-                        module: bound_module.to_owned(),
+                        module: bound_module,
                         local,
                         imported: Imported::Module,
                     },
                 )),
-                module: module.to_owned(),
+                module: qualified,
                 item: None,
                 local,
                 line,
@@ -362,7 +413,7 @@ impl<'s> Extractor<'s> {
             module: &binding.module,
             item: Some(item),
             local: binding.local,
-            separator: '.',
+            separators: &['.', '/'],
         };
         Some(target.stored())
     }
@@ -445,7 +496,7 @@ impl<'s> Extractor<'s> {
                 module: &item.module,
                 item: item.item.as_deref(),
                 local: item.local,
-                separator: '.',
+                separators: &['.', '/'],
             };
             self.sink.add_import(ctx.owner, &target, item.line);
         }
@@ -477,8 +528,10 @@ impl<'s> Extractor<'s> {
     /// A class name nothing explains: looked up by its name, unless it is a builtin.
     fn bare_name(&self, node: Node<'_>) -> Option<(String, Option<String>)> {
         let name = self.text(node);
-        (node.kind() == "identifier" && name.starts_with(char::is_uppercase))
-            .then(|| (name.to_owned(), None))
+        (node.kind() == "identifier"
+            && name.starts_with(char::is_uppercase)
+            && !BUILTIN_CLASSES.contains(&name))
+        .then(|| (name.to_owned(), None))
     }
 
     /// An edge from a class to a base class.
@@ -674,6 +727,8 @@ impl<'t> Visit<'t> for Extractor<'_> {
                     None => Next::Children(ctx),
                 }
             }
+            // a class below a function has a `self` of its own, which is not the outer class
+            "class_definition" if ctx.in_fn => Next::Children(Ctx { class: None, ..ctx }),
             "class_definition" | "function_definition" if !ctx.in_fn => {
                 self.definition(node, ctx, Vec::new())
             }
