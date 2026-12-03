@@ -13,6 +13,7 @@ export function summary(overrides: Partial<MemorySummary> = {}): MemorySummary {
     state: 'active',
     title: 'Use pnpm',
     excerpt: 'Run pnpm install before anything else.',
+    summary: 'Run pnpm install before anything else.',
     tags: [],
     always: false,
     origin: 'person',

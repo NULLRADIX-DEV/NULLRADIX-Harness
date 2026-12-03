@@ -46,6 +46,7 @@ describe('MemoryPage list', () => {
             origin: 'agent',
             proposedBy: 'run:abc',
             excerpt: 'Small PRs merge faster.',
+            summary: 'Small PRs merge faster.',
           }),
         ]),
     });
