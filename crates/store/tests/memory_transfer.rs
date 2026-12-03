@@ -434,8 +434,13 @@ async fn an_empty_installation_exports_a_document_without_entries() {
     assert_eq!(marker_lines(&text), 0);
     let report = fx.memory.import(&PERSON, text.into_bytes()).await.unwrap();
     assert_eq!(
-        report.added + report.updated + report.unchanged + report.skipped,
-        0
+        (
+            report.added,
+            report.updated,
+            report.unchanged,
+            report.skipped
+        ),
+        (0, 0, 0, 1)
     );
 }
 
@@ -853,7 +858,7 @@ async fn only_a_title_or_a_well_formed_block_makes_a_document_an_export() {
             report.unchanged,
             report.updated
         ),
-        (0, 0, 0, 0)
+        (0, 1, 0, 0)
     );
     assert_eq!(summaries(&fx).await.len(), 2);
 }
@@ -904,4 +909,168 @@ async fn a_bad_target_scope_or_name_is_a_field_problem() {
     assert_eq!(over.code(), "memory-import-name-invalid");
     assert_eq!(over.fields()[0].field, "name");
     assert_eq!(summaries(&fx).await.len(), 1);
+}
+
+const IN_ARC: &str = "\"scope\":\"project\",\"project\":\"ARC\"";
+const EVERYWHERE: &str = "\"scope\":\"global\"";
+
+fn block(id: &str, place: &str, title: &str, body: &str) -> String {
+    format!(
+        "<!-- memory {{\"id\":\"{id}\",{place},\"kind\":\"knowledge\",\"title\":\"{title}\"}} -->\n{body}\n<!-- /memory -->\n"
+    )
+}
+
+async fn copy_of_moves(fx: &Fixture) -> (String, String) {
+    let original = create(fx, &entry("global", "knowledge", "Moves", "x")).await;
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
+    let in_project = into("project", Some("ARC"), None);
+    assert_eq!(plain(fx, &text, &in_project).await.added, 1);
+    let copy = summaries(fx)
+        .await
+        .into_iter()
+        .map(|item| item.id.to_string())
+        .find(|id| *id != original)
+        .unwrap();
+    (original, copy)
+}
+
+#[tokio::test]
+async fn a_copy_and_its_original_in_one_document_never_overwrite_the_persons_edit() {
+    let fx = fixture().await;
+    let (original, copy) = copy_of_moves(&fx).await;
+    let version = fx
+        .memory
+        .get(&PERSON, &copy)
+        .await
+        .unwrap()
+        .entry
+        .record()
+        .version;
+    fx.memory
+        .update(
+            &PERSON,
+            &copy,
+            &nullradix_app::memory::MemoryPatch {
+                body: Some(String::from("mine")),
+                ..Default::default()
+            },
+            version,
+        )
+        .await
+        .unwrap();
+    let c = block(&copy, IN_ARC, "Moves", "mine");
+    let x = block(&original, EVERYWHERE, "Moves", "x");
+    for doc in [format!("{c}{x}"), format!("{x}{c}")] {
+        let report = plain(&fx, &doc, &into("project", Some("ARC"), None)).await;
+        assert_eq!(
+            (
+                report.added,
+                report.updated,
+                report.unchanged,
+                report.skipped
+            ),
+            (0, 0, 1, 1),
+            "{doc}"
+        );
+        assert_eq!(body_of(&fx, &copy).await, "mine");
+        assert_eq!(body_of(&fx, &original).await, "x");
+    }
+    assert_eq!(summaries(&fx).await.len(), 2);
+}
+
+#[tokio::test]
+async fn two_blocks_of_one_id_write_it_once() {
+    let fx = fixture().await;
+    let id = "00000000-0000-0000-0000-0000000000b1";
+    let doc = format!(
+        "{}{}",
+        block(id, EVERYWHERE, "First", "one"),
+        block(id, EVERYWHERE, "Second", "two")
+    );
+    let report = plain(&fx, &doc, &ImportOptions::default()).await;
+    assert_eq!((report.added, report.updated, report.skipped), (1, 0, 1));
+    assert_eq!(body_of(&fx, id).await, "one");
+}
+
+#[tokio::test]
+async fn a_rejected_original_is_skipped_also_when_a_target_asks_for_a_copy() {
+    let fx = fixture().await;
+    let agent = MemoryActor::Agent {
+        proposer: Some(String::from("run:r1")),
+    };
+    let rejected = fx
+        .memory
+        .create(&agent, &entry("global", "rule", "No", "d"))
+        .await
+        .unwrap();
+    let id = rejected.entry.id().to_string();
+    fx.memory
+        .reject(&PERSON, &id, None, rejected.entry.record().version)
+        .await
+        .unwrap();
+    let doc = block(&id, EVERYWHERE, "No", "d");
+    let report = plain(&fx, &doc, &into("project", Some("ARC"), None)).await;
+    assert_eq!((report.added, report.updated, report.skipped), (0, 0, 1));
+    let copies = summaries(&fx).await;
+    assert!(copies.iter().all(|item| item.scope.project().is_none()));
+}
+
+#[tokio::test]
+async fn an_entry_that_now_lives_in_the_target_is_updated_in_place() {
+    let fx = fixture().await;
+    let original = create(&fx, &entry("global", "knowledge", "Moves", "x")).await;
+    let version = fx
+        .memory
+        .get(&PERSON, &original)
+        .await
+        .unwrap()
+        .entry
+        .record()
+        .version;
+    fx.memory
+        .update(
+            &PERSON,
+            &original,
+            &nullradix_app::memory::MemoryPatch {
+                scope: Some(ScopeInput {
+                    scope: String::from("project"),
+                    project: Some(String::from("ARC")),
+                    board: None,
+                }),
+                ..Default::default()
+            },
+            version,
+        )
+        .await
+        .unwrap();
+    let doc = block(&original, EVERYWHERE, "Moves", "new");
+    let report = plain(&fx, &doc, &into("project", Some("ARC"), None)).await;
+    assert_eq!((report.added, report.updated, report.skipped), (0, 1, 0));
+    assert_eq!(body_of(&fx, &original).await, "new");
+    assert_eq!(summaries(&fx).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_missing_entry_keeps_its_id_when_the_block_names_the_target_and_else_gets_a_copy_id() {
+    let fx = fixture().await;
+    let in_project = into("project", Some("ARC"), None);
+    let here = "00000000-0000-0000-0000-0000000000c1";
+    let report = plain(&fx, &block(here, IN_ARC, "Here", "a"), &in_project).await;
+    assert_eq!(report.added, 1);
+    assert_eq!(body_of(&fx, here).await, "a");
+    let elsewhere = "00000000-0000-0000-0000-0000000000c2";
+    let report = plain(
+        &fx,
+        &block(elsewhere, EVERYWHERE, "There", "b"),
+        &in_project,
+    )
+    .await;
+    assert_eq!(report.added, 1);
+    let ids: Vec<String> = summaries(&fx)
+        .await
+        .into_iter()
+        .map(|item| item.id.to_string())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(!ids.iter().any(|id| id == elsewhere));
 }

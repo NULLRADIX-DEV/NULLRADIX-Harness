@@ -376,12 +376,13 @@ function ImportDialog({
       failed: 0,
       firstError: null,
     };
-    const fail = (key: string, message: string) => {
+    const succeeded = new Set<string>();
+    const fail = (path: string, message: string) => {
       outcome.failed += 1;
-      outcome.firstError ??= `${key}: ${message}`;
+      outcome.firstError ??= `${path}: ${message}`;
     };
     setTargetError(null);
-    for (const [index, { path, file }] of picked.entries()) {
+    for (const [index, { key, path, file }] of picked.entries()) {
       setProgress(index + 1);
       if (file.size > IMPORT_MAX_BYTES) {
         fail(path, MESSAGES['memory-import-too-large']);
@@ -393,6 +394,7 @@ function ImportDialog({
         outcome.report.updated += done.updated;
         outcome.report.unchanged += done.unchanged;
         outcome.report.skipped += done.skipped;
+        succeeded.add(key);
       } catch (error) {
         const refused =
           fieldError(error, 'scope') ?? fieldError(error, 'project') ?? fieldError(error, 'board');
@@ -401,7 +403,8 @@ function ImportDialog({
           setTargetError(refused);
           setProgress(null);
           void refresh();
-          // what went through before the refusal is reported all the same
+          // what went through is reported and not sent again on a retry
+          setPicked((current) => current.filter((item) => !succeeded.has(item.key)));
           if (index > 0) onReport({ ...outcome, files: index });
           return;
         }

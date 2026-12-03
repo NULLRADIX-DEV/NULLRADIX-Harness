@@ -600,11 +600,11 @@ describe('MemorySourcesSection', () => {
 
   it('reports what went through before a refused target stopped the import', async () => {
     let calls = 0;
-    fakeApi(
+    const api = fakeApi(
       importApi({
         'POST /api/v1/memory/import': () => {
           calls += 1;
-          return calls === 1
+          return calls !== 2
             ? json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 })
             : problem(422, 'memory-scope-invalid', 'scope', [
                 { field: 'board', message: 'there is no board' },
@@ -624,6 +624,17 @@ describe('MemorySourcesSection', () => {
     expect(
       await panel.findByText('Imported: 1 added, 0 updated, 0 unchanged, 0 skipped.'),
     ).toBeInTheDocument();
+    expect(dialog.getByText('1 file selected')).toBeInTheDocument();
+    expect(dialog.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['b.md']);
+    await choose(dialog.getByRole('combobox', { name: 'Target' }), 'Everywhere');
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    const names = api
+      .requests('POST /api/v1/memory/import')
+      .map((request) => new URL(request.url).searchParams.get('name'));
+    expect(names).toEqual(['a.md', 'b.md', 'b.md']);
   });
 
   it('says an export is too large and where to narrow it', async () => {

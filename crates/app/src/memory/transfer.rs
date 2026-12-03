@@ -1,7 +1,7 @@
 //! Markdown export and import of memory entries.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nullradix_domain::{
     Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryScope,
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{MemoryActor, MemoryService, MemoryView, ScopeFilter, ScopeInput, field};
+use super::{MemoryActor, MemoryService, MemoryView, MemoryWrite, ScopeFilter, ScopeInput, field};
 use crate::{AppError, Change};
 
 /// Largest import document in bytes.
@@ -248,6 +248,13 @@ struct Prepared {
     draft: MemoryDraft,
     /// A plain file brings its title and text only; the rest stays as the person left it.
     text_only: bool,
+    /// Under a target scope: the id of the copy, and whether the block itself names the target.
+    copy: Option<Copy>,
+}
+
+struct Copy {
+    id: Id<MemoryEntry>,
+    declared_here: bool,
 }
 
 type ScopeKey = (String, Option<String>, Option<String>);
@@ -341,7 +348,57 @@ fn plain_entry(
         id: scoped_id(scope, &key),
         draft,
         text_only: true,
+        copy: None,
     }))
+}
+
+/// What an import sets on an entry that exists: a plain file brings its title and text only.
+fn changes_of(draft: MemoryDraft, text_only: bool) -> MemoryChanges {
+    if text_only {
+        return MemoryChanges {
+            title: Some(draft.title),
+            body: Some(draft.body),
+            ..MemoryChanges::default()
+        };
+    }
+    MemoryChanges {
+        scope: Some(draft.scope),
+        kind: Some(draft.kind),
+        title: Some(draft.title),
+        body: Some(draft.body),
+        tags: Some(draft.tags),
+        always: Some(draft.always),
+        validity: Some(draft.validity),
+    }
+}
+
+/// Where each entry goes: its own id, or under a target the id of its copy; rejected ones drop out.
+async fn resolve(
+    write: &mut dyn MemoryWrite,
+    entries: Vec<Prepared>,
+    skipped: &mut u64,
+) -> Result<Vec<(Id<MemoryEntry>, bool, Prepared)>, AppError> {
+    let mut resolved = Vec::with_capacity(entries.len());
+    for mut entry in entries {
+        let Some(copy) = entry.copy.take() else {
+            resolved.push((entry.id, true, entry));
+            continue;
+        };
+        let current = write.entry(entry.id).await?;
+        if current
+            .as_ref()
+            .is_some_and(|current| current.record().state == MemoryState::Rejected)
+        {
+            *skipped += 1;
+            continue;
+        }
+        // the entry itself when it lives in the target now or, if it is new, names the target
+        let direct = current.map_or(copy.declared_here, |current| {
+            current.record().scope == entry.draft.scope
+        });
+        resolved.push((if direct { entry.id } else { copy.id }, direct, entry));
+    }
+    Ok(resolved)
 }
 
 impl MemoryService {
@@ -424,11 +481,16 @@ impl MemoryService {
             return Ok(None);
         };
         let own = self.imported_scope(cache, &fields).await?;
-        // a target other than the block's own scope gets a copy, the original stays
-        let (scope, id) = match (target, own) {
-            (Some(target), Some(own)) if target == own => (target, id),
-            (Some(target), _) => (target, scoped_id(target, &format!("id:{id}"))),
-            (None, Some(own)) => (own, id),
+        // under a target the write decides between the entry and a copy of it
+        let (scope, copy) = match (target, own) {
+            (Some(target), own) => (
+                target,
+                Some(Copy {
+                    id: scoped_id(target, &format!("id:{id}")),
+                    declared_here: own == Some(target),
+                }),
+            ),
+            (None, Some(own)) => (own, None),
             (None, None) => return Ok(None),
         };
         let Ok(validity) = Validity::new(
@@ -450,6 +512,7 @@ impl MemoryService {
             id,
             draft,
             text_only: false,
+            copy,
         }))
     }
 
@@ -499,7 +562,9 @@ impl MemoryService {
             Document::Plain(Ok(Some(entry))) => entries.push(entry),
             Document::Plain(Ok(None)) => report.skipped += 1,
             Document::Export(parsed) => {
-                report.skipped = parsed.damaged;
+                // a title with nothing under it still shows that the import saw the file
+                let hollow = parsed.blocks.is_empty() && parsed.damaged == 0;
+                report.skipped = parsed.damaged + u64::from(hollow);
                 let mut cache = HashMap::new();
                 for block in parsed.blocks {
                     match self.prepared(&mut cache, target, block).await? {
@@ -512,12 +577,26 @@ impl MemoryService {
         let now = self.clock.now();
         let mut write = self.repository.begin().await?;
         let mut last: Option<Change> = None;
-        for Prepared {
+        let resolved = resolve(write.as_mut(), entries, &mut report.skipped).await?;
+        // an entry that keeps its id beats a copy of another one that derives the same id
+        let direct: HashSet<Id<MemoryEntry>> = resolved
+            .iter()
+            .filter(|(_, direct, _)| *direct)
+            .map(|(id, _, _)| *id)
+            .collect();
+        let mut written = HashSet::new();
+        for (
             id,
-            draft,
-            text_only,
-        } in entries
+            is_direct,
+            Prepared {
+                draft, text_only, ..
+            },
+        ) in resolved
         {
+            if (!is_direct && direct.contains(&id)) || !written.insert(id) {
+                report.skipped += 1;
+                continue;
+            }
             let change = match write.entry(id).await? {
                 None => {
                     report.added += 1;
@@ -528,23 +607,7 @@ impl MemoryService {
                     None
                 }
                 Some(current) => {
-                    let changes = if text_only {
-                        MemoryChanges {
-                            title: Some(draft.title),
-                            body: Some(draft.body),
-                            ..MemoryChanges::default()
-                        }
-                    } else {
-                        MemoryChanges {
-                            scope: Some(draft.scope),
-                            kind: Some(draft.kind),
-                            title: Some(draft.title),
-                            body: Some(draft.body),
-                            tags: Some(draft.tags),
-                            always: Some(draft.always),
-                            validity: Some(draft.validity),
-                        }
-                    };
+                    let changes = changes_of(draft, text_only);
                     let next = current
                         .edited(changes, now)
                         .map_err(|error| super::memory_invalid(&error))?;
