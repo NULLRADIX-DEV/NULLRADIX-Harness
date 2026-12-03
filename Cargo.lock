@@ -1652,6 +1652,7 @@ dependencies = [
  "getrandom",
  "nullradix-domain",
  "parking_lot 0.13.0",
+ "poly1305",
  "regex",
  "serde",
  "serde_json",
@@ -2033,6 +2034,7 @@ checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
 dependencies = [
  "cpufeatures",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]

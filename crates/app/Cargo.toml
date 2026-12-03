@@ -15,6 +15,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 nullradix-domain.workspace = true
 parking_lot.workspace = true
+poly1305.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

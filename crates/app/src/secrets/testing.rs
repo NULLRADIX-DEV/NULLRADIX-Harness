@@ -2,27 +2,11 @@
 
 use async_trait::async_trait;
 
-use super::vault::{DataKey, DataKeyProvider, KeyError, VaultId};
 use super::{SecretStore, SecretValue, secret_store_failed};
 use crate::AppError;
 
 fn unreachable_store() -> AppError {
     secret_store_failed(std::io::Error::other("secret store unreachable"))
-}
-
-/// Key provider whose every call fails like an unreachable secret store.
-#[derive(Debug, Default)]
-pub struct FailingKeys;
-
-#[async_trait]
-impl DataKeyProvider for FailingKeys {
-    async fn load(&self, _vault_id: &VaultId) -> Result<DataKey, KeyError> {
-        Err(KeyError::Store(unreachable_store()))
-    }
-
-    async fn create(&self, _vault_id: &VaultId, _key: &DataKey) -> Result<(), KeyError> {
-        Err(KeyError::Store(unreachable_store()))
-    }
 }
 
 /// Secret store whose every call fails.

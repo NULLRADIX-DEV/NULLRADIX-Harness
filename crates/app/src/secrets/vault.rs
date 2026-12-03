@@ -45,6 +45,8 @@ pub enum VaultError {
 pub enum KeyError {
     #[error("the data key is not in the secret store")]
     Missing,
+    #[error("a data key for this vault is already stored")]
+    Exists,
     #[error("the stored data key is not valid base64")]
     NotBase64,
     #[error("the stored data key does not have {KEY_LEN} bytes")]
@@ -65,12 +67,16 @@ impl DataKey {
     }
 
     pub fn from_slice(bytes: &[u8]) -> Result<Self, KeyError> {
-        let bytes: [u8; KEY_LEN] = bytes.try_into().map_err(|_| KeyError::WrongLength)?;
-        Ok(Self(Zeroizing::new(bytes)))
+        if bytes.len() != KEY_LEN {
+            return Err(KeyError::WrongLength);
+        }
+        let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+        key.copy_from_slice(bytes);
+        Ok(Self(key))
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
-        XChaCha20Poly1305::new(&Key::from(*self.0))
+        XChaCha20Poly1305::new(<&Key>::from(&*self.0))
     }
 }
 
@@ -172,7 +178,7 @@ impl SecretContext {
 }
 
 /// A secret as stored: the nonce and the ciphertext with its tag.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Sealed {
     nonce: [u8; NONCE_LEN],
     ciphertext: Vec<u8>,
@@ -192,6 +198,15 @@ impl Sealed {
     #[must_use]
     pub fn ciphertext(&self) -> &[u8] {
         &self.ciphertext
+    }
+}
+
+impl fmt::Debug for Sealed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sealed")
+            .field("nonce_len", &self.nonce.len())
+            .field("ciphertext_len", &self.ciphertext.len())
+            .finish()
     }
 }
 
@@ -256,7 +271,7 @@ pub fn open(
 pub trait DataKeyProvider: Send + Sync {
     /// The key of `vault_id`; a key that is not there is `KeyError::Missing`, never a new key.
     async fn load(&self, vault_id: &VaultId) -> Result<DataKey, KeyError>;
-    /// Stores the key of `vault_id`.
+    /// Stores the key of a fresh vault id, not atomically: an existing key is `KeyError::Exists`.
     async fn create(&self, vault_id: &VaultId, key: &DataKey) -> Result<(), KeyError>;
 }
 
@@ -294,9 +309,19 @@ impl DataKeyProvider for SecretStoreKeys {
     }
 
     async fn create(&self, vault_id: &VaultId, key: &DataKey) -> Result<(), KeyError> {
-        let value = SecretValue::new(STANDARD.encode(*key.0));
+        let entry = Self::entry(vault_id);
+        if self
+            .store
+            .get(&entry)
+            .await
+            .map_err(KeyError::Store)?
+            .is_some()
+        {
+            return Err(KeyError::Exists);
+        }
+        let value = SecretValue::new(STANDARD.encode(key.0.as_slice()));
         self.store
-            .put(&Self::entry(vault_id), &value)
+            .put(&entry, &value)
             .await
             .map_err(KeyError::Store)
     }
@@ -308,7 +333,7 @@ mod tests {
 
     use super::*;
     use crate::secrets::MemorySecretStore;
-    use crate::secrets::testing::{FailingKeys, FailingSecretStore, ForgetfulStore};
+    use crate::secrets::testing::{FailingSecretStore, ForgetfulStore};
 
     const TOKEN: &[u8] = b"sk-ant-oat01-plain-token";
 
@@ -619,7 +644,7 @@ mod tests {
     async fn a_stored_value_that_is_not_base64_is_a_typed_error() {
         let store = Arc::new(MemorySecretStore::new());
         let vault_id = VaultId::new([5; VAULT_ID_LEN]);
-        let garbage = "not base64 *secret-looking-bytes*";
+        let garbage = "AAAA~AAA";
         store
             .put(
                 &SecretStoreKeys::entry(&vault_id),
@@ -629,8 +654,9 @@ mod tests {
             .unwrap();
         let error = keys_over(store).load(&vault_id).await.unwrap_err();
         assert!(matches!(error, KeyError::NotBase64));
-        assert!(!error.to_string().contains("secret-looking"));
-        assert!(!format!("{error:?}").contains("secret-looking"));
+        // a wrapped decode error would name the offending symbol, `~` = 126
+        assert!(!error.to_string().contains("126"));
+        assert!(!format!("{error:?}").contains("126"));
     }
 
     #[tokio::test]
@@ -665,17 +691,72 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failing_keys_fail_both_calls() {
-        let keys = FailingKeys;
-        let vault_id = VaultId::new([8; VAULT_ID_LEN]);
-        assert!(matches!(
-            keys.load(&vault_id).await,
-            Err(KeyError::Store(_))
+    async fn an_existing_key_is_never_overwritten() {
+        let keys = keys_over(Arc::new(MemorySecretStore::new()));
+        let vault_id = VaultId::new([7; VAULT_ID_LEN]);
+        keys.create(&vault_id, &key(1)).await.unwrap();
+        let result = keys.create(&vault_id, &key(2)).await;
+        assert!(matches!(result, Err(KeyError::Exists)));
+        let loaded = keys.load(&vault_id).await.unwrap();
+        assert_eq!(
+            open(&loaded, &context(), &sealed()).unwrap().expose(),
+            TOKEN
+        );
+    }
+
+    #[test]
+    fn a_sealed_secret_shows_only_lengths_in_debug_output() {
+        let rendered = format!("{:?}", sealed());
+        assert_eq!(
+            rendered,
+            format!(
+                "Sealed {{ nonce_len: {NONCE_LEN}, ciphertext_len: {} }}",
+                TOKEN.len() + TAG_LEN
+            )
+        );
+    }
+
+    fn hex_bytes(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    // draft-irtf-cfrg-xchacha-03, appendix A.3.1
+    #[test]
+    fn the_cipher_matches_the_xchacha_draft_vector() {
+        let plaintext = hex_bytes(concat!(
+            "4c616469657320616e642047656e746c656d656e206f662074686520636c6173",
+            "73206f66202739393a204966204920636f756c64206f6666657220796f75206f",
+            "6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73",
+            "637265656e20776f756c642062652069742e",
         ));
-        assert!(matches!(
-            keys.create(&vault_id, &key(1)).await,
-            Err(KeyError::Store(_))
+        let aad = hex_bytes("50515253c0c1c2c3c4c5c6c7");
+        let key = DataKey::from_slice(&hex_bytes(
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+        ))
+        .unwrap();
+        let nonce = XNonce::try_from(
+            hex_bytes("404142434445464748494a4b4c4d4e4f5051525354555657").as_slice(),
+        )
+        .unwrap();
+        let expected = hex_bytes(concat!(
+            "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb",
+            "731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b452",
+            "2f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff9",
+            "21f9664c97637da9768812f615c68b13b52e",
+            "c0875924c1c7987947deafd8780acf49",
         ));
+        let mut buffer = plaintext.clone();
+        key.cipher()
+            .encrypt_in_place(&nonce, &aad, &mut buffer)
+            .unwrap();
+        assert_eq!(buffer, expected);
+        key.cipher()
+            .decrypt_in_place(&nonce, &aad, &mut buffer)
+            .unwrap();
+        assert_eq!(buffer, plaintext);
     }
 
     #[test]
