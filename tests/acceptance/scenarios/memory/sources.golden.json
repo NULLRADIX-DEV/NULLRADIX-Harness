@@ -1,0 +1,907 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "file": "<WORK>/docs/a.md",
+    "lines": 0,
+    "name": "a doc folder"
+  },
+  {
+    "file": "<WORK>/docs/sub/b.md",
+    "lines": 0,
+    "name": "a file in a sub folder without heading"
+  },
+  {
+    "file": "<WORK>/docs/.git/ignored.md",
+    "lines": 0,
+    "name": "a file in the git folder is left out"
+  },
+  {
+    "file": "<WORK>/docs/notes.txt",
+    "lines": 0,
+    "name": "a file that is no Markdown is left out"
+  },
+  {
+    "file": "<WORK>/CLAUDE.md",
+    "lines": 0,
+    "name": "a CLAUDE.md"
+  },
+  {
+    "file": "<WORK>/docs2/a.md",
+    "lines": 0,
+    "name": "a second folder with the changed first file only"
+  },
+  {
+    "name": "a relative path is refused",
+    "request": {
+      "body": {
+        "kind": "doc-repo",
+        "path": "docs"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-path-invalid",
+        "detail": "the path must be absolute: a drive and folders, or a slash and folders",
+        "errors": [
+          {
+            "field": "path",
+            "message": "the path must be absolute: a drive and folders, or a slash and folders"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-source-path-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a network path is refused",
+    "request": {
+      "body": {
+        "kind": "doc-repo",
+        "path": "//server/share/docs"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-path-invalid",
+        "detail": "network paths are refused; use a folder on this computer",
+        "errors": [
+          {
+            "field": "path",
+            "message": "network paths are refused; use a folder on this computer"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-source-path-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown kind is refused",
+    "request": {
+      "body": {
+        "kind": "zip",
+        "path": "<WORK>/docs"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-kind-invalid",
+        "detail": "source kind zip is invalid; allowed: claude-md, doc-repo, claude-memory",
+        "errors": [
+          {
+            "field": "kind",
+            "message": "source kind zip is invalid; allowed: claude-md, doc-repo, claude-memory"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-source-kind-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a doc repo for a project",
+    "request": {
+      "body": {
+        "kind": "doc-repo",
+        "path": "<WORK>/docs",
+        "project": "arc",
+        "scope": "project"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "kind": "doc-repo",
+        "lastError": null,
+        "lastSyncedAt": null,
+        "path": "<WORK>/docs",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/memory/sources/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a second source for the same path is a conflict",
+    "request": {
+      "body": {
+        "kind": "claude-memory",
+        "path": "<WORK>/docs"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-exists",
+        "detail": "there is already a memory source for <WORK>/docs",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:memory-source-exists"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a CLAUDE.md source",
+    "request": {
+      "body": {
+        "kind": "claude-md",
+        "path": "<WORK>/CLAUDE.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-3>",
+        "kind": "claude-md",
+        "lastError": null,
+        "lastSyncedAt": null,
+        "path": "<WORK>/CLAUDE.md",
+        "projectId": null,
+        "projectKey": null,
+        "scope": "global",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/memory/sources/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.lastSyncedAt",
+    "name": "the first source finishes its own first sync",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
+    "field": "items.1.lastSyncedAt",
+    "name": "so does the second",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
+    "name": "the sources, oldest first",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "id": "<ID-2>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/docs",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "id": "<ID-3>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the sync after the first one finds the files already in",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 0,
+        "restored": 0,
+        "skipped": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "id": "<ID-2>",
+          "kind": "doc-repo",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/docs",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 1
+        },
+        "truncated": false,
+        "unchanged": 2,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the CLAUDE.md became an always rule when it was added",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-3>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 0,
+        "restored": 0,
+        "skipped": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "id": "<ID-3>",
+          "kind": "claude-md",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/CLAUDE.md",
+          "projectId": null,
+          "projectKey": null,
+          "scope": "global",
+          "updatedAt": "<TIME>",
+          "version": 1
+        },
+        "truncated": false,
+        "unchanged": 1,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "entries from files",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?origin=file"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# House rules\nBe brief.\n",
+            "id": "<ID-4>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "CLAUDE.md",
+            "state": "active",
+            "tags": [],
+            "title": "House rules",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "No heading here.\n",
+            "id": "<ID-5>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "sub/b.md",
+            "state": "active",
+            "tags": [],
+            "title": "b",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "# Alpha\nFirst file.\n",
+            "id": "<ID-6>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "a.md",
+            "state": "active",
+            "tags": [],
+            "title": "Alpha",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "find the first file",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?q=alpha"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "# Alpha\nFirst file.\n",
+            "id": "<ID-6>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "snippet": "# \u0002Alpha\u0003\nFirst file...",
+            "sourcePath": "a.md",
+            "state": "active",
+            "tags": [],
+            "title": "Alpha",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person tags it",
+    "request": {
+      "body": {
+        "always": true,
+        "tags": [
+          "mine"
+        ],
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/<ID-6>"
+    },
+    "response": {
+      "json": {
+        "always": true,
+        "boardId": null,
+        "body": "# Alpha\nFirst file.\n",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-6>",
+        "kind": "doc",
+        "origin": "file",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "sourcePath": "a.md",
+        "state": "active",
+        "tags": [
+          "mine"
+        ],
+        "title": "Alpha",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a sync without changes leaves everything",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 0,
+        "restored": 0,
+        "skipped": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "id": "<ID-2>",
+          "kind": "doc-repo",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/docs",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 1
+        },
+        "truncated": false,
+        "unchanged": 2,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "file": "<WORK>/docs/a.md",
+    "lines": 0,
+    "name": "the file changes"
+  },
+  {
+    "name": "the next sync replaces title and body only",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 0,
+        "restored": 0,
+        "skipped": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "id": "<ID-2>",
+          "kind": "doc-repo",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/docs",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 1
+        },
+        "truncated": false,
+        "unchanged": 1,
+        "updated": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "tags and always stay",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>"
+    },
+    "response": {
+      "json": {
+        "always": true,
+        "boardId": null,
+        "body": "# Alpha v2\nChanged.\n",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-6>",
+        "kind": "doc",
+        "origin": "file",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "sourcePath": "a.md",
+        "state": "active",
+        "tags": [
+          "mine"
+        ],
+        "title": "Alpha v2",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the source moves to a folder without the second file",
+    "request": {
+      "body": {
+        "path": "<WORK>/docs2",
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/sources/<ID-2>"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "kind": "doc-repo",
+        "lastError": null,
+        "lastSyncedAt": "<TIME>",
+        "path": "<WORK>/docs2",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the vanished file archives its entry",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 1,
+        "restored": 0,
+        "skipped": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "id": "<ID-2>",
+          "kind": "doc-repo",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/docs2",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 2
+        },
+        "truncated": false,
+        "unchanged": 1,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a folder that does not exist leaves an error and archives nothing",
+    "request": {
+      "body": {
+        "path": "<WORK>/nowhere",
+        "version": 2
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/sources/<ID-2>"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "kind": "doc-repo",
+        "lastError": null,
+        "lastSyncedAt": "<TIME>",
+        "path": "<WORK>/nowhere",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the sync reports the problem on the source",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 0,
+        "restored": 0,
+        "skipped": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "id": "<ID-2>",
+          "kind": "doc-repo",
+          "lastError": "the path does not exist",
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/nowhere",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 3
+        },
+        "truncated": false,
+        "unchanged": 0,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent may not list sources",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "listing memory sources stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent may not add a source",
+    "request": {
+      "body": {
+        "kind": "doc-repo",
+        "path": "<WORK>/docs2"
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "adding a memory source stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent may not edit a source",
+    "request": {
+      "body": {
+        "version": 3
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/sources/<ID-2>"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "editing a memory source stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent may not sync",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "syncing a memory source stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent may not delete a source",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "DELETE",
+      "path": "/api/v1/memory/sources/<ID-2>?version=3"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "deleting a memory source stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a stale version cannot delete a source",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/sources/<ID-2>?version=1"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "memory source <ID-2> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "the person deletes the source",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/sources/<ID-2>?version=3"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "a deleted source cannot be synced",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-not-found",
+        "detail": "there is no memory source <ID-2>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-source-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "its entries stay",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?origin=file&state=archived"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "No heading here.\n",
+            "id": "<ID-5>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "sub/b.md",
+            "state": "archived",
+            "tags": [],
+            "title": "b",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 2
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  }
+]

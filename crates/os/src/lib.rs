@@ -16,6 +16,7 @@ mod paths;
 mod process;
 mod project_settings;
 mod secrets;
+mod source_walk;
 mod toast;
 #[cfg(windows)]
 mod windows;
@@ -50,4 +51,7 @@ pub use project_settings::{
     LOCAL_SETTINGS, SettingsError, add_git_excludes, enable_plugin, ensure_inside,
 };
 pub use secrets::{FileSecrets, SecretBackend, SecretError, system_secrets};
+pub use source_walk::{
+    ReadText, WalkError, WalkRules, Walked, read_file, read_markdown, walk_markdown,
+};
 pub use toast::show_toast;

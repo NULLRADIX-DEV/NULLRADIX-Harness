@@ -2026,6 +2026,15 @@ mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let memory_sources = Arc::new(nullradix_app::memory_sources::MemorySourceService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            memory.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let prompts = Arc::new(
             nullradix_app::dispatcher_prompts::DispatcherPromptService::new(
                 dispatcher_config.clone(),
@@ -2183,6 +2192,7 @@ mod tests {
                 signal.clone(),
             )),
             memory,
+            memory_sources,
             changes: store,
             signal,
             shutdown: tokio_util::sync::CancellationToken::new(),

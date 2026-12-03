@@ -25,6 +25,7 @@ mod images;
 mod inbox;
 mod known_values;
 mod memory;
+mod memory_sources;
 mod merge_jobs;
 mod notes;
 mod projects;

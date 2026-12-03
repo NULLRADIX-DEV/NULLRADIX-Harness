@@ -1,0 +1,230 @@
+{
+  "title": "Memory sources sync Markdown files into entries, follow changes and refuse agents",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      }
+    },
+    {
+      "name": "a doc folder",
+      "file": { "path": "{{WORK}}/docs/a.md", "text": "# Alpha\nFirst file.\n" }
+    },
+    {
+      "name": "a file in a sub folder without heading",
+      "file": { "path": "{{WORK}}/docs/sub/b.md", "text": "No heading here.\n" }
+    },
+    {
+      "name": "a file in the git folder is left out",
+      "file": { "path": "{{WORK}}/docs/.git/ignored.md", "text": "git internals\n" }
+    },
+    {
+      "name": "a file that is no Markdown is left out",
+      "file": { "path": "{{WORK}}/docs/notes.txt", "text": "plain\n" }
+    },
+    {
+      "name": "a CLAUDE.md",
+      "file": { "path": "{{WORK}}/CLAUDE.md", "text": "# House rules\nBe brief.\n" }
+    },
+    {
+      "name": "a second folder with the changed first file only",
+      "file": { "path": "{{WORK}}/docs2/a.md", "text": "# Alpha v2\nChanged.\n" }
+    },
+    {
+      "name": "a relative path is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "doc-repo", "path": "docs" }
+      }
+    },
+    {
+      "name": "a network path is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "doc-repo", "path": "//server/share/docs" }
+      }
+    },
+    {
+      "name": "an unknown kind is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "zip", "path": "{{WORK}}/docs" }
+      }
+    },
+    {
+      "name": "a doc repo for a project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": {
+          "kind": "doc-repo",
+          "path": "{{WORK}}/docs",
+          "scope": "project",
+          "project": "arc"
+        }
+      },
+      "save": { "docs": "json.id" }
+    },
+    {
+      "name": "a second source for the same path is a conflict",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "claude-memory", "path": "{{WORK}}/docs" }
+      }
+    },
+    {
+      "name": "a CLAUDE.md source",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "claude-md", "path": "{{WORK}}/CLAUDE.md" }
+      },
+      "save": { "claude": "json.id" }
+    },
+    {
+      "name": "the first source finishes its own first sync",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.0.lastSyncedAt", "notNull": true }
+    },
+    {
+      "name": "so does the second",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.1.lastSyncedAt", "notNull": true }
+    },
+    {
+      "name": "the sources, oldest first",
+      "http": { "method": "GET", "path": "/api/v1/memory/sources" }
+    },
+    {
+      "name": "the sync after the first one finds the files already in",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
+    },
+    {
+      "name": "the CLAUDE.md became an always rule when it was added",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{claude}}/sync" }
+    },
+    {
+      "name": "entries from files",
+      "http": { "method": "GET", "path": "/api/v1/memory?origin=file" }
+    },
+    {
+      "name": "find the first file",
+      "http": { "method": "GET", "path": "/api/v1/memory?q=alpha" },
+      "save": { "alpha": "json.items.0.id" }
+    },
+    {
+      "name": "the person tags it",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{alpha}}",
+        "body": { "tags": ["mine"], "always": true, "version": 1 }
+      }
+    },
+    {
+      "name": "a sync without changes leaves everything",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
+    },
+    {
+      "name": "the file changes",
+      "file": { "path": "{{WORK}}/docs/a.md", "text": "# Alpha v2\nChanged.\n" }
+    },
+    {
+      "name": "the next sync replaces title and body only",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
+    },
+    {
+      "name": "tags and always stay",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{alpha}}" }
+    },
+    {
+      "name": "the source moves to a folder without the second file",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/sources/{{docs}}",
+        "body": { "path": "{{WORK}}/docs2", "version": 1 }
+      }
+    },
+    {
+      "name": "the vanished file archives its entry",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
+    },
+    {
+      "name": "a folder that does not exist leaves an error and archives nothing",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/sources/{{docs}}",
+        "body": { "path": "{{WORK}}/nowhere", "version": 2 }
+      }
+    },
+    {
+      "name": "the sync reports the problem on the source",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
+    },
+    {
+      "name": "an agent may not list sources",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/sources",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent may not add a source",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "doc-repo", "path": "{{WORK}}/docs2" },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent may not edit a source",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/sources/{{docs}}",
+        "body": { "version": 3 },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent may not sync",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources/{{docs}}/sync",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent may not delete a source",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/sources/{{docs}}?version=3",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "a stale version cannot delete a source",
+      "http": { "method": "DELETE", "path": "/api/v1/memory/sources/{{docs}}?version=1" }
+    },
+    {
+      "name": "the person deletes the source",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/sources/{{docs}}?version=3"
+      }
+    },
+    {
+      "name": "a deleted source cannot be synced",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{docs}}/sync" }
+    },
+    {
+      "name": "its entries stay",
+      "http": { "method": "GET", "path": "/api/v1/memory?origin=file&state=archived" }
+    }
+  ]
+}

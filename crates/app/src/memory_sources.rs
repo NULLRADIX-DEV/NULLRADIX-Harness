@@ -1,0 +1,773 @@
+//! Memory sources: files and folders synced into memory entries.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use nullradix_domain::{
+    FolderRules, Id, MemoryDraft, MemoryEntry, MemoryScope, MemorySource, MemorySourceChanges,
+    MemorySourceKind, MemoryState, SOURCE_FILES_MAX, SourceError, Timestamp, Validity, Version,
+    content_hash, parse_source_file, source_error_text, source_path, source_path_key,
+};
+use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
+
+use crate::memory::{
+    MemoryActor, MemoryRepository, MemoryService, ScopeInput, SourceFileState, memory_invalid,
+};
+use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
+
+/// Time between two syncs of every source.
+pub const SYNC_INTERVAL: Duration = Duration::from_mins(10);
+
+/// A source with the key of its project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceView {
+    pub source: MemorySource,
+    pub project_key: Option<String>,
+}
+
+#[async_trait]
+pub trait MemorySourceRepository: Send + Sync {
+    /// Oldest first.
+    async fn list(&self) -> Result<Vec<SourceView>, AppError>;
+    async fn get(&self, id: Id<MemorySource>) -> Result<Option<SourceView>, AppError>;
+    /// Fails with a conflict when another source has the path.
+    async fn insert(&self, source: &MemorySource) -> Result<Change, AppError>;
+    /// Fails with a version conflict when the stored source is not at `previous`.
+    async fn update(&self, source: &MemorySource, previous: Version) -> Result<Change, AppError>;
+    /// Removes the source; its entries stay and lose the link to it. `None` when there was none.
+    async fn delete(
+        &self,
+        id: Id<MemorySource>,
+        expected: Version,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError>;
+    /// Keeps what a sync found without a new version; none when the source is gone.
+    async fn record_sync(
+        &self,
+        id: Id<MemorySource>,
+        outcome: &SyncRecord,
+    ) -> Result<Option<Change>, AppError>;
+}
+
+/// What a sync leaves on its source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncRecord {
+    /// When the sync ended.
+    pub at: Timestamp,
+    /// Whether it went through, which sets the time of the last sync.
+    pub synced: bool,
+    pub error: Option<String>,
+}
+
+/// Why a source cannot be read at all.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SourceProblem {
+    #[error("the path does not exist")]
+    Missing,
+    #[error("the path is not a file")]
+    NotAFile,
+    #[error("the path is not a folder")]
+    NotAFolder,
+    #[error("the path is a link, which is not followed")]
+    Link,
+    #[error("the path cannot be read: {0}")]
+    Unreadable(String),
+}
+
+/// The Markdown files a walk found; paths are relative with `/` between folders.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileListing {
+    pub files: Vec<String>,
+    /// Files above the size limit, by their paths; their entries stay as they are.
+    pub skipped: Vec<String>,
+    /// Entries left out because their name is not text.
+    pub unnamed: u64,
+    /// Folders and entries that could not be read or vanished during the walk.
+    pub problems: u64,
+    /// The walk stopped at a limit before it saw everything.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileText {
+    Text(String),
+    /// Too large or not UTF-8 text.
+    Skipped,
+    /// A link, a folder or nothing any more.
+    Gone,
+}
+
+/// Files on disk; the real one never follows links and works off the async runtime.
+#[async_trait]
+pub trait SourceFiles: Send + Sync {
+    /// The files of a source: `rules` walk a folder, none means `path` is the one file.
+    async fn list(
+        &self,
+        path: &str,
+        rules: Option<FolderRules>,
+    ) -> Result<FileListing, SourceProblem>;
+    /// The text of one file below the source; a bigger one than the file limit is skipped.
+    async fn read(
+        &self,
+        path: &str,
+        rules: Option<FolderRules>,
+        relative: &str,
+    ) -> Result<FileText, AppError>;
+}
+
+/// What a sync did, file by file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    pub added: u64,
+    pub updated: u64,
+    pub unchanged: u64,
+    /// Entries archived because their file left the source.
+    pub archived: u64,
+    /// Archived entries whose file came back.
+    pub restored: u64,
+    /// Files too large, not text or with a title or body that fails the entry rules.
+    pub skipped: u64,
+    /// The walk stopped at a limit; nothing is archived then.
+    pub truncated: bool,
+}
+
+/// A sync with the source as it is afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncOutcome {
+    pub report: SyncReport,
+    pub source: SourceView,
+}
+
+/// A source as a request names it; the scope as for entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceInput {
+    pub kind: String,
+    pub path: String,
+    pub scope: ScopeInput,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourcePatch {
+    pub kind: Option<String>,
+    pub path: Option<String>,
+    pub scope: Option<ScopeInput>,
+}
+
+fn field(code: &'static str, name: &str, message: String) -> AppError {
+    AppError::invalid(code, message.clone()).with_fields(vec![FieldProblem {
+        field: name.to_owned(),
+        message,
+    }])
+}
+
+#[must_use]
+pub fn source_invalid(error: &SourceError) -> AppError {
+    let message = error.to_string();
+    match error {
+        SourceError::InvalidKind(_) => field("memory-source-kind-invalid", "kind", message),
+        _ => field("memory-source-path-invalid", "path", message),
+    }
+}
+
+#[must_use]
+pub fn source_missing(id: impl std::fmt::Display) -> AppError {
+    AppError::not_found(
+        "memory-source-not-found",
+        format!("there is no memory source {id}"),
+    )
+}
+
+#[must_use]
+pub fn path_taken(path: &str) -> AppError {
+    AppError::conflict(
+        "memory-source-exists",
+        format!("there is already a memory source for {path}"),
+    )
+}
+
+fn running(id: Id<MemorySource>) -> AppError {
+    AppError::conflict(
+        "memory-sync-running",
+        format!("memory source {id} is being synced right now"),
+    )
+}
+
+fn parse_id(text: &str) -> Result<Id<MemorySource>, AppError> {
+    text.trim()
+        .parse::<uuid::Uuid>()
+        .map(Id::from_uuid)
+        .map_err(|_| source_missing(text))
+}
+
+/// Holds one source's place among the running syncs until it is dropped.
+struct Running {
+    set: Arc<Mutex<HashSet<Id<MemorySource>>>>,
+    id: Id<MemorySource>,
+}
+
+impl Running {
+    fn acquire(set: &Arc<Mutex<HashSet<Id<MemorySource>>>>, id: Id<MemorySource>) -> Option<Self> {
+        set.lock().insert(id).then(|| Self {
+            set: set.clone(),
+            id,
+        })
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.set.lock().remove(&self.id);
+    }
+}
+
+pub struct MemorySourceService {
+    sources: Arc<dyn MemorySourceRepository>,
+    entries: Arc<dyn MemoryRepository>,
+    files: Arc<dyn SourceFiles>,
+    memory: Arc<MemoryService>,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdGenerator>,
+    signal: ChangeSignal,
+    running: Arc<Mutex<HashSet<Id<MemorySource>>>>,
+}
+
+impl std::fmt::Debug for MemorySourceService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemorySourceService")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MemorySourceService {
+    #[must_use]
+    pub fn new(
+        sources: Arc<dyn MemorySourceRepository>,
+        entries: Arc<dyn MemoryRepository>,
+        files: Arc<dyn SourceFiles>,
+        memory: Arc<MemoryService>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGenerator>,
+        signal: ChangeSignal,
+    ) -> Self {
+        Self {
+            sources,
+            entries,
+            files,
+            memory,
+            clock,
+            ids,
+            signal,
+            running: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    pub async fn list(&self, actor: &MemoryActor) -> Result<Vec<SourceView>, AppError> {
+        actor.require_person("listing memory sources")?;
+        self.sources.list().await
+    }
+
+    async fn stored(&self, id: Id<MemorySource>) -> Result<SourceView, AppError> {
+        self.sources
+            .get(id)
+            .await?
+            .ok_or_else(|| source_missing(id))
+    }
+
+    pub async fn create(
+        self: &Arc<Self>,
+        actor: &MemoryActor,
+        input: &SourceInput,
+    ) -> Result<SourceView, AppError> {
+        actor.require_person("adding a memory source")?;
+        self.add_source(input).await
+    }
+
+    /// The one place a source is made; a later auto-discovery calls it for the sources it finds.
+    pub async fn add_source(self: &Arc<Self>, input: &SourceInput) -> Result<SourceView, AppError> {
+        let kind = MemorySourceKind::parse(&input.kind).map_err(|error| source_invalid(&error))?;
+        let path = source_path(&input.path).map_err(|error| source_invalid(&error))?;
+        let scope = self.memory.scope(&input.scope).await?;
+        self.refuse_known_path(&path, None).await?;
+        let source = MemorySource::new(self.ids.next(), kind, path, scope, self.clock.now());
+        let id = source.id();
+        let change = self.sources.insert(&source).await?;
+        self.signal.notify(&change);
+        let view = self.stored(id).await?;
+        // the first sync runs on its own: the answer does not wait for the files
+        let service = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = service.sync_source(id).await {
+                tracing::warn!(%error, source = %id, "cannot sync a new memory source");
+            }
+        });
+        Ok(view)
+    }
+
+    /// Refuses a path another source has, with Windows paths compared without letter case.
+    async fn refuse_known_path(
+        &self,
+        path: &str,
+        own: Option<Id<MemorySource>>,
+    ) -> Result<(), AppError> {
+        let key = source_path_key(path);
+        let taken = self.sources.list().await?.into_iter().any(|view| {
+            let record = view.source.record();
+            Some(record.id) != own && source_path_key(&record.path) == key
+        });
+        if taken {
+            return Err(path_taken(path));
+        }
+        Ok(())
+    }
+
+    pub async fn update(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        patch: &SourcePatch,
+        expected: Version,
+    ) -> Result<SourceView, AppError> {
+        actor.require_person("editing a memory source")?;
+        let id = parse_id(id)?;
+        let changes = MemorySourceChanges {
+            kind: patch
+                .kind
+                .as_deref()
+                .map(|kind| MemorySourceKind::parse(kind).map_err(|error| source_invalid(&error)))
+                .transpose()?,
+            path: patch
+                .path
+                .as_deref()
+                .map(|path| source_path(path).map_err(|error| source_invalid(&error)))
+                .transpose()?,
+            scope: match &patch.scope {
+                Some(scope) => Some(self.memory.scope(scope).await?),
+                None => None,
+            },
+        };
+        let current = self.stored(id).await?.source;
+        if current.record().version != expected {
+            return Err(AppError::version_conflict("memory source", id));
+        }
+        if let Some(path) = &changes.path {
+            self.refuse_known_path(path, Some(id)).await?;
+        }
+        let next = current.edited(changes, self.clock.now());
+        if next != current {
+            let change = self.sources.update(&next, expected).await?;
+            self.signal.notify(&change);
+        }
+        self.stored(id).await
+    }
+
+    /// Entries made from the source stay as they are.
+    pub async fn delete(
+        &self,
+        actor: &MemoryActor,
+        id: &str,
+        expected: Version,
+    ) -> Result<(), AppError> {
+        actor.require_person("deleting a memory source")?;
+        let id = parse_id(id)?;
+        let change = self
+            .sources
+            .delete(id, expected, self.clock.now())
+            .await?
+            .ok_or_else(|| source_missing(id))?;
+        self.signal.notify(&change);
+        Ok(())
+    }
+
+    /// Syncs the source now; a sync already running for it is a conflict.
+    pub async fn sync(&self, actor: &MemoryActor, id: &str) -> Result<SyncOutcome, AppError> {
+        actor.require_person("syncing a memory source")?;
+        self.sync_source(parse_id(id)?).await
+    }
+
+    async fn sync_source(&self, id: Id<MemorySource>) -> Result<SyncOutcome, AppError> {
+        let _running = Running::acquire(&self.running, id).ok_or_else(|| running(id))?;
+        let view = self.stored(id).await?;
+        let ran = match self.run(&view.source).await {
+            Ok(ran) => ran,
+            Err(error) => {
+                // a failed sync leaves its mark on the source too
+                let record = SyncRecord {
+                    at: self.clock.now(),
+                    synced: false,
+                    error: Some(source_error_text(&format!(
+                        "The sync failed: {}",
+                        error.code()
+                    ))),
+                };
+                if let Err(next) = self.finish(id, &record).await {
+                    tracing::warn!(error = %next, source = %id, "cannot record a failed sync");
+                }
+                return Err(error);
+            }
+        };
+        let (report, warning) = match ran {
+            Ok(done) => done,
+            Err(problem) => {
+                let record = SyncRecord {
+                    at: self.clock.now(),
+                    synced: false,
+                    error: Some(source_error_text(&problem.to_string())),
+                };
+                self.finish(id, &record).await?;
+                return Ok(SyncOutcome {
+                    report: SyncReport::default(),
+                    source: self.stored(id).await?,
+                });
+            }
+        };
+        let record = SyncRecord {
+            at: self.clock.now(),
+            synced: true,
+            error: warning.map(|text| source_error_text(&text)),
+        };
+        self.finish(id, &record).await?;
+        Ok(SyncOutcome {
+            report,
+            source: self.stored(id).await?,
+        })
+    }
+
+    async fn finish(&self, id: Id<MemorySource>, record: &SyncRecord) -> Result<(), AppError> {
+        if let Some(change) = self.sources.record_sync(id, record).await? {
+            self.signal.notify(&change);
+        }
+        Ok(())
+    }
+
+    /// Reads the source and writes what changed; the inner error is the files.
+    async fn run(
+        &self,
+        source: &MemorySource,
+    ) -> Result<Result<(SyncReport, Option<String>), SourceProblem>, AppError> {
+        let record = source.record();
+        let rules = record.kind.folder_rules();
+        let listing = match self.files.list(&record.path, rules).await {
+            Ok(listing) => listing,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        let known: HashMap<String, SourceFileState> = self
+            .entries
+            .source_files(record.id)
+            .await?
+            .into_iter()
+            .map(|state| (state.path.clone(), state))
+            .collect();
+        let mut report = SyncReport {
+            skipped: listing.skipped.len() as u64 + listing.unnamed,
+            // a walk with unread parts saw as little as one cut short
+            truncated: listing.truncated || listing.problems > 0,
+            ..SyncReport::default()
+        };
+        let mut seen: HashSet<&str> = listing.skipped.iter().map(String::as_str).collect();
+        // a file left out as too large is still the file of its entry
+        for relative in &listing.skipped {
+            self.follow_again(record.id, relative, known.get(relative))
+                .await?;
+        }
+        // listed files that were gone when they were read
+        let mut vanished = 0u64;
+        for relative in &listing.files {
+            match self.files.read(&record.path, rules, relative).await? {
+                FileText::Gone => vanished += 1,
+                FileText::Skipped => {
+                    seen.insert(relative.as_str());
+                    report.skipped += 1;
+                    self.follow_again(record.id, relative, known.get(relative))
+                        .await?;
+                }
+                FileText::Text(text) => {
+                    seen.insert(relative.as_str());
+                    self.apply_file(source, relative, &text, known.get(relative), &mut report)
+                        .await?;
+                }
+            }
+        }
+        // what could not be read leaves the sync incomplete: nothing is archived
+        let unread = listing.problems + vanished;
+        report.truncated |= unread > 0;
+        if !report.truncated {
+            for state in known.values() {
+                if state.state == MemoryState::Active
+                    && !state.kept
+                    && !seen.contains(state.path.as_str())
+                {
+                    self.archive_gone(record.id, &state.path, &mut report)
+                        .await?;
+                }
+            }
+        }
+        let mut notes = Vec::new();
+        if listing.truncated {
+            notes.push(format!(
+                "More than {SOURCE_FILES_MAX} files or folders: the rest is ignored."
+            ));
+        }
+        if unread > 0 {
+            notes.push(format!(
+                "{unread} folders or files could not be read: nothing was archived."
+            ));
+        }
+        if report.skipped > 0 {
+            notes.push(format!(
+                "{} files skipped: too large, not plain text or not valid entries.",
+                report.skipped
+            ));
+        }
+        let warning = (!notes.is_empty()).then(|| notes.join(" "));
+        Ok(Ok((report, warning)))
+    }
+
+    /// Writes one file; the entry is read again inside the write so the person's edits stay.
+    async fn apply_file(
+        &self,
+        source: &MemorySource,
+        relative: &str,
+        text: &str,
+        known: Option<&SourceFileState>,
+        report: &mut SyncReport,
+    ) -> Result<(), AppError> {
+        let hash = content_hash(text);
+        let unchanged = |state: &SourceFileState| {
+            state.hash == hash && state.state == MemoryState::Active && !state.kept
+        };
+        if known.is_some_and(unchanged) {
+            report.unchanged += 1;
+            return Ok(());
+        }
+        let record = source.record();
+        let Ok(file) = parse_source_file(record.kind, relative, text) else {
+            report.skipped += 1;
+            return self.follow_again(record.id, relative, known).await;
+        };
+        let now = self.clock.now();
+        let mut write = self.entries.begin().await?;
+        if !write.source_exists(record.id).await? {
+            return Err(source_missing(record.id));
+        }
+        let change = match write.source_entry(record.id, relative).await? {
+            None => {
+                let Ok(draft) = draft_of(record.scope, &file) else {
+                    report.skipped += 1;
+                    return Ok(());
+                };
+                let from = nullradix_domain::EntrySource {
+                    source: record.id,
+                    path: relative.to_owned(),
+                    hash,
+                };
+                let entry = MemoryEntry::from_file(self.ids.next(), draft, from, now);
+                report.added += 1;
+                write.insert(&entry).await?
+            }
+            Some(current) => {
+                let next = current.synced(&file, &hash, now);
+                if next == current {
+                    report.unchanged += 1;
+                    return Ok(());
+                }
+                if current.is_gone() {
+                    report.restored += 1;
+                } else {
+                    report.updated += 1;
+                }
+                write.update(&next, current.record().version).await?
+            }
+        };
+        write.commit().await?;
+        self.signal.notify(&change);
+        Ok(())
+    }
+
+    /// A kept entry whose file is back but not taken follows the file again.
+    async fn follow_again(
+        &self,
+        source: Id<MemorySource>,
+        relative: &str,
+        known: Option<&SourceFileState>,
+    ) -> Result<(), AppError> {
+        if !known.is_some_and(|state| state.kept) {
+            return Ok(());
+        }
+        let mut write = self.entries.begin().await?;
+        let Some(current) = write.source_entry(source, relative).await? else {
+            return Ok(());
+        };
+        let next = current.seen_again(self.clock.now());
+        if next == current {
+            return Ok(());
+        }
+        let change = write.update(&next, current.record().version).await?;
+        write.commit().await?;
+        self.signal.notify(&change);
+        Ok(())
+    }
+
+    async fn archive_gone(
+        &self,
+        source: Id<MemorySource>,
+        relative: &str,
+        report: &mut SyncReport,
+    ) -> Result<(), AppError> {
+        let now = self.clock.now();
+        let mut write = self.entries.begin().await?;
+        let Some(current) = write.source_entry(source, relative).await? else {
+            return Ok(());
+        };
+        let Some(next) = current.gone(now) else {
+            return Ok(());
+        };
+        let change = write.update(&next, current.record().version).await?;
+        write.commit().await?;
+        report.archived += 1;
+        self.signal.notify(&change);
+        Ok(())
+    }
+
+    /// Syncs every source; one that fails or is busy does not keep the others waiting.
+    pub async fn sync_all(&self) {
+        let sources = match self.sources.list().await {
+            Ok(sources) => sources,
+            Err(error) => {
+                tracing::warn!(%error, "cannot list the memory sources");
+                return;
+            }
+        };
+        for view in sources {
+            let id = view.source.id();
+            match self.sync_source(id).await {
+                Ok(_) => {}
+                Err(error) if error.code() == "memory-sync-running" => {}
+                Err(error) => tracing::warn!(%error, source = %id, "cannot sync a memory source"),
+            }
+        }
+    }
+}
+
+fn draft_of(
+    scope: MemoryScope,
+    file: &nullradix_domain::SourceEntry,
+) -> Result<MemoryDraft, AppError> {
+    MemoryDraft::new::<&str>(
+        scope,
+        file.kind,
+        &file.title,
+        &file.body,
+        &[],
+        file.always,
+        Validity::default(),
+    )
+    .map_err(|error| memory_invalid(&error))
+}
+
+/// Something that syncs every source; the schedule drives it.
+#[async_trait]
+pub trait SyncAll: Send + Sync {
+    async fn sync_all(&self);
+}
+
+#[async_trait]
+impl SyncAll for MemorySourceService {
+    async fn sync_all(&self) {
+        Self::sync_all(self).await;
+    }
+}
+
+/// Syncs at start and then every `period` until `stop` fires.
+pub fn spawn_schedule(
+    all: Arc<dyn SyncAll>,
+    stop: CancellationToken,
+    period: Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(period);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => return,
+                () = all.sync_all() => {}
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    struct Counting(AtomicUsize);
+
+    #[async_trait]
+    impl SyncAll for Counting {
+        async fn sync_all(&self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_schedule_syncs_at_start_and_then_every_period() {
+        let counting = Arc::new(Counting(AtomicUsize::new(0)));
+        let stop = CancellationToken::new();
+        let task = spawn_schedule(counting.clone(), stop.clone(), SYNC_INTERVAL);
+        tokio::task::yield_now().await;
+        assert_eq!(counting.0.load(Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_secs(599)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(counting.0.load(Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(counting.0.load(Ordering::SeqCst), 2);
+        tokio::time::advance(SYNC_INTERVAL).await;
+        tokio::task::yield_now().await;
+        assert_eq!(counting.0.load(Ordering::SeqCst), 3);
+        stop.cancel();
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_ends_the_schedule_without_another_sync() {
+        let counting = Arc::new(Counting(AtomicUsize::new(0)));
+        let stop = CancellationToken::new();
+        stop.cancel();
+        let task = spawn_schedule(counting.clone(), stop, SYNC_INTERVAL);
+        task.await.unwrap();
+        assert_eq!(counting.0.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_source_runs_once_at_a_time() {
+        let set = Arc::new(Mutex::new(HashSet::new()));
+        let id = Id::from_uuid(uuid::Uuid::from_u128(1));
+        let other = Id::from_uuid(uuid::Uuid::from_u128(2));
+        let first = Running::acquire(&set, id).unwrap();
+        assert!(Running::acquire(&set, id).is_none());
+        assert!(Running::acquire(&set, other).is_some());
+        drop(first);
+        assert!(Running::acquire(&set, id).is_some());
+    }
+
+    #[test]
+    fn source_problems_name_the_field_that_caused_them() {
+        let path = source_invalid(&SourceError::PathRelative);
+        assert_eq!(path.code(), "memory-source-path-invalid");
+        assert_eq!(path.fields()[0].field, "path");
+        let kind = source_invalid(&SourceError::InvalidKind(String::from("zip")));
+        assert_eq!(kind.code(), "memory-source-kind-invalid");
+        assert_eq!(kind.fields()[0].field, "kind");
+    }
+}

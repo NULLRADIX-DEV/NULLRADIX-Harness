@@ -30,6 +30,7 @@ mod limits;
 mod login;
 mod mcp;
 mod memory;
+mod memory_sources;
 mod merge;
 mod notes;
 mod plugin;
@@ -178,6 +179,10 @@ pub use mcp::MCP_MESSAGE_MAX;
 pub use memory::{
     CreateMemory, DecideMemory, MemoryDto, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
+};
+pub use memory_sources::{
+    CreateMemorySource, MemoryImportDto, MemorySourceDto, MemorySourceKindDto, MemorySourceList,
+    MemorySyncDto, UpdateMemorySource,
 };
 pub use merge::{
     MergeJobDto, MergeJobList, MergeOutcomeDto, MergePhaseDto, MergeRetryDto, RetryMerge,
@@ -329,6 +334,7 @@ pub struct ApiState {
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
+    pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
     pub changes: Arc<dyn ChangeFeed>,
     pub signal: ChangeSignal,
     /// Cancelled when the daemon stops; long-lived responses end with it.
@@ -425,6 +431,22 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory::archive_memory))
         .routes(routes!(memory::restore_memory))
         .routes(routes!(mcp::mcp))
+}
+
+// Merged in routes(): one more chain of routes in memory_routes overflows a Windows debug stack.
+fn memory_source_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            memory_sources::list_memory_sources,
+            memory_sources::create_memory_source
+        ))
+        .routes(routes!(
+            memory_sources::update_memory_source,
+            memory_sources::delete_memory_source
+        ))
+        .routes(routes!(memory_sources::sync_memory_source))
+        .routes(routes!(memory_sources::export_memory))
+        .routes(routes!(memory_sources::import_memory))
 }
 
 fn run_routes() -> OpenApiRouter<ApiState> {
@@ -595,7 +617,9 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(run_routes())
         .merge(question_routes())
         .merge(review_routes());
-    let v1 = extension_routes(v1).merge(dispatcher_routes());
+    let v1 = extension_routes(v1)
+        .merge(dispatcher_routes())
+        .merge(memory_source_routes());
     let mut doc = ApiDoc::openapi();
     doc.info.version = API_VERSION.to_string();
     doc.info.license = Some(
@@ -1181,6 +1205,15 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let memory_sources = Arc::new(nullradix_app::memory_sources::MemorySourceService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            memory.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let prompts = Arc::new(DispatcherPromptService::new(
             dispatcher_config.clone(),
             tickets.clone(),
@@ -1311,6 +1344,7 @@ pub(crate) mod tests {
             customizations,
             snippets,
             memory,
+            memory_sources,
             changes: changes.clone(),
             signal,
             shutdown: shutdown.clone(),

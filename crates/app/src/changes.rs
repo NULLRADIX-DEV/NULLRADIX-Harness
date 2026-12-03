@@ -31,6 +31,7 @@ pub enum Entity {
     Customization,
     Snippet,
     Memory,
+    MemorySource,
     DispatcherConfig,
     DispatcherState,
 }
