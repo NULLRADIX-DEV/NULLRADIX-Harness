@@ -95,7 +95,7 @@ function WindowedLines({ lines, count, scroller, following }: Placement) {
   const frame = useRef(0);
   const remeasure = useCallback(() => {
     virtualizer.measure();
-    // a drawn line keeps its size unless it changes again, so measure these once the sizes are dropped
+    // drawn lines keep their size unless it changes again, so measure them after the drop
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       scroller?.querySelectorAll('[data-index]').forEach((row) => {
@@ -184,8 +184,7 @@ export function RunLines({ lines, count, label }: Lines & { label: string }) {
     if (!windowed && node && following.current) node.scrollTop = node.scrollHeight;
   }, [windowed, count]);
 
-  // Only the reader leaves the end by scrolling up; a page that lands before the scroll event
-  // arrives stretches the list and must not count as leaving.
+  // Only scrolling up leaves the end; a page that stretches the list first must not count.
   function onScroll() {
     if (!scroller) return;
     const away = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
