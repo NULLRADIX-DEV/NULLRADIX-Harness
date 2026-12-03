@@ -66,12 +66,12 @@ public delegate void Handler(int x);
 
 /// Where a type that Biller.cs does not declare may live.
 fn in_biller(name: &str) -> String {
-    format!("Acme.Billing::{name}|Acme::{name}|Acme.Core::{name}")
+    format!("|Acme.Billing::{name}|Acme::{name}|Acme.Core::{name}")
 }
 
 /// Where a type may live that a file of `Acme.Billing` without a `using` does not declare.
 fn in_billing(name: &str) -> String {
-    format!("Acme.Billing::{name}|Acme::{name}")
+    format!("|Acme.Billing::{name}|Acme::{name}")
 }
 
 fn biller() -> nullradix_domain::ParsedFile {
@@ -627,7 +627,7 @@ namespace {inner} {{ class User {{ Outer o; }} }}
     let (inner, beyond) = uses(100);
     let guessed = beyond[0].1.as_deref().unwrap();
     assert!(
-        guessed.starts_with(&format!("{inner}::Outer|")),
+        guessed.starts_with(&format!("|{inner}::Outer|")),
         "past the limit the type is only guessed, innermost namespace first"
     );
 }
@@ -714,8 +714,8 @@ fn the_namespaces_a_type_may_live_in_stay_within_the_bounds_of_a_path() {
     let calls = edges(&file, "Acme.Billing::A::M", EdgeKind::Calls);
     let path = calls[0].1.as_deref().unwrap();
     assert!(path.chars().count() <= 1000);
-    assert!(path.starts_with("Acme.Billing::Thing|Acme::Thing|"));
-    assert!(path.matches('|').count() <= 11);
+    assert!(path.starts_with("|Acme.Billing::Thing|Acme::Thing|"));
+    assert!(path.matches('|').count() <= 12);
 }
 
 #[test]
@@ -780,4 +780,54 @@ fn nested_pointer_array_nullable_and_tuple_types_are_read_in_linear_time() {
             started.elapsed()
         );
     }
+}
+
+#[test]
+fn deeply_nested_braced_namespaces_with_many_type_references_are_read_in_time() {
+    let depth = 2_000;
+    let fields = (0..50)
+        .map(|number| format!("T{number} f{number}; "))
+        .collect::<Vec<_>>()
+        .concat();
+    let code = format!(
+        "{}class C {{ {fields}}}{}",
+        "namespace a { ".repeat(depth),
+        " }".repeat(depth)
+    );
+    let started = std::time::Instant::now();
+    let file = parsed_within(&code, Duration::from_secs(10))
+        .unwrap_or_else(|_| panic!("given up on {} bytes", code.len()));
+    assert!(file.symbols.iter().any(|symbol| symbol.name == "C"));
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_using_inside_a_namespace_comes_before_the_namespaces_around_it() {
+    let file = parse(
+        "src/a.cs",
+        "using Acme.Util;\nnamespace Acme.Billing\n{\n    using Acme.Core;\n    class X : Base { }\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme.Billing::X", EdgeKind::Extends),
+        vec![edge(
+            "Base",
+            Some("|Acme.Billing::Base|Acme.Core::Base|Acme::Base|Acme.Util::Base")
+        )]
+    );
+}
+
+#[test]
+fn a_type_of_the_global_namespace_is_found_from_inside_a_namespace() {
+    let file = parse(
+        "src/g.cs",
+        "class Global { }\nnamespace Acme { namespace Billing { class X : Global { } } }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme.Billing::X", EdgeKind::Extends),
+        vec![edge("Global", Some("src/g::Global"))]
+    );
 }

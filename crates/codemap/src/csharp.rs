@@ -7,14 +7,14 @@ use nullradix_domain::{EdgeKind, ParsedFile, SymbolKind, csharp_module};
 use tree_sitter::{Node, Tree};
 
 use crate::common::{
-    ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, children, line_at, named_children,
-    walk,
+    ALTERNATIVES_MAX, ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, children, line_at,
+    named_children, walk,
 };
 
 /// Parts of a dotted namespace whose outer namespaces are searched for a type.
 const NAMESPACE_PARTS_MAX: usize = 64;
 /// Namespaces brought in with a `using` that a type not declared in the file is looked for in.
-const ALTERNATIVES_FROM_USINGS_MAX: usize = 8;
+const ALTERNATIVES_FROM_USINGS_MAX: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeKind {
@@ -46,7 +46,7 @@ struct Declarations {
     local_functions: HashMap<usize, HashSet<String>>,
     aliases: HashMap<String, Vec<String>>,
     /// The namespaces the file brings in with a plain `using`.
-    usings: Vec<String>,
+    usings: Vec<(usize, String)>,
     /// The first names of the file's namespaces, which those of the solution start with.
     roots: HashSet<String>,
 }
@@ -84,7 +84,7 @@ impl Declarations {
                 return Some(candidate);
             }
             if current.kind == ScopeKind::Namespace {
-                // `namespace A.B` sees the types of `A` too
+                // the name of a namespace holds those around it, so nothing above is searched
                 let mut outer = current.qualified.as_str();
                 for _ in 0..NAMESPACE_PARTS_MAX {
                     let Some((above, _)) = outer.rsplit_once('.') else {
@@ -96,6 +96,8 @@ impl Declarations {
                     }
                     outer = above;
                 }
+                let global = format!("{}::{name}", self.scopes[0].qualified);
+                return self.types.contains_key(&global).then_some(global);
             }
             at = current.parent;
         }
@@ -203,7 +205,7 @@ impl Collector<'_> {
     }
 
     /// A plain `using` of a namespace, or an alias.
-    fn using(&mut self, node: Node<'_>) {
+    fn using(&mut self, node: Node<'_>, scope: usize) {
         let alias = node.child_by_field_name("name");
         let Some(target) = named_children(node)
             .into_iter()
@@ -220,7 +222,7 @@ impl Collector<'_> {
                 segments.into_iter().map(str::to_owned).collect(),
             );
         } else if !children(node).iter().any(|child| child.kind() == "static") {
-            self.found.usings.push(segments.join("."));
+            self.found.usings.push((scope, segments.join(".")));
         }
     }
 }
@@ -314,7 +316,7 @@ impl<'t> Visit<'t> for Collector<'_> {
                 Next::Skip
             }
             "using_directive" => {
-                self.using(node);
+                self.using(node, scope);
                 Next::Skip
             }
             "comment" => Next::Skip,
@@ -363,7 +365,7 @@ struct Extractor<'s> {
     file_module: usize,
     declared: Declarations,
     /// The namespaces of the solution that the file brings in with a `using`.
-    locals: Vec<String>,
+    locals: Vec<(usize, String)>,
 }
 
 pub(crate) fn extract(
@@ -404,7 +406,7 @@ pub(crate) fn extract(
     let locals = declared
         .usings
         .iter()
-        .filter(|namespace| {
+        .filter(|(_, namespace)| {
             namespace
                 .split('.')
                 .next()
@@ -553,27 +555,34 @@ impl<'s> Extractor<'s> {
     /// Where an undeclared type may live: the namespaces around the use, then local `using`s.
     fn candidates(&self, name: &str, scope: usize) -> Option<String> {
         let mut paths = Vec::new();
-        let mut at = Some(scope);
-        while let Some(index) = at {
-            let current = &self.declared.scopes[index];
-            if current.kind == ScopeKind::Namespace {
-                paths.push(format!("{}::{name}", current.qualified));
-                // `namespace A.B` sees the types of `A` too
-                let mut outer = current.qualified.as_str();
-                for _ in 0..NAMESPACE_PARTS_MAX {
-                    let Some((above, _)) = outer.rsplit_once('.') else {
-                        break;
-                    };
-                    paths.push(format!("{above}::{name}"));
-                    outer = above;
+        if let Some(namespace) = self.declared.enclosing(scope, ScopeKind::Namespace) {
+            let qualified = self.declared.qualified(namespace);
+            paths.push(format!("{qualified}::{name}"));
+            // a `using` inside the namespace comes before the namespaces around it
+            paths.extend(
+                self.locals
+                    .iter()
+                    .filter(|(owner, _)| *owner == namespace)
+                    .map(|(_, using)| format!("{using}::{name}")),
+            );
+            // the name of a namespace holds those around it, so nothing above is searched
+            let mut outer = qualified;
+            for _ in 0..NAMESPACE_PARTS_MAX {
+                let Some((above, _)) = outer.rsplit_once('.') else {
+                    break;
+                };
+                if paths.len() >= ALTERNATIVES_MAX {
+                    break;
                 }
+                paths.push(format!("{above}::{name}"));
+                outer = above;
             }
-            at = current.parent;
         }
         paths.extend(
             self.locals
                 .iter()
-                .map(|namespace| format!("{namespace}::{name}")),
+                .take(ALTERNATIVES_MAX)
+                .map(|(_, using)| format!("{using}::{name}")),
         );
         alternatives(paths)
     }

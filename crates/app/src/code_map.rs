@@ -27,9 +27,9 @@ pub const RUST_EXTRACTOR_VERSION: u32 = 1;
 /// Version of what the TypeScript and JavaScript extraction makes of a file; bump it likewise.
 pub const SCRIPT_EXTRACTOR_VERSION: u32 = 1;
 /// Version of what the C# extraction makes of a file; bump it likewise.
-pub const CSHARP_EXTRACTOR_VERSION: u32 = 1;
+pub const CSHARP_EXTRACTOR_VERSION: u32 = 2;
 /// Version of what the Python extraction makes of a file; bump it likewise.
-pub const PYTHON_EXTRACTOR_VERSION: u32 = 1;
+pub const PYTHON_EXTRACTOR_VERSION: u32 = 2;
 
 /// The versions of the extraction, mixed into the hash of every file stored under them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

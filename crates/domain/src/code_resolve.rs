@@ -6,7 +6,7 @@ use crate::{
     CodeFamily, CodeLanguage, EdgeId, EdgeKind, Resolution, SymbolId, SymbolKind, SymbolRef,
 };
 
-/// Joins the paths a reference may stand for when its file cannot tell which one is meant.
+/// Starts and separates the paths a reference may stand for when its file cannot tell which.
 pub const PATH_ALTERNATIVES_SEPARATOR: char = '|';
 
 /// A reference waiting for its target.
@@ -104,8 +104,12 @@ impl<'a> Resolver<'a> {
         let fits =
             |symbol: &SymbolRef| symbol.language.family() == family && accepts(kind, symbol.kind);
         if let Some(path) = path {
-            if path.contains(PATH_ALTERNATIVES_SEPARATOR) {
-                return path
+            // only C# and Python mark several paths, so `|` in a file name is none for the rest
+            let marked = matches!(family, CodeFamily::CSharp | CodeFamily::Python)
+                .then(|| path.strip_prefix(PATH_ALTERNATIVES_SEPARATOR))
+                .flatten();
+            if let Some(marked) = marked {
+                return marked
                     .split(PATH_ALTERNATIVES_SEPARATOR)
                     .find_map(|alternative| self.at(alternative, fits))
                     .map(|found| (found, Resolution::Exact));
@@ -423,21 +427,21 @@ mod tests {
         let find = |path: &str| resolver.resolve(csharp, EdgeKind::Extends, "Base", Some(path));
         let exact = |id| Some((SymbolId::new(id), Resolution::Exact));
         assert_eq!(
-            find("Acme.Billing::Base|Acme::Base|Acme.Core::Base"),
+            find("|Acme.Billing::Base|Acme::Base|Acme.Core::Base"),
             exact(53)
         );
         assert_eq!(
-            find("Acme.Billing::Base|Acme.Core::Base|Acme::Base"),
+            find("|Acme.Billing::Base|Acme.Core::Base|Acme::Base"),
             exact(51)
         );
         assert_eq!(find("Acme.Billing::Base"), None, "a path in C# is final");
         let task = |path: &str| resolver.resolve(csharp, EdgeKind::UsesType, "Task", Some(path));
         assert_eq!(
-            task("Acme.Billing::Task|Acme::Task"),
+            task("|Acme.Billing::Task|Acme::Task"),
             None,
             "a class of the name in another namespace is not one of the alternatives"
         );
-        assert_eq!(task("Acme.Domain::Task|Acme::Task"), exact(52));
+        assert_eq!(task("|Acme.Domain::Task|Acme::Task"), exact(52));
     }
 
     #[test]
@@ -464,5 +468,29 @@ mod tests {
             None,
             "nothing of Rust is called Entry"
         );
+    }
+
+    #[test]
+    fn a_pipe_in_the_name_of_a_file_is_no_list_of_alternatives() {
+        let symbols = vec![
+            in_language(70, SymbolKind::Class, "web/a|b::Thing", CodeLanguage::Tsx),
+            in_language(71, SymbolKind::Class, "a|b::Thing", CodeLanguage::Rust),
+            in_language(
+                72,
+                SymbolKind::Class,
+                "tools.a|b::Thing",
+                CodeLanguage::Python,
+            ),
+        ];
+        let resolver = Resolver::new(&symbols);
+        let exact = |id| Some((SymbolId::new(id), Resolution::Exact));
+        let find = |language, path: &str| {
+            resolver.resolve(language, EdgeKind::UsesType, "Thing", Some(path))
+        };
+        assert_eq!(find(CodeLanguage::Tsx, "web/a|b::Thing"), exact(70));
+        assert_eq!(find(RUST, "a|b::Thing"), exact(71));
+        assert_eq!(find(CodeLanguage::Python, "tools.a|b::Thing"), exact(72));
+        // a leading mark says several, and only C# and Python write it
+        assert_eq!(find(CodeLanguage::Tsx, "|web/a|b::Thing"), None);
     }
 }

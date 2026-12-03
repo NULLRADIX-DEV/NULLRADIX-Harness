@@ -263,3 +263,34 @@ fn a_class_of_one_language_is_never_the_base_of_another_languages_class() {
         Some(("web/src/error::Error".to_owned(), Resolution::ByName))
     );
 }
+
+#[test]
+fn a_pipe_in_the_name_of_a_file_does_not_break_the_paths_into_it() {
+    let mapped = map(&[
+        (
+            "web/src/a|b.ts",
+            "export function Thing() { return 1; }
+",
+        ),
+        (
+            "web/src/c.ts",
+            "import { Thing } from './a|b';
+export function use() { return Thing(); }
+",
+        ),
+        (
+            "src/Billing/a|b.cs",
+            "class One { }
+class Two : One { }
+",
+        ),
+    ]);
+    assert_eq!(
+        mapped.target("web/src/c::use", EdgeKind::Calls, "Thing"),
+        Some(("web/src/a|b::Thing".to_owned(), Resolution::Exact))
+    );
+    assert_eq!(
+        mapped.target("src/Billing/a|b::Two", EdgeKind::Extends, "One"),
+        Some(("src/Billing/a|b::One".to_owned(), Resolution::Exact))
+    );
+}

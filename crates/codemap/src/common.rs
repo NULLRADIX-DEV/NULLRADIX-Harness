@@ -190,28 +190,41 @@ impl ImportTarget<'_> {
 }
 
 /// Alternatives one reference may stand for.
-const ALTERNATIVES_MAX: usize = 12;
+pub(crate) const ALTERNATIVES_MAX: usize = 12;
 
 /// The paths as one, most likely first; as many as fit a path of an edge, each once.
 pub(crate) fn alternatives(paths: impl IntoIterator<Item = String>) -> Option<String> {
-    let mut joined = String::new();
-    let mut count = 0;
-    let mut seen = HashSet::new();
-    for path in paths {
-        if count >= ALTERNATIVES_MAX || !seen.insert(path.clone()) {
-            continue;
-        }
-        let length = joined.chars().count() + path.chars().count() + 1;
-        if count > 0 && length > QUALIFIED_NAME_MAX {
+    let mut kept: Vec<String> = Vec::new();
+    // the mark in front of several paths
+    let mut length = 1;
+    for (index, path) in paths.into_iter().enumerate() {
+        // only the first ones are looked at, so a long chain costs no more than a short one
+        if index >= ALTERNATIVES_MAX {
             break;
         }
-        if count > 0 {
-            joined.push(PATH_ALTERNATIVES_SEPARATOR);
+        if kept.contains(&path) {
+            continue;
         }
-        joined.push_str(&path);
-        count += 1;
+        let added = path.chars().count() + 1;
+        // a path too long for an edge is none of the alternatives
+        if added > QUALIFIED_NAME_MAX {
+            continue;
+        }
+        if !kept.is_empty() && length + added > QUALIFIED_NAME_MAX {
+            break;
+        }
+        length += added;
+        kept.push(path);
     }
-    (count > 0).then_some(joined)
+    match kept.len() {
+        0 => None,
+        1 => kept.pop(),
+        _ => {
+            let mut joined = String::from(PATH_ALTERNATIVES_SEPARATOR);
+            joined.push_str(&kept.join(&PATH_ALTERNATIVES_SEPARATOR.to_string()));
+            Some(joined)
+        }
+    }
 }
 
 /// Every child of a node.

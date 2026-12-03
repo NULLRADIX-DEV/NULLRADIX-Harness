@@ -265,12 +265,12 @@ fn calls_cover_self_imports_modules_classes_and_unknown_receivers() {
             edge("Invoice", Some("acme.billing::Invoice")),
             edge("os::path::join", None),
             edge("sys::exit", None),
-            edge("run", Some("acme.util::run|acme::util::run")),
+            edge("run", Some("|acme.util::run|acme::util::run")),
             edge("make", Some("acme.billing.invoice::make")),
             edge("call", None),
             edge(
                 "go",
-                Some("acme.billing::sibling::go|acme.billing.sibling::go")
+                Some("|acme.billing::sibling::go|acme.billing.sibling::go")
             ),
             edge("thing", Some("acme.billing.sub::thing")),
             edge("django.db::models::Model::objects::get", None),
@@ -518,7 +518,7 @@ fn parsed_within(
     timeout: Duration,
 ) -> Result<nullradix_domain::ParsedFile, ParseError> {
     TreeSitterParser::with_timeout(timeout).parse(&ParseInput {
-        path: "a.py",
+        path: "pkg/a.py",
         language: CodeLanguage::Python,
         source: code.as_bytes(),
         packages: &[],
@@ -732,5 +732,46 @@ fn builtin_exceptions_are_no_bases_of_ours() {
     assert_eq!(
         edges(&file, "acme.errors::Bad", EdgeKind::Extends),
         vec![edge("Base", None)]
+    );
+}
+
+#[test]
+fn a_very_long_chain_through_an_import_is_read_in_time_and_names_no_path() {
+    let chain = |links: usize| {
+        format!(
+            "from . import x\n\n\ndef f():\n    x{}.m()\n",
+            ".a".repeat(links)
+        )
+    };
+    let started = std::time::Instant::now();
+    let long = parsed_within(&chain(60_000), Duration::from_secs(10)).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(8));
+    let call = long
+        .edges
+        .iter()
+        .find(|edge| edge.target_name == "m")
+        .unwrap();
+    assert_eq!(call.target_path, None, "no path of an edge is that long");
+    let short = parse("src/acme/billing/m.py", &chain(3));
+    let path = edges(&short, "acme.billing.m::f", EdgeKind::Calls)[0]
+        .1
+        .clone()
+        .unwrap();
+    assert!(path.starts_with("|acme.billing::x::a::a::a::m|"));
+    assert!(path.chars().count() <= 1000);
+}
+
+#[test]
+fn a_pipe_in_a_file_name_does_not_split_a_path() {
+    let mapped = map(&[
+        ("tools/a|b.py", "def helper(): pass\n"),
+        (
+            "tools/c|d.py",
+            "def local(): pass\ndef go():\n    local()\n",
+        ),
+    ]);
+    assert_eq!(
+        mapped.target("tools.c|d::go", EdgeKind::Calls, "local"),
+        Some(("tools.c|d::local".to_owned(), Resolution::Exact))
     );
 }

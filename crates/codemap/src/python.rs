@@ -162,20 +162,21 @@ fn path_suffix(parts: &[&str]) -> String {
     })
 }
 
-/// The paths of `name` when the first names of `rest` may be modules below `module`.
-fn module_splits(module: &str, rest: &[&str], name: &str) -> Vec<String> {
+/// The paths of `name` when the first names of `rest` may be modules below `module`, one by one.
+fn module_splits<'a>(
+    module: &'a str,
+    rest: &'a [&'a str],
+    name: &'a str,
+) -> impl Iterator<Item = String> + 'a {
     // the longest module first, then what is left of the chain as members of it
-    (0..=rest.len())
-        .rev()
-        .map(|modules| {
-            let (inside, members) = rest.split_at(modules);
-            let owner = std::iter::once(module)
-                .chain(inside.iter().copied())
-                .collect::<Vec<_>>()
-                .join(".");
-            format!("{owner}{}::{name}", path_suffix(members))
-        })
-        .collect()
+    (0..=rest.len()).rev().map(move |modules| {
+        let (inside, members) = rest.split_at(modules);
+        let owner = std::iter::once(module)
+            .chain(inside.iter().copied())
+            .collect::<Vec<_>>()
+            .join(".");
+        format!("{owner}{}::{name}", path_suffix(members))
+    })
 }
 
 /// `name` reached through `rest` below what an import bound.
