@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.kind, e.line, e.resolution, e.target_name,\n                  fs.id AS \"from_id!: i64\", fs.kind AS from_kind,\n                  fs.qualified_name AS from_qualified, ff.path AS from_path,\n                  fs.start_line AS from_line,\n                  ts.id AS \"to_id?: i64\", ts.kind AS \"to_kind?: String\",\n                  ts.qualified_name AS \"to_qualified?: String\", tf.path AS \"to_path?: String\",\n                  ts.start_line AS \"to_line?: i64\"\n           FROM code_edges e\n           JOIN code_symbols fs ON fs.id = e.from_symbol\n           JOIN code_files ff ON ff.id = fs.file_id\n           JOIN code_symbols ts ON ts.id = e.to_symbol\n           JOIN code_files tf ON tf.id = ts.file_id\n           WHERE e.index_id = ?1\n             AND e.to_symbol IN (SELECT value FROM json_each(?2))\n             AND (?3 = '[]' OR e.kind IN (SELECT value FROM json_each(?3)))\n           ORDER BY e.id LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "line",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "line"
+          }
+        }
+      },
+      {
+        "name": "resolution",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "resolution"
+          }
+        }
+      },
+      {
+        "name": "target_name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "target_name"
+          }
+        }
+      },
+      {
+        "name": "from_id!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "from_kind",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "from_qualified",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "qualified_name"
+          }
+        }
+      },
+      {
+        "name": "from_path",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "from_line",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "start_line"
+          }
+        }
+      },
+      {
+        "name": "to_id?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "to_kind?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "to_qualified?: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "qualified_name"
+          }
+        }
+      },
+      {
+        "name": "to_path?: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "to_line?: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "start_line"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6c4d4f947581088c5273b94d15933adab64410bfc502b1d0e37ff67de36e152c"
+}

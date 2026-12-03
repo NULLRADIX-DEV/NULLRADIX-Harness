@@ -173,6 +173,61 @@ async fn settle_copy(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Drops the code map from a fresh copy: it is rebuilt from the checkouts, and big.
+async fn leave_out_code_map(path: &Path) -> Result<(), StoreError> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .foreign_keys(false)
+        .busy_timeout(BUSY_TIMEOUT);
+    let mut connection = SqliteConnection::connect_with(&options).await?;
+    let emptied = empty_code_map(&mut connection).await;
+    // a dropped connection closes later, and Windows refuses to remove an open file
+    connection.close().await?;
+    emptied?;
+    Ok(())
+}
+
+async fn empty_code_map(connection: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    // a copy of an older release has no such table yet
+    let present: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'code_indexes'",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    if present == 0 {
+        return Ok(());
+    }
+    // row by row the cascades and the search triggers take long; the trigger is put back as it was
+    let trigger: Option<String> = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'code_symbols_ad'",
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    let mut tx = connection.begin().await?;
+    sqlx::query("DROP TRIGGER IF EXISTS code_symbols_ad")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM code_edges")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO code_symbol_search (code_symbol_search) VALUES ('delete-all')")
+        .execute(&mut *tx)
+        .await?;
+    for table in ["code_symbols", "code_files", "code_indexes"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(sql) = trigger {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    sqlx::query("VACUUM").execute(&mut *connection).await?;
+    Ok(())
+}
+
 /// Checks the copy at `partial`; a usable one takes the name `target`, any other is removed.
 async fn keep_if_usable(partial: PathBuf, target: PathBuf) -> Result<Verdict, AppError> {
     let settled = settle_copy(&partial).await;
@@ -325,6 +380,15 @@ impl BackupFiles for Store {
             let leftover = partial.clone();
             blocking(move || remove_if_present(&leftover)).await?;
             return Err(database(error));
+        }
+        match leave_out_code_map(&partial).await {
+            // a damaged copy is for the check below to report
+            Ok(()) | Err(StoreError::Database(sqlx::Error::Database(_))) => {}
+            Err(error) => {
+                let leftover = partial.clone();
+                blocking(move || remove_if_present(&leftover)).await?;
+                return Err(error.into());
+            }
         }
         keep_if_usable(partial, target).await
     }
@@ -1102,5 +1166,119 @@ mod tests {
         reader.close().await;
         store.checkpoint().await.unwrap();
         store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_leaves_the_code_map_out_and_a_restored_database_indexes_again() {
+        use nullradix_app::code_map::CodeIndexRepository;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = file_store(dir.path()).await;
+        write_project(&store, "ARC").await;
+        let repository = uuid::Uuid::from_u128(1);
+        for sql in [
+            "INSERT INTO repositories (id, name, created_at, updated_at) VALUES (x'00000000000000000000000000000001', 'arches', 1, 1)",
+            "INSERT INTO code_indexes (id, repository_id, root, state, created_at, updated_at) VALUES (1, x'00000000000000000000000000000001', '/work', 'idle', 1, 1)",
+            "INSERT INTO code_files (id, index_id, path, language, hash, size) VALUES (1, 1, 'a.rs', 'rust', '0000000000000000000000000000000000000000000000000000000000000000', 1)",
+            "INSERT INTO code_symbols (id, file_id, kind, name, qualified_name, start_line, end_line) VALUES (1, 1, 'function', 'top', 'a::top', 1, 2)",
+            "INSERT INTO code_edges (index_id, from_symbol, target_name, kind, line) VALUES (1, 1, 'x', 'calls', 1)",
+        ] {
+            sqlx::query(sql).execute(&store.writer).await.unwrap();
+        }
+        let folder = dir.path().join("backups");
+        let file = name(BackupReason::Manual);
+        let verdict = store.snapshot(&folder, &file).await.unwrap();
+        assert!(matches!(verdict, Verdict::Usable { .. }));
+        let copy = Store::open_unmigrated(&folder.join(&file))
+            .await
+            .unwrap()
+            .unwrap();
+        for table in [
+            "code_indexes",
+            "code_files",
+            "code_symbols",
+            "code_edges",
+            "code_symbol_search",
+        ] {
+            let rows: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                    .fetch_one(&copy.reader)
+                    .await
+                    .unwrap();
+            assert_eq!(rows, 0, "{table}");
+        }
+        assert_eq!(project_keys(&copy.reader).await, ["ARC"]);
+        // the search index is whole and still kept by its trigger
+        sqlx::query(
+            "INSERT INTO code_symbol_search (code_symbol_search) VALUES ('integrity-check')",
+        )
+        .execute(&copy.writer)
+        .await
+        .unwrap();
+        let trigger: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'code_symbols_ad'",
+        )
+        .fetch_one(&copy.reader)
+        .await
+        .unwrap();
+        assert_eq!(trigger, 1);
+        copy.close().await;
+        // the live database keeps its map
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM code_symbols")
+            .fetch_one(&store.reader)
+            .await
+            .unwrap();
+        assert_eq!(kept, 1);
+
+        // restoring it and indexing again works
+        let staged = dir.path().join("restore").join("restore.db");
+        store.stage(&folder.join(&file), &staged).await.unwrap();
+        store.checkpoint().await.unwrap();
+        store.close().await;
+        let path = dir.path().join("nullradix.db");
+        swap_in(&path, &staged, "note", false).unwrap();
+        settle_interrupted_swap(&path).unwrap();
+        let restored = Store::open(&path).await.unwrap();
+        let new = nullradix_domain::CodeIndex::initial(
+            nullradix_domain::Id::from_uuid(repository),
+            "/work",
+            Timestamp::from_millis(5),
+        )
+        .unwrap();
+        let index = restored.ensure(&new).await.unwrap();
+        assert_eq!(index.state(), nullradix_domain::IndexState::Idle);
+        assert_eq!(index.counts().files, 0);
+        restored.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_a_database_before_the_code_map_is_taken_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nullradix.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .unwrap();
+        MIGRATOR.run_to(20_261_201_000_000, &pool).await.unwrap();
+        pool.close().await;
+        let old = Store::open_unmigrated(&path).await.unwrap().unwrap();
+        write_project(&old, "OLD").await;
+        let folder = dir.path().join("backups");
+        let file = name(BackupReason::Manual);
+        let verdict = old.snapshot(&folder, &file).await.unwrap();
+        assert!(matches!(verdict, Verdict::Usable { behind: true, .. }));
+        let copy = Store::open_unmigrated(&folder.join(&file))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(project_keys(&copy.reader).await, ["OLD"]);
+        copy.close().await;
+        old.close().await;
     }
 }

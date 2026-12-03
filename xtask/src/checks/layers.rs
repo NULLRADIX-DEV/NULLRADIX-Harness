@@ -45,6 +45,11 @@ const RULES: &[Rule] = &[
         forbidden: &["sqlx", "axum"],
     },
     Rule {
+        package: "nullradix-codemap",
+        internal: &[DOMAIN, APP],
+        forbidden: &["sqlx", "axum"],
+    },
+    Rule {
         package: "nullradix-client",
         internal: &["nullradix-api", APP, OS],
         forbidden: &["sqlx"],
@@ -279,6 +284,20 @@ mod tests {
             .member("nullradix-cli", "apps/cli", &[(APP, None)])
             .external("tokio", &[]);
         assert_eq!(graph.messages(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_code_map_parser_reads_the_inner_layers_but_not_the_store() {
+        let graph = Graph::new()
+            .member(DOMAIN, "crates/domain", &[])
+            .member(APP, "crates/app", &[(DOMAIN, None)])
+            .member("nullradix-store", "crates/store", &[(APP, None)])
+            .member(
+                "nullradix-codemap",
+                "crates/codemap",
+                &[(DOMAIN, None), (APP, None), ("nullradix-store", None)],
+            );
+        assert_eq!(graph.messages(), vec!["must not depend on nullradix-store"]);
     }
 
     #[test]

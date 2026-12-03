@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE code_edges SET to_symbol = NULL, resolution = NULL\n             WHERE index_id = ?1 AND resolution = 'by-name'\n               AND target_name IN (SELECT value FROM json_each(?2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3a857cd4dbcccf576dd92d966b838f6fae849784ced4ef91ba8290401bc86128"
+}

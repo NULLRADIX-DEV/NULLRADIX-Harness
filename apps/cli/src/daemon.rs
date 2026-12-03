@@ -13,6 +13,7 @@ use nullradix_app::autostart::{Autostart, AutostartService, NoAutostart};
 use nullradix_app::backups::{RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::claude_theme::ClaudeThemeService;
+use nullradix_app::code_map::{CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions};
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
@@ -57,6 +58,7 @@ use nullradix_app::usage::UsageService;
 use nullradix_app::worktrees::WorktreeService;
 use nullradix_app::{ChangeSignal, Clock, SystemClock, UuidV7Generator};
 use nullradix_client::{Discovery, DiscoveryFile, Spool};
+use nullradix_codemap::{FsCodeSource, TreeSitterParser};
 use nullradix_domain::{Actor, ConfigDir, NetworkShares, Reach, Timestamp};
 use nullradix_os::Paths;
 use nullradix_runner::{
@@ -299,6 +301,7 @@ async fn serve(
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
     let board = start_board(&store, &runners, &signal).await?;
+    let mut code_map = start_code_map(config, &store, &runners, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
         &store,
         runner,
@@ -462,6 +465,14 @@ async fn serve(
         }
     };
     dispatching.stop().await;
+    if tokio::time::timeout(SHUTDOWN_GRACE, &mut code_map)
+        .await
+        .is_err()
+    {
+        // it must not touch the store once the store closes
+        code_map.abort();
+        tracing::warn!("the code map did not stop in time");
+    }
     if schedule.await.is_err() {
         tracing::warn!("the backup schedule ended badly");
     }
@@ -498,6 +509,29 @@ async fn serve(
     store.close().await;
     served?;
     Ok(next)
+}
+
+/// Maps the code of every repository checked out here, in the background until shutdown.
+fn start_code_map(
+    config: &Config,
+    store: &Store,
+    runners: &RunnerService,
+    signal: &ChangeSignal,
+    shutdown: &CancellationToken,
+) -> task::JoinHandle<()> {
+    let service = CodeMapService::new(CodeMapParts {
+        indexes: Arc::new(store.clone()),
+        checkouts: Arc::new(store.clone()),
+        source: Arc::new(FsCodeSource::default().with_shares(network_shares(config))),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: runners.local().id(),
+        shutdown: shutdown.clone(),
+        check_every: CHECK_EVERY,
+        extractors: ExtractorVersions::default(),
+    });
+    let (feed, signal) = (store.clone(), signal.clone());
+    tokio::spawn(async move { service.run_worker(&feed, &signal).await })
 }
 
 /// Local time as the machine tells it, per moment because daylight saving moves it.

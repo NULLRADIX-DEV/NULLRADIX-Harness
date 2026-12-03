@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE code_edges SET to_symbol = j.symbol, resolution = j.resolution\n             FROM (SELECT json_extract(value, '$[0]') AS edge,\n                          json_extract(value, '$[1]') AS symbol,\n                          json_extract(value, '$[2]') AS resolution\n                   FROM json_each(?1)) AS j\n             WHERE code_edges.id = j.edge",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "f9d15a80fb3833f8fad7e347bbb1177a118d8e3fd1bc7e3bd37c88d5ad0c9b79"
+}
