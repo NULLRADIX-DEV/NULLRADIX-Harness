@@ -357,6 +357,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         signal: deps.signal.clone(),
     }));
     let service = Arc::new(DispatcherService::new(ControlParts {
+        tickets: deps.tickets.clone(),
         research: research.clone(),
         planning: planning.clone(),
         config: deps.config,

@@ -9674,3 +9674,321 @@ async fn a_ticket_changed_while_a_person_start_prepares_is_a_conflict_and_stays_
     assert_eq!(record.assignee, None);
     assert!(f.started_cwds().is_empty());
 }
+
+impl Fixture {
+    async fn move_by_person(
+        &self,
+        key: &str,
+        to: TicketStatus,
+    ) -> Result<nullradix_app::tickets::TicketView, AppError> {
+        self.dispatcher
+            .service
+            .move_by_person(key, to, None, &self.person)
+            .await
+    }
+
+    /// A ticket with a plan, a handbook and acceptance, back in backlog.
+    async fn backlog_with_a_plan(&self, title: &str) -> String {
+        let key = self.ready(title, &["manual"]).await;
+        let version = self.record(&key).await.version;
+        let patch = TicketPatch {
+            status: Some(String::from("backlog")),
+            ..TicketPatch::default()
+        };
+        self.tickets
+            .update(&key, &patch, &self.person, version, FORCE)
+            .await
+            .unwrap();
+        key
+    }
+}
+
+#[tokio::test]
+async fn moving_into_in_planning_starts_a_plan_run() {
+    let f = fixture().await;
+    // the dispatcher is off and the ticket opts out; a person's move still plans
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    let view = f
+        .move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap();
+    assert_eq!(view.ticket.record().status, TicketStatus::InPlanning);
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::InPlanning);
+    assert_eq!(
+        record.planning_claim.as_ref().map(|claim| claim.0.as_str()),
+        Some(AGENT_P1)
+    );
+    let runs = f.plan_runs(&key).await;
+    assert_eq!(runs.len(), 1);
+    let dispatch = runs[0].dispatch().unwrap();
+    assert_eq!(dispatch.kind, RunKind::Plan);
+    assert_eq!(dispatch.trigger, nullradix_domain::RunTrigger::Manual);
+    assert_eq!(f.dispatcher.service.status(None).await.unwrap().planning, 1);
+}
+
+#[tokio::test]
+async fn moving_into_in_progress_starts_the_work() {
+    let f = fixture().await;
+    let key = f.ready("Hand work", &["manual"]).await;
+    let view = f
+        .move_by_person(&key, TicketStatus::InProgress)
+        .await
+        .unwrap();
+    assert_eq!(view.ticket.record().status, TicketStatus::InProgress);
+    assert_eq!(
+        view.ticket.record().assignee.as_deref(),
+        Some("worker-ARC-0001")
+    );
+    let runs = f.runs.active().await.unwrap();
+    assert_eq!(runs.len(), 1);
+    let dispatch = runs[0].dispatch().unwrap();
+    assert_eq!(dispatch.kind, RunKind::Work);
+    assert_eq!(dispatch.trigger, nullradix_domain::RunTrigger::Manual);
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_start_leaves_the_ticket_unmoved() {
+    let f = fixture().await;
+    // not planned: the work cannot start, and the ticket does not move to In Progress
+    let key = f.unplanned_with("Not planned", None, &["manual"]).await;
+    let before = f.record(&key).await;
+    let error = f
+        .move_by_person(&key, TicketStatus::InProgress)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "work-not-ready");
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Invalid);
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn a_paused_dispatcher_refuses_a_move_that_starts_a_run_and_moves_nothing() {
+    let f = fixture().await;
+    let plan = f.unplanned_with("Plan me", None, &["manual"]).await;
+    let build = f.ready("Hand work", &["manual"]).await;
+    f.dispatcher
+        .service
+        .pause(nullradix_app::dispatch::control::PauseFor::Minutes(15))
+        .await
+        .unwrap();
+    for (key, to) in [
+        (&plan, TicketStatus::InPlanning),
+        (&build, TicketStatus::InProgress),
+    ] {
+        let before = f.record(key).await;
+        let error = f.move_by_person(key, to).await.unwrap_err();
+        assert_eq!(error.code(), "dispatch-paused", "{key}");
+        assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+        assert_eq!(f.record(key).await, before, "{key}");
+    }
+    assert!(f.plan_runs(&plan).await.is_empty());
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn a_move_with_a_stale_version_starts_nothing() {
+    let f = fixture().await;
+    let key = f.ready("Hand work", &["manual"]).await;
+    let stale = f.record(&key).await.version;
+    f.tickets
+        .update(
+            &key,
+            &TicketPatch {
+                description: Some(String::from("Changed meanwhile.")),
+                ..TicketPatch::default()
+            },
+            &f.person,
+            stale,
+            FORCE,
+        )
+        .await
+        .unwrap();
+    let before = f.record(&key).await;
+    for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+        let error = f
+            .dispatcher
+            .service
+            .move_by_person(&key, to, Some(stale), &f.person)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "version-conflict");
+    }
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.plan_runs(&key).await.is_empty());
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn a_ticket_with_a_run_cannot_be_moved() {
+    let f = fixture().await;
+    let working = f.ready("Hand work", &["manual"]).await;
+    f.move_by_person(&working, TicketStatus::InProgress)
+        .await
+        .unwrap();
+    let planning = f.unplanned_with("Plan me", None, &["manual"]).await;
+    f.move_by_person(&planning, TicketStatus::InPlanning)
+        .await
+        .unwrap();
+    for key in [&working, &planning] {
+        for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+            let before = f.record(key).await;
+            let error = f.move_by_person(key, to).await.unwrap_err();
+            assert_eq!(error.code(), "ticket-run-under-way", "{key} {to:?}");
+            assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+            assert_eq!(f.record(key).await, before, "{key} {to:?}");
+        }
+    }
+    assert_eq!(f.plan_runs(&planning).await.len(), 1);
+    // one work run and one plan run started; none of the refused moves another
+    assert_eq!(f.started_cwds().len(), 2);
+    // a plan run that ended but is not settled yet still holds its ticket
+    f.end_run(&planning, RunOutcome::Succeeded, Some(0), None)
+        .await;
+    let error = f
+        .move_by_person(&planning, TicketStatus::InPlanning)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "ticket-run-under-way");
+}
+
+#[tokio::test]
+async fn a_ticket_in_planning_without_a_run_cannot_be_moved_into_planning_again() {
+    let f = fixture().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in-planning")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    let before = f.record(&key).await;
+    let error = f
+        .move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "ticket-run-under-way");
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.plan_runs(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_move_that_starts_no_run_is_not_for_this_path() {
+    let f = fixture().await;
+    let key = f.ready("Hand work", &["manual"]).await;
+    let before = f.record(&key).await;
+    let error = f
+        .move_by_person(&key, TicketStatus::Backlog)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "move-starts-no-run");
+    assert_eq!(f.record(&key).await, before);
+}
+
+#[tokio::test]
+async fn a_failed_plan_run_leaves_in_planning() {
+    let f = fixture().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    f.move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap();
+    // the fake Claude ends without saving a plan
+    let run = f.end_run(&key, RunOutcome::Failed, Some(1), None).await;
+    f.dispatcher.pass.run().await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Other));
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Backlog);
+    assert_eq!(record.planning_claim, None);
+    let bodies = f.marked(&key, SystemMarker::PlanEmpty).await;
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(
+        bodies[0].contains("ARC-0001 goes back to backlog."),
+        "{bodies:?}"
+    );
+    // the ticket can be moved again
+    f.move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap();
+    assert_eq!(f.plan_runs(&key).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_plan_run_without_a_new_plan_returns_a_ticket_with_a_plan_to_planned() {
+    let f = fixture().await;
+    let key = f.backlog_with_a_plan("Plan again").await;
+    f.move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap();
+    assert_eq!(f.record(&key).await.status, TicketStatus::InPlanning);
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.plan, "Do it.");
+    let bodies = f.marked(&key, SystemMarker::PlanEmpty).await;
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(
+        bodies[0].contains("ARC-0001 goes back to planned."),
+        "{bodies:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_run_that_asks_a_question_returns_the_ticket_it_left_in_planning() {
+    let f = fixture().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    f.move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap();
+    let input = NewQuestion {
+        title: String::from("Which database?"),
+        tickets: vec![key.clone()],
+        ..NewQuestion::default()
+    };
+    f.questions
+        .create(f.board.project(), &input, Author::default(), &f.person)
+        .await
+        .unwrap();
+    let run = f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Question));
+    assert_eq!(f.record(&key).await.status, TicketStatus::Backlog);
+    assert_eq!(f.marked(&key, SystemMarker::PlanEmpty).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_saved_plan_of_a_run_a_move_started_leaves_the_ticket_planned() {
+    let f = fixture().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    f.move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap();
+    f.write_plan(&key, AGENT_P1).await;
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert!(f.marked(&key, SystemMarker::PlanEmpty).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_manual_ticket_started_by_a_move_is_merged() {
+    let f = fixture().await;
+    f.configure(|config| config.review_before_merge = false)
+        .await;
+    let key = f.ready("Hand work", &["manual"]).await;
+    f.move_by_person(&key, TicketStatus::InProgress)
+        .await
+        .unwrap();
+    f.agent_changes(&key, "done", None).await;
+    f.finish_run(&key).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(f.jobs_of(&key).await.len(), 1, "{report:?}");
+}

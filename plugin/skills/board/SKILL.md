@@ -27,6 +27,7 @@ The board is the task tracker. Change tickets only through `nullradix`, never by
 - Tickets with an open dependency or question wait; claim, release, plan and move to in-progress or done fail, and done without acceptance fails everywhere.
 - A blocked reason belongs to `blocked`: set `--status blocked` and `--blocked-reason` together; a reason on any other status is refused.
 - Order within a column follows priority, then number (`ticket set KEY --priority high`).
+- Columns start runs when the person moves a ticket in the app: into `in-planning` a plan run, into `in-progress` the work run (a planned, ready ticket). Your `ticket move` never starts a run, only moves the ticket. A ticket with a run under way cannot be moved by the person (`ticket-run-under-way`).
 
 ## Read first
 

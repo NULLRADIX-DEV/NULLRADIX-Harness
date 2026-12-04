@@ -591,8 +591,9 @@ pub struct MoveTicket {
     pub status: Option<String>,
     /// Version the move is based on; without one the move checks none.
     pub version: Option<i64>,
+    /// Ignored when the move starts a run.
     pub acceptance: Option<String>,
-    /// Lifts the dependency, question and not-needed locks.
+    /// Lifts the dependency, question and not-needed locks; ignored when the move starts a run.
     #[serde(default)]
     pub force: bool,
     /// Name to write under, such as `claude`; the acting person when left out.
@@ -1201,10 +1202,12 @@ pub(crate) async fn update_ticket(
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version", body = Problem),
-        (status = 422, body = Problem),
+        (status = 409, description = "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (also when no account is free for a plan run), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`", body = Problem),
+        (status = 422, description = "The move is invalid, or from a person moving into In Planning: `plan-not-possible`, `plan-waiting-person`, `plan-waiting-question` or `plan-no-repo`; into In Progress: `work-not-ready`", body = Problem),
+        (status = 503, description = "From a person moving into In Planning or In Progress: the runner could not start the run (`runner-failed`, or `work-start-failed` for the work)", body = Problem),
     )
 )]
+/// A person's move into In Planning or In Progress starts that column's run; others only move.
 pub(crate) async fn move_ticket(
     State(state): State<ApiState>,
     Extension(principal): Extension<Principal>,
@@ -1221,6 +1224,19 @@ pub(crate) async fn move_ticket(
         &path.ticket_key,
     )
     .await?;
+    let starts_a_run = input
+        .status
+        .as_deref()
+        .and_then(|status| TicketStatus::parse(status).ok())
+        .filter(|status| matches!(status, TicketStatus::InPlanning | TicketStatus::InProgress))
+        .filter(|_| is_person(&principal, context));
+    if let Some(to) = starts_a_run {
+        let view = state
+            .dispatcher
+            .move_by_person(&path.ticket_key, to, version(input.version)?, &actor)
+            .await?;
+        return Ok(Json(view.into()));
+    }
     let view = state
         .tickets
         .move_to(
@@ -2022,6 +2038,121 @@ mod tests {
             actors[0], "worker-ARC-0001",
             "without an author the person writes"
         );
+    }
+
+    async fn column_of(api: &TestApi, key: &str) -> String {
+        let request = bearer(Request::get(format!("/api/v1/tickets/{key}")), &api.token)
+            .body(Body::empty())
+            .unwrap();
+        let (_, _, detail) = send(&api.router, request).await;
+        detail["ticket"]["column"].as_str().unwrap().to_owned()
+    }
+
+    async fn runs_of(api: &TestApi, key: &str) -> usize {
+        let request = bearer(
+            Request::get(format!("/api/v1/runs?ticketKey={key}")),
+            &api.token,
+        )
+        .body(Body::empty())
+        .unwrap();
+        let (_, _, list) = send(&api.router, request).await;
+        list["items"].as_array().unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn a_token_move_into_in_progress_starts_nothing() {
+        let api = test_api().await;
+        let path = board_path(&api).await;
+        let request = bearer(Request::post(path.as_str()), &api.token)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "title": "Fix it" }).to_string()))
+            .unwrap();
+        send(&api.router, request).await;
+        for status in ["in-progress", "in-planning"] {
+            let request = bearer(Request::post("/api/v1/tickets/arc-1/move"), &api.token)
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "status": status }).to_string()))
+                .unwrap();
+            let (code, _, ticket) = send(&api.router, request).await;
+            assert_eq!(code.as_u16(), 200, "{status}");
+            assert_eq!(ticket["column"], status);
+        }
+        assert_eq!(runs_of(&api, "ARC-1").await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_session_of_an_agent_moving_into_in_progress_starts_nothing() {
+        let api = test_api().await;
+        let path = board_path(&api).await;
+        let request = bearer(Request::post(path.as_str()), &api.token)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "title": "Fix it" }).to_string()))
+            .unwrap();
+        send(&api.router, request).await;
+        let cookie = open_session(&api).await;
+        for mark in [in_run, in_session] {
+            let request = mark(as_person(
+                Request::post("/api/v1/tickets/arc-1/move"),
+                &cookie,
+            ))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "status": "in-progress" }).to_string()))
+            .unwrap();
+            let (code, _, ticket) = send(&api.router, request).await;
+            assert_eq!(code.as_u16(), 200);
+            assert_eq!(ticket["column"], "in-progress");
+        }
+        assert_eq!(runs_of(&api, "ARC-1").await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_person_moving_into_a_column_that_starts_a_run_is_refused_without_moving() {
+        let api = test_api().await;
+        let path = board_path(&api).await;
+        let request = bearer(Request::post(path.as_str()), &api.token)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "title": "Fix it" }).to_string()))
+            .unwrap();
+        send(&api.router, request).await;
+        let cookie = open_session(&api).await;
+        // a ticket in backlog is not planned; the board of the test has no repository
+        for (status, code, reason) in [
+            ("in-progress", 422, "work-not-ready"),
+            ("in-planning", 422, "plan-no-repo"),
+        ] {
+            let request = as_person(Request::post("/api/v1/tickets/arc-1/move"), &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "status": status }).to_string()))
+                .unwrap();
+            let (got, _, problem) = send(&api.router, request).await;
+            assert_eq!(
+                (got.as_u16(), problem["code"].as_str()),
+                (code, Some(reason)),
+                "{status}"
+            );
+            assert_eq!(column_of(&api, "ARC-1").await, "backlog", "{status}");
+        }
+        // a move that starts nothing is as before, also for the person
+        let request = as_person(Request::post("/api/v1/tickets/arc-1/move"), &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "status": "planned" }).to_string()))
+            .unwrap();
+        let (got, _, ticket) = send(&api.router, request).await;
+        assert_eq!(got.as_u16(), 200);
+        assert_eq!(ticket["column"], "planned");
+        // a stale version is the usual conflict
+        let request = as_person(Request::post("/api/v1/tickets/arc-1/move"), &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "status": "in-progress", "version": 1 }).to_string(),
+            ))
+            .unwrap();
+        let (got, _, problem) = send(&api.router, request).await;
+        assert_eq!(
+            (got.as_u16(), problem["code"].as_str()),
+            (409, Some("version-conflict"))
+        );
+        assert_eq!(runs_of(&api, "ARC-1").await, 0);
     }
 
     #[tokio::test]

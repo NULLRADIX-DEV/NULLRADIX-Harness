@@ -12915,6 +12915,7 @@
         "tags": [
           "tickets"
         ],
+        "summary": "A person's move into In Planning or In Progress starts that column's run; others only move.",
         "operationId": "move_ticket",
         "parameters": [
           {
@@ -12976,7 +12977,7 @@
             }
           },
           "409": {
-            "description": "Stale version",
+            "description": "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (also when no account is free for a plan run), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`",
             "content": {
               "application/json": {
                 "schema": {
@@ -12986,6 +12987,17 @@
             }
           },
           "422": {
+            "description": "The move is invalid, or from a person moving into In Planning: `plan-not-possible`, `plan-waiting-person`, `plan-waiting-question` or `plan-no-repo`; into In Progress: `work-not-ready`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "From a person moving into In Planning or In Progress: the runner could not start the run (`runner-failed`, or `work-start-failed` for the work)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20476,7 +20488,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Ignored when the move starts a run."
           },
           "author": {
             "type": [
@@ -20487,7 +20500,7 @@
           },
           "force": {
             "type": "boolean",
-            "description": "Lifts the dependency, question and not-needed locks."
+            "description": "Lifts the dependency, question and not-needed locks; ignored when the move starts a run."
           },
           "session": {
             "type": [

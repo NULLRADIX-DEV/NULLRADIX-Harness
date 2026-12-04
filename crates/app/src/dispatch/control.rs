@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nullradix_domain::{
-    Account, Board, DispatcherConfig, DispatcherPhase, Id, MergeJob, MergePhase, PlanStep,
-    PlannedTicket, Run, Timestamp, Version, choose_profile, idle_reason, phase, plan_steps,
-    unlocks,
+    Account, Actor, Board, DispatcherConfig, DispatcherPhase, Id, MergeJob, MergePhase, PlanStep,
+    PlannedTicket, Run, TicketRecord, TicketStatus, Timestamp, Version, choose_profile,
+    idle_reason, phase, plan_steps, unlocks,
 };
 
 use super::accounts::{
@@ -26,7 +26,8 @@ use super::titles::SubjectTitles;
 use crate::accounts::AccountService;
 use crate::boards::{self, BoardRepository};
 use crate::dispatcher_config::DispatcherConfigService;
-use crate::runs::RunService;
+use crate::runs::{RunFilter, RunService};
+use crate::tickets::{TicketService, TicketView, WriteOptions};
 use crate::worktrees::WorktreeRepository;
 use crate::{AppError, Clock};
 use nullradix_domain::{QuestionKey, RunKind, TicketKey};
@@ -46,6 +47,20 @@ pub(super) fn dispatcher_paused() -> AppError {
         "the dispatcher is paused - resume it or wait for the pause to end",
     )
 }
+
+/// The refusal of a move that would start a run while one holds the ticket.
+fn run_under_way(record: &TicketRecord, what: &str) -> AppError {
+    AppError::conflict(
+        "ticket-run-under-way",
+        format!(
+            "{} has {what} - wait until it has ended and been evaluated",
+            record.key
+        ),
+    )
+}
+
+/// Runs of a ticket looked at to find one not ended.
+const RUNS_LOOKED_AT: u32 = 20;
 
 /// A planned ticket with the reason the dispatcher does or does not take it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +187,7 @@ fn readiness_row(candidate: &Candidate, reason: String, ready: bool) -> TicketRe
 }
 
 pub struct DispatcherService {
+    tickets: Arc<TicketService>,
     research: Arc<ResearchRuns>,
     planning: Arc<PlanningRuns>,
     config: Arc<DispatcherConfigService>,
@@ -200,6 +216,7 @@ impl std::fmt::Debug for DispatcherService {
 
 /// Everything the service works with.
 pub struct ControlParts {
+    pub tickets: Arc<TicketService>,
     pub research: Arc<ResearchRuns>,
     pub planning: Arc<PlanningRuns>,
     pub config: Arc<DispatcherConfigService>,
@@ -223,6 +240,7 @@ impl DispatcherService {
     #[must_use]
     pub fn new(parts: ControlParts) -> Self {
         Self {
+            tickets: parts.tickets,
             research: parts.research,
             planning: parts.planning,
             config: parts.config,
@@ -260,7 +278,7 @@ impl DispatcherService {
     }
 
     /// [`Self::start_planning`] for a caller holding `pass.exclusive`; it takes no lock.
-    pub async fn start_planning_locked(&self, ticket: &str) -> Result<Run, AppError> {
+    async fn start_planning_locked(&self, ticket: &str) -> Result<Run, AppError> {
         self.planning.start_manual_locked(ticket).await
     }
 
@@ -270,7 +288,7 @@ impl DispatcherService {
     }
 
     /// [`Self::start_work`] for a caller holding `pass.exclusive`; it takes no lock.
-    pub async fn start_work_locked(&self, ticket: &str) -> Result<WorkStart, AppError> {
+    async fn start_work_locked(&self, ticket: &str) -> Result<WorkStart, AppError> {
         let config = self.config.get().await?.config;
         let state = self.state.get().await?;
         if state.paused_until(self.clock.now()).is_some() {
@@ -295,6 +313,95 @@ impl DispatcherService {
             )),
             StartOutcome::Failed(reason) => Err(AppError::unavailable("work-start-failed", reason)),
         }
+    }
+
+    /// A person moves a ticket into In Planning or In Progress and starts its run.
+    pub async fn move_by_person(
+        &self,
+        key: &str,
+        to: TicketStatus,
+        expected: Option<Version>,
+        actor: &Actor,
+    ) -> Result<TicketView, AppError> {
+        self.pass
+            .exclusive(|| self.move_by_person_locked(key, to, expected, actor))
+            .await
+    }
+
+    async fn move_by_person_locked(
+        &self,
+        key: &str,
+        to: TicketStatus,
+        expected: Option<Version>,
+        actor: &Actor,
+    ) -> Result<TicketView, AppError> {
+        if !matches!(to, TicketStatus::InPlanning | TicketStatus::InProgress) {
+            return Err(AppError::invalid(
+                "move-starts-no-run",
+                format!("a move into {} starts no run", to.as_str()),
+            ));
+        }
+        let detail = self.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        if expected.is_some_and(|version| version != record.version) {
+            return Err(AppError::version_conflict("ticket", &record.key));
+        }
+        if let Some(what) = self.holding_run(&detail.view.ticket).await? {
+            return Err(run_under_way(record, &what));
+        }
+        if to == TicketStatus::InProgress {
+            self.start_work_locked(key).await?;
+            return Ok(self.tickets.get(key).await?.view);
+        }
+        if record.status == TicketStatus::InPlanning {
+            return Err(run_under_way(record, "a planning under way"));
+        }
+        self.start_planning_locked(key).await?;
+        self.tickets
+            .move_to(
+                key,
+                Some(to.as_str()),
+                None,
+                actor,
+                None,
+                WriteOptions {
+                    by_person: true,
+                    ..WriteOptions::default()
+                },
+            )
+            .await
+    }
+
+    /// What holds the ticket: a run not evaluated yet, a setup, checks or a merge under way.
+    async fn holding_run(
+        &self,
+        ticket: &nullradix_domain::Ticket,
+    ) -> Result<Option<String>, AppError> {
+        let key = ticket.record().key.to_string();
+        let filter = RunFilter {
+            subject_key: Some(key.clone()),
+            ..RunFilter::default()
+        };
+        for run in self.runs.find(&filter, RUNS_LOOKED_AT).await? {
+            if let Some(dispatch) = run.dispatch()
+                && (run.status().is_active() || run.outcome().is_none())
+            {
+                return Ok(Some(format!(
+                    "a {} run that is not evaluated yet",
+                    dispatch.kind.as_str()
+                )));
+            }
+        }
+        if self.starter.launching_keys().contains(&key) {
+            return Ok(Some(String::from("a setup or checks under way")));
+        }
+        let merging = self
+            .merge_jobs
+            .of_ticket(ticket.id())
+            .await?
+            .iter()
+            .any(|stored| stored.job.record().phase.active());
+        Ok(merging.then(|| String::from("a merge under way")))
     }
 
     /// Whether the dispatcher takes tickets of the board; none without a board.
