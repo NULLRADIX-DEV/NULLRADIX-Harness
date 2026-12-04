@@ -9,6 +9,7 @@ use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Board, EntrySource, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
     MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, Timestamp, Validity, Version,
+    memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -18,6 +19,8 @@ use crate::{Store, StoreError, change_feed};
 
 /// Characters of a body a list shows.
 const EXCERPT_CHARS: i64 = 300;
+/// Characters of a body the summary is read from.
+const SUMMARY_HEAD_CHARS: i64 = 4096;
 /// Entries one read of the export loads at once.
 const EXPORT_CHUNK: usize = 500;
 
@@ -171,6 +174,7 @@ struct SummaryRow {
     state: String,
     title: String,
     excerpt: String,
+    head: String,
     tags: String,
     always: i64,
     origin: String,
@@ -193,6 +197,7 @@ impl SummaryRow {
             state: MemoryState::parse(&self.state).map_err(|_| corrupt("state"))?,
             title: self.title,
             excerpt: self.excerpt,
+            summary: memory_summary(&self.head),
             tags: tags_of(&self.tags),
             always: self.always != 0,
             origin: MemoryOrigin::parse(&self.origin).map_err(|_| corrupt("origin"))?,
@@ -216,8 +221,8 @@ async fn summaries(
         SummaryRow,
         r#"SELECT m.seq AS "seq!: i64", m.id AS "id: Uuid", m.scope,
                m.project_id AS "project_id: Uuid", m.board_id AS "board_id: Uuid", m.kind,
-               m.state, m.title, substr(m.body, 1, ?2) AS "excerpt!: String", m.tags,
-               m.always, m.origin, m.proposed_by, m.source_path, m.valid_from, m.valid_until,
+               m.state, m.title, substr(m.body, 1, ?2) AS "excerpt!: String",
+               substr(m.body, 1, ?3) AS "head!: String", m.tags, m.always, m.origin, m.proposed_by, m.source_path, m.valid_from, m.valid_until,
                m.updated_at, m.version, p.key AS "project_key?"
            FROM json_each(?1) j
            JOIN memory_entries m ON m.seq = j.value
@@ -225,6 +230,7 @@ async fn summaries(
            ORDER BY j.key"#,
         list,
         EXCERPT_CHARS,
+        SUMMARY_HEAD_CHARS,
     )
     .fetch_all(&mut *connection)
     .await?)

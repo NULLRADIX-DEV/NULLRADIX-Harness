@@ -199,6 +199,7 @@
             "proposedBy": null,
             "scope": "board",
             "state": "active",
+            "summary": "Tickets merge as one commit.",
             "tags": [],
             "title": "Squash merges",
             "updatedAt": "<TIME>",
@@ -218,6 +219,7 @@
             "proposedBy": null,
             "scope": "project",
             "state": "active",
+            "summary": "The daemon picks a free loopback port, go figure.",
             "tags": [],
             "title": "Ports",
             "updatedAt": "<TIME>",
@@ -237,6 +239,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
+            "summary": "The database runs in **WAL** mode.",
             "tags": [
               "sqlite",
               "store"
@@ -276,6 +279,7 @@
             "scope": "global",
             "snippet": "Use \u0002WAL\u0003 mode",
             "state": "active",
+            "summary": "The database runs in **WAL** mode.",
             "tags": [
               "sqlite",
               "store"
@@ -315,6 +319,7 @@
             "scope": "project",
             "snippet": "\u0002Port\u0003s",
             "state": "active",
+            "summary": "The daemon picks a free loopback port, go figure.",
             "tags": [],
             "title": "Ports",
             "updatedAt": "<TIME>",
@@ -350,6 +355,7 @@
             "proposedBy": null,
             "scope": "board",
             "state": "active",
+            "summary": "Tickets merge as one commit.",
             "tags": [],
             "title": "Squash merges",
             "updatedAt": "<TIME>",
@@ -369,6 +375,7 @@
             "proposedBy": null,
             "scope": "project",
             "state": "active",
+            "summary": "The daemon picks a free loopback port, go figure.",
             "tags": [],
             "title": "Ports",
             "updatedAt": "<TIME>",
@@ -404,6 +411,7 @@
             "proposedBy": null,
             "scope": "board",
             "state": "active",
+            "summary": "Tickets merge as one commit.",
             "tags": [],
             "title": "Squash merges",
             "updatedAt": "<TIME>",
@@ -439,6 +447,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
+            "summary": "The database runs in **WAL** mode.",
             "tags": [
               "sqlite",
               "store"
@@ -477,6 +486,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
+            "summary": "The database runs in **WAL** mode.",
             "tags": [
               "sqlite",
               "store"
@@ -769,6 +779,7 @@
             "proposedBy": null,
             "scope": "project",
             "state": "active",
+            "summary": "The database runs in **WAL** mode.",
             "tags": [
               "store"
             ],
@@ -806,6 +817,7 @@
             "proposedBy": null,
             "scope": "board",
             "state": "active",
+            "summary": "Tickets merge as one commit.",
             "tags": [],
             "title": "Squash merges",
             "updatedAt": "<TIME>",

@@ -19823,6 +19823,7 @@
           "state",
           "title",
           "excerpt",
+          "summary",
           "tags",
           "always",
           "origin",
@@ -19892,6 +19893,10 @@
           },
           "state": {
             "$ref": "#/components/schemas/MemoryStateDto"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Front matter description or first text line, at most 200 characters."
           },
           "tags": {
             "type": "array",

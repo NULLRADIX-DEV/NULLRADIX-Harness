@@ -4335,6 +4335,8 @@ export interface components {
             /** @description The file of a sync source the entry comes from, relative to the source. */
             sourcePath?: string | null;
             state: components["schemas"]["MemoryStateDto"];
+            /** @description Front matter description or first text line, at most 200 characters. */
+            summary: string;
             tags: string[];
             title: string;
             /** Format: int64 */

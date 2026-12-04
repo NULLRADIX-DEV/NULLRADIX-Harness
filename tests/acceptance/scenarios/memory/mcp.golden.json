@@ -540,6 +540,7 @@
             "proposedBy": "run:<ID-6>",
             "scope": "global",
             "state": "proposed",
+            "summary": "Commit with hooks on.",
             "tags": [],
             "title": "Never skip hooks",
             "updatedAt": "<TIME>",
