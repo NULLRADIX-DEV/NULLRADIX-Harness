@@ -1,10 +1,12 @@
 use async_trait::async_trait;
 use nullradix_app::secrets::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret,
+    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultRecord,
 };
-use nullradix_app::secrets::vault::{KeyVersion, NONCE_LEN, Sealed, SecretPurpose};
+use nullradix_app::secrets::vault::{
+    KeyVersion, NONCE_LEN, Sealed, SecretPurpose, VAULT_ID_LEN, VaultId,
+};
 use nullradix_app::{AppError, ChangeOp, Entity};
-use nullradix_domain::{Account, Id, Version};
+use nullradix_domain::{Account, Id, Timestamp, Version};
 use sqlx::SqliteConnection;
 
 use crate::error::database;
@@ -46,6 +48,32 @@ async fn move_account(
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid stored secret {what}"))
+}
+
+async fn read_vault(connection: &mut SqliteConnection) -> Result<Option<VaultRecord>, AppError> {
+    let row = sqlx::query!(
+        "SELECT vault_id, key_version, canary_nonce, canary, created_at FROM secret_vault
+         WHERE id = 1",
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(database)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let vault_id = <[u8; VAULT_ID_LEN]>::try_from(row.vault_id).map_err(|_| corrupt("vault id"))?;
+    let key_version = u32::try_from(row.key_version)
+        .ok()
+        .and_then(KeyVersion::new)
+        .ok_or_else(|| corrupt("key version"))?;
+    let nonce =
+        <[u8; NONCE_LEN]>::try_from(row.canary_nonce).map_err(|_| corrupt("canary nonce"))?;
+    Ok(Some(VaultRecord {
+        vault_id: VaultId::new(vault_id),
+        key_version,
+        canary: Sealed::new(nonce, row.canary),
+        created_at: Timestamp::from_millis(row.created_at),
+    }))
 }
 
 #[async_trait]
@@ -177,6 +205,35 @@ impl SecretRepository for Store {
         .await?;
         tx.commit().await.map_err(database)?;
         Ok(SecretWrite::Applied(change))
+    }
+
+    async fn vault(&self) -> Result<Option<VaultRecord>, AppError> {
+        let mut connection = self.reader.acquire().await.map_err(database)?;
+        read_vault(&mut connection).await
+    }
+
+    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultRecord, AppError> {
+        let vault_id = record.vault_id.as_bytes().as_slice();
+        let key_version = i64::from(record.key_version.get());
+        let nonce = record.canary.nonce().as_slice();
+        let canary = record.canary.ciphertext();
+        let created_at = record.created_at.as_millis();
+        let mut tx = self.begin().await?;
+        sqlx::query!(
+            "INSERT INTO secret_vault (id, vault_id, key_version, canary_nonce, canary, created_at)
+             VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+            vault_id,
+            key_version,
+            nonce,
+            canary,
+            created_at,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        let standing = read_vault(&mut tx).await?;
+        tx.commit().await.map_err(database)?;
+        standing.ok_or_else(|| AppError::from(corrupt("vault row")))
     }
 
     async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
@@ -689,5 +746,52 @@ mod tests {
         let first = &store.list_legacy().await.unwrap()[1];
         assert_eq!(first.account.token_ref(), Some("account-token/2"));
         assert_eq!(first.account.kind(), AccountKind::Claude);
+    }
+
+    fn record(byte: u8, millis: i64) -> VaultRecord {
+        VaultRecord {
+            vault_id: VaultId::new([byte; VAULT_ID_LEN]),
+            key_version: KeyVersion::FIRST,
+            canary: Sealed::new([byte; NONCE_LEN], vec![byte; 22]),
+            created_at: at(millis),
+        }
+    }
+
+    #[tokio::test]
+    async fn there_is_no_vault_before_the_first_secret() {
+        let store = Store::in_memory().await.unwrap();
+        assert_eq!(store.vault().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn the_vault_row_reads_back_as_written() {
+        let store = Store::in_memory().await.unwrap();
+        let first = record(7, 40);
+        assert_eq!(store.init_vault(&first).await.unwrap(), first);
+        assert_eq!(store.vault().await.unwrap(), Some(first));
+    }
+
+    #[tokio::test]
+    async fn a_second_init_keeps_the_first_vault_and_returns_it() {
+        let store = Store::in_memory().await.unwrap();
+        let first = record(1, 40);
+        store.init_vault(&first).await.unwrap();
+        let standing = store.init_vault(&record(2, 50)).await.unwrap();
+        assert_eq!(standing, first);
+        assert_eq!(store.vault().await.unwrap(), Some(first));
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM secret_vault")
+            .fetch_one(&store.writer)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn a_vault_row_the_table_refuses_is_an_error_and_leaves_none() {
+        let store = Store::in_memory().await.unwrap();
+        let mut bad = record(3, 40);
+        bad.canary = Sealed::new([3; NONCE_LEN], vec![3; 5]);
+        assert!(store.init_vault(&bad).await.is_err());
+        assert_eq!(store.vault().await.unwrap(), None);
     }
 }
