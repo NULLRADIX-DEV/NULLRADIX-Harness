@@ -78,7 +78,7 @@ export const LABEL = {
     researchProfile: 'Research profile',
   },
   planning: {
-    planTicketsThatNeedItAutomatically: 'Plan tickets that need it automatically',
+    planOnlyAutoTicketsThatNeedItAutomatically: 'Plan only Auto tickets that need it automatically',
     parallelPlanningRuns1To5: 'Parallel planning runs (1 to 5)',
     fillInTheAcceptanceWhilePlanning: 'Fill in the acceptance while planning',
     planningProfile: 'Planning profile',

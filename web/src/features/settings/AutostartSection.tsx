@@ -4,6 +4,7 @@ import { problemMessage } from '../../shared/api/problemMessage';
 import { autostartQuery, useSetAutostart, type Autostart } from '../../shared/query/autostart';
 import { FormError } from '../../shared/ui/FormError';
 import { Panel } from '../../shared/ui/Panel';
+import { Switch } from '../../shared/ui/Switch';
 import { SettingRow } from './SettingRow';
 import { useSectionLabel } from './sectionContext';
 
@@ -32,14 +33,12 @@ export function AutostartSection() {
         error={problemMessage(set.error, MESSAGES, 'Could not change the setting.')}
       >
         {(control) => (
-          <input
+          <Switch
             {...control}
-            type="checkbox"
-            role="switch"
             disabled={!data?.available || set.isPending}
             checked={data?.enabled ?? false}
-            onChange={(event) => {
-              set.mutate(event.target.checked);
+            onChange={(enabled) => {
+              set.mutate(enabled);
             }}
           />
         )}

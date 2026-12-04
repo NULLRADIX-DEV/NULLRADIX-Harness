@@ -87,6 +87,11 @@ export function configView(
   return { config, hash: '0123456789abcdef', updatedAt: 1, version };
 }
 
+// A configuration view with the given opt-in and opt-out labels; null means none is set.
+export function labelsView(optInLabel: string | null, optOutLabel: string | null) {
+  return configView({ ...defaultConfig(), optInLabel, optOutLabel });
+}
+
 export function statusDto(overrides: Partial<DispatcherStatus> = {}): DispatcherStatus {
   return {
     enabled: true,

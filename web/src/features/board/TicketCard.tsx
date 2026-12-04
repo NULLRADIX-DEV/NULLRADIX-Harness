@@ -9,15 +9,18 @@ import {
 import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
+import { useToast } from '../../shared/ui/Toast';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
 import type { ActiveWork } from '../runs/activeWork';
 import { RunningRow } from '../runs/RunningRow';
 import { waitsForReview } from '../review/reason';
+import { isAuto, type AutoLabels } from '../tickets/autoLabel';
 import { PRIORITY_LABELS } from '../tickets/labels';
 import type { Column, Priority, TicketCard as Card } from '../tickets/queries';
 import { stepTarget } from './dragRules';
+import { holdOf, holdingRun } from './hold';
 import { dragStore } from './dragStore';
-import { CheckIcon } from '../../shared/ui/icons';
+import { AutoIcon, CheckIcon } from '../../shared/ui/icons';
 import { useDensity } from './density';
 import { cardEdit, useIsEditing } from './editStore';
 import { LabelEdit } from './LabelEdit';
@@ -94,6 +97,8 @@ function leadingStatus(ticket: Card) {
   return null;
 }
 
+const AUTO_TITLE = 'Runs on its own';
+
 const ATTACHMENTS = [
   { field: 'plan', label: 'Plan' },
   { field: 'handbook', label: 'Handbook' },
@@ -110,6 +115,7 @@ export function TicketCard({
   onPick,
   groupOf,
   edit,
+  autoLabels,
   ...host
 }: {
   ticket: Card;
@@ -118,6 +124,8 @@ export function TicketCard({
   onPick?: ((card: Card, mode: 'toggle' | 'range') => void) | undefined;
   groupOf?: ((card: Card) => readonly Card[]) | undefined;
   edit?: CardEdit | undefined;
+  // the labels of the dispatcher, once known; the card marks an Auto ticket with them
+  autoLabels?: AutoLabels | null | undefined;
   work?: ActiveWork | undefined;
   fresh?: boolean;
 } & Omit<HostAttributes, 'as'>) {
@@ -127,7 +135,12 @@ export function TicketCard({
   const compact = useDensity() === 'compact';
   const openRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
+  const toast = useToast();
   const status = leadingStatus(ticket);
+  const auto = autoLabels != null && isAuto(ticket.labels, autoLabels);
+  // A run under way holds the ticket, so the board does not move it; a session does not.
+  const held = holdOf(work);
+  const move = held === undefined ? onMove : undefined;
   const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
   const hasFooter =
     ticket.priority !== 'normal' ||
@@ -137,6 +150,8 @@ export function TicketCard({
     ticket.stepsTotal > 0;
   const description = [
     ...(work ? [`${id}-running`] : []),
+    ...(held ? [`${id}-held`] : []),
+    ...(auto ? [`${id}-auto`] : []),
     ...(status ? [`${id}-status`] : []),
     ...(hasFooter ? [`${id}-footer`] : []),
     ...(selected ? [`${id}-selected`] : []),
@@ -176,6 +191,10 @@ export function TicketCard({
     if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !onMove) return;
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
+    if (held) {
+      toast({ message: holdingRun(held, ticket.key) });
+      return;
+    }
     const target = stepTarget(ticket, event.key === 'ArrowRight' ? 1 : -1);
     if (target !== null) onMove(ticket, target);
   }
@@ -194,8 +213,18 @@ export function TicketCard({
   }
   const heading = (
     <span className="card-top card-heading">
-      <span className="card-id" id={`${id}-key`}>
-        {ticket.key}
+      <span className="card-key-row">
+        <span className="card-id" id={`${id}-key`}>
+          {ticket.key}
+        </span>
+        {auto && (
+          <span className="card-auto" title={AUTO_TITLE}>
+            <AutoIcon />
+            <span className="visually-hidden" id={`${id}-auto`}>
+              {AUTO_TITLE}
+            </span>
+          </span>
+        )}
       </span>
       {editing ? (
         <TitleEdit
@@ -234,15 +263,29 @@ export function TicketCard({
       )}
     </span>
   );
+  const running = work && (
+    <>
+      <RunningRow
+        work={work}
+        id={`${id}-running`}
+        title={held ? holdingRun(held, ticket.key) : undefined}
+      />
+      {held && (
+        <span className="visually-hidden" id={`${id}-held`}>
+          {holdingRun(held, ticket.key)}
+        </span>
+      )}
+    </>
+  );
   return (
     <CardFrame
       {...host}
       as="article"
       data-selected={selected ? 'true' : undefined}
-      aria-roledescription="draggable card"
-      draggable={onMove !== undefined && !editing}
-      onDragStart={onMove ? onDragStart : undefined}
-      onDragEnd={onMove ? onDragEnd : undefined}
+      aria-roledescription={held ? 'card' : 'draggable card'}
+      draggable={move !== undefined && !editing}
+      onDragStart={move ? onDragStart : undefined}
+      onDragEnd={move ? onDragEnd : undefined}
       onKeyDown={onMove || edit ? onKeyDown : undefined}
       className={[
         'card db-card',
@@ -257,7 +300,7 @@ export function TicketCard({
       {editing ? (
         <div className="db-card-open">
           {heading}
-          {work && <RunningRow work={work} id={`${id}-running`} />}
+          {running}
         </div>
       ) : (
         <button
@@ -270,7 +313,7 @@ export function TicketCard({
           onClick={onOpenClick}
         >
           {heading}
-          {work && <RunningRow work={work} id={`${id}-running`} />}
+          {running}
         </button>
       )}
       {hasFooter && (

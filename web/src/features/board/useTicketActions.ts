@@ -1,6 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useToast } from '../../shared/ui/Toast';
-import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
+import { PRIORITY_LABELS } from '../tickets/labels';
 import {
   useAddComment,
   useAddStep,
@@ -16,6 +17,8 @@ import {
   type TicketChange,
   type TicketStatus,
 } from '../tickets/queries';
+import { movedToast } from './dragRules';
+import { notUndone, undoBlock } from './lateUndo';
 import { FieldConflict } from './messages';
 
 export interface TicketActions {
@@ -42,6 +45,7 @@ export function useTicketActions(
   ticket: Ticket,
   pendingSaveRef: RefObject<Promise<boolean> | null>,
 ): TicketActions {
+  const queryClient = useQueryClient();
   const update = useUpdateTicket();
   const moveTicket = useMoveTicket();
   const deleteTicket = useDeleteTicket();
@@ -63,6 +67,13 @@ export function useTicketActions(
     const now = latest.current;
     const undone = now !== null && (await work(now));
     if (!undone) toast({ message: `Could not undo the change of ${key}.`, tone: 'danger' });
+  }
+
+  // A move is undone only if no run took the ticket since.
+  async function undoMove(previous: TicketStatus) {
+    const block = await undoBlock(queryClient, key);
+    if (block !== null) toast({ message: notUndone(key, block) });
+    else await undo((now) => now.move(previous));
   }
 
   async function run(work: () => Promise<unknown>, saving = true): Promise<boolean> {
@@ -103,9 +114,12 @@ export function useTicketActions(
         }),
       );
       if (moved) {
+        const { message, undo: undoable } = movedToast(key, status, previous);
         toast({
-          message: `${key} moved to ${COLUMN_LABELS[status]}`,
-          action: { label: 'Undo', onAction: () => void undo((now) => now.move(previous)) },
+          message,
+          ...(undoable
+            ? { action: { label: 'Undo', onAction: () => void undoMove(previous) } }
+            : {}),
         });
       }
       return moved;

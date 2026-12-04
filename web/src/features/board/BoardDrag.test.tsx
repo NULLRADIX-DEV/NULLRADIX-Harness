@@ -5,9 +5,11 @@ import { boardServer, entry, ticket } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
+import { activeSession, dispatchRun } from '../../test/runFixtures';
 import type { Ticket } from '../tickets/queries';
 
 const MOVE = 'POST /api/v1/tickets/ARC-0001/move';
+const RUNS = 'GET /api/v1/runs';
 
 function transfer() {
   return { dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } };
@@ -112,19 +114,218 @@ describe('dragging cards', () => {
   });
 
   it('moves the focused card with Shift+Arrow and keeps focus on it', async () => {
-    const { card } = await setup();
+    const { server, card } = await setup();
     within(card)
       .getByRole('button', { name: /Drag me/ })
       .focus();
     await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
-    await toasted('ARC-0001 moved to In planning');
-    await inColumn('In planning');
+    await toasted('ARC-0001 moved to Planned');
+    await inColumn('Planned');
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        within(region('In planning')).getByText('Drag me').closest('.db-card-open'),
+        within(region('Planned')).getByText('Drag me').closest('.db-card-open'),
       );
     });
     await userEvent.keyboard('{Shift>}{ArrowLeft}{/Shift}');
     await inColumn('Backlog');
+    const sent = await Promise.all(server.api.requests(MOVE).map((request) => request.json()));
+    expect(sent).toMatchObject([{ status: 'planned' }, { status: 'backlog' }]);
+  });
+
+  it('steps from Planned to Blocked without starting the work', async () => {
+    const { server, card } = await setup({ status: 'planned', column: 'planned' });
+    within(card)
+      .getByRole('button', { name: /Drag me/ })
+      .focus();
+    await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    await inColumn('Blocked');
+    const sent = await Promise.all(server.api.requests(MOVE).map((request) => request.json()));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ status: 'blocked' });
+  });
+});
+
+describe('moves that start a run', () => {
+  const planned = { status: 'planned', column: 'planned' } as const;
+
+  it('shows why a move could not start the work', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(MOVE, () => problem(422, 'work-not-ready', 'no plan'));
+    drag(card, region('In progress'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The work cannot start: no plan');
+    await inColumn('Planned');
+    expect(within(region('In progress')).queryByText('Drag me')).toBeNull();
+  });
+
+  it('shows the reason of a start that failed', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(MOVE, () => problem(503, 'work-start-failed', 'git could not add the folder'));
+    drag(card, region('In progress'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('git could not add the folder');
+    await inColumn('Planned');
+  });
+
+  it('words a pause and a missing account the way the planning does', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(409, 'dispatch-paused', 'no account is free'));
+    drag(card, region('In planning'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The dispatcher is paused or no Claude account is free. Try again later.',
+    );
+    await inColumn('Backlog');
+  });
+
+  it('words a refused planning like the Plan button does', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(422, 'plan-no-repo', 'ARC-0001 is not on a board'));
+    drag(card, region('In planning'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Set the repository of the board');
+    await inColumn('Backlog');
+  });
+
+  it('prefixes the other refusals of a planning start with their detail', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(422, 'plan-waiting-person', 'a person must decide first'));
+    drag(card, region('In planning'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The plan cannot start: a person must decide first',
+    );
+    await inColumn('Backlog');
+  });
+
+  it('says the work run started and offers no Undo, which would leave the run going', async () => {
+    const { card } = await setup(planned);
+    drag(card, region('In progress'));
+    await toasted('ARC-0001 moved to In progress; the work run started');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('says the plan run started and offers no Undo', async () => {
+    const { card } = await setup();
+    drag(card, region('In planning'));
+    await toasted('ARC-0001 moved to In planning; the plan run started');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('offers no Undo for a move out of a run column that would start the run again', async () => {
+    const { card } = await setup({ status: 'in-progress', column: 'in-progress' });
+    drag(card, region('Blocked'));
+    await toasted('ARC-0001 moved to Blocked');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('does not undo a move once the ticket sits in a run column', async () => {
+    const { server, card } = await setup();
+    drag(card, region('Planned'));
+    await toasted('ARC-0001 moved to Planned');
+    // the dispatcher took it on while the toast was up
+    server.bumpElsewhere('ARC-0001', { status: 'in-progress', column: 'in-progress' });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await toasted('ARC-0001 is in In progress now, a run has started; the move was not undone.');
+    expect(server.api.requests(MOVE)).toHaveLength(1);
+  });
+
+  it('does not undo a move while a run holds the ticket', async () => {
+    const { server, card } = await setup();
+    drag(card, region('Planned'));
+    await toasted('ARC-0001 moved to Planned');
+    server.api.set(RUNS, () =>
+      json(200, { items: [dispatchRun({ status: 'running', finishedAt: null })] }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await toasted('ARC-0001 is held by run "ARC-0001 work"; the move was not undone.');
+    expect(server.api.requests(MOVE)).toHaveLength(1);
+  });
+
+  it('names the run that holds the ticket when the daemon refuses', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(MOVE, () => problem(409, 'ticket-run-under-way', 'ARC-0001 has a run'));
+    drag(card, region('In progress'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('ARC-0001 has a run');
+    await inColumn('Planned');
+  });
+
+  it('reads the runs again after a move into a run column', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(RUNS, () => json(200, { items: [] }));
+    const before = server.api.requests(RUNS).length;
+    drag(card, region('In progress'));
+    await toasted('ARC-0001 moved to In progress; the work run started');
+    await waitFor(() => {
+      expect(server.api.requests(RUNS).length).toBeGreaterThan(before);
+    });
+  });
+
+  it('does not read the runs again after a move that starts none', async () => {
+    const { server, card } = await setup();
+    server.api.set(RUNS, () => json(200, { items: [] }));
+    const before = server.api.requests(RUNS).length;
+    drag(card, region('Planned'));
+    await toasted('ARC-0001 moved to Planned');
+    expect(server.api.requests(RUNS)).toHaveLength(before);
+  });
+
+  it('does not drag a card with a run under way and says which run holds it', async () => {
+    const { api } = boardServer({
+      entries: [
+        entry(
+          ticket({ number: 1, title: 'Drag me', status: 'in-progress', column: 'in-progress' }),
+        ),
+      ],
+    });
+    api.set(RUNS, () =>
+      json(200, { items: [dispatchRun({ status: 'running', finishedAt: null })] }),
+    );
+    renderApp('/board');
+    const card = (await screen.findByText('Drag me')).closest<HTMLElement>('article');
+    if (card === null) throw new Error('no card');
+    await waitFor(() => {
+      expect(card).toHaveAttribute('draggable', 'false');
+    });
+    expect(card).toHaveAttribute('aria-roledescription', 'card');
+    expect(card.querySelector('.running-row')).toHaveAttribute(
+      'title',
+      expect.stringContaining('ARC-0001 work'),
+    );
+  });
+});
+
+describe('cards with an interactive session', () => {
+  async function withWork(runs: unknown[], sessions: unknown[]) {
+    const { api } = boardServer({
+      entries: [
+        entry(
+          ticket({ number: 1, title: 'Drag me', status: 'in-progress', column: 'in-progress' }),
+        ),
+      ],
+    });
+    api.set(RUNS, () => json(200, { items: runs }));
+    api.set('GET /api/v1/sessions', () => json(200, { items: sessions }));
+    renderApp('/board');
+    const card = (await screen.findByText('Drag me')).closest<HTMLElement>('article');
+    if (card === null) throw new Error('no card');
+    return { api, card };
+  }
+
+  it('does not freeze a card: only a run holds it', async () => {
+    const { api, card } = await withWork([], [activeSession()]);
+    expect(await within(card).findByText('Working')).toBeInTheDocument();
+    expect(card).toHaveAttribute('draggable', 'true');
+    expect(card).toHaveAttribute('aria-roledescription', 'draggable card');
+    drag(card, region('Blocked'));
+    await vi.waitFor(() => {
+      expect(api.requests(MOVE)).toHaveLength(1);
+    });
+  });
+
+  it('is held all the same while a run is under way, even next to a newer session', async () => {
+    const { card } = await withWork(
+      [dispatchRun({ status: 'running', finishedAt: null, startedAt: 1_000 })],
+      [activeSession({ startedAt: 9_000 })],
+    );
+    await waitFor(() => {
+      expect(card).toHaveAttribute('draggable', 'false');
+    });
+    expect(card).toHaveAttribute('aria-roledescription', 'card');
   });
 });

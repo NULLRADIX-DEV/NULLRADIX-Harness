@@ -1,4 +1,5 @@
-import { COLUMNS } from '../tickets/labels';
+import { COLUMN_LABELS, COLUMNS } from '../tickets/labels';
+import { runOf, startsRun, undoable } from '../tickets/runColumns';
 import type { Column, TicketStatus } from '../tickets/queries';
 
 interface Dragged {
@@ -23,12 +24,27 @@ export function allowedTargets(card: Dragged): Column[] {
   return COLUMNS.filter((column) => canDrop(card, column));
 }
 
-// The next column in a direction that takes the card, or null at the edge.
+// The next column in a direction that takes the card; it never stops in a run column.
 export function stepTarget(card: Dragged, direction: 1 | -1): Column | null {
   const from = COLUMNS.indexOf(card.column);
   for (let at = from + direction; at >= 0 && at < COLUMNS.length; at += direction) {
     const column = COLUMNS[at];
-    if (column !== undefined && canDrop(card, column)) return column;
+    if (column === undefined || startsRun(column)) continue;
+    if (canDrop(card, column)) return column;
   }
   return null;
+}
+
+// What a move says; no Undo into or out of a run column, it would start or leave a run.
+export function movedToast(
+  key: string,
+  status: TicketStatus,
+  previous: TicketStatus,
+): { message: string; undo: boolean } {
+  const run = runOf(status);
+  const message =
+    run === null
+      ? `${key} moved to ${COLUMN_LABELS[status]}`
+      : `${key} moved to ${COLUMN_LABELS[status]}; the ${run} run started`;
+  return { message, undo: undoable(status, [previous]) };
 }

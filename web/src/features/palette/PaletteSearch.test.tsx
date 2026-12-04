@@ -6,11 +6,12 @@ import { configView, statusDto } from '../../test/dispatcherFixture';
 import { json } from '../../test/fakeApi';
 import { mockMatchMedia } from '../../test/matchMedia';
 import { renderApp } from '../../test/renderApp';
+import type { Ticket } from '../tickets/queries';
 import { RECENT_STORAGE_KEY, loadRecents, recordRecent } from './recents';
 
 const OTHER_BOARD = '0190a0b0-0000-7000-8000-0000000000b9';
 
-function server() {
+function server(change: Partial<Ticket> = {}) {
   const result = boardServer({
     boards: [board(), board({ id: OTHER_BOARD, name: 'Side' })],
     entries: [
@@ -20,6 +21,7 @@ function server() {
           title: 'Style the login',
           description: 'First line\n\nSecond line',
           acceptance: 'Looks right',
+          ...change,
         }),
       ),
       entry(ticket({ number: 8, title: 'Price list', boardId: OTHER_BOARD, priority: 'urgent' })),
@@ -219,7 +221,7 @@ describe('palette ticket actions', () => {
     expect(results().queryByRole('group', { name: 'This ticket' })).toBeNull();
   });
 
-  it('moves the ticket through the move route and toasts with Undo', async () => {
+  it('moves the ticket through the move route and says the run started, with no Undo', async () => {
     const { api } = server();
     renderApp('/board?ticket=ARC-0042');
     await screen.findByRole('textbox', { name: 'Title' });
@@ -233,7 +235,31 @@ describe('palette ticket actions', () => {
       status: 'in-progress',
       version: 1,
     });
-    expect(await screen.findByText('ARC-0042 moved to In progress')).toBeInTheDocument();
+    expect(
+      await screen.findByText('ARC-0042 moved to In progress; the work run started'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('offers no Undo when the ticket leaves a run column', async () => {
+    server({ status: 'in-progress', column: 'in-progress' });
+    renderApp('/board?ticket=ARC-0042');
+    await screen.findByRole('textbox', { name: 'Title' });
+    await open();
+    await userEvent.type(field(), 'move planned');
+    await userEvent.click(await results().findByRole('option', { name: /Move to Planned/ }));
+    expect(await screen.findByText('ARC-0042 moved to Planned')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('moves the ticket to a column that starts no run with Undo', async () => {
+    const { api } = server();
+    renderApp('/board?ticket=ARC-0042');
+    await screen.findByRole('textbox', { name: 'Title' });
+    await open();
+    await userEvent.type(field(), 'move planned');
+    await userEvent.click(await results().findByRole('option', { name: /Move to Planned/ }));
+    expect(await screen.findByText('ARC-0042 moved to Planned')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => {
       expect(api.requests('POST /api/v1/tickets/ARC-0042/move')).toHaveLength(2);

@@ -1,25 +1,12 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
-import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
+import { problemMessage } from '../../shared/api/problemMessage';
 import { useInvalidate } from '../../shared/query/useInvalidate';
 import { isActive, runKeys, type Run } from '../runs/queries';
 import { ticketKeys, type Ticket } from '../tickets/queries';
 import { Button } from '../../shared/ui/Button';
-
-export const PLANNING_MESSAGES: ProblemMessages = {
-  'plan-not-possible':
-    'This ticket cannot be planned now: it is being worked on, done or not needed, or another run of it is under way.',
-  'plan-waiting-question': 'An open question holds this ticket back; decide it first.',
-  'plan-running': 'A planning of this ticket is running already.',
-  'plan-claimed': 'Another agent is planning this ticket right now.',
-  'plan-no-repo':
-    'Set the repository of the board of this ticket on this machine, then plan it again.',
-  'dispatch-paused': 'The dispatcher is paused or no Claude account is free. Try again later.',
-  'plan-worktree-busy':
-    'A folder of an earlier planning is in the way. Check the folder next to the repository by hand.',
-  'ticket-not-found': 'This ticket no longer exists.',
-};
+import { PLANNING_MESSAGES } from './messages';
 
 // Plan runs of one ticket, newest first; run changes refetch them through the runs keys.
 function planRunsQuery(key: string) {

@@ -243,6 +243,23 @@
   gap: var(--space-1);
 }
 
+.card-key-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.card-auto {
+  display: inline-flex;
+  color: var(--status-fg);
+}
+
+.card-auto > svg {
+  width: 14px;
+  height: 14px;
+}
+
 .card-id {
   color: var(--muted);
   font-family: var(--font-mono);
@@ -692,6 +709,19 @@
 
 .db-fields > .wide {
   grid-column: 1 / -1;
+}
+
+.db-auto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.db-auto-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .db-field-check {

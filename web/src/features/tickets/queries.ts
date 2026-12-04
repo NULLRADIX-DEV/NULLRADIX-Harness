@@ -5,6 +5,8 @@ import { unwrap, unwrapEmpty } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
 import { boardKeys } from '../boards/queries';
+import { runKeys } from '../runs/queries';
+import { startsRun } from './runColumns';
 
 export type Ticket = components['schemas']['TicketDto'];
 export type TicketCard = components['schemas']['CardDto'];
@@ -143,6 +145,7 @@ function movedCard(card: TicketCard, ticket: Ticket): TicketCard {
 export function useMoveTicket() {
   const queryClient = useQueryClient();
   const changed = useTicketsChanged();
+  const runs = useInvalidate(runKeys.all);
   return useMutation({
     mutationFn: async ({ key, version, status, acceptance }: MoveTicketVars) =>
       unwrap(
@@ -151,7 +154,7 @@ export function useMoveTicket() {
           body: { status, version, ...(acceptance === undefined ? {} : { acceptance }) },
         }),
       ),
-    onSuccess: (ticket) => {
+    onSuccess: (ticket, { status }) => {
       queryClient.setQueryData<TicketDetail>(
         ticketKeys.detail(ticket.key),
         (detail) => detail && { ...detail, ticket },
@@ -161,6 +164,8 @@ export function useMoveTicket() {
           card.key === ticket.key && card.version < ticket.version ? movedCard(card, ticket) : card,
         ),
       );
+      // not awaited: the callers do not wait for the runs to load
+      if (startsRun(status)) void runs();
     },
     onSettled: changed,
   });

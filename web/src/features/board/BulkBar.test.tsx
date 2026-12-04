@@ -2,19 +2,25 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { boardServer, entry, ticket } from '../../test/boardServer';
-import { problem } from '../../test/fakeApi';
+import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { dispatchRun } from '../../test/runFixtures';
 import type { Ticket } from '../tickets/queries';
 
 function key(number: number): string {
   return `ARC-${String(number).padStart(4, '0')}`;
 }
 
-async function setup(overrides: Record<number, Partial<Ticket>> = {}, count = 3) {
+async function setup(
+  overrides: Record<number, Partial<Ticket>> = {},
+  count = 3,
+  prepare: (server: ReturnType<typeof boardServer>) => void = () => undefined,
+) {
   const entries = Array.from({ length: count }, (_, at) =>
     entry(ticket({ number: at + 1, title: `Card ${String(at + 1)}`, ...overrides[at + 1] })),
   );
   const server = boardServer({ entries });
+  prepare(server);
   renderApp('/board');
   await screen.findByText('Card 1');
   return server;
@@ -211,5 +217,171 @@ describe('bulk actions', () => {
       expect(within(region('Planned')).getByText('Card 2')).toBeVisible();
     });
     expect(within(region('Backlog')).getByText('Card 3')).toBeVisible();
+  });
+});
+
+function runOn(number: number) {
+  const base = dispatchRun();
+  return dispatchRun({
+    status: 'running',
+    finishedAt: null,
+    label: `${key(number)} work`,
+    ...(base.dispatch ? { dispatch: { ...base.dispatch, subjectKey: key(number) } } : {}),
+  });
+}
+
+function transfer() {
+  return { dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } };
+}
+
+describe('bulk moves and cards held by a run', () => {
+  async function held() {
+    const server = await setup({}, 3, ({ api }) => {
+      api.set('GET /api/v1/runs', () => json(200, { items: [runOn(2)] }));
+    });
+    await waitFor(() => {
+      expect(card('Card 2')).toHaveAttribute('draggable', 'false');
+    });
+    return server;
+  }
+
+  it('skips a held card in a bulk move and says which run holds it', async () => {
+    const server = await held();
+    select('Card 1', 'Card 2', 'Card 3');
+    await chooseMove('Planned');
+    expect(
+      await screen.findByText(
+        /Moved 2 of 3 - 1 skipped: ARC-0002\. ARC-0002: held by run "ARC-0002 work"/,
+      ),
+    ).toBeInTheDocument();
+    expect(server.api.requests(`POST /api/v1/tickets/${key(2)}/move`)).toHaveLength(0);
+    expect(server.entries.get(key(1))?.ticket.status).toBe('planned');
+    expect(server.entries.get(key(2))?.ticket.status).toBe('backlog');
+  });
+
+  it('skips a held card in a group drag the same way', async () => {
+    const server = await held();
+    select('Card 1', 'Card 2', 'Card 3');
+    const data = transfer();
+    fireEvent.dragStart(card('Card 1'), data);
+    fireEvent.dragOver(region('Planned'), data);
+    fireEvent.drop(region('Planned'), data);
+    expect(
+      await screen.findByText(
+        /Moved 2 of 3 - 1 skipped: ARC-0002\. ARC-0002: held by run "ARC-0002 work"/,
+      ),
+    ).toBeInTheDocument();
+    expect(server.api.requests(`POST /api/v1/tickets/${key(2)}/move`)).toHaveLength(0);
+  });
+});
+
+describe('bulk moves into a run column', () => {
+  const planned = { status: 'planned', column: 'planned' } as const;
+
+  it('says the runs started and offers no Undo', async () => {
+    await setup({ 1: planned, 2: planned });
+    select('Card 1', 'Card 2');
+    await chooseMove('In progress');
+    expect(
+      (await screen.findAllByText('Moved 2 tickets to In progress; the work runs started')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('keeps the reason of the daemon for each ticket that failed', async () => {
+    const server = await setup({ 1: planned, 2: planned, 3: planned });
+    server.api.set(`POST /api/v1/tickets/${key(2)}/move`, () =>
+      problem(422, 'work-not-ready', 'no plan'),
+    );
+    server.api.set(`POST /api/v1/tickets/${key(3)}/move`, () =>
+      problem(503, 'work-start-failed', 'git could not add the folder'),
+    );
+    select('Card 1', 'Card 2', 'Card 3');
+    await chooseMove('In progress');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'Moved 1 of 3; the work run started - 2 failed: ARC-0002, ARC-0003',
+    );
+    expect(alert).toHaveTextContent('ARC-0002: The work cannot start: no plan');
+    expect(alert).toHaveTextContent(
+      'ARC-0003: The run could not start: git could not add the folder',
+    );
+  });
+  it('caps the reasons of a long failure like the keys', async () => {
+    const server = await setup({ 1: planned, 2: planned, 3: planned, 4: planned, 5: planned }, 5);
+    for (const number of [2, 3, 4, 5]) {
+      server.api.set(`POST /api/v1/tickets/${key(number)}/move`, () =>
+        problem(422, 'work-not-ready', `no plan ${String(number)}`),
+      );
+    }
+    select('Card 1', 'Card 2', 'Card 3', 'Card 4', 'Card 5');
+    await chooseMove('In progress');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'Moved 1 of 5; the work run started - 4 failed: ARC-0002, ARC-0003, ARC-0004 +1 more.',
+    );
+    expect(alert).toHaveTextContent(
+      'ARC-0002: The work cannot start: no plan 2; ARC-0003: The work cannot start: no plan 3; ' +
+        'ARC-0004: The work cannot start: no plan 4 +1 more',
+    );
+    expect(alert).not.toHaveTextContent('ARC-0005: ');
+  });
+
+  it('says nothing of runs when none of the moves went through', async () => {
+    const server = await setup({ 1: planned });
+    server.api.set(`POST /api/v1/tickets/${key(1)}/move`, () =>
+      problem(422, 'work-not-ready', 'no plan'),
+    );
+    select('Card 1');
+    await chooseMove('In progress');
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('started');
+  });
+});
+
+describe('bulk Undo and run columns', () => {
+  it('offers no Undo when the tickets leave a run column', async () => {
+    await setup({
+      1: { status: 'in-progress', column: 'in-progress' },
+      2: { status: 'in-progress', column: 'in-progress' },
+    });
+    select('Card 1', 'Card 2');
+    await chooseMove('Planned');
+    expect((await screen.findAllByText('Moved 2 tickets to Planned')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('does not undo a ticket a run has taken since, and restores the others', async () => {
+    const server = await setup();
+    select('Card 1', 'Card 2');
+    await chooseMove('Planned');
+    expect((await screen.findAllByText('Moved 2 tickets to Planned')).length).toBeGreaterThan(0);
+
+    server.bumpElsewhere(key(2), { status: 'in-progress', column: 'in-progress' });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(
+      await screen.findByText(
+        'Restored 1 of 2 - 1 skipped: ARC-0002. ARC-0002: in In progress now, a run has started',
+      ),
+    ).toBeInTheDocument();
+    expect(server.entries.get(key(1))?.ticket.status).toBe('backlog');
+    expect(server.entries.get(key(2))?.ticket.status).toBe('in-progress');
+    expect(server.api.requests(`POST /api/v1/tickets/${key(2)}/move`)).toHaveLength(1);
+  });
+
+  it('does not undo a ticket a run holds', async () => {
+    const server = await setup();
+    select('Card 1', 'Card 2');
+    await chooseMove('Planned');
+    expect((await screen.findAllByText('Moved 2 tickets to Planned')).length).toBeGreaterThan(0);
+
+    server.api.set('GET /api/v1/runs', () => json(200, { items: [runOn(1)] }));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(
+      await screen.findByText(
+        'Restored 1 of 2 - 1 skipped: ARC-0001. ARC-0001: held by run "ARC-0001 work"',
+      ),
+    ).toBeInTheDocument();
+    expect(server.entries.get(key(1))?.ticket.status).toBe('planned');
+    expect(server.entries.get(key(2))?.ticket.status).toBe('backlog');
   });
 });

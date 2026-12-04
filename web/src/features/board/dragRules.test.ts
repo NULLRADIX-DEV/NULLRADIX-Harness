@@ -28,11 +28,25 @@ describe('drag rules', () => {
   });
 
   it('steps to the next allowed column and stops at the edges', () => {
-    expect(stepTarget(free, 1)).toBe('in-planning');
+    expect(stepTarget(free, 1)).toBe('planned');
     expect(stepTarget(free, -1)).toBeNull();
     const held = { ...free, column: 'planned', dependsOpen: ['ARC-0002'] } as const;
     expect(stepTarget(held, 1)).toBe('blocked');
     expect(stepTarget({ ...free, column: 'not-needed' }, 1)).toBeNull();
     expect(stepTarget({ ...free, column: 'in-planning' }, -1)).toBe('backlog');
+  });
+
+  it('never steps into In planning or In progress, which start a run', () => {
+    expect(stepTarget({ ...free, column: 'backlog' }, 1)).toBe('planned');
+    expect(stepTarget({ ...free, column: 'planned' }, 1)).toBe('blocked');
+    expect(stepTarget({ ...free, column: 'planned' }, -1)).toBe('backlog');
+    expect(stepTarget({ ...free, column: 'blocked' }, -1)).toBe('planned');
+    expect(stepTarget({ ...free, column: 'in-progress' }, 1)).toBe('blocked');
+    expect(stepTarget({ ...free, column: 'in-planning' }, 1)).toBe('planned');
+  });
+
+  it('still allows a drop on a run column by pointer', () => {
+    expect(canDrop(free, 'in-planning')).toBe(true);
+    expect(canDrop({ ...free, column: 'planned' }, 'in-progress')).toBe(true);
   });
 });

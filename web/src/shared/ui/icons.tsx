@@ -132,6 +132,15 @@ export function CheckIcon() {
   );
 }
 
+// A bolt: the ticket moves on by itself.
+export function AutoIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M13 3 5 14h6l-1 7 8-11h-6z" />
+    </StrokeIcon>
+  );
+}
+
 export function CloseIcon() {
   return (
     <StrokeIcon>

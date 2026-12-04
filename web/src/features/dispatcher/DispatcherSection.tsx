@@ -439,7 +439,7 @@ function AutoRuns({ form, errors, edit }: FormProps) {
         hint="Tickets are planned by a read-only Claude session; the plan lands on the ticket."
       >
         <CheckSetting
-          label={LABEL.planning.planTicketsThatNeedItAutomatically}
+          label={LABEL.planning.planOnlyAutoTicketsThatNeedItAutomatically}
           checked={form.planningAuto}
           onChange={(value) => {
             set('planningAuto', value);
