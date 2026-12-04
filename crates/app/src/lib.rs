@@ -10,6 +10,7 @@ mod changes;
 pub mod claude_theme;
 mod clock;
 pub mod code_map;
+pub mod code_query;
 pub mod comments;
 pub mod customizations;
 pub mod dependency_graph;

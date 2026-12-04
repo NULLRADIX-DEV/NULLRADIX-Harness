@@ -29,6 +29,8 @@ pub enum CodeMapError {
     Root(TextError),
     #[error("the query {0}")]
     Query(TextError),
+    #[error("the path {0}")]
+    Path(TextError),
     #[error("the limit is a number from 1 to {CODE_LIMIT_MAX}")]
     Limit,
     #[error("the depth is a number from 1 to {CODE_DEPTH_MAX}")]
@@ -152,6 +154,38 @@ impl EdgeKind {
     pub fn parse(text: &str) -> Result<Self, CodeMapError> {
         text.parse()
             .map_err(|_| CodeMapError::Invalid("unknown edge kind"))
+    }
+}
+
+/// Where a reference ends once it is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub enum EdgeEnd {
+    /// A symbol of the repository.
+    Symbol,
+    /// A package or path outside the repository.
+    External,
+    /// A method called on a receiver of unknown type, known by its bare name only.
+    NameOnly,
+    /// Meant for a symbol of the repository, none found.
+    Unmatched,
+}
+
+impl EdgeEnd {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// From the stored match mode, 0 to 2; a reference with a target is a symbol whatever its mode.
+    pub fn of_mode(mode: i64, has_target: bool) -> Result<Self, CodeMapError> {
+        match (has_target, mode) {
+            (true, _) => Ok(Self::Symbol),
+            (false, 0) => Ok(Self::Unmatched),
+            (false, 1) => Ok(Self::External),
+            (false, 2) => Ok(Self::NameOnly),
+            (false, _) => Err(CodeMapError::Invalid("unknown match mode")),
+        }
     }
 }
 
@@ -565,7 +599,7 @@ impl SymbolQuery {
     }
 }
 
-fn checked_limit(limit: Option<u32>) -> Result<u32, CodeMapError> {
+pub(crate) fn checked_limit(limit: Option<u32>) -> Result<u32, CodeMapError> {
     match limit {
         None => Ok(CODE_LIMIT_DEFAULT),
         Some(limit) if (1..=CODE_LIMIT_MAX).contains(&limit) => Ok(limit),
@@ -584,6 +618,16 @@ pub struct DepsQuery {
 }
 
 impl DepsQuery {
+    /// The depth and the limit of a lookup, checked and given their defaults.
+    pub fn bounds(depth: Option<u8>, limit: Option<u32>) -> Result<(u8, u32), CodeMapError> {
+        let depth = match depth {
+            None => 1,
+            Some(depth) if (1..=CODE_DEPTH_MAX).contains(&depth) => depth,
+            Some(_) => return Err(CodeMapError::Depth),
+        };
+        Ok((depth, checked_limit(limit)?))
+    }
+
     pub fn parse(
         symbol: SymbolId,
         direction: Direction,
@@ -591,17 +635,13 @@ impl DepsQuery {
         depth: Option<u8>,
         limit: Option<u32>,
     ) -> Result<Self, CodeMapError> {
-        let depth = match depth {
-            None => 1,
-            Some(depth) if (1..=CODE_DEPTH_MAX).contains(&depth) => depth,
-            Some(_) => return Err(CodeMapError::Depth),
-        };
+        let (depth, limit) = Self::bounds(depth, limit)?;
         Ok(Self {
             symbol,
             direction,
             kinds,
             depth,
-            limit: checked_limit(limit)?,
+            limit,
         })
     }
 }
@@ -618,6 +658,8 @@ pub struct Dependency {
     /// Line of the reference in the file of `from`.
     pub line: u32,
     pub resolution: Option<Resolution>,
+    /// Where the reference ends; a symbol exactly when `to` is set.
+    pub end: EdgeEnd,
 }
 
 #[cfg(test)]
@@ -709,6 +751,18 @@ mod tests {
         assert!(Resolution::parse("guess").is_err());
         assert!(IndexState::parse("busy").is_err());
         assert!(Direction::parse("up").is_err());
+    }
+
+    #[test]
+    fn a_reference_ends_by_its_target_and_its_match_mode() {
+        assert_eq!(EdgeEnd::of_mode(0, true), Ok(EdgeEnd::Symbol));
+        assert_eq!(EdgeEnd::of_mode(2, true), Ok(EdgeEnd::Symbol));
+        assert_eq!(EdgeEnd::of_mode(0, false), Ok(EdgeEnd::Unmatched));
+        assert_eq!(EdgeEnd::of_mode(1, false), Ok(EdgeEnd::External));
+        assert_eq!(EdgeEnd::of_mode(2, false), Ok(EdgeEnd::NameOnly));
+        assert!(EdgeEnd::of_mode(3, false).is_err());
+        assert_eq!(EdgeEnd::NameOnly.as_str(), "name-only");
+        assert_eq!("external".parse(), Ok(EdgeEnd::External));
     }
 
     #[test]

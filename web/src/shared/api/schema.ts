@@ -1158,6 +1158,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/code-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_code_map"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/code-map/dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["code_dependencies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/code-map/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["index_code_map"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/code-map/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_code_modules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/code-map/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["code_outline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/code-map/symbols": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["find_code_symbols"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}": {
         parameters: {
             query?: never;
@@ -3078,6 +3174,195 @@ export interface components {
             path: string;
             removed: boolean;
         };
+        /** @description One reference between two symbols, `depth` steps from the symbol asked about. */
+        CodeDependencyDto: {
+            /** Format: int32 */
+            depth: number;
+            end: components["schemas"]["CodeEdgeEndDto"];
+            from: components["schemas"]["CodeSiteDto"];
+            kind: components["schemas"]["CodeEdgeKindDto"];
+            /**
+             * Format: int32
+             * @description Line of the reference in the file of `from`.
+             */
+            line: number;
+            resolution?: components["schemas"]["CodeResolutionDto"] | null;
+            /** @description The name the code uses for the target. */
+            targetName: string;
+            to?: components["schemas"]["CodeSiteDto"] | null;
+        };
+        CodeDepsDto: {
+            candidates: components["schemas"]["CodeSymbolDto"][];
+            /** @description References that reach a symbol or leave the repository; by-name matches are marked. */
+            dependencies: components["schemas"]["CodeDependencyDto"][];
+            more: boolean;
+            /** @description Calls to a method of that name on a receiver of unknown type; they never count as callers. */
+            nameOnly: components["schemas"]["CodeDependencyDto"][];
+            nameOnlyMore: boolean;
+            outcome: components["schemas"]["CodeDepsOutcome"];
+            symbol?: components["schemas"]["CodeSymbolDto"] | null;
+        };
+        CodeDepsList: {
+            items: components["schemas"]["RepositoryDepsDto"][];
+        };
+        /** @enum {string} */
+        CodeDepsOutcome: "found" | "unknown" | "ambiguous";
+        /** @enum {string} */
+        CodeDirectionDto: "in" | "out" | "both";
+        /**
+         * @description Where a reference ends.
+         * @enum {string}
+         */
+        CodeEdgeEndDto: "symbol" | "external" | "name-only" | "unmatched";
+        /** @enum {string} */
+        CodeEdgeKindDto: "imports" | "calls" | "extends" | "implements" | "uses-type";
+        CodeEntryDto: {
+            /**
+             * Format: int64
+             * @description Files below a folder, 1 for a file.
+             */
+            files: number;
+            folder: boolean;
+            language?: components["schemas"]["CodeLanguageDto"] | null;
+            name: string;
+            /** Format: int64 */
+            symbols: number;
+        };
+        /** @description The map of one repository; timestamps are Unix milliseconds. */
+        CodeIndexDto: {
+            /** @description The commit the map was last built at. */
+            commit?: string | null;
+            /** Format: int64 */
+            edges: number;
+            /** Format: int64 */
+            files: number;
+            /** Format: int64 */
+            indexedAt?: number | null;
+            /** @description Why the last indexing failed. */
+            lastError?: string | null;
+            /**
+             * Format: int64
+             * @description Files left out: too big, generated or beyond the file limit.
+             */
+            skipped: number;
+            state: components["schemas"]["CodeMapStateKind"];
+            /** Format: int64 */
+            symbols: number;
+        };
+        /** @description Repositories asked to be indexed again. */
+        CodeIndexRequestedDto: {
+            repositories: components["schemas"]["CodeRepositoryDto"][];
+        };
+        /** @enum {string} */
+        CodeLanguageDto: "rust" | "typescript" | "tsx" | "javascript" | "csharp" | "python";
+        /** @description The maps of the repositories a project's boards point to. */
+        CodeMapDto: {
+            /**
+             * Format: int32
+             * @description Repositories of the project left out beyond the first 8 by name.
+             */
+            omitted: number;
+            /** @description Key of the project. */
+            project: string;
+            repositories: components["schemas"]["RepositoryMapDto"][];
+        };
+        /**
+         * @description How far the map of a repository is.
+         * @enum {string}
+         */
+        CodeMapStateKind: "missing" | "idle" | "indexing" | "failed";
+        /** @description A folder, which the map treats as a module. */
+        CodeModuleDto: {
+            /** @description The folders its files refer to by exact matches, the most referred to first, at most 8. */
+            dependsOn: components["schemas"]["ModuleDependencyDto"][];
+            /**
+             * Format: int64
+             * @description Files directly in the folder.
+             */
+            files: number;
+            /** @description Relative to the repository root; `.` is the root. */
+            folder: string;
+            /** Format: int64 */
+            symbols: number;
+        };
+        CodeModuleList: {
+            items: components["schemas"]["RepositoryModulesDto"][];
+        };
+        CodeOutlineDto: {
+            /** @description The files and folders in a folder by name. */
+            entries: components["schemas"]["CodeEntryDto"][];
+            kind: components["schemas"]["CodeOutlineKind"];
+            /** @description Whether more symbols or entries exist than are listed. */
+            more: boolean;
+            /** @description Pass as `after` for the next page of entries; none on the last page. */
+            next?: string | null;
+            /**
+             * Format: int32
+             * @description Further symbols of the same qualified name in other files.
+             */
+            others: number;
+            path: string;
+            symbol?: components["schemas"]["CodeSymbolDto"] | null;
+            /** @description The symbols of a file or symbol by position; parents come before their children. */
+            symbols: components["schemas"]["CodeOutlineSymbolDto"][];
+        };
+        /** @enum {string} */
+        CodeOutlineKind: "unknown" | "file" | "folder" | "symbol";
+        CodeOutlineList: {
+            items: components["schemas"]["RepositoryOutlineDto"][];
+        };
+        CodeOutlineSymbolDto: {
+            /** Format: int32 */
+            endLine: number;
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["CodeSymbolKindDto"];
+            name: string;
+            /**
+             * Format: int64
+             * @description Id of the symbol it lies in; none at the top of the file.
+             */
+            parent?: number | null;
+            signature: string;
+            /** Format: int32 */
+            startLine: number;
+        };
+        CodeRepositoryDto: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @enum {string} */
+        CodeResolutionDto: "exact" | "by-name";
+        CodeSiteDto: {
+            /**
+             * Format: int64
+             * @description Id of the symbol; ids are never handed out again.
+             */
+            id: number;
+            kind: components["schemas"]["CodeSymbolKindDto"];
+            /**
+             * Format: int32
+             * @description First line of the symbol.
+             */
+            line: number;
+            /** @description Relative to the repository root with forward slashes. */
+            path: string;
+            qualifiedName: string;
+        };
+        CodeSymbolDto: components["schemas"]["CodeSiteDto"] & {
+            /** @description The first line of its documentation. */
+            doc: string;
+            /** Format: int32 */
+            endLine: number;
+            name: string;
+            signature: string;
+        };
+        /** @enum {string} */
+        CodeSymbolKindDto: "module" | "namespace" | "class" | "struct" | "enum" | "trait" | "interface" | "function" | "method" | "type" | "const" | "impl";
+        CodeSymbolList: {
+            items: components["schemas"]["RepositorySymbolsDto"][];
+        };
         /** @enum {string} */
         ColorSchemeDto: "light" | "dark";
         /**
@@ -4152,6 +4437,14 @@ export interface components {
             /** Format: int64 */
             outputTokens?: number | null;
         };
+        ModuleDependencyDto: {
+            /**
+             * Format: int64
+             * @description References from the module's files into that folder.
+             */
+            edges: number;
+            folder: string;
+        };
         /** @description A move of one step to another number. */
         MoveStep: {
             /** @description Name to write under, such as `claude`; the acting person when left out. */
@@ -4682,6 +4975,11 @@ export interface components {
              */
             version: number;
         };
+        RepositoryDepsDto: {
+            map: components["schemas"]["CodeIndexDto"];
+            repository: components["schemas"]["CodeRepositoryDto"];
+            result?: components["schemas"]["CodeDepsDto"] | null;
+        };
         RepositoryDto: {
             checkouts: components["schemas"]["CheckoutDto"][];
             /** Format: uuid */
@@ -4690,6 +4988,31 @@ export interface components {
         };
         RepositoryList: {
             items: components["schemas"]["RepositoryDto"][];
+        };
+        RepositoryMapDto: {
+            map: components["schemas"]["CodeIndexDto"];
+            repository: components["schemas"]["CodeRepositoryDto"];
+        };
+        RepositoryModulesDto: {
+            map: components["schemas"]["CodeIndexDto"];
+            /** @description By folder name. */
+            modules: components["schemas"]["CodeModuleDto"][];
+            more: boolean;
+            /** @description Pass as `after` for the next page; none on the last page. */
+            next?: string | null;
+            repository: components["schemas"]["CodeRepositoryDto"];
+        };
+        RepositoryOutlineDto: {
+            map: components["schemas"]["CodeIndexDto"];
+            outline?: components["schemas"]["CodeOutlineDto"] | null;
+            repository: components["schemas"]["CodeRepositoryDto"];
+        };
+        RepositorySymbolsDto: {
+            map: components["schemas"]["CodeIndexDto"];
+            /** @description Whether more symbols match than the limit lets through. */
+            more: boolean;
+            repository: components["schemas"]["CodeRepositoryDto"];
+            symbols: components["schemas"]["CodeSymbolDto"][];
         };
         /** @description One round of options; only the newest one may be chosen. */
         ResearchDto: {
@@ -10555,6 +10878,325 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_code_map: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The map of each repository the project's boards point to */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeMapDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `code-repository-missing`: no board of the project points to a repository */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    code_dependencies: {
+        parameters: {
+            query: {
+                /** @description A name, a qualified name or `path:line`. */
+                symbol: string;
+                /** @description `in` for what refers to it, `out` for what it refers to, `both` when left out. */
+                direction?: components["schemas"]["CodeDirectionDto"];
+                /** @description Only references of these kinds, separated by commas. */
+                kinds?: string;
+                /** @description 1 to 3, 1 when left out. */
+                depth?: number;
+                /** @description References to return, 1 to 200, 50 when left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per repository what refers to the symbol and what it refers to; name-only callers are listed apart */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeDepsList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    index_code_map: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repositories were queued; the map changes when the worker is done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeIndexRequestedDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `code-index-needs-person`: tokens and requests of agents cannot ask */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `code-repository-missing` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_code_modules: {
+        parameters: {
+            query?: {
+                /** @description Name or id of the repository the cursor belongs to; needed with `after` for several. */
+                repository?: string;
+                /** @description The `next` of the page before. */
+                after?: string;
+                /** @description 1 to 200, 50 when left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per repository the folders by name with the files directly in them and the folders they refer to */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeModuleList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `code-repository-missing` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `limit-invalid`, `code-repository-unknown`, `code-after-needs-repository` or a bad `after` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    code_outline: {
+        parameters: {
+            query: {
+                /** @description Name or id of the repository the cursor belongs to; needed with `after` for several. */
+                repository?: string;
+                /** @description A file or folder of the repository (`.` is the root), or the qualified name of a symbol. */
+                path: string;
+                /** @description The `next` of the page of entries before. */
+                after?: string;
+                /** @description Entries of a folder, 1 to 200, 50 when left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per repository the outline of the file, folder or symbol */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeOutlineList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `code-repository-missing`, or `code-path-unknown` when no map holds the path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    find_code_symbols: {
+        parameters: {
+            query: {
+                /** @description Part of a name or qualified name, 3 or more characters match anywhere, at most 200. */
+                q: string;
+                /** @description Only symbols of these kinds, separated by commas. */
+                kind?: string;
+                /** @description 1 to 200, 50 when left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per repository the symbols whose name or qualified name contains the text, exact names first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeSymbolList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `code-repository-missing` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `query-empty`, `limit-invalid`, `code-kind-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;

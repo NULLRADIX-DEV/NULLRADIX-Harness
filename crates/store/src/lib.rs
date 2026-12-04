@@ -8,6 +8,7 @@ mod boards;
 mod change_feed;
 mod claude_theme;
 mod code_map;
+mod code_view;
 mod comments;
 mod customizations;
 mod dependency_graph;

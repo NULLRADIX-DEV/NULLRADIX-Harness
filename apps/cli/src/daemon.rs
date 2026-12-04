@@ -14,6 +14,7 @@ use nullradix_app::backups::{RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_map::{CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions};
+use nullradix_app::code_query::{CodeQueryParts, CodeQueryService};
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
@@ -307,7 +308,8 @@ async fn serve(
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
     let board = start_board(&store, &runners, &signal).await?;
-    let mut code_map = start_code_map(config, &store, &runners, &signal, &shutdown);
+    let (code_map_service, mut code_map) =
+        start_code_map(config, &store, &runners, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
         &store,
         runner,
@@ -345,7 +347,17 @@ async fn serve(
         signal.clone(),
     ));
     let (favorites, sessions) = start_sessions(&store, &runners, &signal);
-    let hooks = start_hooks(config, &store, &sessions, &shutdown);
+    let code_query = Arc::new(CodeQueryService::new(CodeQueryParts {
+        indexes: Arc::new(store.clone()),
+        views: Arc::new(store.clone()),
+        requests: code_map_service,
+        projects: projects.clone(),
+        boards: board.boards.clone(),
+        runners: runners.clone(),
+        runs: runs.clone(),
+        sessions: sessions.clone(),
+    }));
+    let hooks = start_hooks(config, &store, &sessions, &code_query, &shutdown);
     let memory = memory_service(&store, &signal);
     let memory_sources = memory_source_service(&store, &memory, &signal);
     let dispatcher_prompts =
@@ -442,6 +454,7 @@ async fn serve(
         backups: backups.clone(),
         memory,
         memory_sources,
+        code_query,
         changes: Arc::new(store.clone()),
         signal,
         shutdown: shutdown.clone(),
@@ -525,8 +538,8 @@ fn start_code_map(
     runners: &RunnerService,
     signal: &ChangeSignal,
     shutdown: &CancellationToken,
-) -> task::JoinHandle<()> {
-    let service = CodeMapService::new(CodeMapParts {
+) -> (Arc<CodeMapService>, task::JoinHandle<()>) {
+    let service = Arc::new(CodeMapService::new(CodeMapParts {
         indexes: Arc::new(store.clone()),
         checkouts: Arc::new(store.clone()),
         source: Arc::new(FsCodeSource::default().with_shares(network_shares(config))),
@@ -536,15 +549,17 @@ fn start_code_map(
         shutdown: shutdown.clone(),
         check_every: CHECK_EVERY,
         extractors: ExtractorVersions::default(),
-    });
+    }));
     let (feed, signal, stop) = (store.clone(), signal.clone(), shutdown.clone());
-    tokio::spawn(async move {
+    let worker = Arc::clone(&service);
+    let handle = tokio::spawn(async move {
         tokio::select! {
             () = stop.cancelled() => return,
             () = tokio::time::sleep(CODE_MAP_DELAY) => {}
         }
-        service.run_worker(&feed, &signal).await;
-    })
+        worker.run_worker(&feed, &signal).await;
+    });
+    (service, handle)
 }
 
 /// Local time as the machine tells it, per moment because daylight saving moves it.
@@ -1310,11 +1325,13 @@ fn start_hooks(
     config: &Config,
     store: &Store,
     sessions: &Arc<SessionService>,
+    hints: &Arc<CodeQueryService>,
     shutdown: &CancellationToken,
 ) -> Arc<HookService> {
     let hooks = Arc::new(
         HookService::new(Arc::new(store.clone()), Arc::new(SystemClock))
-            .with_sessions(Arc::clone(sessions)),
+            .with_sessions(Arc::clone(sessions))
+            .with_hints(hints.clone()),
     );
     let spool = Spool::in_dir(&config.paths.data);
     intake::start(Arc::clone(&hooks), spool, shutdown.clone());

@@ -221,6 +221,8 @@ pub fn invalid_query(error: &CodeMapError) -> AppError {
     let (code, field) = match error {
         CodeMapError::Query(TextError::Empty) => ("query-empty", "query"),
         CodeMapError::Query(TextError::TooLong(_)) => ("value-too-long", "query"),
+        CodeMapError::Path(TextError::Empty) => ("path-empty", "path"),
+        CodeMapError::Path(TextError::TooLong(_)) => ("value-too-long", "path"),
         CodeMapError::Limit => ("limit-invalid", "limit"),
         CodeMapError::Depth => ("depth-invalid", "depth"),
         CodeMapError::Root(_) | CodeMapError::AlreadyIndexing | CodeMapError::Invalid(_) => {
@@ -292,6 +294,12 @@ pub struct CodeMapService {
 impl std::fmt::Debug for CodeMapService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CodeMapService").finish_non_exhaustive()
+    }
+}
+
+impl crate::code_query::IndexRequests for CodeMapService {
+    fn request(&self, repository: Id<Repository>) {
+        CodeMapService::request(self, repository);
     }
 }
 
