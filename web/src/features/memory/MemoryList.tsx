@@ -19,6 +19,7 @@ const EMPTY_HINTS = {
 } as const;
 
 // A heading that folds what it names; the count is of the entries as loaded.
+// Without onToggle it is a plain label: a search never folds a hit away.
 function FoldHeader({
   level,
   label,
@@ -30,14 +31,23 @@ function FoldHeader({
   label: string;
   count: number;
   open: boolean;
-  onToggle: () => void;
+  onToggle: (() => void) | null;
 }) {
   const Heading = level === 3 ? 'h3' : 'h4';
+  const text = (
+    <>
+      <span>{label}</span> <span className="mem-fold-count">({count})</span>
+    </>
+  );
   return (
     <Heading className={level === 3 ? 'mem-section-title' : 'mem-group-title'}>
-      <button type="button" className="mem-fold" aria-expanded={open} onClick={onToggle}>
-        <span>{label}</span> <span className="mem-fold-count">({count})</span>
-      </button>
+      {onToggle === null ? (
+        text
+      ) : (
+        <button type="button" className="mem-fold" aria-expanded={open} onClick={onToggle}>
+          {text}
+        </button>
+      )}
     </Heading>
   );
 }
@@ -107,8 +117,9 @@ export function MemoryList({
       />
     );
   }
+  const searching = filter.q.trim() !== '';
   const sections = sectionsOf(items, {
-    ranked: filter.q.trim() !== '',
+    ranked: searching,
     boards: filter.project !== '' && filter.board === '',
     boardLabel: boardName,
   });
@@ -116,7 +127,7 @@ export function MemoryList({
     <>
       {sections.map((section) => {
         const sectionId = sectionFoldId(section.id);
-        const sectionOpen = section.title === null || !folds.folded(sectionId);
+        const sectionOpen = searching || section.title === null || !folds.folded(sectionId);
         return (
           <section key={section.id} className="mem-section" aria-label={section.title ?? undefined}>
             {section.title !== null && (
@@ -125,14 +136,19 @@ export function MemoryList({
                 label={section.title}
                 count={section.groups.reduce((total, group) => total + group.items.length, 0)}
                 open={sectionOpen}
-                onToggle={() => {
-                  folds.toggle(sectionId);
-                }}
+                onToggle={
+                  searching
+                    ? null
+                    : () => {
+                        folds.toggle(sectionId);
+                      }
+                }
               />
             )}
             {sectionOpen &&
               section.groups.map((group) => {
                 const groupId = groupFoldId(section.id, group.id);
+                // a search has one unlabelled group per section: never folded
                 const open = group.label === '' || !folds.folded(groupId);
                 return (
                   <div key={group.id} className="mem-group">

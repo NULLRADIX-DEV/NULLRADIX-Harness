@@ -361,6 +361,33 @@ describe('MemoryPage folding', () => {
     expect(screen.queryByRole('button', { name: /Knowledge \(\d+\)/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
   });
+
+  it('shows the hits in a folded board section of a project search', async () => {
+    window.localStorage.setItem(
+      'nullradix.memory.folded.ARC',
+      JSON.stringify([`section:board-${BOARD_ID}`, 'section:project']),
+    );
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            id: '1',
+            title: 'Board rule',
+            scope: 'board',
+            projectKey: 'ARC',
+            boardId: BOARD_ID,
+          }),
+          summary({ id: '2', title: 'Project rule', scope: 'project', projectKey: 'ARC' }),
+        ]),
+    });
+    renderApp('/memory?project=ARC&q=rule');
+
+    expect(await screen.findByRole('button', { name: /Board rule/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Project rule/ })).toBeInTheDocument();
+    // the section headings stay as plain labels: nothing to fold during a search
+    expect(screen.getByRole('heading', { level: 3, name: 'Board Main (1)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Board Main (1)' })).not.toBeInTheDocument();
+  });
 });
 
 describe('MemoryPage entry', () => {
