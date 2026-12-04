@@ -497,13 +497,11 @@
   z-index: var(--z-modal);
   display: flex;
   flex-direction: column;
-  width: min(
-    max(
-      760px,
-      calc(100vw - var(--sidebar-width) - 40px - (100vw - var(--sidebar-width) - 148px) / 8)
-    ),
-    calc(100% - 24px)
+  --db-panel-auto: max(
+    760px,
+    calc(100vw - var(--sidebar-width) - 40px - (100vw - var(--sidebar-width) - 148px) / 8)
   );
+  width: min(var(--db-panel-width, var(--db-panel-auto)), calc(100% - 24px));
   overflow: hidden;
   border: 0;
   border-left: 1px solid var(--line);
@@ -511,6 +509,16 @@
   background: var(--surface);
   box-shadow: var(--elevation-3);
   animation: panel-in var(--duration-base) var(--ease-out);
+}
+
+/* Drag strip on the left edge, above the head */
+.db-panel-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  width: 6px;
 }
 
 @keyframes panel-in {
@@ -1162,6 +1170,15 @@
 @media (max-width: 900px) {
   .page.db-board {
     padding: var(--space-4) var(--gutter);
+  }
+
+  /* a stored width never applies here */
+  .db-panel {
+    width: min(var(--db-panel-auto), calc(100% - 24px));
+  }
+
+  .db-panel-resize {
+    display: none;
   }
 
   .db-panel-body {
