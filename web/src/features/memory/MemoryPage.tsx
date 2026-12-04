@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { COUNT_CAP, formatCount } from '../../app/layout/navCounts';
 import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
@@ -23,6 +23,15 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
   { value: 'code', label: 'Code' },
 ];
+
+const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
+
+function typesText(target: EventTarget): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
 
 export function MemoryPage() {
   const { view, setView, filter, setFilter, entryId, openEntry } = useMemoryRoute();
@@ -51,6 +60,28 @@ export function MemoryPage() {
     const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-memory-id]') ?? []);
     (rows.find((row) => row.dataset['memoryId'] === id) ?? list.current)?.focus();
   }, [entryId]);
+
+  // Up and Down move over the rows in the order they show, and stop at the first and the last.
+  function onListKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const step = ARROW_STEPS[event.key];
+    const from =
+      event.target instanceof HTMLElement ? event.target.closest('[data-memory-id]') : null;
+    if (step === undefined || from === null || event.altKey || event.ctrlKey || event.metaKey)
+      return;
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-memory-id]') ?? []);
+    const next =
+      rows[Math.min(rows.length - 1, Math.max(0, rows.indexOf(from as HTMLElement) + step))];
+    event.preventDefault();
+    next?.focus();
+  }
+
+  // Escape closes the open entry; a field, a dialog or a menu that took the key keeps it.
+  function onLayoutKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || entryId === null || event.defaultPrevented) return;
+    if (typesText(event.target)) return;
+    leaving.current = { id: entryId };
+    openEntry(null);
+  }
 
   // a new entry starts in the scope of the area the person is in
   const initial: Partial<MemoryDraft> =
@@ -105,8 +136,17 @@ export function MemoryPage() {
           ) : (
             <>
               <MemoryFilters filter={filter} onChange={setFilter} />
-              <div className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}>
-                <section ref={list} tabIndex={-1} className="mem-list" aria-label="Memory list">
+              <div
+                className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}
+                onKeyDown={onLayoutKeyDown}
+              >
+                <section
+                  ref={list}
+                  tabIndex={-1}
+                  className="mem-list"
+                  aria-label="Memory list"
+                  onKeyDown={onListKeyDown}
+                >
                   <Tabs
                     label="State"
                     tabs={tabs}

@@ -391,6 +391,75 @@ describe('MemoryPage folding', () => {
 });
 
 describe('MemoryPage entry', () => {
+  it('moves between rows with the arrow keys and opens one with Enter', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([summary(), summary({ id: OTHER_ID, title: 'Keep PRs small', kind: 'experience' })]),
+      [`GET /api/v1/memory/${OTHER_ID}`]: () =>
+        json(200, entry({ id: OTHER_ID, title: 'Keep PRs small' })),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory?q=pnpm');
+
+    const first = await screen.findByRole('button', { name: /Use pnpm/ });
+    const second = screen.getByRole('button', { name: /Keep PRs small/ });
+    first.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(second).toHaveFocus();
+    // the ends stay put
+    await user.keyboard('{ArrowDown}');
+    expect(second).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(first).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(first).toHaveFocus();
+
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(await screen.findByRole('article', { name: /Keep PRs small/ })).toBeInTheDocument();
+    expect(router.state.location.search).toContain(`entry=${OTHER_ID}`);
+  });
+
+  it('skips the rows of a folded group', async () => {
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: 'Knowledge (3)' }));
+    const rule = screen.getByRole('button', { name: /A rule/ });
+    rule.focus();
+    await user.keyboard('{ArrowUp}');
+    expect(rule).toHaveFocus();
+  });
+
+  it('leaves the search alone: keys typed there do not move between rows', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    const row = await screen.findByRole('button', { name: /Use pnpm/ });
+    const search = screen.getByRole('searchbox', { name: 'Search memory' });
+    await user.type(search, 'f{ArrowDown}');
+    expect(search).toHaveFocus();
+    expect(row).not.toHaveFocus();
+  });
+
+  it('closes the entry on Escape and returns the focus to its row', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+
+    const row = await screen.findByRole('button', { name: /Use pnpm/ });
+    await user.click(row);
+    await screen.findByRole('article', { name: /Use pnpm/ });
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('article', { name: /Use pnpm/ })).not.toBeInTheDocument();
+    });
+    expect(router.state.location.search).not.toContain('entry=');
+    expect(screen.getByRole('button', { name: /Use pnpm/ })).toHaveFocus();
+  });
+
   it('opens an entry with its Markdown body and goes to it from the address', async () => {
     memoryServer();
     const user = userEvent.setup();
