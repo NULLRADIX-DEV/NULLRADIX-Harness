@@ -959,8 +959,7 @@ input[type='file']::file-selector-button {
   color: var(--blocked-fg);
 }
 
-.run-prompt pre,
-.run-step pre {
+.run-prompt pre {
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -973,46 +972,6 @@ input[type='file']::file-selector-button {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-}
-
-.run-steps {
-  max-height: 420px;
-  margin: var(--space-2) 0 0;
-  padding: var(--space-3) var(--space-3);
-  overflow: auto;
-  border-radius: var(--radius-control);
-  background: var(--code-bg);
-  color: var(--code-fg);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  list-style: none;
-}
-
-.run-step {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: 1px 0;
-}
-
-.run-step-kind {
-  min-width: 52px;
-}
-
-.run-step-text {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.run-step-ok .run-step-text {
-  color: var(--ok-fg);
-}
-
-.run-step-fail .run-step-text,
-.run-step-failure,
-.run-step-abort .run-step-text {
-  color: var(--test-fail);
 }
 
 .run-checks ul {

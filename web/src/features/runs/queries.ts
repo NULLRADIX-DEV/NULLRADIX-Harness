@@ -71,24 +71,31 @@ export function useCancelRun() {
   });
 }
 
-export interface RunOutputState {
+export interface RunOutputState<T = OutputLine> {
   // Grows in place and keeps its identity; `count` changes with every page, so key memos on it.
-  lines: readonly OutputLine[];
+  lines: readonly T[];
   count: number;
   finished: boolean;
+  // The first page has arrived, so no lines yet means there are none.
+  loaded: boolean;
   // The daemon cannot be reached right now; polling goes on.
   retrying: boolean;
   // The daemon refused the output; polling has stopped.
   refused: ApiProblemError | null;
 }
 
-// Follows the output of one run until it ends; mount it per run so state starts empty.
-export function useRunOutput(runId: string): RunOutputState {
+// Follows the log of one run until it ends, as text or with its events as values.
+function useRunLog<T>(
+  runId: string,
+  raw: boolean,
+  convert: (line: LogLine) => T,
+): RunOutputState<T> {
   const client = useQueryClient();
-  const [state, setState] = useState<RunOutputState>({
+  const [state, setState] = useState<RunOutputState<T>>({
     lines: [],
     count: 0,
     finished: false,
+    loaded: false,
     retrying: false,
     refused: null,
   });
@@ -98,24 +105,25 @@ export function useRunOutput(runId: string): RunOutputState {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let after = 0;
     // appended to in place: a page costs its own size, not the size of the log so far
-    const received: OutputLine[] = [];
+    const received: T[] = [];
 
     async function poll() {
       try {
         const page = unwrap(
           await api.GET('/api/v1/runs/{id}/log', {
-            params: { path: { id: runId }, query: { after, limit: OUTPUT_PAGE, raw: true } },
+            params: { path: { id: runId }, query: { after, limit: OUTPUT_PAGE, raw } },
           }),
         );
         if (stopped) return;
         // the whole page is checked first, so a bad one skips no line
-        const lines = page.lines.map(rawLine);
+        const lines = page.lines.map(convert);
         after = page.lastSeq;
         for (const next of lines) received.push(next);
         setState({
           lines: received,
           count: received.length,
           finished: page.finished,
+          loaded: true,
           retrying: false,
           refused: null,
         });
@@ -147,7 +155,19 @@ export function useRunOutput(runId: string): RunOutputState {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [client, runId]);
+  }, [client, runId, raw, convert]);
 
   return state;
+}
+
+// Follows the output of one run as written until it ends; mount it per run so state starts empty.
+export function useRunOutput(runId: string): RunOutputState {
+  return useRunLog(runId, true, rawLine);
+}
+
+const asEntry = (line: LogLine): LogLine => line;
+
+// Follows the log of one run with its events as values, for the timeline.
+export function useRunEvents(runId: string): RunOutputState<LogLine> {
+  return useRunLog(runId, false, asEntry);
 }

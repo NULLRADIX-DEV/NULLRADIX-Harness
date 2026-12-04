@@ -3,7 +3,7 @@ import { runChips, shortModel, usageLine } from './format';
 import { isActive, type Run } from './queries';
 import { RunChecks } from './RunChecks';
 import { RunShots } from './RunShots';
-import { RunTranscript } from './RunTranscript';
+import { RunTimeline } from './timeline/RunTimeline';
 
 function Usage({ run }: { run: Run }) {
   const usage = run.result?.usage;
@@ -50,7 +50,7 @@ export function RunBody({ run }: { run: Run }) {
         </details>
       )}
       {detail?.checks && <RunChecks report={detail.checks} />}
-      <RunTranscript runId={run.id} active={isActive(run.status)} />
+      <RunTimeline runId={run.id} active={isActive(run.status)} />
       {detail && detail.deniedTools.length > 0 && (
         <section className="run-denied" aria-label="Denied tools">
           <h4>Denied tools</h4>

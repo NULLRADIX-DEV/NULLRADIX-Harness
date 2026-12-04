@@ -9,7 +9,14 @@ import { choose } from '../../test/select';
 import { overviewDto } from '../../test/dispatcherFixture';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { knownValueRoutes, optionNames } from '../../test/knownValues';
-import { dispatchRun, runDetail, transcriptLine } from '../../test/runFixtures';
+import {
+  assistantEvent,
+  dispatchRun,
+  logEvent,
+  logPage,
+  runDetail,
+  textBlock,
+} from '../../test/runFixtures';
 import { DispatcherOverview } from './DispatcherOverview';
 import { LateFailureProvider } from './lateFailure';
 import { describeOp } from './SuggestionsSection';
@@ -273,13 +280,11 @@ describe('DispatcherOverview', () => {
         });
       },
       'GET /api/v1/runs/run-1': () => json(200, runDetail({ id: 'run-1' })),
-      'GET /api/v1/runs/run-1/transcript': () =>
-        json(200, {
-          more: false,
-          lines: [transcriptLine(1, 'say', 'Reading the login code')],
-          lastSeq: 1,
-          finished: false,
-        }),
+      'GET /api/v1/runs/run-1/log': () =>
+        json(
+          200,
+          logPage([logEvent(1, assistantEvent([textBlock('Reading the login code')]))], false),
+        ),
     });
     await userEvent.click(await screen.findByRole('button', { name: 'Output of ARC-0001' }));
     const dialog = await screen.findByRole('dialog', { name: 'Run of ARC-0001' });

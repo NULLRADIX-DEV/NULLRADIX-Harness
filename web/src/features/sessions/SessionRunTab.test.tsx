@@ -3,7 +3,15 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { fakeApi, json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
-import { WORK_ID, dispatchRun, runDetail, transcriptLine } from '../../test/runFixtures';
+import {
+  WORK_ID,
+  assistantEvent,
+  dispatchRun,
+  logEvent,
+  logPage,
+  runDetail,
+  textBlock,
+} from '../../test/runFixtures';
 import type { Run } from '../runs/queries';
 import type { SessionDetail } from './queries';
 
@@ -46,12 +54,8 @@ function serve(runName: string | null, runs: Run[]) {
       json(200, { entries: [], cursor: 0, skipped: 0, available: true }),
     'GET /api/v1/runs': () => json(200, { items: runs }),
     [`GET /api/v1/runs/${WORK_ID}`]: () => json(200, runDetail()),
-    [`GET /api/v1/runs/${WORK_ID}/transcript`]: () =>
-      json(200, {
-        lines: [transcriptLine(1, 'say', 'Working on it')],
-        lastSeq: 1,
-        finished: true,
-      }),
+    [`GET /api/v1/runs/${WORK_ID}/log`]: () =>
+      json(200, logPage([logEvent(1, assistantEvent([textBlock('Working on it')]))])),
   });
 }
 

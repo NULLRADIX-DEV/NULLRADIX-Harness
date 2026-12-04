@@ -1,4 +1,5 @@
-import type { RunDetail, TranscriptLine } from '../features/runs/dispatchQueries';
+import type { RunDetail } from '../features/runs/dispatchQueries';
+import type { LogEntry } from '../features/runs/timeline/build';
 import type { Session } from '../features/sessions/queries';
 import type { Run } from '../features/runs/queries';
 
@@ -57,14 +58,41 @@ export function runDetail(overrides: Partial<RunDetail> = {}): RunDetail {
   };
 }
 
-export function transcriptLine(
-  seq: number,
-  kind: TranscriptLine['kind'],
-  text: string,
-  extra: Partial<TranscriptLine> = {},
-): TranscriptLine {
-  return { seq, kind, text, ...extra };
+// A line of the log whose text is a stream-json event, as the daemon gives it with its value.
+export function logEvent(seq: number, event: unknown, stream: LogEntry['stream'] = 'stdout') {
+  return { seq, stream, event };
 }
+
+// A line of the log that is no event.
+export function logText(seq: number, text: string, stream: LogEntry['stream'] = 'stdout') {
+  return { seq, stream, text };
+}
+
+export function logPage(lines: readonly unknown[], finished = true) {
+  const last = lines.at(-1) as { seq: number } | undefined;
+  return { lines, lastSeq: last?.seq ?? 0, finished, more: false };
+}
+
+export const assistantEvent = (blocks: unknown[], id = 'm1', extra: object = {}) => ({
+  type: 'assistant',
+  message: { id, content: blocks },
+  ...extra,
+});
+
+export const textBlock = (text: string) => ({ type: 'text', text });
+
+export const toolUse = (id: string, name: string, input: unknown) => ({
+  type: 'tool_use',
+  id,
+  name,
+  input,
+});
+
+export const toolResultEvent = (id: string, content: unknown, isError = false, extra = {}) => ({
+  type: 'user',
+  message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] },
+  ...extra,
+});
 
 export function activeSession(overrides: Partial<Session> = {}): Session {
   return {
