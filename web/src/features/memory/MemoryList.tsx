@@ -120,7 +120,7 @@ export function MemoryList({
   const everywhere = searchesAllAreas(filter);
   const sections = sectionsOf(items, {
     ranked: searching,
-    boards: filter.project !== '' && filter.board === '',
+    boards: !everywhere && filter.project !== '' && filter.board === '',
     boardLabel: boardName,
   });
   return (

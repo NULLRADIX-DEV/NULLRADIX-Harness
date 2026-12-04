@@ -87,6 +87,16 @@ export function MemoryFilters({
           }}
         />
       </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={filter.all}
+          onChange={(event) => {
+            onChange({ ...filter, all: event.target.checked });
+          }}
+        />
+        <span>All areas</span>
+      </label>
       <Select
         aria-label="Kind"
         value={filter.kind}
@@ -108,16 +118,6 @@ export function MemoryFilters({
           }}
         />
       )}
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={filter.all}
-          onChange={(event) => {
-            onChange({ ...filter, all: event.target.checked });
-          }}
-        />
-        <span>All areas</span>
-      </label>
       <label className="mem-tag">
         <input
           type="search"

@@ -170,6 +170,16 @@ describe('MemoryPage area counts', () => {
     expect(areas.getByRole('button', { name: /ARC.*3/ })).toBeInTheDocument();
   });
 
+  it('matches the project keys of the counts without case', async () => {
+    memoryServer({
+      [`GET ${COUNTS}`]: () => json(200, { items: [{ projectKey: 'arc', count: 3 }] }),
+    });
+    renderApp('/memory');
+
+    const areas = within(await screen.findByRole('navigation', { name: 'Memory areas' }));
+    expect(await areas.findByRole('button', { name: /ARC.*3/ })).toBeInTheDocument();
+  });
+
   it('shows 0 for an area without entries', async () => {
     memoryServer({ [`GET ${COUNTS}`]: () => json(200, { items: [{ count: 2 }] }) });
     renderApp('/memory');
@@ -232,6 +242,47 @@ describe('MemoryPage search in all areas', () => {
     expect(
       within(screen.getByRole('button', { name: /Project hit/ })).getByText('ARC'),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the ranking without sections when a project area searches every area', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ id: '1', title: 'Global hit' }),
+          summary({
+            id: '2',
+            title: 'Board hit',
+            scope: 'board',
+            projectKey: 'ARC',
+            boardId: BOARD_ID,
+          }),
+          summary({ id: '3', title: 'Project hit', scope: 'project', projectKey: 'ARC' }),
+        ]),
+    });
+    renderApp('/memory?project=ARC&q=hit&all=1');
+
+    await screen.findByRole('button', { name: /Board hit/ });
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
+    const rows = within(screen.getByRole('list', { name: 'Memory entries' })).getAllByRole(
+      'button',
+    );
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/Global hit.*General/),
+      expect.stringMatching(/Board hit.*ARC/),
+      expect.stringMatching(/Project hit.*ARC/),
+    ]);
+  });
+
+  it('puts the toggle right after the search box', async () => {
+    memoryServer();
+    renderApp('/memory');
+
+    const search = await screen.findByRole('searchbox', { name: 'Search memory' });
+    const toggle = screen.getByRole('checkbox', { name: 'All areas' });
+    const kind = screen.getByRole('combobox', { name: 'Kind' });
+    expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle.compareDocumentPosition(kind) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('keeps the area filter while no search is typed', async () => {

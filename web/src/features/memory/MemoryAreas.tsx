@@ -22,8 +22,11 @@ export function MemoryAreas({
 }) {
   const projects = useQuery(projectsQuery());
   const counts = useQuery(memoryCountsQuery(state)).data;
-  // the daemon leaves out an area without entries; before its answer no number shows
-  const countOf = (key: string) => (counts === undefined ? null : (counts.get(key) ?? 0));
+  // keys match without case; an area the daemon leaves out has 0, before its answer none shows
+  const countOf = (key: string) =>
+    counts === undefined
+      ? null
+      : ([...counts].find(([counted]) => sameKey(counted, key))?.[1] ?? 0);
   return (
     <nav className="mem-areas" aria-label="Memory areas">
       <ul>
