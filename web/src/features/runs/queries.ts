@@ -29,18 +29,6 @@ export const runsLive: ChangeRegistry = {
   run: [runKeys.all],
 };
 
-const written = new WeakMap<OutputLine, string>();
-
-// The line as shown: its text, or its event written out again, once per line.
-export function lineText(line: OutputLine): string {
-  if (line.text != null) return line.text;
-  const known = written.get(line);
-  if (known !== undefined) return known;
-  const text = JSON.stringify(line.event ?? null);
-  written.set(line, text);
-  return text;
-}
-
 export function isActive(status: RunStatus): boolean {
   return status === 'starting' || status === 'running';
 }
@@ -95,7 +83,7 @@ export function useRunOutput(runId: string): RunOutputState {
       try {
         const page = unwrap(
           await api.GET('/api/v1/runs/{id}/log', {
-            params: { path: { id: runId }, query: { after, limit: OUTPUT_PAGE } },
+            params: { path: { id: runId }, query: { after, limit: OUTPUT_PAGE, raw: true } },
           }),
         );
         if (stopped) return;

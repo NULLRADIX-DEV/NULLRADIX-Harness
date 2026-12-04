@@ -34,14 +34,6 @@ function line(seq: number, text: string, stream: OutputLine['stream'] = 'stdout'
   return { seq, stream, text };
 }
 
-function event(seq: number, text: string): OutputLine {
-  return {
-    seq,
-    stream: 'stdout',
-    event: { type: 'assistant', message: { content: [{ type: 'text', text }] } },
-  };
-}
-
 // Serves the pages of one run in order, then an empty unfinished page.
 function pages(...served: Page[]): Handler {
   const queue = [...served];
@@ -142,19 +134,27 @@ describe('RunsSection', () => {
     expect(within(output).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   });
 
-  it('shows an event the daemon sent as a JSON value as the JSON it was', async () => {
-    runsServer([run()], {
-      [BUILD_ID]: pages({ lines: [line(1, 'plain'), event(2, 'hello')], finished: true }),
+  it('asks for the raw form and shows every line exactly as the daemon sent it', async () => {
+    const exact = [
+      '{"id":18446744073709551615,"big":9007199254740993,"n":1.0,"x":1e2}',
+      '{"10":"a","2":"b","1":"c"}',
+      String.raw`{"s":"\u00e9 \/ \u0041","dup":1,"dup":2}`,
+      '   {"a" :  1}   ',
+      'plain  text   with  spaces ',
+    ];
+    const server = runsServer([run()], {
+      [BUILD_ID]: pages({ lines: exact.map((text, at) => line(at + 1, text)), finished: true }),
     });
     renderApp('/dashboard');
     await open(/cargo build/);
     const output = await screen.findByRole('region', { name: 'cargo build' });
-    expect(
-      await within(output).findByText(
-        '{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}',
-      ),
-    ).toHaveClass('run-line');
-    expect(within(output).getByText('plain')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(output.querySelectorAll('.run-line')).toHaveLength(exact.length);
+    });
+    const shown = [...output.querySelectorAll('.run-line')].map((row) => row.textContent);
+    expect(shown).toEqual(exact);
+    const [request] = server.api.requests(outputRoute(BUILD_ID));
+    expect(new URL(request?.url ?? '').searchParams.get('raw')).toBe('true');
   });
 
   it('asks again at once while the daemon says more waits, not after a pause', async () => {
