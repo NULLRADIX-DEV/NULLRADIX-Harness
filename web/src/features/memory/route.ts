@@ -1,8 +1,13 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { ENTRY_PARAM, readFilter, writeFilter, type MemoryFilter } from './filter';
+import { CODE_PARAMS, ENTRY_PARAM, readFilter, writeFilter, type MemoryFilter } from './filter';
+
+export type MemoryView = 'entries' | 'code';
 
 export interface MemoryRoute {
+  // the entries of the area, or the code map of the project it is
+  view: MemoryView;
+  setView: (view: MemoryView) => void;
   filter: MemoryFilter;
   setFilter: (filter: MemoryFilter) => void;
   // the open entry; every view, such as the list, opens one through `openEntry`
@@ -16,6 +21,23 @@ export function useMemoryRoute(): MemoryRoute {
   const [params, setParams] = useSearchParams();
   const filter = useMemo(() => readFilter(params), [params]);
   const entryId = params.get(ENTRY_PARAM);
+  const view: MemoryView =
+    filter.project !== '' && params.get('view') === 'code' ? 'code' : 'entries';
+  const setView = useCallback(
+    (next: MemoryView) => {
+      setParams(
+        (prev) => {
+          const params = new URLSearchParams(prev);
+          for (const name of CODE_PARAMS) params.delete(name);
+          params.delete(ENTRY_PARAM);
+          if (next === 'code') params.set('view', 'code');
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
   const setFilter = useCallback(
     (next: MemoryFilter) => {
       setParams((prev) => writeFilter(prev, next), { replace: true });
@@ -27,6 +49,10 @@ export function useMemoryRoute(): MemoryRoute {
       setParams((prev) => {
         const next =
           withFilter === undefined ? new URLSearchParams(prev) : writeFilter(prev, withFilter);
+        // another project is another code map
+        if (withFilter !== undefined && withFilter.project !== readFilter(prev).project) {
+          for (const name of CODE_PARAMS) if (name !== 'view') next.delete(name);
+        }
         if (id === null) next.delete(ENTRY_PARAM);
         else next.set(ENTRY_PARAM, id);
         return next;
@@ -34,5 +60,5 @@ export function useMemoryRoute(): MemoryRoute {
     },
     [setParams],
   );
-  return { filter, setFilter, entryId, openEntry };
+  return { view, setView, filter, setFilter, entryId, openEntry };
 }

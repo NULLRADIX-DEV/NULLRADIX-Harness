@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { dependency, deps, site } from '../../test/codeMapServer';
+import { flatten, groupDependencies, referenceAt, siteRef } from './deps';
+
+const exact = dependency();
+const byName = dependency({ resolution: 'by-name', targetName: 'build' });
+const external = dependency({ end: 'external', to: null, resolution: null, targetName: 'serde' });
+const nameOnly = dependency({ end: 'name-only', to: null, resolution: null, targetName: 'run' });
+const unmatched = dependency({ end: 'unmatched', to: null, resolution: null, targetName: 'ghost' });
+const caller = dependency({ end: 'name-only', to: null, resolution: null, targetName: 'build' });
+
+describe('groupDependencies', () => {
+  it('keeps every kind of reference in a section of its own', () => {
+    const sections = groupDependencies(
+      deps({
+        dependencies: [exact, byName, external, nameOnly, unmatched],
+        nameOnly: [caller],
+      }),
+    );
+    expect(sections.map((section) => section.id)).toEqual([
+      'exact',
+      'by-name',
+      'name-only-callers',
+      'name-only',
+      'external',
+      'unresolved',
+    ]);
+    for (const section of sections) expect(section.rows).toHaveLength(1);
+    expect(sections[0]?.rows[0]).toBe(exact);
+    expect(sections[1]?.rows[0]).toBe(byName);
+    expect(sections[2]?.rows[0]).toBe(caller);
+  });
+
+  it('marks the by-name and name-only sections as not proven, the others as proven', () => {
+    const sections = groupDependencies(
+      deps({ dependencies: [exact, byName, external, nameOnly, unmatched], nameOnly: [caller] }),
+    );
+    const proven = Object.fromEntries(sections.map((section) => [section.id, section.proven]));
+    expect(proven).toEqual({
+      exact: true,
+      'by-name': false,
+      'name-only-callers': false,
+      'name-only': false,
+      external: true,
+      unresolved: true,
+    });
+    const notes = sections.filter((section) => !section.proven).map((section) => section.note);
+    expect(notes.every((note) => note !== null)).toBe(true);
+  });
+
+  it('leaves out the sections that have no rows', () => {
+    expect(groupDependencies(deps({ dependencies: [exact] })).map((section) => section.id)).toEqual(
+      ['exact'],
+    );
+    expect(groupDependencies(deps())).toEqual([]);
+  });
+
+  it('never puts a by-name symbol among the exact ones', () => {
+    const [first, second] = groupDependencies(deps({ dependencies: [byName, exact, byName] }));
+    expect(first?.id).toBe('exact');
+    expect(first?.rows).toEqual([exact]);
+    expect(second?.id).toBe('by-name');
+    expect(second?.rows).toEqual([byName, byName]);
+  });
+});
+
+describe('flatten', () => {
+  it('puts a title before the rows of each section, with keys that differ', () => {
+    const rows = flatten(groupDependencies(deps({ dependencies: [exact, exact, external] })));
+    expect(rows.map((row) => row.kind)).toEqual(['title', 'row', 'row', 'title', 'row']);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+  });
+});
+
+describe('references', () => {
+  it('names a symbol as path:line', () => {
+    expect(siteRef(site({ path: 'src/a.ts', line: 7 }))).toBe('src/a.ts:7');
+  });
+
+  it('places a reference at the file of its caller and the line of the call', () => {
+    expect(referenceAt(dependency({ from: site({ path: 'src/b.rs' }), line: 44 }))).toBe(
+      'src/b.rs:44',
+    );
+  });
+});

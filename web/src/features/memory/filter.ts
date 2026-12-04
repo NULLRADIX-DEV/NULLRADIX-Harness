@@ -51,6 +51,9 @@ export const NO_FILTER: MemoryFilter = {
 // Parameters of the address that are not filters, such as the open entry.
 export const ENTRY_PARAM = 'entry';
 
+// Parameters of the code view of a project; `view` is `code` while it is open.
+export const CODE_PARAMS = ['view', 'repo', 'ct', 'cq', 'cp', 'cs'] as const;
+
 function isState(value: string | null): value is MemoryState {
   return STATES.some((state) => state === value);
 }

@@ -1,0 +1,309 @@
+/* Code map: state of the map, the tabs and the references beside them */
+.cm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* the switch of repositories is as wide as its names */
+.cm-panel > .segmented {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+/* a reason that holds a long path breaks instead of leaving the alert */
+.cm-state .alert-body {
+  min-width: 0;
+}
+
+.cm-state .alert-text {
+  overflow-wrap: anywhere;
+}
+
+.cm-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cm-state-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.cm-state-line .btn {
+  margin-left: auto;
+}
+
+.cm-facts,
+.cm-meta,
+.cm-note {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.cm-note {
+  margin: var(--space-2) 0;
+}
+
+.cm-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.cm-layout.has-detail {
+  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.2fr);
+}
+
+@media (max-width: 1100px) {
+  .cm-layout.has-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cm-layout.has-detail .cm-main {
+    display: none;
+  }
+}
+
+.cm-main {
+  min-width: 0;
+}
+
+.cm-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.cm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A long list is a window: rows are placed by the virtualizer, which leaves no gap to the flex */
+.cm-window {
+  max-height: 65vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.cm-window .cm-list {
+  display: block;
+}
+
+.cm-window .cm-list > li {
+  padding-bottom: var(--space-2);
+}
+
+.cm-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+
+.cm-row:hover {
+  border-color: var(--line-strong);
+}
+
+.cm-row.on {
+  border-color: var(--accent);
+}
+
+.cm-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cm-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-ui);
+  overflow-wrap: anywhere;
+}
+
+.cm-sig {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.cm-kind {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-transform: lowercase;
+}
+
+.cm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.cm-more {
+  align-self: center;
+}
+
+.cm-search,
+.cm-path-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cm-search input,
+.cm-path-form input {
+  min-width: 0;
+  width: 100%;
+}
+
+.cm-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.cm-crumb {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  padding: var(--space-half) var(--space-1);
+  cursor: pointer;
+}
+
+.cm-crumb[aria-current='page'] {
+  color: var(--text);
+  cursor: default;
+}
+
+.cm-crumb:not(:last-child)::after {
+  content: '/';
+  margin-left: var(--space-1);
+  color: var(--muted);
+}
+
+.cm-deps {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cm-deps-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cm-deps-title {
+  margin: 0 auto 0 0;
+}
+
+.cm-deps-symbol {
+  margin: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.cm-deps-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cm-section {
+  padding-top: var(--space-2);
+}
+
+.cm-section-title {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cm-ref {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+}
+
+/* A guess is drawn apart from a fact: a dashed edge and the waiting colour */
+.cm-ref.unproven {
+  border-style: dashed;
+  border-color: var(--waiting-line);
+  background: var(--waiting-bg);
+}
+
+.cm-section.unproven .cm-section-title {
+  color: var(--waiting-fg);
+}
+
+.cm-ref-head,
+.cm-ref-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.cm-ref-line {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.cm-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.cm-link:hover {
+  text-decoration: underline;
+}
+
+.cm-target {
+  overflow-wrap: anywhere;
+}
+
+/* the arrow between what refers and what is referred to */
+.cm-arrow::before {
+  content: ' \2192 ';
+}
