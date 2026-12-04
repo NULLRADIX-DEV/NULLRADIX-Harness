@@ -41,6 +41,8 @@ import { selection, useClearSelectionOn } from './selectionStore';
 import { useBulk } from './useBulk';
 import { useCardEdit, type CardEdit } from './useCardEdit';
 import { useCardMove } from './useCardMove';
+import { useAutoLabels } from './useAutoLabels';
+import type { AutoLabels } from '../tickets/autoLabel';
 import { useDensity } from './density';
 import { cardEdit, labelEdit } from './editStore';
 
@@ -67,6 +69,7 @@ interface CardsProps {
   onPick: (card: Card, mode: 'toggle' | 'range') => void;
   groupOf: (card: Card) => readonly Card[];
   edit: CardEdit;
+  autoLabels: AutoLabels | null;
 }
 
 function itemOf(card: Card, index: number, total: number) {
@@ -111,6 +114,7 @@ function AllCards({
   onPick,
   groupOf,
   edit,
+  autoLabels,
 }: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
@@ -126,6 +130,7 @@ function AllCards({
           onPick={onPick}
           groupOf={groupOf}
           edit={edit}
+          autoLabels={autoLabels}
           {...itemOf(card, index, cards.length)}
         />
       ))}
@@ -145,6 +150,7 @@ function WindowedCards({
   onPick,
   groupOf,
   edit,
+  autoLabels,
   scroller,
 }: CardsProps & { scroller: HTMLElement }) {
   const list = useRef<HTMLDivElement>(null);
@@ -225,6 +231,7 @@ function WindowedCards({
               onPick={onPick}
               groupOf={groupOf}
               edit={edit}
+              autoLabels={autoLabels}
               {...itemOf(card, item.index, cards.length)}
               ref={virtualizer.measureElement}
               data-index={item.index}
@@ -254,6 +261,7 @@ function BoardColumn({
   onDrop,
   groupOf,
   edit,
+  autoLabels,
 }: {
   board: Board;
   column: Column;
@@ -272,6 +280,7 @@ function BoardColumn({
   onDrop: (card: Card, target: Column, group: readonly Card[]) => void;
   groupOf: (card: Card) => readonly Card[];
   edit: CardEdit;
+  autoLabels: AutoLabels | null;
 }) {
   // state, not a ref: the list below mounts once the column is in the page
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -408,6 +417,7 @@ function BoardColumn({
                 onPick={onPick}
                 groupOf={groupOf}
                 edit={edit}
+                autoLabels={autoLabels}
                 scroller={scroller}
               />
             )
@@ -423,6 +433,7 @@ function BoardColumn({
               onPick={onPick}
               groupOf={groupOf}
               edit={edit}
+              autoLabels={autoLabels}
             />
           ))}
       </div>
@@ -464,6 +475,7 @@ export function BoardColumns({
   const move = useCardMove(board.id, onOpen);
   const bulk = useBulk(board.id);
   const edit = useCardEdit(board.id);
+  const autoLabels = useAutoLabels();
   const density = useDensity();
   useShortcut({
     keys: '',
@@ -635,6 +647,7 @@ export function BoardColumns({
           onDrop={drop}
           groupOf={groupOf}
           edit={edit}
+          autoLabels={autoLabels}
           cards={shown?.get(column) ?? []}
           total={all?.get(column)?.length ?? 0}
           folded={foldedColumns.has(column)}

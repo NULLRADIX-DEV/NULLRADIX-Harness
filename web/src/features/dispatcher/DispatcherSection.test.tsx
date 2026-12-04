@@ -264,6 +264,19 @@ describe('DispatcherSection', () => {
     expect(new Set(planned).size).toBe(planned.length);
   });
 
+  it('says that automatic planning plans only Auto tickets', async () => {
+    dispatcherServer();
+    const form = await open('research');
+    expect(
+      within(form).getByRole('checkbox', {
+        name: 'Plan only Auto tickets that need it automatically',
+      }),
+    ).not.toBeChecked();
+    expect(
+      within(form).queryByRole('checkbox', { name: 'Plan tickets that need it automatically' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('keeps the edits of a group while another sub-page is shown', async () => {
     dispatcherServer();
     const form = await open();

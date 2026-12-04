@@ -106,3 +106,29 @@ describe('TicketCard running marker', () => {
     expect(screen.queryByText('Merging')).not.toBeInTheDocument();
   });
 });
+
+describe('TicketCard auto marker', () => {
+  const OPT = { optInLabel: 'auto', optOutLabel: 'manual' };
+
+  it('shows the icon with its title for an Auto ticket and lists it in the description', () => {
+    render(
+      <TicketCard
+        ticket={cardOf(ticket({ labels: ['auto'] }))}
+        onOpen={vi.fn()}
+        autoLabels={OPT}
+      />,
+    );
+    expect(screen.getByTitle('Runs on its own')).toHaveClass('card-auto');
+    expect(screen.getByRole('button', { name: /ARC-0001/ })).toHaveAccessibleDescription(
+      /^Runs on its own/,
+    );
+  });
+
+  it('shows no icon for a Manual ticket, and none when the labels are not known', () => {
+    render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} autoLabels={OPT} />);
+    expect(screen.queryByTitle('Runs on its own')).not.toBeInTheDocument();
+    cleanup();
+    render(<TicketCard ticket={cardOf(ticket({ labels: ['auto'] }))} onOpen={vi.fn()} />);
+    expect(screen.queryByTitle('Runs on its own')).not.toBeInTheDocument();
+  });
+});

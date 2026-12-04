@@ -21,6 +21,9 @@ import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { Combobox } from '../../shared/ui/Combobox';
 import { Select } from '../../shared/ui/Select';
 import { useTicketLabelChoices } from '../knownValues/queries';
+import { canSwitchAuto, withAuto, type AutoLabels } from '../tickets/autoLabel';
+import { AutoSwitch } from './AutoSwitch';
+import { useAutoLabels } from './useAutoLabels';
 
 const SHOWN_FIELDS = ['title', 'description', 'labels', 'acceptance'];
 
@@ -32,6 +35,7 @@ interface Draft {
   acceptance: string;
   dependsOn: readonly string[];
   needsPlanning: boolean;
+  auto: boolean;
 }
 
 const EMPTY: Draft = {
@@ -42,6 +46,7 @@ const EMPTY: Draft = {
   acceptance: '',
   dependsOn: [],
   needsPlanning: true,
+  auto: false,
 };
 
 export interface TicketPrefill {
@@ -49,8 +54,15 @@ export interface TicketPrefill {
   status: TicketStatus;
 }
 
+// The labels as typed, and the switch where the dispatcher's labels are known and can express it.
+function labelsOf(draft: Draft, opt: AutoLabels | null): string[] {
+  const typed = splitList(draft.labels);
+  return opt !== null && canSwitchAuto(opt) ? withAuto(typed, draft.auto, opt) : typed;
+}
+
 function inputOf(
   draft: Draft,
+  opt: AutoLabels | null,
   allowDuplicate: boolean,
   status: TicketStatus | undefined,
 ): CreateTicketInput {
@@ -59,7 +71,7 @@ function inputOf(
   return {
     title: draft.title.trim(),
     priority: draft.priority,
-    labels: splitList(draft.labels),
+    labels: labelsOf(draft, opt),
     dependsOn: [...draft.dependsOn],
     needsPlanning: draft.needsPlanning,
     ...(status === undefined ? {} : { status }),
@@ -93,10 +105,12 @@ export function NewTicketDialog({
       ? { 'aria-invalid': true as const, 'aria-describedby': `${errorId}-${field}` }
       : {};
   const labels = useTicketLabelChoices(board.projectId, board.id);
+  const opt = useAutoLabels();
   const dirty =
     draft.dependsOn.length > 0 ||
     draft.priority !== EMPTY.priority ||
     draft.needsPlanning !== EMPTY.needsPlanning ||
+    draft.auto !== EMPTY.auto ||
     [draft.title, draft.description, draft.labels, draft.acceptance]
       .map((text) => text.trim())
       .some((text) => text !== '');
@@ -111,7 +125,7 @@ export function NewTicketDialog({
       {
         projectId: board.projectId,
         boardId: board.id,
-        input: inputOf(draft, allowDuplicate, prefill?.status),
+        input: inputOf(draft, opt, allowDuplicate, prefill?.status),
       },
       { onSuccess: onCreated },
     );
@@ -230,6 +244,13 @@ export function NewTicketDialog({
             }}
           />
         </div>
+        <AutoSwitch
+          on={draft.auto}
+          opt={opt}
+          onChange={(auto) => {
+            edit({ auto });
+          }}
+        />
         <label className="option-row db-field-check wide">
           <input
             type="checkbox"
