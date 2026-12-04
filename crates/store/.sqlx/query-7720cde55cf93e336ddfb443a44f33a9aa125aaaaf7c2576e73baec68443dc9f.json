@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT vault_id, key_version, canary_nonce, canary, created_at FROM secret_vault\n         WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "vault_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "secret_vault",
+            "name": "vault_id"
+          }
+        }
+      },
+      {
+        "name": "key_version",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "secret_vault",
+            "name": "key_version"
+          }
+        }
+      },
+      {
+        "name": "canary_nonce",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "secret_vault",
+            "name": "canary_nonce"
+          }
+        }
+      },
+      {
+        "name": "canary",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "secret_vault",
+            "name": "canary"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "secret_vault",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7720cde55cf93e336ddfb443a44f33a9aa125aaaaf7c2576e73baec68443dc9f"
+}
