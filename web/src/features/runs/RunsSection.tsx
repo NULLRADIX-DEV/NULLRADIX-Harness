@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, type To } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { useNow } from '../../shared/lib/useNow';
@@ -9,6 +9,8 @@ import { RunLines } from './RunLines';
 import { isActive, runsQuery, useCancelRun, useRunOutput, type Run } from './queries';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
+import { Segmented } from '../../shared/ui/Segmented';
+import { RunTimeline } from './timeline/RunTimeline';
 
 export const FINISHED_MESSAGE = 'This run has already finished.';
 export const GONE_MESSAGE = 'This run no longer exists.';
@@ -60,12 +62,41 @@ function RunRow({
   );
 }
 
-function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
+type RunView = 'output' | 'timeline';
+
+const VIEWS: readonly { value: RunView; label: string }[] = [
+  { value: 'output', label: 'Output' },
+  { value: 'timeline', label: 'Timeline' },
+];
+
+// The output as written; it tells the parent when the log has ended.
+function OutputLines({ run, onFinished }: { run: Run; onFinished: () => void }) {
   const output = useRunOutput(run.id);
+  useEffect(() => {
+    if (output.finished) onFinished();
+  }, [output.finished, onFinished]);
+  return (
+    <>
+      <RunLines lines={output.lines} count={output.count} label={`Output of ${run.label}`} />
+      {output.count === 0 && !output.refused && (
+        <p className="muted">{output.finished ? 'The run printed nothing.' : 'No output yet.'}</p>
+      )}
+      <FormError message={problemMessage(output.refused, MESSAGES, 'Could not load the output.')} />
+      {output.retrying && <p className="form-error">Cannot reach the output, retrying.</p>}
+    </>
+  );
+}
+
+function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
   const cancel = useCancelRun();
   const headingId = useId();
+  const [view, setView] = useState<RunView>('output');
+  const [ended, setEnded] = useState(false);
   // the output may report the end before the list does
-  const active = isActive(run.status) && !output.finished;
+  const active = isActive(run.status) && !ended;
+  const onFinished = useCallback(() => {
+    setEnded(true);
+  }, []);
 
   return (
     <div className="run-output" role="region" aria-labelledby={headingId}>
@@ -93,12 +124,12 @@ function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
       {active && (
         <FormError message={problemMessage(cancel.error, MESSAGES, 'Could not cancel the run.')} />
       )}
-      <RunLines lines={output.lines} count={output.count} label={`Output of ${run.label}`} />
-      {output.count === 0 && !output.refused && (
-        <p className="muted">{output.finished ? 'The run printed nothing.' : 'No output yet.'}</p>
+      <Segmented label="View" value={view} options={VIEWS} onChange={setView} />
+      {view === 'output' ? (
+        <OutputLines run={run} onFinished={onFinished} />
+      ) : (
+        <RunTimeline runId={run.id} active={isActive(run.status)} />
       )}
-      <FormError message={problemMessage(output.refused, MESSAGES, 'Could not load the output.')} />
-      {output.retrying && <p className="form-error">Cannot reach the output, retrying.</p>}
       {run.error && <p className="form-error">{run.error}</p>}
     </div>
   );

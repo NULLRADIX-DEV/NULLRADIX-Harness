@@ -134,6 +134,33 @@ describe('RunsSection', () => {
     expect(within(output).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   });
 
+  it('shows the chosen run as a timeline of its events and back as plain output', async () => {
+    const event = {
+      type: 'assistant',
+      message: { id: 'm1', content: [{ type: 'text', text: 'Reading the code' }] },
+    };
+    const server = runsServer([run({ status: 'succeeded', exitCode: 0, finishedAt: 2_000 })]);
+    server.api.set(outputRoute(BUILD_ID), (request) => {
+      const query = new URL(request.url).searchParams;
+      const lines =
+        query.get('raw') === 'false'
+          ? [{ seq: 1, stream: 'stdout', event }]
+          : [{ seq: 1, stream: 'stdout', text: 'plain line' }];
+      return json(200, { lines, lastSeq: 1, finished: true, more: false });
+    });
+    renderApp('/dashboard');
+    await open(/cargo build/);
+    const output = await screen.findByRole('region', { name: 'cargo build' });
+    expect(await within(output).findByText('plain line')).toBeInTheDocument();
+    const views = within(output).getByRole('radiogroup', { name: 'View' });
+    expect(within(views).getByRole('radio', { name: 'Output' })).toBeChecked();
+    await userEvent.click(within(views).getByRole('radio', { name: 'Timeline' }));
+    expect(await within(output).findByText('Reading the code')).toBeInTheDocument();
+    expect(within(output).queryByText('plain line')).not.toBeInTheDocument();
+    await userEvent.click(within(views).getByRole('radio', { name: 'Output' }));
+    expect(await within(output).findByText('plain line')).toBeInTheDocument();
+  });
+
   it('asks for the raw form and shows every line exactly as the daemon sent it', async () => {
     const exact = [
       '{"id":18446744073709551615,"big":9007199254740993,"n":1.0,"x":1e2}',

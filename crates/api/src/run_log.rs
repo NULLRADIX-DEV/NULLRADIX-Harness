@@ -29,6 +29,9 @@ pub struct RunLogLineDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<serde_json::Value>)]
     pub event: Option<Box<RawValue>>,
+    /// The line goes on in the next piece of its stream, as it was too long for one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continues: bool,
 }
 
 impl RunLogLineDto {
@@ -43,6 +46,7 @@ impl RunLogLineDto {
             stream: line.stream.into(),
             text,
             event,
+            continues: line.continues,
         }
     }
 }
@@ -305,13 +309,18 @@ mod tests {
         assert_eq!(lines[4]["text"], "42");
         assert_eq!(lines[5]["event"]["message"]["content"][0]["text"], "last");
 
-        let (_, text_only) = get_bytes(&api, &format!("/api/v1/runs/{id}/output")).await;
-        let (_, events) = get_bytes(&api, &format!("/api/v1/runs/{id}/log")).await;
+        // the lines that are events cost less as values than as strings
+        let (_, text_only) = get(&api, &format!("/api/v1/runs/{id}/output")).await;
+        let size = |page: &Value| -> usize {
+            [0, 5]
+                .iter()
+                .map(|&at| page["lines"][at].to_string().len())
+                .sum()
+        };
+        let (as_values, as_strings) = (size(&log), size(&text_only));
         assert!(
-            events.len() < text_only.len(),
-            "{} bytes as values, {} as strings",
-            events.len(),
-            text_only.len()
+            as_values < as_strings,
+            "{as_values} bytes as values, {as_strings} as strings"
         );
     }
 
@@ -533,6 +542,14 @@ mod tests {
 
         let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log")).await;
         assert_eq!(kinds(&page), ["text", "event", "text", "event"]);
+        // the pieces say they belong together, so a reader can join them
+        let continues: Vec<bool> = page["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.get("continues") == Some(&json!(true)))
+            .collect();
+        assert_eq!(continues, [true, false, false, false]);
         // a page starting inside the split line knows it from the line ahead of it
         let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log?after=1")).await;
         assert_eq!(kinds(&page), ["event", "text", "event"]);

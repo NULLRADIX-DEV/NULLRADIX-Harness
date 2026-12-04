@@ -8,17 +8,22 @@ import {
   MERGE_ID,
   SHOT_ID,
   WORK_ID,
+  assistantEvent,
   dispatchRun,
+  logEvent,
+  logPage,
   runDetail,
-  transcriptLine as line,
+  textBlock,
+  toolResultEvent,
+  toolUse,
 } from '../../test/runFixtures';
-import { TRANSCRIPT_POLL_MS, type TranscriptLine } from './dispatchQueries';
 import type { Dispatch, Run } from './queries';
+import { OUTPUT_POLL_MS } from './queries';
 
 const KEY = 'ARC-0001';
 
 interface Page {
-  lines: TranscriptLine[];
+  lines: readonly unknown[];
   lastSeq: number;
   finished: boolean;
   more?: boolean;
@@ -32,21 +37,20 @@ function pages(...served: Page[]): Handler {
   };
 }
 
-const FINISHED_PAGE: Page = {
-  lines: [
-    line(1, 'say', 'Reading the login code'),
-    line(2, 'run', 'cargo test', { reference: 'c1', detail: 'cargo test --workspace' }),
-    line(3, 'fail', 'exit 1', { reference: 'c1' }),
-  ],
-  lastSeq: 3,
-  finished: true,
-};
+const say = (seq: number, text: string) =>
+  logEvent(seq, assistantEvent([textBlock(text)], `m${String(seq)}`));
+
+const FINISHED_PAGE: Page = logPage([
+  say(1, 'Reading the login code'),
+  logEvent(2, assistantEvent([toolUse('c1', 'Bash', { command: 'cargo test --workspace' })], 'm2')),
+  logEvent(3, toolResultEvent('c1', 'exit 1', true)),
+]);
 
 function serve(runs: Run[], transcripts: Record<string, Handler> = {}) {
   const server = boardServer();
   server.api.set('GET /api/v1/runs', () => json(200, { items: runs }));
   for (const [id, handler] of Object.entries(transcripts)) {
-    server.api.set(`GET /api/v1/runs/${id}/transcript`, handler);
+    server.api.set(`GET /api/v1/runs/${id}/log`, handler);
     server.api.set(`GET /api/v1/runs/${id}`, () => json(200, runDetail({ id })));
   }
   return server;
@@ -119,9 +123,11 @@ describe('ticket Runs tab', () => {
 
     const transcript = await runs.findByRole('region', { name: 'Transcript' });
     expect(await within(transcript).findByText('Reading the login code')).toBeInTheDocument();
-    expect(within(transcript).getByText('cargo test').closest('li')).toHaveClass('run-step-fail');
-    await userEvent.click(within(transcript).getByRole('button', { name: 'Exact' }));
-    expect(within(transcript).getByText('cargo test --workspace')).toBeInTheDocument();
+    const call = within(transcript).getByRole('button', { name: /Bash.*cargo test --workspace/ });
+    expect(within(call).getByText('Failed')).toBeInTheDocument();
+    expect(call).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(call);
+    expect(within(transcript).getByText('exit 1')).toBeInTheDocument();
 
     const denied = await runs.findByRole('region', { name: 'Denied tools' });
     expect(within(denied).getByText('Bash')).toBeInTheDocument();
@@ -157,14 +163,20 @@ describe('ticket Runs tab', () => {
     expect(within(usage).getByText(/50 in, \$0\.13/)).toBeInTheDocument();
   });
 
-  it('renders several entries of one output line without duplicate keys', async () => {
+  it('renders several steps of one log line without duplicate keys', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     serve([dispatchRun()], {
-      [WORK_ID]: pages({
-        lines: [line(4, 'say', 'First of line four'), line(4, 'run', 'Second of line four')],
-        lastSeq: 4,
-        finished: true,
-      }),
+      [WORK_ID]: pages(
+        logPage([
+          logEvent(
+            4,
+            assistantEvent([
+              textBlock('First of line four'),
+              toolUse('t4', 'Bash', { command: 'Second of line four' }),
+            ]),
+          ),
+        ]),
+      ),
     });
     renderApp('/board');
     const runs = await openRunsTab(/^Runs/);
@@ -178,14 +190,15 @@ describe('ticket Runs tab', () => {
   it('keeps reading a finished run while the server says more follows', async () => {
     const server = serve([dispatchRun()], {
       [WORK_ID]: pages(
-        { lines: [line(1, 'raw', 'screenshot')], lastSeq: 1, finished: false, more: true },
-        { lines: [line(2, 'say', 'after the shot')], lastSeq: 2, finished: true },
+        { lines: [say(1, 'before the shot')], lastSeq: 1, finished: false, more: true },
+        { lines: [say(2, 'after the shot')], lastSeq: 2, finished: true },
       ),
     });
     renderApp('/board');
     const runs = await openRunsTab(/^Runs/);
     expect(await runs.findByText('after the shot')).toBeInTheDocument();
-    const route = `GET /api/v1/runs/${WORK_ID}/transcript`;
+    expect(runs.getByText('before the shot')).toBeInTheDocument();
+    const route = `GET /api/v1/runs/${WORK_ID}/log`;
     expect(server.api.requests(route)).toHaveLength(2);
   });
 
@@ -194,31 +207,33 @@ describe('ticket Runs tab', () => {
     renderApp('/board');
     const runs = await openRunsTab(/^Runs/);
     expect(await runs.findByText('Reading the login code')).toBeInTheDocument();
-    const [request] = server.api.requests(`GET /api/v1/runs/${WORK_ID}/transcript`);
-    expect(new URL(request?.url ?? '').searchParams.get('limit')).toBe('50000');
+    const [request] = server.api.requests(`GET /api/v1/runs/${WORK_ID}/log`);
+    const query = new URL(request?.url ?? '').searchParams;
+    expect(query.get('limit')).toBe('50000');
+    expect(query.get('raw')).toBe('false');
   });
 
   it('polls the transcript of an active run until it finished', async () => {
     const running = dispatchRun({ status: 'running', finishedAt: null, result: null });
     const server = serve([running], {
       [WORK_ID]: pages(
-        { lines: [line(1, 'say', 'first')], lastSeq: 1, finished: false },
-        { lines: [line(2, 'say', 'second')], lastSeq: 2, finished: false },
+        { lines: [say(1, 'first')], lastSeq: 1, finished: false },
+        { lines: [say(2, 'second')], lastSeq: 2, finished: false },
         { lines: [], lastSeq: 2, finished: true },
       ),
     });
     renderApp('/board');
     const runs = await openRunsTab(/^Runs/);
     expect(
-      await runs.findByText('second', {}, { timeout: TRANSCRIPT_POLL_MS * 3 }),
+      await runs.findByText('second', {}, { timeout: OUTPUT_POLL_MS * 3 }),
     ).toBeInTheDocument();
     expect(runs.getByText('first')).toBeInTheDocument();
-    const route = `GET /api/v1/runs/${WORK_ID}/transcript`;
+    const route = `GET /api/v1/runs/${WORK_ID}/log`;
     await waitFor(
       () => {
         expect(server.api.requests(route)).toHaveLength(3);
       },
-      { timeout: TRANSCRIPT_POLL_MS * 3 },
+      { timeout: OUTPUT_POLL_MS * 3 },
     );
     const afters = server.api
       .requests(route)

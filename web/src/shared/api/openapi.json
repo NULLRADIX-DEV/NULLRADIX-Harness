@@ -22764,6 +22764,10 @@
           "stream"
         ],
         "properties": {
+          "continues": {
+            "type": "boolean",
+            "description": "The line goes on in the next piece of its stream, as it was too long for one."
+          },
           "event": {
             "description": "The line as a JSON value, trimmed and not byte for byte; for readers of events only."
           },

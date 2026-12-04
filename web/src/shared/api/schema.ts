@@ -5242,6 +5242,8 @@ export interface components {
         };
         /** @description One line of the run log: the text, or the event when asked for and the line is a JSON object. */
         RunLogLineDto: {
+            /** @description The line goes on in the next piece of its stream, as it was too long for one. */
+            continues?: boolean;
             /** @description The line as a JSON value, trimmed and not byte for byte; for readers of events only. */
             event?: unknown;
             /** Format: int64 */
