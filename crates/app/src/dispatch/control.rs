@@ -52,7 +52,10 @@ pub(super) fn dispatcher_paused() -> AppError {
 fn run_under_way(record: &TicketRecord, what: &str) -> AppError {
     AppError::conflict(
         "ticket-run-under-way",
-        format!("{} has {what} - wait until it ends", record.key),
+        format!(
+            "{} has {what} - wait until it has ended and been evaluated",
+            record.key
+        ),
     )
 }
 
@@ -312,8 +315,7 @@ impl DispatcherService {
         }
     }
 
-    /// A person moves a ticket into In Planning or In Progress: the move starts what the column
-    /// stands for. A start that is refused leaves the ticket where it was.
+    /// A person moves a ticket into In Planning or In Progress and starts its run.
     pub async fn move_by_person(
         &self,
         key: &str,
@@ -370,8 +372,7 @@ impl DispatcherService {
             .await
     }
 
-    /// What holds the ticket with a run: a run not ended or waiting for its evaluation, a setup
-    /// or checks in the background, or a merge not done.
+    /// What holds the ticket: a run not evaluated yet, a setup, checks or a merge under way.
     async fn holding_run(
         &self,
         ticket: &nullradix_domain::Ticket,
@@ -385,7 +386,10 @@ impl DispatcherService {
             if let Some(dispatch) = run.dispatch()
                 && (run.status().is_active() || run.outcome().is_none())
             {
-                return Ok(Some(format!("a {} run under way", dispatch.kind.as_str())));
+                return Ok(Some(format!(
+                    "a {} run that is not evaluated yet",
+                    dispatch.kind.as_str()
+                )));
             }
         }
         if self.starter.launching_keys().contains(&key) {

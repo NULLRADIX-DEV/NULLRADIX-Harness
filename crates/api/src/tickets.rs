@@ -591,8 +591,9 @@ pub struct MoveTicket {
     pub status: Option<String>,
     /// Version the move is based on; without one the move checks none.
     pub version: Option<i64>,
+    /// Ignored when the move starts a run.
     pub acceptance: Option<String>,
-    /// Lifts the dependency, question and not-needed locks.
+    /// Lifts the dependency, question and not-needed locks; ignored when the move starts a run.
     #[serde(default)]
     pub force: bool,
     /// Name to write under, such as `claude`; the acting person when left out.
@@ -1201,13 +1202,12 @@ pub(crate) async fn update_ticket(
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version, or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`", body = Problem),
-        (status = 422, description = "From a person moving into In Progress: `work-not-ready`", body = Problem),
-        (status = 503, description = "From a person moving into In Progress: `work-start-failed`", body = Problem),
+        (status = 409, description = "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (also when no account is free for a plan run), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`", body = Problem),
+        (status = 422, description = "The move is invalid, or from a person moving into In Planning: `plan-not-possible`, `plan-waiting-person`, `plan-waiting-question` or `plan-no-repo`; into In Progress: `work-not-ready`", body = Problem),
+        (status = 503, description = "From a person moving into In Planning or In Progress: the runner could not start the run (`runner-failed`, or `work-start-failed` for the work)", body = Problem),
     )
 )]
-/// A move by the person in the app into In Planning or In Progress starts what the column stands
-/// for; every other move, and every move by a token, an agent or the CLI, only moves the ticket.
+/// A person's move into In Planning or In Progress starts that column's run; others only move.
 pub(crate) async fn move_ticket(
     State(state): State<ApiState>,
     Extension(principal): Extension<Principal>,

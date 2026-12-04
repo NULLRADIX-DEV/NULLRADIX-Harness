@@ -469,7 +469,7 @@ impl PlanningRuns {
         outcome
     }
 
-    /// A run never spawned leaves no comment; the start is tried again by the next pass.
+    /// A run never spawned leaves no comment, except on a ticket that goes back from In Planning.
     async fn log_never_spawned(&self, run: &Run, key: &str) -> DispatchOutcome {
         self.parts
             .log
@@ -620,9 +620,7 @@ impl PlanningRuns {
         Ok(DispatchOutcome::Other)
     }
 
-    /// Takes a ticket out of In Planning after its plan run ended without a plan, with a comment.
-    ///
-    /// The comment goes first: a pass stopped in between finds it and only moves the ticket.
+    /// Comments, then takes a ticket out of In Planning after its plan run ended without a plan.
     async fn rest(
         &self,
         detail: &TicketDetail,
@@ -929,8 +927,7 @@ fn commented(detail: &TicketDetail, run: &Run) -> bool {
     })
 }
 
-/// Where a ticket a person moved into In Planning rests when its plan run ended without a plan:
-/// planned when it has a plan, else backlog. None for a ticket that sits elsewhere.
+/// Where a ticket in In Planning rests after a plan run without a plan: planned or backlog.
 fn resting_place(record: &TicketRecord) -> Option<TicketStatus> {
     (record.status == TicketStatus::InPlanning).then(|| {
         if record.plan.trim().is_empty() {

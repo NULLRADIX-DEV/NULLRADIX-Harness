@@ -2351,10 +2351,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * A move by the person in the app into In Planning or In Progress starts what the column stands
-         *     for; every other move, and every move by a token, an agent or the CLI, only moves the ticket.
-         */
+        /** A person's move into In Planning or In Progress starts that column's run; others only move. */
         post: operations["move_ticket"];
         delete?: never;
         options?: never;
@@ -4508,10 +4505,11 @@ export interface components {
         };
         /** @description A move to another column; done needs acceptance criteria, here or on the ticket. */
         MoveTicket: {
+            /** @description Ignored when the move starts a run. */
             acceptance?: string | null;
             /** @description Name to write under, such as `claude`; the acting person when left out. */
             author?: string | null;
-            /** @description Lifts the dependency, question and not-needed locks. */
+            /** @description Lifts the dependency, question and not-needed locks; ignored when the move starts a run. */
             force?: boolean;
             /** @description Agent session of the caller; a name then writes as a session of that name. */
             session?: string | null;
@@ -16313,7 +16311,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version, or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict` */
+            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (also when no account is free for a plan run), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16322,7 +16320,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description From a person moving into In Progress: `work-not-ready` */
+            /** @description The move is invalid, or from a person moving into In Planning: `plan-not-possible`, `plan-waiting-person`, `plan-waiting-question` or `plan-no-repo`; into In Progress: `work-not-ready` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16331,7 +16329,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description From a person moving into In Progress: `work-start-failed` */
+            /** @description From a person moving into In Planning or In Progress: the runner could not start the run (`runner-failed`, or `work-start-failed` for the work) */
             503: {
                 headers: {
                     [name: string]: unknown;
