@@ -12,10 +12,11 @@ export type Dispatch = components['schemas']['DispatchDto'];
 export type RunKind = components['schemas']['RunKindDto'];
 export type AbortCategory = components['schemas']['AbortCategoryDto'];
 export type RunUsage = components['schemas']['RunUsageDto'];
-export type OutputLine = components['schemas']['OutputLineDto'];
+export type OutputLine = components['schemas']['RunLogLineDto'];
 
 export const RUN_LIST_LIMIT = 50;
-export const OUTPUT_PAGE = 500;
+// The daemon's cap per request; one page holds most logs and `more` asks for the rest.
+export const OUTPUT_PAGE = 50_000;
 export const OUTPUT_POLL_MS = 1000;
 export const OUTPUT_RETRY_MS = 3000;
 
@@ -27,6 +28,18 @@ export const runKeys = {
 export const runsLive: ChangeRegistry = {
   run: [runKeys.all],
 };
+
+const written = new WeakMap<OutputLine, string>();
+
+// The line as shown: its text, or its event written out again, once per line.
+export function lineText(line: OutputLine): string {
+  if (line.text != null) return line.text;
+  const known = written.get(line);
+  if (known !== undefined) return known;
+  const text = JSON.stringify(line.event ?? null);
+  written.set(line, text);
+  return text;
+}
 
 export function isActive(status: RunStatus): boolean {
   return status === 'starting' || status === 'running';
@@ -81,13 +94,12 @@ export function useRunOutput(runId: string): RunOutputState {
     async function poll() {
       try {
         const page = unwrap(
-          await api.GET('/api/v1/runs/{id}/output', {
+          await api.GET('/api/v1/runs/{id}/log', {
             params: { path: { id: runId }, query: { after, limit: OUTPUT_PAGE } },
           }),
         );
         if (stopped) return;
-        const last = page.lines.at(-1);
-        if (last) after = last.seq;
+        after = page.lastSeq;
         for (const next of page.lines) received.push(next);
         setState({
           lines: received,
@@ -101,9 +113,8 @@ export function useRunOutput(runId: string): RunOutputState {
           void client.invalidateQueries({ queryKey: runKeys.all });
           return;
         }
-        // a full page means more is waiting right away
-        const full = page.lines.length >= OUTPUT_PAGE;
-        timer = setTimeout(() => void poll(), full ? 0 : OUTPUT_POLL_MS);
+        // a page cut at the daemon's limit means more is waiting right away
+        timer = setTimeout(() => void poll(), page.more ? 0 : OUTPUT_POLL_MS);
       } catch (error) {
         if (stopped) return;
         if (error instanceof ApiProblemError && error.status < 500) {

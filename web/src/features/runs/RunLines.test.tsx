@@ -163,6 +163,26 @@ describe('RunLines', () => {
     expect(listHeight()).toBeGreaterThan(before);
   });
 
+  it('writes an event line out as the JSON it was, in the plain and the windowed view', () => {
+    const event = { type: 'user', message: { content: [{ type: 'tool_result', id: 'a' }] } };
+    const plain: OutputLine[] = [
+      { seq: 1, stream: 'stdout', event },
+      { seq: 2, stream: 'stdout', text: 'after' },
+    ];
+    const first = render(<RunLines lines={plain} count={2} label="Output" />);
+    expect(screen.getByText(JSON.stringify(event))).toHaveClass('run-line');
+    expect(screen.getByText('after')).toBeInTheDocument();
+    first.unmount();
+
+    const long: OutputLine[] = Array.from({ length: TOTAL }, (_, at) => ({
+      seq: at + 1,
+      stream: 'stdout',
+      event: { n: at + 1 },
+    }));
+    render(<RunLines lines={long} count={TOTAL} label="Output" />);
+    expect(screen.getByText(`{"n":${String(TOTAL)}}`)).toHaveAttribute('role', 'listitem');
+  });
+
   it('marks the lines of stderr and keeps empty lines', () => {
     const all: OutputLine[] = [
       { seq: 1, stream: 'stdout', text: 'out' },

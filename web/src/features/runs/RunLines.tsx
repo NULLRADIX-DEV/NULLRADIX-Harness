@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from 'react';
-import type { OutputLine } from './queries';
+import { lineText, type OutputLine } from './queries';
 
 // A log of more lines than this draws only the lines in view; a shorter one is plain text.
 export const WINDOW_FROM = 5000;
@@ -38,7 +38,7 @@ function PlainLines({ lines, count }: Lines) {
     <div className="run-lines-list">
       {lines.slice(0, count).map((line) => (
         <div key={line.seq} className={lineClass(line)}>
-          {line.text}
+          {lineText(line)}
         </div>
       ))}
     </div>
@@ -158,7 +158,7 @@ function WindowedLines({ lines, count, scroller, following }: Placement) {
               transform: `translateY(${String(item.start - top)}px)`,
             }}
           >
-            {line.text}
+            {lineText(line)}
           </div>
         );
       })}
