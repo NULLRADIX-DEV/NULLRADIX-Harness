@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { json, problem } from '../../test/fakeApi';
@@ -532,7 +532,9 @@ describe('MemoryPage entry', () => {
 
     await screen.findByText('No active entries.');
     const search = screen.getByRole('searchbox', { name: 'Search memory' });
-    await user.type(search, 'a{ArrowDown}');
+    await user.type(search, 'a');
+    // with no row to go to the key is left unhandled, for the box to do what it does
+    expect(fireEvent.keyDown(search, { key: 'ArrowDown' })).toBe(true);
     expect(search).toHaveFocus();
   });
 
