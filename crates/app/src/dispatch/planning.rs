@@ -158,9 +158,7 @@ impl PlanningRuns {
         let now = self.parts.clock.now();
         let state = self.parts.state.get().await?;
         if state.paused_until(now).is_some() {
-            return Err(paused(String::from(
-                "the dispatcher is paused - resume it or wait for the pause to end",
-            )));
+            return Err(super::control::dispatcher_paused());
         }
         self.start(key, PlanTrigger::Manual, &config).await
     }

@@ -87,10 +87,12 @@ impl PassStep for StartReady {
                     free -= 1;
                 }
                 StartOutcome::Skipped(_)
+                | StartOutcome::ShuttingDown
+                | StartOutcome::Conflict(_)
                 | StartOutcome::NotReady(_)
                 | StartOutcome::FolderBusy(_) => {}
                 StartOutcome::WaitsForAccount(reason) => {
-                    waiting.get_or_insert(format!("{key} {reason}"));
+                    waiting.get_or_insert(format!("{key} waits - {reason}"));
                 }
                 StartOutcome::Failed(message) => report.errors.push(format!("{key}: {message}")),
             }

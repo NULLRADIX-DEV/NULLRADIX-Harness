@@ -39,6 +39,14 @@ pub enum WorkStart {
     SettingUp,
 }
 
+/// The refusal of a start by hand while the dispatcher is paused.
+pub(super) fn dispatcher_paused() -> AppError {
+    AppError::conflict(
+        "dispatch-paused",
+        "the dispatcher is paused - resume it or wait for the pause to end",
+    )
+}
+
 /// A planned ticket with the reason the dispatcher does or does not take it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketReadiness {
@@ -266,10 +274,7 @@ impl DispatcherService {
         let config = self.config.get().await?.config;
         let state = self.state.get().await?;
         if state.paused_until(self.clock.now()).is_some() {
-            return Err(AppError::conflict(
-                "dispatch-paused",
-                "the dispatcher is paused - resume it or wait for the pause to end",
-            ));
+            return Err(dispatcher_paused());
         }
         match self.starter.start_by_hand(ticket, &config).await? {
             StartOutcome::Started(id) => Ok(WorkStart::Started(Box::new(self.runs.get(id).await?))),
@@ -278,9 +283,15 @@ impl DispatcherService {
                 Err(AppError::invalid("work-not-ready", reason))
             }
             StartOutcome::FolderBusy(reason) => Err(AppError::conflict("work-folder-busy", reason)),
-            StartOutcome::WaitsForAccount(reason) => Err(AppError::conflict(
-                "dispatch-no-account",
-                format!("no Claude account is free - {reason}"),
+            StartOutcome::WaitsForAccount(reason) => {
+                Err(AppError::conflict("dispatch-no-account", reason))
+            }
+            StartOutcome::Conflict(reason) => {
+                Err(AppError::conflict("work-start-conflict", reason))
+            }
+            StartOutcome::ShuttingDown => Err(AppError::unavailable(
+                "work-start-failed",
+                "the daemon is shutting down",
             )),
             StartOutcome::Failed(reason) => Err(AppError::unavailable("work-start-failed", reason)),
         }

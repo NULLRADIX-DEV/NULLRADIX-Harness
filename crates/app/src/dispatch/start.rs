@@ -50,11 +50,15 @@ pub enum StartOutcome {
     SettingUp,
     /// The ticket stays where it is; the text says why.
     Skipped(String),
+    /// The daemon shuts down and starts nothing.
+    ShuttingDown,
+    /// The ticket changed or was claimed meanwhile; the text says how.
+    Conflict(String),
     /// The ticket is not ready for whoever starts it; the text says what is missing.
     NotReady(String),
     /// A run or a setup holds the worktree of the ticket.
     FolderBusy(String),
-    /// No Claude account is free; the ticket stays unclaimed and the text says why.
+    /// No account is free; the ticket stays unclaimed and the text says why.
     WaitsForAccount(String),
     /// Starting failed after the ticket was claimed, and it was given back.
     Failed(String),
@@ -356,7 +360,7 @@ impl TicketStarter {
         trigger: RunTrigger,
     ) -> Result<StartOutcome, AppError> {
         if self.cancel.is_cancelled() {
-            return Ok(StartOutcome::Skipped(String::from("shutting down")));
+            return Ok(StartOutcome::ShuttingDown);
         }
         let Some(fresh) = self.candidates.fresh(config, key, mode).await? else {
             return Ok(StartOutcome::NotReady(if mode == ReadinessMode::Person {
@@ -408,7 +412,7 @@ impl TicketStarter {
         {
             AccountPick::Picked(chosen) => chosen,
             AccountPick::Waiting { reason, .. } => {
-                return Ok(StartOutcome::WaitsForAccount(format!("waits - {reason}")));
+                return Ok(StartOutcome::WaitsForAccount(reason));
             }
         };
         let picked = Picked {
@@ -437,7 +441,7 @@ impl TicketStarter {
                 return if error.kind() == ErrorKind::Internal {
                     Err(error)
                 } else {
-                    Ok(StartOutcome::Skipped(error.message().to_owned()))
+                    Ok(StartOutcome::Conflict(error.message().to_owned()))
                 };
             }
         };
@@ -619,13 +623,13 @@ impl TicketStarter {
             return Ok(if self.defer(config.clone(), launch) {
                 StartOutcome::SettingUp
             } else {
-                StartOutcome::Skipped(String::from("shutting down"))
+                StartOutcome::ShuttingDown
             });
         }
         Ok(match self.begin_run(&launch, config).await? {
             Begun::Started(run) => StartOutcome::Started(run.id()),
             Begun::Changed => {
-                StartOutcome::Skipped(String::from("the ticket changed while the run started"))
+                StartOutcome::Conflict(String::from("the ticket changed while the run started"))
             }
             Begun::WaitsForAccount(reason) => StartOutcome::WaitsForAccount(reason),
         })
@@ -727,7 +731,7 @@ impl TicketStarter {
                     self.log
                         .write(
                             super::log::LogLevel::Info,
-                            &format!("{text} not started: {reason}"),
+                            &format!("{text} not started: waits - {reason}"),
                             Some(&text),
                             None,
                         )
@@ -837,7 +841,7 @@ impl TicketStarter {
         {
             AccountPick::Picked(chosen) => chosen,
             AccountPick::Waiting { reason, .. } => {
-                return Ok(Begun::WaitsForAccount(format!("waits - {reason}")));
+                return Ok(Begun::WaitsForAccount(reason));
             }
         };
         let prompt = self.prompts.work_prompt(&text, &launch.branch).await?;
