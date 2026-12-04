@@ -98,7 +98,7 @@ describe('quick add', () => {
   it('offers no add button where a ticket cannot start', async () => {
     boardServer();
     renderApp('/board');
-    for (const name of ['Waiting', 'In progress', 'Blocked', 'Done', 'Not needed']) {
+    for (const name of ['Waiting', 'In planning', 'In progress', 'Blocked', 'Done', 'Not needed']) {
       const column = await screen.findByRole('region', { name });
       expect(within(column).queryByRole('button', { name: /^Add ticket/ })).toBeNull();
     }

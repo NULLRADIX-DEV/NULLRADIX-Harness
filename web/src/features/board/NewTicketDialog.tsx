@@ -23,6 +23,7 @@ import { Select } from '../../shared/ui/Select';
 import { useTicketLabelChoices } from '../knownValues/queries';
 import { autoAfterTyping, withAuto, type AutoLabels } from '../tickets/autoLabel';
 import { AutoSwitch } from './AutoSwitch';
+import { startsRun } from './dragRules';
 import { LABELS_UNREADABLE, useAutoLabelsState, useReadAutoLabels } from './useAutoLabels';
 
 const SHOWN_FIELDS = ['title', 'description', 'labels', 'acceptance'];
@@ -68,7 +69,7 @@ function inputOf(
     labels: withAuto(splitList(draft.labels), draft.auto, opt),
     dependsOn: [...draft.dependsOn],
     needsPlanning: draft.needsPlanning,
-    ...(status === undefined ? {} : { status }),
+    ...(status === undefined || startsRun(status) ? {} : { status }),
     ...(description === '' ? {} : { description: draft.description }),
     ...(acceptance === '' ? {} : { acceptance }),
     ...(allowDuplicate ? { allowDuplicate } : {}),

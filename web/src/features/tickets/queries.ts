@@ -6,6 +6,7 @@ import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
 import { boardKeys } from '../boards/queries';
 import { runKeys } from '../runs/queries';
+import { RUN_COLUMNS } from './labels';
 
 export type Ticket = components['schemas']['TicketDto'];
 export type TicketCard = components['schemas']['CardDto'];
@@ -139,9 +140,6 @@ function movedCard(card: TicketCard, ticket: Ticket): TicketCard {
     openQuestions: ticket.openQuestions.map((question) => question.key),
   };
 }
-
-// A person's move into one of these columns starts its run.
-const RUN_COLUMNS: readonly TicketStatus[] = ['in-planning', 'in-progress'];
 
 // The card moves on the answer unless a newer card came first; the refetch settles the rest.
 export function useMoveTicket() {

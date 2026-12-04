@@ -38,7 +38,10 @@ export const PLANNING_MESSAGES: ProblemMessages = {
 // A start the daemon could not carry out; its detail says why.
 const START_FAILED = new Set(['work-start-failed', 'runner-failed']);
 
-// Other refusals of a run start, such as work-not-ready, show the reason in their detail.
+// Refusals of a work start; the daemon's detail says why.
+const WORK_REFUSED = new Set(['work-not-ready', 'work-folder-busy', 'work-start-conflict']);
+
+// Other refusals of a run start show the reason in their detail.
 const TICKET_MESSAGES: ProblemMessages = {
   ...PLANNING_MESSAGES,
   'version-conflict': CONFLICT_MESSAGE,
@@ -70,6 +73,16 @@ export function ticketProblem(
   }
   if (error instanceof ApiProblemError && START_FAILED.has(error.code)) {
     return `The run could not start: ${error.detail}`;
+  }
+  if (error instanceof ApiProblemError && WORK_REFUSED.has(error.code)) {
+    return `The work cannot start: ${error.detail}`;
+  }
+  if (
+    error instanceof ApiProblemError &&
+    error.code.startsWith('plan-') &&
+    PLANNING_MESSAGES[error.code] === undefined
+  ) {
+    return `The plan cannot start: ${error.detail}`;
   }
   const open = ticket.dependsOpen;
   const messages =

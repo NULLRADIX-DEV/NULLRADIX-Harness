@@ -8,8 +8,9 @@ import type { Board } from '../boards/queries';
 import { createProblem } from './messages';
 import { LABELS_UNREADABLE, useReadAutoLabels } from './useAutoLabels';
 
-// Done and not-needed need acceptance or a person; waiting and in-progress follow from work.
-const CREATABLE: ReadonlySet<Column> = new Set(['backlog', 'in-planning', 'planned']);
+// Done and not-needed need acceptance or a person; waiting follows from dependencies, and a ticket
+// in a run column has a run, so a new one is never created there.
+const CREATABLE: ReadonlySet<Column> = new Set(['backlog', 'planned']);
 
 export function canQuickAdd(column: Column): column is Column & TicketStatus {
   return CREATABLE.has(column);

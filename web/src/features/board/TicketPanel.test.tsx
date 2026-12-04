@@ -890,6 +890,18 @@ describe('TicketPanel', () => {
     expect(await screen.findByText(`${KEY} moved to Backlog`)).toBeInTheDocument();
   });
 
+  it('says the run started when the status is set to a run column, and offers no Undo', async () => {
+    server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'In progress');
+
+    expect(
+      await screen.findByText(`${KEY} moved to In progress; the work run started`),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
   it('says so in a toast when an undo meets a change made elsewhere', async () => {
     const fake = server();
     renderApp('/board');

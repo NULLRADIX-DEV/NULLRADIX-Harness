@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useToast } from '../../shared/ui/Toast';
-import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
+import { PRIORITY_LABELS } from '../tickets/labels';
 import {
   useAddComment,
   useAddStep,
@@ -16,6 +16,7 @@ import {
   type TicketChange,
   type TicketStatus,
 } from '../tickets/queries';
+import { movedToast } from './dragRules';
 import { FieldConflict } from './messages';
 
 export interface TicketActions {
@@ -103,9 +104,12 @@ export function useTicketActions(
         }),
       );
       if (moved) {
+        const { message, undo: undoable } = movedToast(key, status, previous);
         toast({
-          message: `${key} moved to ${COLUMN_LABELS[status]}`,
-          action: { label: 'Undo', onAction: () => void undo((now) => now.move(previous)) },
+          message,
+          ...(undoable
+            ? { action: { label: 'Undo', onAction: () => void undo((now) => now.move(previous)) } }
+            : {}),
         });
       }
       return moved;

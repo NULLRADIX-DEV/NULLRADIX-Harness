@@ -114,20 +114,46 @@ describe('dragging cards', () => {
   });
 
   it('moves the focused card with Shift+Arrow and keeps focus on it', async () => {
-    const { card } = await setup();
+    const { server, card } = await setup();
     within(card)
       .getByRole('button', { name: /Drag me/ })
       .focus();
     await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
-    await toasted('ARC-0001 moved to In planning');
-    await inColumn('In planning');
+    await toasted('ARC-0001 moved to Planned');
+    await inColumn('Planned');
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        within(region('In planning')).getByText('Drag me').closest('.db-card-open'),
+        within(region('Planned')).getByText('Drag me').closest('.db-card-open'),
       );
     });
     await userEvent.keyboard('{Shift>}{ArrowLeft}{/Shift}');
     await inColumn('Backlog');
+    const sent = await Promise.all(server.api.requests(MOVE).map((request) => request.json()));
+    expect(sent).toMatchObject([{ status: 'planned' }, { status: 'backlog' }]);
+  });
+
+  it('steps from Backlog to Planned without stopping in In planning', async () => {
+    const { server, card } = await setup();
+    within(card)
+      .getByRole('button', { name: /Drag me/ })
+      .focus();
+    await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    await inColumn('Planned');
+    const sent = await Promise.all(server.api.requests(MOVE).map((request) => request.json()));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ status: 'planned' });
+  });
+
+  it('steps from Planned to Blocked without starting the work', async () => {
+    const { server, card } = await setup({ status: 'planned', column: 'planned' });
+    within(card)
+      .getByRole('button', { name: /Drag me/ })
+      .focus();
+    await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    await inColumn('Blocked');
+    const sent = await Promise.all(server.api.requests(MOVE).map((request) => request.json()));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ status: 'blocked' });
   });
 });
 
@@ -138,7 +164,7 @@ describe('moves that start a run', () => {
     const { server, card } = await setup(planned);
     server.api.set(MOVE, () => problem(422, 'work-not-ready', 'no plan'));
     drag(card, region('In progress'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('no plan');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The work cannot start: no plan');
     await inColumn('Planned');
     expect(within(region('In progress')).queryByText('Drag me')).toBeNull();
   });
@@ -169,6 +195,37 @@ describe('moves that start a run', () => {
     await inColumn('Backlog');
   });
 
+  it('prefixes the other refusals of a planning start with their detail', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(422, 'plan-waiting-person', 'a person must decide first'));
+    drag(card, region('In planning'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The plan cannot start: a person must decide first',
+    );
+    await inColumn('Backlog');
+  });
+
+  it('says the work run started and offers no Undo, which would leave the run going', async () => {
+    const { card } = await setup(planned);
+    drag(card, region('In progress'));
+    await toasted('ARC-0001 moved to In progress; the work run started');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('says the plan run started and offers no Undo', async () => {
+    const { card } = await setup();
+    drag(card, region('In planning'));
+    await toasted('ARC-0001 moved to In planning; the plan run started');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('offers no Undo for a move out of a run column that would start the run again', async () => {
+    const { card } = await setup({ status: 'in-progress', column: 'in-progress' });
+    drag(card, region('Blocked'));
+    await toasted('ARC-0001 moved to Blocked');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
   it('names the run that holds the ticket when the daemon refuses', async () => {
     const { server, card } = await setup(planned);
     server.api.set(MOVE, () => problem(409, 'ticket-run-under-way', 'ARC-0001 has a run'));
@@ -182,7 +239,7 @@ describe('moves that start a run', () => {
     server.api.set(RUNS, () => json(200, { items: [] }));
     const before = server.api.requests(RUNS).length;
     drag(card, region('In progress'));
-    await toasted('ARC-0001 moved to In progress');
+    await toasted('ARC-0001 moved to In progress; the work run started');
     await waitFor(() => {
       expect(server.api.requests(RUNS).length).toBeGreaterThan(before);
     });
