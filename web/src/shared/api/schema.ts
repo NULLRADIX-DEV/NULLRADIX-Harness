@@ -2582,6 +2582,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/work-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_work_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6301,6 +6317,12 @@ export interface components {
         WaitingDto: {
             key: string;
             state: string;
+        };
+        /** @description How the work of a ticket began; a setup that runs first leaves no run yet. */
+        WorkStartDto: {
+            run?: components["schemas"]["RunDto"] | null;
+            /** @description The setup commands run first, and the run starts when they succeed. */
+            settingUp: boolean;
         };
         /** @description A running worker as the overview shows it. */
         WorkerDto: {
@@ -17250,6 +17272,83 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_work_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The work run, or none while the worktree setup runs; progress arrives as events */
+            202: {
+                headers: {
+                    /** @description URL of the run; sent only when the run exists */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkStartDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: tokens and agents may not start work by hand */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `work-not-ready`: the ticket is not planned or lacks a plan, handbook or acceptance, or its board has no repository */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `work-start-failed`: the runner could not start it or the daemon shuts down */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

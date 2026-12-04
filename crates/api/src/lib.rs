@@ -558,6 +558,7 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(questions::submit_research))
         .routes(routes!(dispatch_runs::start_research_run))
         .routes(routes!(dispatch_runs::start_plan_run))
+        .routes(routes!(dispatch_runs::start_work_run))
 }
 
 fn routes() -> OpenApiRouter<ApiState> {

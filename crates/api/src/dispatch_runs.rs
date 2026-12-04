@@ -4,7 +4,8 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use nullradix_app::auth::Principal;
+use nullradix_app::auth::{Principal, decision_needs_person};
+use nullradix_app::dispatch::control::WorkStart;
 use nullradix_app::dispatch::runs::{
     MAX_TRANSCRIPT_LINES, RunDetail, StartDispatchRun, TranscriptEntry,
 };
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::require_token;
+use crate::auth::{AgentContext, require_person, require_token};
 use crate::run_log::json_page;
 use crate::runs::{RunDto, RunPath};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
@@ -810,6 +811,74 @@ pub(crate) async fn start_plan_run(
     Ok((StatusCode::ACCEPTED, headers, Json(run)))
 }
 
+/// How the work of a ticket began; a setup that runs first leaves no run yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WorkStartDto {
+    /// The work run; none while the setup of the worktree runs.
+    pub(crate) run: Option<RunDto>,
+    /// The setup commands run first, and the run starts when they succeed.
+    pub(crate) setting_up: bool,
+}
+
+impl From<WorkStart> for WorkStartDto {
+    fn from(start: WorkStart) -> Self {
+        match start {
+            WorkStart::Started(run) => Self {
+                run: Some(RunDto::from(*run)),
+                setting_up: false,
+            },
+            WorkStart::SettingUp => Self {
+                run: None,
+                setting_up: true,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Path, rename_all = "camelCase")]
+pub(crate) struct WorkRunPath {
+    /// Ticket key such as `ARC-0007`; case and padding do not matter.
+    ticket_key: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/tickets/{ticketKey}/work-runs",
+    tag = "tickets",
+    params(WorkRunPath),
+    responses(
+        (status = 202, description = "The work run, or none while the worktree setup runs; progress arrives as events", body = WorkStartDto,
+            headers(("Location" = String, description = "URL of the run; sent only when the run exists"))),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: tokens and agents may not start work by hand", body = Problem),
+        (status = 404, body = Problem),
+        (status = 409, description = "`dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`", body = Problem),
+        (status = 422, description = "`work-not-ready`: the ticket is not planned or lacks a plan, handbook or acceptance, or its board has no repository", body = Problem),
+        (status = 503, description = "`work-start-failed`: the runner could not start it or the daemon shuts down", body = Problem),
+    )
+)]
+pub(crate) async fn start_work_run(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<WorkRunPath>,
+) -> Result<(StatusCode, HeaderMap, Json<WorkStartDto>), ApiError> {
+    require_person(&principal, context, || {
+        decision_needs_person("starting the work of a ticket")
+    })?;
+    let start = WorkStartDto::from(state.dispatcher.start_work(&path.ticket_key).await?);
+    let mut headers = HeaderMap::new();
+    if let Some(run) = &start.run
+        && let Ok(location) = HeaderValue::from_str(&format!("{API_PREFIX}/runs/{}", run.id))
+    {
+        headers.insert(header::LOCATION, location);
+    }
+    Ok((StatusCode::ACCEPTED, headers, Json(start)))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
@@ -817,7 +886,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{RunKindDto, screenshot_response};
-    use crate::tests::{TestApi, bearer, local, open_session, send, test_api};
+    use crate::tests::{
+        TestApi, as_person, bearer, in_run, in_session, local, open_session, send, test_api,
+    };
 
     #[test]
     fn every_kind_word_is_its_wire_name() {
@@ -1023,5 +1094,66 @@ mod tests {
             ),
             (json!([]), json!(true), json!(false))
         );
+    }
+
+    #[tokio::test]
+    async fn a_token_cannot_start_a_work_run() {
+        let api = test_api().await;
+        add_ticket(&api).await;
+        let request = bearer(Request::post("/api/v1/tickets/ARC-1/work-runs"), &api.token)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, problem) = send(&api.router, request).await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (403, Some("decision-needs-person"))
+        );
+        let (status, list) = get(&api, "/api/v1/runs?ticketKey=ARC-1").await;
+        assert_eq!((status, list["items"].clone()), (200, json!([])));
+    }
+
+    #[tokio::test]
+    async fn a_run_or_session_of_an_agent_cannot_start_a_work_run() {
+        let api = test_api().await;
+        add_ticket(&api).await;
+        let cookie = open_session(&api).await;
+        for mark in [in_run, in_session] {
+            let request = mark(as_person(
+                Request::post("/api/v1/tickets/ARC-1/work-runs"),
+                &cookie,
+            ))
+            .body(Body::empty())
+            .unwrap();
+            let (status, _, problem) = send(&api.router, request).await;
+            assert_eq!(
+                (status.as_u16(), problem["code"].as_str()),
+                (403, Some("decision-needs-person"))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_reaches_the_dispatcher_and_gets_its_refusals() {
+        let api = test_api().await;
+        add_ticket(&api).await;
+        let cookie = open_session(&api).await;
+        // the first ticket is no planned one, and no ticket is ARC-99
+        for (key, status, code) in [
+            ("ARC-1", 422, "work-not-ready"),
+            ("ARC-99", 404, "ticket-not-found"),
+        ] {
+            let request = as_person(
+                Request::post(format!("/api/v1/tickets/{key}/work-runs")),
+                &cookie,
+            )
+            .body(Body::empty())
+            .unwrap();
+            let (got, _, problem) = send(&api.router, request).await;
+            assert_eq!(
+                (got.as_u16(), problem["code"].as_str()),
+                (status, Some(code)),
+                "{key}"
+            );
+        }
     }
 }
