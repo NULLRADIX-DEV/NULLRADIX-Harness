@@ -769,3 +769,66 @@ async fn parallel_proposals_of_one_run_stop_at_the_limit() {
     }
     assert_eq!((stored, refused), (limit, 10));
 }
+
+async fn counts(fx: &Fixture, state: MemoryState) -> Vec<(Option<String>, u64)> {
+    let by = MemoryFilter {
+        state: Some(state),
+        ..MemoryFilter::default()
+    };
+    fx.store
+        .count_by_area(&by)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|area| (area.project_key, area.count))
+        .collect()
+}
+
+#[tokio::test]
+async fn counts_entries_per_area() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    let other = fx.projects.create("BRV", "Bravo").await.unwrap();
+    for title in ["Global one", "Global two"] {
+        fx.memory
+            .create(&person, &input("global", title, "x"))
+            .await
+            .unwrap();
+    }
+    let mut elsewhere = input("project", "Elsewhere", "x");
+    elsewhere.scope.project = Some(other.key().to_string());
+    fx.memory.create(&person, &elsewhere).await.unwrap();
+    for title in ["Fact one", "Fact two"] {
+        let mut fact = input("project", title, "x");
+        fact.scope.project = Some(String::from("ARC"));
+        fx.memory.create(&person, &fact).await.unwrap();
+    }
+    let mut on_board = input("board", "Board fact", "x");
+    on_board.scope.board = Some(fx.board.to_string());
+    fx.memory.create(&person, &on_board).await.unwrap();
+    let mut old = input("project", "Old fact", "x");
+    old.scope.project = Some(String::from("ARC"));
+    let old = fx.memory.create(&person, &old).await.unwrap();
+    fx.memory
+        .archive(
+            &person,
+            &old.entry.id().to_string(),
+            old.entry.record().version,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        counts(&fx, MemoryState::Active).await,
+        [
+            (None, 2),
+            (Some(String::from("ARC")), 3),
+            (Some(String::from("BRV")), 1)
+        ]
+    );
+    assert_eq!(
+        counts(&fx, MemoryState::Archived).await,
+        [(Some(String::from("ARC")), 1)]
+    );
+    assert_eq!(counts(&fx, MemoryState::Proposed).await, []);
+}

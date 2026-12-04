@@ -3975,6 +3975,56 @@
         }
       }
     },
+    "/api/v1/memory/counts": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "count_memory",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Active when left out.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryStateDto"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entries a list shows, counted per area; agents see only entries in force",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/export": {
       "get": {
         "tags": [
@@ -19491,6 +19541,42 @@
           },
           "kind": {
             "$ref": "#/components/schemas/PrincipalKind"
+          }
+        }
+      },
+      "MemoryAreaCount": {
+        "type": "object",
+        "description": "The entries of one area: General, or a project with its boards.",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "projectKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Key of the project; none for General."
+          }
+        }
+      },
+      "MemoryCounts": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryAreaCount"
+            },
+            "description": "General first, then the projects by key; areas without entries are left out."
           }
         }
       },

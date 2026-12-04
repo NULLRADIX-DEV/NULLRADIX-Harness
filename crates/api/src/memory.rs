@@ -4,9 +4,9 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use nullradix_app::memory::{
-    MEMORY_PAGE_DEFAULT, MemoryActor, MemoryCursor, MemoryFilter, MemoryInput, MemoryPage,
-    MemoryPatch, MemorySummary, MemoryView, ScopeFilter, ScopeInput, memory_invalid, scope_refused,
-    tag_filter_invalid,
+    AreaCount, MEMORY_PAGE_DEFAULT, MemoryActor, MemoryCursor, MemoryFilter, MemoryInput,
+    MemoryPage, MemoryPatch, MemorySummary, MemoryView, ScopeFilter, ScopeInput, memory_invalid,
+    scope_refused, tag_filter_invalid,
 };
 use nullradix_app::{AppError, ErrorKind};
 use nullradix_domain::{
@@ -244,6 +244,30 @@ impl From<MemoryPage> for MemoryList {
     }
 }
 
+/// The entries of one area: General, or a project with its boards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryAreaCount {
+    /// Key of the project; none for General.
+    pub project_key: Option<String>,
+    pub count: u64,
+}
+
+impl From<AreaCount> for MemoryAreaCount {
+    fn from(area: AreaCount) -> Self {
+        Self {
+            project_key: area.project_key,
+            count: area.count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MemoryCounts {
+    /// General first, then the projects by key; areas without entries are left out.
+    pub items: Vec<MemoryAreaCount>,
+}
+
 /// A new entry; an agent's lands as a proposal unless it is a plain experience.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -338,6 +362,14 @@ pub(crate) struct MemoryListQuery {
     limit: Option<u32>,
     /// The `next` of the page before.
     before: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct MemoryCountsQuery {
+    /// Active when left out.
+    #[param(value_type = Option<MemoryStateDto>)]
+    state: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -505,6 +537,38 @@ pub(crate) async fn list_memory(
         .list(&actor(&state, context, &headers).await?, &filter)
         .await?;
     Ok(Json(page.into()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/memory/counts",
+    tag = "memory",
+    params(MemoryCountsQuery),
+    responses(
+        (status = 200, description = "The entries a list shows, counted per area; agents see only entries in force", body = MemoryCounts),
+        (status = 401, body = Problem),
+        (status = 422, description = "Bad state", body = Problem),
+    )
+)]
+pub(crate) async fn count_memory(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
+    ApiQuery(query): ApiQuery<MemoryCountsQuery>,
+) -> Result<Json<MemoryCounts>, ApiError> {
+    let wanted = query
+        .state
+        .as_deref()
+        .map_or(Ok(MemoryState::Active), |text| {
+            MemoryState::parse(text).map_err(|error| memory_invalid(&error))
+        })?;
+    let areas = state
+        .memory
+        .counts(&actor(&state, context, &headers).await?, wanted)
+        .await?;
+    Ok(Json(MemoryCounts {
+        items: areas.into_iter().map(MemoryAreaCount::from).collect(),
+    }))
 }
 
 #[utoipa::path(
