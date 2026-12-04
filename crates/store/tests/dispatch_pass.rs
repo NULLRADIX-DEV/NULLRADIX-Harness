@@ -9461,3 +9461,108 @@ async fn a_waiting_merge_waits_for_the_checks_of_the_last_ticket_on_its_branch()
     assert_eq!(after.merged.len(), 2, "{after:?}");
     assert_eq!(f.git.requests.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_person_starts_the_work_of_a_manual_ticket() {
+    let f = fixture().await;
+    // the dispatcher is off and the ticket opts out; a person's start still works
+    let key = f.ready("Hand work", &["manual"]).await;
+    let started = f.dispatcher.service.start_work(&key).await.unwrap();
+    let nullradix_app::dispatch::control::WorkStart::Started(run) = started else {
+        panic!("expected a started run, got {started:?}");
+    };
+    let dispatch = run.dispatch().unwrap();
+    assert_eq!(dispatch.kind, nullradix_domain::RunKind::Work);
+    assert_eq!(dispatch.trigger, nullradix_domain::RunTrigger::Manual);
+    assert_eq!(dispatch.subject_key.as_deref(), Some(key.as_str()));
+    let record = f.record(&key).await;
+    assert_eq!(record.status, nullradix_domain::TicketStatus::InProgress);
+    assert_eq!(record.assignee.as_deref(), Some("worker-ARC-0001"));
+    let worktree = record.worktree.clone().unwrap();
+    assert_eq!(f.started_cwds(), [worktree]);
+}
+
+#[tokio::test]
+async fn a_person_cannot_start_an_unplanned_ticket() {
+    let f = fixture().await;
+    let key = f.unplanned_with("Not planned", None, &[]).await;
+    let before = f.record(&key).await;
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "work-not-ready");
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Invalid);
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn a_paused_dispatcher_refuses_a_person_start() {
+    let f = fixture().await;
+    let key = f.ready("Hand work", &["manual"]).await;
+    f.dispatcher
+        .service
+        .pause(nullradix_app::dispatch::control::PauseFor::Minutes(15))
+        .await
+        .unwrap();
+    let before = f.record(&key).await;
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "dispatch-paused");
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn the_pass_and_a_person_start_the_same_ticket_once() {
+    let f = fixture().await;
+    f.enable().await;
+    let key = f.ready("Both want it", &["auto"]).await;
+    // the pass holds the ticket while git creates its worktree
+    let gate = Arc::new(Notify::new());
+    *f.machine.hold_create.lock().unwrap() = Some(gate.clone());
+    let pass = tokio::spawn({
+        let pass = f.dispatcher.pass.clone();
+        async move { pass.run().await }
+    });
+    f.machine.create_entered.notified().await;
+    let person = tokio::spawn({
+        let service = f.dispatcher.service.clone();
+        let key = key.clone();
+        async move { service.start_work(&key).await }
+    });
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!person.is_finished(), "the person waits for the pass");
+    gate.notify_one();
+    let report = pass.await.unwrap();
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let error = person.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "work-not-ready");
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+#[tokio::test]
+async fn a_person_start_with_a_setup_reports_setting_up_and_the_run_follows() {
+    let f = fixture().await;
+    f.configure(|config| {
+        setup_config(config);
+        config.enabled = false;
+    })
+    .await;
+    let gate = Arc::new(Notify::new());
+    *f.setup.release.lock().unwrap() = Some(gate.clone());
+    let key = f.ready("Build", &["manual"]).await;
+    let started = f.dispatcher.service.start_work(&key).await.unwrap();
+    assert_eq!(
+        started,
+        nullradix_app::dispatch::control::WorkStart::SettingUp
+    );
+    f.setup.entered.notified().await;
+    assert!(f.started_cwds().is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    assert_eq!(f.started_cwds().len(), 1);
+    let runs = f.runs.active().await.unwrap();
+    let trigger = runs[0].dispatch().unwrap().trigger;
+    assert_eq!(trigger, nullradix_domain::RunTrigger::Manual);
+}

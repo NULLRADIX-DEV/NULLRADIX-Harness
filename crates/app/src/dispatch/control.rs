@@ -20,7 +20,7 @@ use super::merge_jobs::MergeJobRepository;
 use super::pass::{DispatchPass, PassReport, counts_for_wip, idle_message};
 use super::planning::PlanningRuns;
 use super::research::{ResearchAutomation, ResearchRuns};
-use super::start::TicketStarter;
+use super::start::{StartOutcome, TicketStarter};
 use super::state::DispatcherStateService;
 use super::titles::SubjectTitles;
 use crate::accounts::AccountService;
@@ -30,6 +30,14 @@ use crate::runs::RunService;
 use crate::worktrees::WorktreeRepository;
 use crate::{AppError, Clock};
 use nullradix_domain::{QuestionKey, RunKind, TicketKey};
+
+/// How the work of a ticket began when a person started it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WorkStart {
+    Started(Box<Run>),
+    /// The setup commands run in the background; the run starts when they succeed.
+    SettingUp,
+}
 
 /// A planned ticket with the reason the dispatcher does or does not take it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,6 +249,41 @@ impl DispatcherService {
     /// Starts the planning of a ticket at once, whatever the switch or the window say.
     pub async fn start_planning(&self, ticket: &str) -> Result<Run, AppError> {
         self.planning.start_manual(ticket).await
+    }
+
+    /// [`Self::start_planning`] for a caller holding `pass.exclusive`; it takes no lock.
+    pub async fn start_planning_locked(&self, ticket: &str) -> Result<Run, AppError> {
+        self.planning.start_manual_locked(ticket).await
+    }
+
+    /// Starts the work of a planned ticket by hand; a pause, a busy folder or no account stop it.
+    pub async fn start_work(&self, ticket: &str) -> Result<WorkStart, AppError> {
+        self.pass.exclusive(|| self.start_work_locked(ticket)).await
+    }
+
+    /// [`Self::start_work`] for a caller holding `pass.exclusive`; it takes no lock.
+    pub async fn start_work_locked(&self, ticket: &str) -> Result<WorkStart, AppError> {
+        let config = self.config.get().await?.config;
+        let state = self.state.get().await?;
+        if state.paused_until(self.clock.now()).is_some() {
+            return Err(AppError::conflict(
+                "dispatch-paused",
+                "the dispatcher is paused - resume it or wait for the pause to end",
+            ));
+        }
+        match self.starter.start_by_hand(ticket, &config).await? {
+            StartOutcome::Started(id) => Ok(WorkStart::Started(Box::new(self.runs.get(id).await?))),
+            StartOutcome::SettingUp => Ok(WorkStart::SettingUp),
+            StartOutcome::NotReady(reason) | StartOutcome::Skipped(reason) => {
+                Err(AppError::invalid("work-not-ready", reason))
+            }
+            StartOutcome::FolderBusy(reason) => Err(AppError::conflict("work-folder-busy", reason)),
+            StartOutcome::WaitsForAccount(reason) => Err(AppError::conflict(
+                "dispatch-no-account",
+                format!("no Claude account is free - {reason}"),
+            )),
+            StartOutcome::Failed(reason) => Err(AppError::unavailable("work-start-failed", reason)),
+        }
     }
 
     /// Whether the dispatcher takes tickets of the board; none without a board.

@@ -86,7 +86,9 @@ impl PassStep for StartReady {
                     report.started.push(key);
                     free -= 1;
                 }
-                StartOutcome::Skipped(_) => {}
+                StartOutcome::Skipped(_)
+                | StartOutcome::NotReady(_)
+                | StartOutcome::FolderBusy(_) => {}
                 StartOutcome::WaitsForAccount(reason) => {
                     waiting.get_or_insert(format!("{key} {reason}"));
                 }

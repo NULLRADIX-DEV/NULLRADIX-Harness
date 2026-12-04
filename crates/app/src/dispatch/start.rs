@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nullradix_domain::{
-    Actor, ActorKind, ActorName, DispatcherConfig, Id, LabelOverrides, ProfileChoice, Run, RunKind,
-    RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker, TicketKey, TicketStatus,
-    Timestamp, Version, choose_profile, escalate, failed_attempts, label_overrides, start_comment,
+    Actor, ActorKind, ActorName, DispatcherConfig, Id, LabelOverrides, NotReady, ProfileChoice,
+    ReadinessMode, Run, RunKind, RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker,
+    TicketKey, TicketStatus, Timestamp, Version, choose_profile, escalate, failed_attempts,
+    label_overrides, start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -49,6 +50,10 @@ pub enum StartOutcome {
     SettingUp,
     /// The ticket stays where it is; the text says why.
     Skipped(String),
+    /// The ticket is not ready for whoever starts it; the text says what is missing.
+    NotReady(String),
+    /// A run or a setup holds the worktree of the ticket.
+    FolderBusy(String),
     /// No Claude account is free; the ticket stays unclaimed and the text says why.
     WaitsForAccount(String),
     /// Starting failed after the ticket was claimed, and it was given back.
@@ -70,6 +75,8 @@ struct Picked {
     account: Chosen,
     request: AccountRequest,
     overrides: LabelOverrides,
+    /// Who started the run.
+    trigger: RunTrigger,
 }
 
 /// The pieces of a start the background part needs as well.
@@ -208,9 +215,13 @@ impl TicketStarter {
     }
 
     /// Why a fresh candidate is not taken now, if it is not.
-    fn not_to_start(&self, fresh: &Candidate) -> Option<String> {
+    fn not_to_start(&self, fresh: &Candidate, mode: ReadinessMode) -> Option<String> {
         if let Some(reason) = &fresh.not_ready {
             return Some(reason.to_string());
+        }
+        // the pause keeps the dispatcher from retrying; a person may try again
+        if mode == ReadinessMode::Person {
+            return None;
         }
         let key = fresh.key().to_string();
         self.held_off(&key, fresh.ticket().record().version)
@@ -278,32 +289,84 @@ impl TicketStarter {
         candidate: &Candidate,
         config: &DispatcherConfig,
     ) -> StartOutcome {
-        let key = candidate.key().to_string();
-        match self.take(candidate.key(), config).await {
+        self.start_as(
+            candidate.key(),
+            config,
+            ReadinessMode::Dispatcher,
+            RunTrigger::Dispatcher,
+        )
+        .await
+    }
+
+    /// Takes the ticket for a person: no opt label or board switch is needed, the run is manual.
+    pub async fn start_by_hand(
+        self: &Arc<Self>,
+        key: &str,
+        config: &DispatcherConfig,
+    ) -> Result<StartOutcome, AppError> {
+        let key = self
+            .tickets
+            .get(key)
+            .await?
+            .view
+            .ticket
+            .record()
+            .key
+            .clone();
+        Ok(self
+            .start_as(&key, config, ReadinessMode::Person, RunTrigger::Manual)
+            .await)
+    }
+
+    async fn start_as(
+        self: &Arc<Self>,
+        key: &TicketKey,
+        config: &DispatcherConfig,
+        mode: ReadinessMode,
+        trigger: RunTrigger,
+    ) -> StartOutcome {
+        let text = key.to_string();
+        match self.take(key, config, mode, trigger).await {
             Ok(outcome) => outcome,
             Err(error) => {
                 let message = error.message().to_owned();
                 self.log
-                    .error(&format!("cannot start {key}: {message}"), Some(&key))
+                    .error(&format!("cannot start {text}: {message}"), Some(&text))
                     .await;
                 StartOutcome::Failed(message)
             }
         }
     }
 
+    /// Why the folder of the ticket cannot take a start now; a run there must end first.
+    async fn folder_in_use(&self, path: &str) -> Result<Option<String>, AppError> {
+        if self.busy(path).await? {
+            return Ok(Some(String::from("the worktree is busy with a run")));
+        }
+        Ok(self
+            .sets_up_in(path)
+            .then(|| String::from("a setup runs in the worktree")))
+    }
+
     async fn take(
         self: &Arc<Self>,
         key: &TicketKey,
         config: &DispatcherConfig,
+        mode: ReadinessMode,
+        trigger: RunTrigger,
     ) -> Result<StartOutcome, AppError> {
         if self.cancel.is_cancelled() {
             return Ok(StartOutcome::Skipped(String::from("shutting down")));
         }
-        let Some(fresh) = self.candidates.fresh(config, key).await? else {
-            return Ok(StartOutcome::Skipped(String::from("no longer planned")));
+        let Some(fresh) = self.candidates.fresh(config, key, mode).await? else {
+            return Ok(StartOutcome::NotReady(if mode == ReadinessMode::Person {
+                NotReady::NotPlanned.to_string()
+            } else {
+                String::from("no longer planned")
+            }));
         };
-        if let Some(reason) = self.not_to_start(&fresh) {
-            return Ok(StartOutcome::Skipped(reason));
+        if let Some(reason) = self.not_to_start(&fresh, mode) {
+            return Ok(StartOutcome::NotReady(reason));
         }
         let Some(root) = fresh.root.clone() else {
             return Ok(StartOutcome::Skipped(String::from(
@@ -311,20 +374,10 @@ impl TicketStarter {
             )));
         };
         let record = fresh.ticket().record();
-        // a run in the folder of the ticket must end first, the ticket stays unclaimed meanwhile
         if let Some(path) = &record.worktree
-            && self.busy(path).await?
+            && let Some(busy) = self.folder_in_use(path).await?
         {
-            return Ok(StartOutcome::Skipped(String::from(
-                "the worktree is busy with a run",
-            )));
-        }
-        if let Some(path) = &record.worktree
-            && self.sets_up_in(path)
-        {
-            return Ok(StartOutcome::Skipped(String::from(
-                "a setup runs in the worktree",
-            )));
+            return Ok(StartOutcome::FolderBusy(busy));
         }
         let actor = self.actor().await?;
         let text = key.to_string();
@@ -363,6 +416,7 @@ impl TicketStarter {
             account,
             request,
             overrides,
+            trigger,
         };
         let agent = config.work_agent(&text);
         let claimed = self
@@ -557,7 +611,7 @@ impl TicketStarter {
             version: *version,
         };
         if self.sets_up_in(&launch.cwd) {
-            return Ok(StartOutcome::Skipped(String::from(
+            return Ok(StartOutcome::FolderBusy(String::from(
                 "a setup runs in the worktree",
             )));
         }
@@ -791,7 +845,7 @@ impl TicketStarter {
             .dispatch
             .start(StartDispatchRun {
                 kind: RunKind::Work,
-                trigger: RunTrigger::Dispatcher,
+                trigger: launch.picked.trigger,
                 subject: text.clone(),
                 prompt,
                 cwd: PathBuf::from(&launch.cwd),
