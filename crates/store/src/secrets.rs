@@ -236,6 +236,14 @@ impl SecretRepository for Store {
         standing.ok_or_else(|| AppError::from(corrupt("vault row")))
     }
 
+    async fn has_any_secret(&self) -> Result<bool, AppError> {
+        let found = sqlx::query_scalar!("SELECT 1 FROM account_secrets LIMIT 1")
+            .fetch_optional(&self.reader)
+            .await
+            .map_err(database)?;
+        Ok(found.is_some())
+    }
+
     async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
         accounts::legacy_tokens(&self.reader).await
     }
@@ -793,5 +801,16 @@ mod tests {
         bad.canary = Sealed::new([3; NONCE_LEN], vec![3; 5]);
         assert!(store.init_vault(&bad).await.is_err());
         assert_eq!(store.vault().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn any_secret_is_told_from_none() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        assert!(!store.has_any_secret().await.unwrap());
+        applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 6).await);
+        assert!(store.has_any_secret().await.unwrap());
+        applied(remove(&store, &max, RUN_TOKEN, 7).await);
+        assert!(!store.has_any_secret().await.unwrap());
     }
 }

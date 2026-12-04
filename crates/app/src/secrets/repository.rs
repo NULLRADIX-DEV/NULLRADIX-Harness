@@ -81,6 +81,9 @@ pub trait SecretRepository: Send + Sync {
     /// Writes the vault row unless there is one; returns the row that stands.
     async fn init_vault(&self, record: &VaultRecord) -> Result<VaultRecord, AppError>;
 
+    /// Whether any account holds a sealed secret.
+    async fn has_any_secret(&self) -> Result<bool, AppError>;
+
     /// Every account with a token reference, and whether its run token is sealed already.
     async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError>;
 }

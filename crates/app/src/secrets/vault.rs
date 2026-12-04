@@ -27,6 +27,7 @@ pub const MAX_PLAINTEXT_LEN: usize = 8192;
 pub const TAG_LEN: usize = 16;
 const AAD_LABEL: &[u8] = b"nullradix.secret.v1";
 const CANARY: &[u8] = b"canary";
+const CANARY_AAD_LABEL: &[u8] = b"nullradix.canary.v1";
 const KEY_ENTRY_PREFIX: &str = "data-key/";
 
 /// Failure of sealing or opening; the text never carries key or secret bytes.
@@ -266,15 +267,23 @@ fn open_bound(key: &DataKey, aad: &[u8], sealed: &Sealed) -> Result<Plaintext, V
     Ok(Plaintext(buffer))
 }
 
+fn canary_aad(vault_id: &VaultId) -> Vec<u8> {
+    let mut data = Vec::with_capacity(CANARY_AAD_LABEL.len() + 1 + VAULT_ID_LEN);
+    data.extend_from_slice(CANARY_AAD_LABEL);
+    data.push(0);
+    data.extend_from_slice(vault_id.as_bytes());
+    data
+}
+
 /// Seals the canary a vault row keeps to tell a wrong key from a missing one.
 pub fn seal_canary(key: &DataKey, vault_id: &VaultId) -> Result<Sealed, VaultError> {
-    seal_bound(key, vault_id.as_bytes(), CANARY)
+    seal_bound(key, &canary_aad(vault_id), CANARY)
 }
 
 /// Whether `key` opens the canary of `vault_id`.
 #[must_use]
 pub fn canary_opens(key: &DataKey, vault_id: &VaultId, canary: &Sealed) -> bool {
-    open_bound(key, vault_id.as_bytes(), canary).is_ok_and(|opened| opened.expose() == CANARY)
+    open_bound(key, &canary_aad(vault_id), canary).is_ok_and(|opened| opened.expose() == CANARY)
 }
 
 /// Keeps the data key of each vault outside the database.
@@ -725,9 +734,27 @@ mod tests {
     }
 
     #[test]
+    fn the_canary_aad_layout_is_stable() {
+        let vault_id = VaultId::new([0xAB; VAULT_ID_LEN]);
+        let mut expected = b"nullradix.canary.v1\0".to_vec();
+        expected.extend_from_slice(&[0xAB; VAULT_ID_LEN]);
+        assert_eq!(canary_aad(&vault_id), expected);
+        let canary = seal_canary(&key(1), &vault_id).unwrap();
+        let opened = open_bound(&key(1), &expected, &canary).unwrap();
+        assert_eq!(opened.expose(), b"canary");
+    }
+
+    #[test]
+    fn a_canary_is_not_bound_to_the_bare_vault_id() {
+        let vault_id = VaultId::new([1; VAULT_ID_LEN]);
+        let canary = seal_canary(&key(1), &vault_id).unwrap();
+        assert!(open_bound(&key(1), vault_id.as_bytes(), &canary).is_err());
+    }
+
+    #[test]
     fn a_secret_sealed_under_the_vault_id_is_not_a_canary() {
         let vault_id = VaultId::new([1; VAULT_ID_LEN]);
-        let other = seal_bound(&key(1), vault_id.as_bytes(), b"not the canary").unwrap();
+        let other = seal_bound(&key(1), &canary_aad(&vault_id), b"not the canary").unwrap();
         assert!(!canary_opens(&key(1), &vault_id, &other));
     }
 

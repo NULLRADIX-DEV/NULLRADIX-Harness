@@ -32,6 +32,13 @@ enum Fault {
     Missing,
     Wrong,
     Store(AppError),
+    Repository(AppError),
+}
+
+impl From<AppError> for Fault {
+    fn from(error: AppError) -> Self {
+        Self::Repository(error)
+    }
 }
 
 impl From<Fault> for AppError {
@@ -45,7 +52,7 @@ impl From<Fault> for AppError {
                 "secret-key-wrong",
                 "the stored data key does not open this database; restore the right key or reset the secrets",
             ),
-            Fault::Store(error) => error,
+            Fault::Store(error) | Fault::Repository(error) => error,
         }
     }
 }
@@ -78,6 +85,7 @@ fn vault_failed(error: VaultError) -> AppError {
 
 /// The data key of the database, as loaded.
 struct Loaded {
+    vault_id: VaultId,
     key_version: KeyVersion,
     key: DataKey,
 }
@@ -88,7 +96,7 @@ enum Published {
     Lost(VaultRecord),
 }
 
-/// Seals and opens secrets; the key is created on the first seal and cached once loaded.
+/// Creates the key on first seal and caches it; build one per daemon runtime, not per process.
 pub struct SecretVault {
     repository: Arc<dyn SecretRepository>,
     keys: Arc<dyn DataKeyProvider>,
@@ -153,17 +161,13 @@ impl SecretVault {
 
     /// Whether secrets can be sealed and opened now; creates and changes nothing.
     pub async fn status(&self) -> Result<VaultStatus, AppError> {
-        if self.loaded.lock().is_some() {
-            return Ok(VaultStatus::Ready);
-        }
-        let Some(record) = self.repository.vault().await? else {
-            return Ok(VaultStatus::Empty);
-        };
-        match self.load_existing(&record).await {
-            Ok(_) => Ok(VaultStatus::Ready),
+        match self.standing().await {
+            Ok(None) => Ok(VaultStatus::Empty),
+            Ok(Some(_)) => Ok(VaultStatus::Ready),
             Err(Fault::Missing) => Ok(VaultStatus::KeyMissing),
             Err(Fault::Wrong) => Ok(VaultStatus::KeyWrong),
             Err(Fault::Store(_)) => Ok(VaultStatus::Locked),
+            Err(Fault::Repository(error)) => Err(error),
         }
     }
 
@@ -171,30 +175,47 @@ impl SecretVault {
         self.loaded.lock().clone()
     }
 
-    /// Keeps the first key loaded, so every caller of this instance ends on the same one.
+    fn forget(&self) {
+        *self.loaded.lock() = None;
+    }
+
+    /// Keeps the key of a vault loaded once, so every caller of one vault ends on the same key.
     fn remember(&self, loaded: Loaded) -> Arc<Loaded> {
-        self.loaded
-            .lock()
-            .get_or_insert_with(|| Arc::new(loaded))
-            .clone()
+        let mut slot = self.loaded.lock();
+        match &*slot {
+            Some(existing) if existing.vault_id == loaded.vault_id => existing.clone(),
+            _ => {
+                let loaded = Arc::new(loaded);
+                *slot = Some(loaded.clone());
+                loaded
+            }
+        }
+    }
+
+    /// The key of the vault row as it is now; none without a row.
+    async fn standing(&self) -> Result<Option<Arc<Loaded>>, Fault> {
+        let Some(record) = self.repository.vault().await? else {
+            self.forget();
+            return Ok(None);
+        };
+        if let Some(loaded) = self.cached() {
+            if loaded.vault_id == record.vault_id {
+                return Ok(Some(loaded));
+            }
+            self.forget();
+        }
+        self.load_existing(&record).await.map(Some)
     }
 
     async fn key_for_sealing(&self) -> Result<Arc<Loaded>, AppError> {
-        if let Some(loaded) = self.cached() {
-            return Ok(loaded);
-        }
-        match self.repository.vault().await? {
-            Some(record) => Ok(self.load_existing(&record).await?),
+        match self.standing().await? {
+            Some(loaded) => Ok(loaded),
             None => self.create_first().await,
         }
     }
 
     async fn key_for_opening(&self) -> Result<Arc<Loaded>, AppError> {
-        if let Some(loaded) = self.cached() {
-            return Ok(loaded);
-        }
-        let record = self.repository.vault().await?.ok_or(Fault::Missing)?;
-        Ok(self.load_existing(&record).await?)
+        Ok(self.standing().await?.ok_or(Fault::Missing)?)
     }
 
     async fn load_existing(&self, record: &VaultRecord) -> Result<Arc<Loaded>, Fault> {
@@ -203,6 +224,7 @@ impl SecretVault {
             return Err(Fault::Wrong);
         }
         Ok(self.remember(Loaded {
+            vault_id: record.vault_id,
             key_version: record.key_version,
             key,
         }))
@@ -210,6 +232,12 @@ impl SecretVault {
 
     /// Stores a fresh key first and the vault row second, so a row never lacks its key.
     async fn create_first(&self) -> Result<Arc<Loaded>, AppError> {
+        if self.repository.has_any_secret().await? {
+            return Err(AppError::unavailable(
+                "secret-vault-missing",
+                "secrets are stored but the database has no vault row; reset the secrets",
+            ));
+        }
         let vault_id = VaultId::generate().map_err(vault_failed)?;
         let key = DataKey::generate().map_err(vault_failed)?;
         self.keys
@@ -229,12 +257,8 @@ impl SecretVault {
     async fn publish(&self, vault_id: VaultId) -> Result<Published, AppError> {
         let key = match self.keys.load(&vault_id).await {
             Ok(key) => key,
-            Err(KeyError::Missing) => {
-                return Err(secret_store_failed(std::io::Error::other(
-                    "the secret store did not keep the data key",
-                )));
-            }
-            Err(error) => return Err(Fault::from(error).into()),
+            Err(KeyError::Store(error)) => return Err(error),
+            Err(error) => return Err(secret_store_failed(error)),
         };
         let record = VaultRecord {
             vault_id,
@@ -242,9 +266,16 @@ impl SecretVault {
             canary: seal_canary(&key, &vault_id).map_err(vault_failed)?,
             created_at: self.clock.now(),
         };
-        let standing = self.repository.init_vault(&record).await?;
+        let standing = self
+            .repository
+            .init_vault(&record)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(vault = %vault_id, code = error.code(), "the data key stays in the secret store without a vault row");
+            })?;
         if standing.vault_id == vault_id {
             return Ok(Published::Won(self.remember(Loaded {
+                vault_id,
                 key_version: standing.key_version,
                 key,
             })));
