@@ -269,6 +269,7 @@ fn add(
         let account = client.create_account(&CreateAccount {
             name,
             config_dir: dir,
+            kind: None,
         })?;
         println!("added {} ({})", account.slug, account.name);
         return Ok(());
@@ -461,6 +462,7 @@ mod tests {
             id: Uuid::from_u128(1),
             slug: String::from("max"),
             name: String::from("Max"),
+            kind: nullradix_api::AccountKindDto::Claude,
             config_dir: Some(String::from("/data/accounts/max")),
             enabled: true,
             fallback: false,

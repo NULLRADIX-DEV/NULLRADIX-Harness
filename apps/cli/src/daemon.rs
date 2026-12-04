@@ -47,6 +47,8 @@ use nullradix_app::questions::QuestionService;
 use nullradix_app::repositories::RunnerService;
 use nullradix_app::review::{ReviewParts, ReviewService};
 use nullradix_app::runs::RunService;
+use nullradix_app::secrets::service::SecretVault;
+use nullradix_app::secrets::vault::SecretStoreKeys;
 use nullradix_app::sessions::SessionService;
 use nullradix_app::snippets::SnippetService;
 use nullradix_app::theme_catalog::CatalogService;
@@ -773,9 +775,16 @@ async fn start_accounts(
     store: &Store,
     signal: &ChangeSignal,
 ) -> anyhow::Result<AccountServices> {
+    let secret_store = Arc::new(OsSecretStore::open(config).await?);
+    let vault = Arc::new(SecretVault::new(
+        Arc::new(store.clone()),
+        Arc::new(SecretStoreKeys::new(secret_store.clone())),
+        Arc::new(SystemClock),
+    ));
     let accounts = Arc::new(AccountService::new(
         Arc::new(store.clone()),
-        Arc::new(OsSecretStore::open(config).await?),
+        secret_store,
+        vault,
         Arc::new(account_folders(config)),
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),
@@ -1393,10 +1402,11 @@ mod tests {
     }
 
     async fn accounts(dir: &Path, signal: &ChangeSignal) -> Arc<AccountService> {
-        let store = Store::in_memory().await.unwrap();
+        let store = Arc::new(Store::in_memory().await.unwrap());
         Arc::new(AccountService::new(
-            Arc::new(store),
+            store.clone(),
             Arc::new(MemorySecretStore::new()),
+            nullradix_app::secrets::testing::memory_vault(store),
             Arc::new(LocalAccountFolders::new(dir.join("accounts"))),
             Arc::new(SystemClock),
             Arc::new(UuidV7Generator),

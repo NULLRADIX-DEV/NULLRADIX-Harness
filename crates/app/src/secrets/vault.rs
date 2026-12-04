@@ -26,6 +26,8 @@ pub const MAX_PLAINTEXT_LEN: usize = 8192;
 /// Bytes of the authentication tag the ciphertext carries after the plaintext.
 pub const TAG_LEN: usize = 16;
 const AAD_LABEL: &[u8] = b"nullradix.secret.v1";
+const CANARY: &[u8] = b"canary";
+const CANARY_AAD_LABEL: &[u8] = b"nullradix.canary.v1";
 const KEY_ENTRY_PREFIX: &str = "data-key/";
 
 /// Failure of sealing or opening; the text never carries key or secret bytes.
@@ -231,21 +233,7 @@ pub fn seal(
     context: &SecretContext,
     plaintext: &[u8],
 ) -> Result<Sealed, VaultError> {
-    if plaintext.is_empty() || plaintext.len() > MAX_PLAINTEXT_LEN {
-        return Err(VaultError::PlaintextSize);
-    }
-    let mut nonce = [0_u8; NONCE_LEN];
-    getrandom::fill(&mut nonce).map_err(VaultError::Randomness)?;
-    let mut buffer = Zeroizing::new(Vec::with_capacity(plaintext.len() + TAG_LEN));
-    buffer.extend_from_slice(plaintext);
-    key.cipher()
-        .encrypt_in_place(
-            &XNonce::from(nonce),
-            &context.associated_data(),
-            &mut *buffer,
-        )
-        .map_err(|_| VaultError::Seal)?;
-    Ok(Sealed::new(nonce, std::mem::take(&mut *buffer)))
+    seal_bound(key, &context.associated_data(), plaintext)
 }
 
 /// Opens a sealed secret; any other key or context fails.
@@ -254,15 +242,48 @@ pub fn open(
     context: &SecretContext,
     sealed: &Sealed,
 ) -> Result<Plaintext, VaultError> {
+    open_bound(key, &context.associated_data(), sealed)
+}
+
+fn seal_bound(key: &DataKey, aad: &[u8], plaintext: &[u8]) -> Result<Sealed, VaultError> {
+    if plaintext.is_empty() || plaintext.len() > MAX_PLAINTEXT_LEN {
+        return Err(VaultError::PlaintextSize);
+    }
+    let mut nonce = [0_u8; NONCE_LEN];
+    getrandom::fill(&mut nonce).map_err(VaultError::Randomness)?;
+    let mut buffer = Zeroizing::new(Vec::with_capacity(plaintext.len() + TAG_LEN));
+    buffer.extend_from_slice(plaintext);
+    key.cipher()
+        .encrypt_in_place(&XNonce::from(nonce), aad, &mut *buffer)
+        .map_err(|_| VaultError::Seal)?;
+    Ok(Sealed::new(nonce, std::mem::take(&mut *buffer)))
+}
+
+fn open_bound(key: &DataKey, aad: &[u8], sealed: &Sealed) -> Result<Plaintext, VaultError> {
     let mut buffer = Zeroizing::new(sealed.ciphertext.clone());
     key.cipher()
-        .decrypt_in_place(
-            &XNonce::from(sealed.nonce),
-            &context.associated_data(),
-            &mut *buffer,
-        )
+        .decrypt_in_place(&XNonce::from(sealed.nonce), aad, &mut *buffer)
         .map_err(|_| VaultError::Unauthentic)?;
     Ok(Plaintext(buffer))
+}
+
+fn canary_aad(vault_id: &VaultId) -> Vec<u8> {
+    let mut data = Vec::with_capacity(CANARY_AAD_LABEL.len() + 1 + VAULT_ID_LEN);
+    data.extend_from_slice(CANARY_AAD_LABEL);
+    data.push(0);
+    data.extend_from_slice(vault_id.as_bytes());
+    data
+}
+
+/// Seals the canary a vault row keeps to tell a wrong key from a missing one.
+pub fn seal_canary(key: &DataKey, vault_id: &VaultId) -> Result<Sealed, VaultError> {
+    seal_bound(key, &canary_aad(vault_id), CANARY)
+}
+
+/// Whether `key` opens the canary of `vault_id`.
+#[must_use]
+pub fn canary_opens(key: &DataKey, vault_id: &VaultId, canary: &Sealed) -> bool {
+    open_bound(key, &canary_aad(vault_id), canary).is_ok_and(|opened| opened.expose() == CANARY)
 }
 
 /// Keeps the data key of each vault outside the database.
@@ -272,6 +293,8 @@ pub trait DataKeyProvider: Send + Sync {
     async fn load(&self, vault_id: &VaultId) -> Result<DataKey, KeyError>;
     /// Stores the key of a fresh vault id, not atomically: an existing key is `KeyError::Exists`.
     async fn create(&self, vault_id: &VaultId, key: &DataKey) -> Result<(), KeyError>;
+    /// Removes the key of `vault_id`; a missing one is no error.
+    async fn delete(&self, vault_id: &VaultId) -> Result<(), KeyError>;
 }
 
 /// Data keys in the platform secret store, one entry per vault.
@@ -321,6 +344,13 @@ impl DataKeyProvider for SecretStoreKeys {
         let value = SecretValue::new(STANDARD.encode(key.0.as_slice()));
         self.store
             .put(&entry, &value)
+            .await
+            .map_err(KeyError::Store)
+    }
+
+    async fn delete(&self, vault_id: &VaultId) -> Result<(), KeyError> {
+        self.store
+            .delete(&Self::entry(vault_id))
             .await
             .map_err(KeyError::Store)
     }
@@ -687,6 +717,57 @@ mod tests {
                 matches!(&error, KeyError::Store(inner) if inner.code() == "secret-store-failed")
             );
         }
+    }
+
+    #[test]
+    fn a_canary_opens_only_under_its_key_and_vault() {
+        let vault_id = VaultId::new([1; VAULT_ID_LEN]);
+        let canary = seal_canary(&key(1), &vault_id).unwrap();
+        assert_eq!(canary.ciphertext().len(), CANARY.len() + TAG_LEN);
+        assert!(canary_opens(&key(1), &vault_id, &canary));
+        assert!(!canary_opens(&key(2), &vault_id, &canary));
+        assert!(!canary_opens(
+            &key(1),
+            &VaultId::new([2; VAULT_ID_LEN]),
+            &canary
+        ));
+    }
+
+    #[test]
+    fn the_canary_aad_layout_is_stable() {
+        let vault_id = VaultId::new([0xAB; VAULT_ID_LEN]);
+        let mut expected = b"nullradix.canary.v1\0".to_vec();
+        expected.extend_from_slice(&[0xAB; VAULT_ID_LEN]);
+        assert_eq!(canary_aad(&vault_id), expected);
+        let canary = seal_canary(&key(1), &vault_id).unwrap();
+        let opened = open_bound(&key(1), &expected, &canary).unwrap();
+        assert_eq!(opened.expose(), b"canary");
+    }
+
+    #[test]
+    fn a_canary_is_not_bound_to_the_bare_vault_id() {
+        let vault_id = VaultId::new([1; VAULT_ID_LEN]);
+        let canary = seal_canary(&key(1), &vault_id).unwrap();
+        assert!(open_bound(&key(1), vault_id.as_bytes(), &canary).is_err());
+    }
+
+    #[test]
+    fn a_secret_sealed_under_the_vault_id_is_not_a_canary() {
+        let vault_id = VaultId::new([1; VAULT_ID_LEN]);
+        let other = seal_bound(&key(1), &canary_aad(&vault_id), b"not the canary").unwrap();
+        assert!(!canary_opens(&key(1), &vault_id, &other));
+    }
+
+    #[tokio::test]
+    async fn a_key_is_deleted_and_deleting_it_twice_is_fine() {
+        let store = Arc::new(MemorySecretStore::new());
+        let keys = keys_over(store.clone());
+        let vault_id = VaultId::new([9; VAULT_ID_LEN]);
+        keys.create(&vault_id, &key(1)).await.unwrap();
+        keys.delete(&vault_id).await.unwrap();
+        keys.delete(&vault_id).await.unwrap();
+        assert_eq!(store.keys(), Vec::<String>::new());
+        assert!(matches!(keys.load(&vault_id).await, Err(KeyError::Missing)));
     }
 
     #[tokio::test]

@@ -1,16 +1,18 @@
 use async_trait::async_trait;
 use nullradix_app::secrets::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret,
+    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultRecord,
 };
-use nullradix_app::secrets::vault::{KeyVersion, NONCE_LEN, Sealed, SecretPurpose};
+use nullradix_app::secrets::vault::{
+    KeyVersion, NONCE_LEN, Sealed, SecretPurpose, VAULT_ID_LEN, VaultId,
+};
 use nullradix_app::{AppError, ChangeOp, Entity};
-use nullradix_domain::{Account, Id, Version};
+use nullradix_domain::{Account, Id, Timestamp, Version};
 use sqlx::SqliteConnection;
 
 use crate::error::database;
 use crate::{Store, StoreError, accounts, change_feed};
 
-/// Writes the account row as `next` if it still has version `expected`; `Some` is the refusal.
+/// Writes version, time and token reference of `next` at version `expected`; `Some` is the refusal.
 async fn move_account(
     connection: &mut SqliteConnection,
     next: &Account,
@@ -21,9 +23,11 @@ async fn move_account(
     let updated_at = next.updated_at().as_millis();
     let expected = expected.value();
     let moved = sqlx::query!(
-        "UPDATE claude_accounts SET version = ?, updated_at = ? WHERE id = ? AND version = ?",
+        "UPDATE claude_accounts SET version = ?, updated_at = ?, token_secret_ref = ?
+         WHERE id = ? AND version = ?",
         version,
         updated_at,
+        next.token_ref(),
         id,
         expected,
     )
@@ -46,6 +50,32 @@ async fn move_account(
 
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid stored secret {what}"))
+}
+
+async fn read_vault(connection: &mut SqliteConnection) -> Result<Option<VaultRecord>, AppError> {
+    let row = sqlx::query!(
+        "SELECT vault_id, key_version, canary_nonce, canary, created_at FROM secret_vault
+         WHERE id = 1",
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(database)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let vault_id = <[u8; VAULT_ID_LEN]>::try_from(row.vault_id).map_err(|_| corrupt("vault id"))?;
+    let key_version = u32::try_from(row.key_version)
+        .ok()
+        .and_then(KeyVersion::new)
+        .ok_or_else(|| corrupt("key version"))?;
+    let nonce =
+        <[u8; NONCE_LEN]>::try_from(row.canary_nonce).map_err(|_| corrupt("canary nonce"))?;
+    Ok(Some(VaultRecord {
+        vault_id: VaultId::new(vault_id),
+        key_version,
+        canary: Sealed::new(nonce, row.canary),
+        created_at: Timestamp::from_millis(row.created_at),
+    }))
 }
 
 #[async_trait]
@@ -177,6 +207,43 @@ impl SecretRepository for Store {
         .await?;
         tx.commit().await.map_err(database)?;
         Ok(SecretWrite::Applied(change))
+    }
+
+    async fn vault(&self) -> Result<Option<VaultRecord>, AppError> {
+        let mut connection = self.reader.acquire().await.map_err(database)?;
+        read_vault(&mut connection).await
+    }
+
+    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultRecord, AppError> {
+        let vault_id = record.vault_id.as_bytes().as_slice();
+        let key_version = i64::from(record.key_version.get());
+        let nonce = record.canary.nonce().as_slice();
+        let canary = record.canary.ciphertext();
+        let created_at = record.created_at.as_millis();
+        let mut tx = self.begin().await?;
+        sqlx::query!(
+            "INSERT INTO secret_vault (id, vault_id, key_version, canary_nonce, canary, created_at)
+             VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+            vault_id,
+            key_version,
+            nonce,
+            canary,
+            created_at,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        let standing = read_vault(&mut tx).await?;
+        tx.commit().await.map_err(database)?;
+        standing.ok_or_else(|| AppError::from(corrupt("vault row")))
+    }
+
+    async fn has_any_secret(&self) -> Result<bool, AppError> {
+        let found = sqlx::query_scalar!("SELECT 1 FROM account_secrets LIMIT 1")
+            .fetch_optional(&self.reader)
+            .await
+            .map_err(database)?;
+        Ok(found.is_some())
     }
 
     async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
@@ -689,5 +756,126 @@ mod tests {
         let first = &store.list_legacy().await.unwrap()[1];
         assert_eq!(first.account.token_ref(), Some("account-token/2"));
         assert_eq!(first.account.kind(), AccountKind::Claude);
+    }
+
+    fn record(byte: u8, millis: i64) -> VaultRecord {
+        VaultRecord {
+            vault_id: VaultId::new([byte; VAULT_ID_LEN]),
+            key_version: KeyVersion::FIRST,
+            canary: Sealed::new([byte; NONCE_LEN], vec![byte; 22]),
+            created_at: at(millis),
+        }
+    }
+
+    #[tokio::test]
+    async fn there_is_no_vault_before_the_first_secret() {
+        let store = Store::in_memory().await.unwrap();
+        assert_eq!(store.vault().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn the_vault_row_reads_back_as_written() {
+        let store = Store::in_memory().await.unwrap();
+        let first = record(7, 40);
+        assert_eq!(store.init_vault(&first).await.unwrap(), first);
+        assert_eq!(store.vault().await.unwrap(), Some(first));
+    }
+
+    #[tokio::test]
+    async fn a_second_init_keeps_the_first_vault_and_returns_it() {
+        let store = Store::in_memory().await.unwrap();
+        let first = record(1, 40);
+        store.init_vault(&first).await.unwrap();
+        let standing = store.init_vault(&record(2, 50)).await.unwrap();
+        assert_eq!(standing, first);
+        assert_eq!(store.vault().await.unwrap(), Some(first));
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM secret_vault")
+            .fetch_one(&store.writer)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn a_vault_row_the_table_refuses_is_an_error_and_leaves_none() {
+        let store = Store::in_memory().await.unwrap();
+        let mut bad = record(3, 40);
+        bad.canary = Sealed::new([3; NONCE_LEN], vec![3; 5]);
+        assert!(store.init_vault(&bad).await.is_err());
+        assert_eq!(store.vault().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn any_secret_is_told_from_none() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        assert!(!store.has_any_secret().await.unwrap());
+        applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 6).await);
+        assert!(store.has_any_secret().await.unwrap());
+        applied(remove(&store, &max, RUN_TOKEN, 7).await);
+        assert!(!store.has_any_secret().await.unwrap());
+    }
+
+    async fn pointed(store: &Store, base: &Account) -> Account {
+        let next = base
+            .with_token_ref(Some(String::from("account-token/x")), at(6))
+            .unwrap();
+        store.update(&next, base.version()).await.unwrap();
+        next
+    }
+
+    #[tokio::test]
+    async fn a_put_and_a_delete_write_the_token_reference_of_the_next_state() {
+        let base = account(1, "max", AccountKind::Claude);
+        let store = store_with(&base).await;
+        let current = pointed(&store, &base).await;
+        let kept = current.secret_changed(at(6));
+        applied(
+            store
+                .put_secret(&kept, RUN_TOKEN, &secret(2, 20), current.version())
+                .await
+                .unwrap(),
+        );
+        let current = stored(&store, &base).await;
+        assert_eq!(current.token_ref(), Some("account-token/x"));
+        let next = current.secret_changed(at(7)).without_token_ref();
+        let write = store
+            .put_secret(&next, RUN_TOKEN, &secret(1, 20), current.version())
+            .await
+            .unwrap();
+        applied(write);
+        let after_put = stored(&store, &base).await;
+        assert_eq!(after_put.token_ref(), None);
+        assert_eq!(after_put.version(), current.version().next());
+
+        let again = pointed(&store, &after_put).await;
+        let next = again.secret_changed(at(9)).without_token_ref();
+        applied(
+            store
+                .delete_secret(&next, RUN_TOKEN, again.version())
+                .await
+                .unwrap(),
+        );
+        let after_delete = stored(&store, &base).await;
+        assert_eq!(after_delete.token_ref(), None);
+        assert!(!store.has_secret(base.id(), RUN_TOKEN).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_stale_write_leaves_the_token_reference_as_it_was() {
+        let base = account(1, "max", AccountKind::Claude);
+        let store = store_with(&base).await;
+        let current = pointed(&store, &base).await;
+        let next = current.secret_changed(at(7)).without_token_ref();
+        let stale = store
+            .put_secret(&next, RUN_TOKEN, &secret(1, 20), base.version())
+            .await
+            .unwrap();
+        assert_eq!(stale, SecretWrite::Stale);
+        assert_eq!(
+            stored(&store, &base).await.token_ref(),
+            Some("account-token/x")
+        );
+        assert_eq!(rows(&store).await, 0);
     }
 }

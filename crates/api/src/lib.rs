@@ -111,7 +111,9 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-pub use accounts::{AccountDto, AccountList, CreateAccount, SetRunToken, UpdateAccount};
+pub use accounts::{
+    AccountDto, AccountKindDto, AccountList, CreateAccount, SetRunToken, UpdateAccount,
+};
 pub use auth::{
     Elevation, Handoff, KEY_HEADER, Me, PrincipalKind, RUN_HEADER, RedeemStepUp, SESSION_COOKIE,
     SESSION_HEADER, SetStepUp, StepUpCode, StepUpSetting, TurnOffCode,
@@ -1049,6 +1051,7 @@ pub(crate) mod tests {
         let accounts = Arc::new(AccountService::new(
             store.clone(),
             Arc::new(nullradix_app::secrets::MemorySecretStore::new()),
+            nullradix_app::secrets::testing::memory_vault(store.clone()),
             Arc::new(nullradix_runner::LocalAccountFolders::new(
                 dir.path().join("accounts"),
             )),

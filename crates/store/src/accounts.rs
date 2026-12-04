@@ -1,9 +1,6 @@
-use std::collections::HashSet;
-
 use async_trait::async_trait;
 use nullradix_app::accounts::{self, AccountRepository};
 use nullradix_app::secrets::repository::LegacyToken;
-use nullradix_app::secrets::vault::SecretPurpose;
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Account, AccountKind, AccountName, AccountSlug, ConfigDir, Id, Limit, Timestamp, Version,
@@ -26,6 +23,7 @@ struct Row {
     limit_five_hour_pct: Option<i64>,
     limit_week_pct: Option<i64>,
     token_secret_ref: Option<String>,
+    sealed_run_token: i64,
     created_at: i64,
     updated_at: i64,
     version: i64,
@@ -66,7 +64,8 @@ impl Row {
                 Timestamp::from_millis(self.updated_at),
             ),
             Version::from_stored(self.version),
-        ))
+        )
+        .with_sealed_run_token(self.sealed_run_token != 0))
     }
 }
 
@@ -84,37 +83,27 @@ async fn missed(connection: &mut SqliteConnection, id: Id<Account>) -> AppError 
 
 /// Accounts with a token reference, in list order, each with whether its run token is sealed.
 pub(crate) async fn legacy_tokens(reader: &SqlitePool) -> Result<Vec<LegacyToken>, AppError> {
-    let purpose = SecretPurpose::RunToken.as_str();
-    let mut snapshot = reader.begin().await.map_err(database)?;
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
                   limit_five_hour_pct, limit_week_pct, token_secret_ref,
+                  EXISTS (SELECT 1 FROM account_secrets
+                          WHERE account_id = claude_accounts.id AND purpose = 'run-token')
+                    AS "sealed_run_token!: i64",
                   created_at, updated_at, version
            FROM claude_accounts
            WHERE token_secret_ref IS NOT NULL
            ORDER BY position, created_at, slug"#
     )
-    .fetch_all(&mut *snapshot)
+    .fetch_all(reader)
     .await
     .map_err(database)?;
-    let sealed: HashSet<Uuid> = sqlx::query_scalar!(
-        r#"SELECT account_id AS "account_id: Uuid" FROM account_secrets WHERE purpose = ?"#,
-        purpose,
-    )
-    .fetch_all(&mut *snapshot)
-    .await
-    .map_err(database)?
-    .into_iter()
-    .collect();
     Ok(rows
         .into_iter()
         .map(|row| {
-            let is_sealed = sealed.contains(&row.id);
-            row.into_account().map(|account| LegacyToken {
-                account,
-                sealed: is_sealed,
-            })
+            let sealed = row.sealed_run_token != 0;
+            row.into_account()
+                .map(|account| LegacyToken { account, sealed })
         })
         .collect::<Result<_, _>>()?)
 }
@@ -181,6 +170,9 @@ impl AccountRepository for Store {
             Row,
             r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
                       limit_five_hour_pct, limit_week_pct, token_secret_ref,
+                      EXISTS (SELECT 1 FROM account_secrets
+                              WHERE account_id = claude_accounts.id AND purpose = 'run-token')
+                        AS "sealed_run_token!: i64",
                       created_at, updated_at, version
                FROM claude_accounts ORDER BY position, created_at, slug"#
         )
@@ -199,6 +191,9 @@ impl AccountRepository for Store {
             Row,
             r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
                       limit_five_hour_pct, limit_week_pct, token_secret_ref,
+                      EXISTS (SELECT 1 FROM account_secrets
+                              WHERE account_id = claude_accounts.id AND purpose = 'run-token')
+                        AS "sealed_run_token!: i64",
                       created_at, updated_at, version
                FROM claude_accounts WHERE id = ?"#,
             uuid,

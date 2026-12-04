@@ -22,6 +22,7 @@ function account(overrides: Partial<Account> = {}): Account {
     fallback: false,
     limitFiveHour: null,
     limitWeek: null,
+    kind: 'claude',
     hasRunToken: false,
     createdAt: 1,
     updatedAt: 1,

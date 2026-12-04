@@ -13892,11 +13892,12 @@
       },
       "AccountDto": {
         "type": "object",
-        "description": "A Claude account as the API shows it; the run token itself never leaves the daemon.",
+        "description": "An account as the API shows it; its secrets never leave the daemon.",
         "required": [
           "id",
           "slug",
           "name",
+          "kind",
           "enabled",
           "fallback",
           "hasRunToken",
@@ -13930,6 +13931,9 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AccountKindDto"
           },
           "limitFiveHour": {
             "type": [
@@ -13978,6 +13982,15 @@
             "format": "int64"
           }
         }
+      },
+      "AccountKindDto": {
+        "type": "string",
+        "description": "Provider an account belongs to; fixed when the account is created.",
+        "enum": [
+          "claude",
+          "codex",
+          "openrouter"
+        ]
       },
       "AccountList": {
         "type": "object",
@@ -15753,6 +15766,17 @@
               "null"
             ],
             "description": "An existing Claude folder to take over, such as `~/.mcacc/work`; else a new one is made."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountKindDto",
+                "description": "Provider of the account, `claude` when left out; it cannot be changed later."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"

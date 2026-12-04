@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claude_accounts SET version = ?, updated_at = ?, token_secret_ref = ?\n         WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "0d04f72a390bb817841e97b719c30a5fda6aa2564b27a0bb4b6fa5a746b53f82"
+}

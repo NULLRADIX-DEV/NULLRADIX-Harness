@@ -6,13 +6,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Account, AccountChanges, AccountError, AccountName, AccountSlug, ConfigDir, Id, Limit,
-    RunToken, Timestamp, Version,
+    Account, AccountChanges, AccountError, AccountKind, AccountName, AccountSlug, ConfigDir, Id,
+    Limit, RunToken, Timestamp, Version,
 };
 use parking_lot::Mutex;
+use zeroize::Zeroizing;
 
 use crate::auth::CommandRefusal;
 use crate::repositories::refusal_on;
+use crate::secrets::repository::SecretWrite;
+use crate::secrets::service::SecretVault;
+use crate::secrets::vault::SecretPurpose;
 use crate::secrets::{SecretStore, SecretValue};
 use crate::usage::LoginRenewal;
 use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
@@ -100,6 +104,20 @@ pub fn default_stays() -> AppError {
     AppError::invalid(
         "account-invalid",
         "the default account can only be disabled, not removed",
+    )
+}
+
+fn purpose_unsupported(purpose: SecretPurpose) -> AppError {
+    AppError::invalid(
+        "secret-purpose-invalid",
+        format!("accounts take no {} yet", purpose.as_str()),
+    )
+}
+
+fn kind_without(kind: AccountKind, purpose: SecretPurpose) -> AppError {
+    AppError::invalid(
+        "secret-purpose-invalid",
+        format!("a {} account has no {}", kind.as_str(), purpose.as_str()),
     )
 }
 
@@ -199,7 +217,9 @@ impl AccountPatch {
 
 pub struct AccountService {
     repository: Arc<dyn AccountRepository>,
+    /// Only for run tokens kept here before the vault; they are read and cleaned up, never written.
     secrets: Arc<dyn SecretStore>,
+    vault: Arc<SecretVault>,
     folders: Arc<dyn AccountFolders>,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
@@ -215,7 +235,7 @@ impl std::fmt::Debug for AccountService {
     }
 }
 
-/// Key of an account's run token in the secret store.
+/// Key of an account's run token in the platform secret store before the vault.
 fn token_key(id: Id<Account>) -> String {
     format!("account-token/{id}")
 }
@@ -225,6 +245,7 @@ impl AccountService {
     pub fn new(
         repository: Arc<dyn AccountRepository>,
         secrets: Arc<dyn SecretStore>,
+        vault: Arc<SecretVault>,
         folders: Arc<dyn AccountFolders>,
         clock: Arc<dyn Clock>,
         ids: Arc<dyn IdGenerator>,
@@ -233,6 +254,7 @@ impl AccountService {
         Self {
             repository,
             secrets,
+            vault,
             folders,
             clock,
             ids,
@@ -273,11 +295,23 @@ impl AccountService {
             .ok_or_else(|| not_found(slug))
     }
 
-    /// Adds an account, and `commands` guards a folder outside the accounts folder.
+    /// Adds a Claude account, and `commands` guards a folder outside the accounts folder.
     pub async fn create(
         &self,
         name: &str,
         config_dir: Option<&str>,
+        commands: Option<CommandRefusal>,
+    ) -> Result<Account, AppError> {
+        self.create_of_kind(name, config_dir, AccountKind::Claude, commands)
+            .await
+    }
+
+    /// Like [`create`](Self::create) for an account of `kind`, which stays as it is.
+    pub async fn create_of_kind(
+        &self,
+        name: &str,
+        config_dir: Option<&str>,
+        kind: AccountKind,
         commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
         let name = AccountName::parse(name).map_err(|error| invalid(&error))?;
@@ -331,7 +365,8 @@ impl AccountService {
             dir,
             position,
             self.clock.now(),
-        );
+        )
+        .of_kind(kind);
         let change = self.repository.insert(&account).await?;
         self.signal.notify(&change);
         Ok(account)
@@ -401,11 +436,7 @@ impl AccountService {
             .delete(id, expected, self.clock.now())
             .await?;
         self.signal.notify(&change);
-        for reference in Self::token_refs(id, &current) {
-            if let Err(error) = self.secrets.delete(&reference).await {
-                tracing::warn!(account = %current.slug(), code = error.code(), "token left in the secret store");
-            }
-        }
+        self.drop_legacy_token(&current).await;
         self.locks.lock().remove(&id);
         Ok(())
     }
@@ -417,27 +448,8 @@ impl AccountService {
         token: &str,
         expected: Version,
     ) -> Result<Account, AppError> {
-        let token = RunToken::parse(token).map_err(|error| invalid(&error))?;
-        let _guard = self.lock(id).await;
-        let current = self.current(id, expected).await?;
-        let reference = token_key(id);
-        let previous = self.secrets.get(&reference).await?;
-        self.secrets
-            .put(&reference, &SecretValue::new(token.expose()))
-            .await?;
-        let Some(next) = current.with_token_ref(Some(reference.clone()), self.clock.now()) else {
-            return Ok(current);
-        };
-        match self.repository.update(&next, expected).await {
-            Ok(change) => {
-                self.signal.notify(&change);
-                Ok(next)
-            }
-            Err(error) => {
-                self.restore(&reference, previous).await;
-                Err(error)
-            }
-        }
+        self.set_secret(id, SecretPurpose::RunToken, token, expected)
+            .await
     }
 
     /// Forgets the token; runs use the login in the account's folder again.
@@ -446,34 +458,100 @@ impl AccountService {
         id: Id<Account>,
         expected: Version,
     ) -> Result<Account, AppError> {
+        self.clear_secret(id, SecretPurpose::RunToken, expected)
+            .await
+    }
+
+    /// Seals a secret of the account in the vault; the account row moves in the same transaction.
+    pub async fn set_secret(
+        &self,
+        id: Id<Account>,
+        purpose: SecretPurpose,
+        value: &str,
+        expected: Version,
+    ) -> Result<Account, AppError> {
+        let plaintext = Zeroizing::new(match purpose {
+            SecretPurpose::RunToken => RunToken::parse(value)
+                .map_err(|error| invalid(&error))?
+                .expose()
+                .to_owned(),
+            SecretPurpose::ApiKey | SecretPurpose::OauthCredentials => {
+                return Err(purpose_unsupported(purpose));
+            }
+        });
         let _guard = self.lock(id).await;
         let current = self.current(id, expected).await?;
-        let key = token_key(id);
-        let previous = self.secrets.get(&key).await?;
-        // the secret goes first; a failing store leaves the account as it was
-        for reference in Self::token_refs(id, &current) {
-            self.secrets.delete(&reference).await?;
+        if current.kind() != AccountKind::Claude {
+            return Err(kind_without(current.kind(), purpose));
         }
-        let Some(next) = current.with_token_ref(None, self.clock.now()) else {
-            return Ok(current);
-        };
-        match self.repository.update(&next, expected).await {
-            Ok(change) => {
+        let next = current
+            .secret_changed(self.clock.now())
+            .with_sealed_run_token(true)
+            .without_token_ref();
+        match self
+            .vault
+            .put(&next, purpose, plaintext.as_bytes(), expected)
+            .await?
+        {
+            SecretWrite::Applied(change) => {
                 self.signal.notify(&change);
+                self.drop_legacy_token(&current).await;
                 Ok(next)
             }
-            Err(error) => {
-                self.restore(&key, previous).await;
-                Err(error)
+            SecretWrite::Stale | SecretWrite::Absent => {
+                Err(AppError::version_conflict("account", id))
             }
+            SecretWrite::NoAccount => Err(not_found(id)),
         }
     }
 
-    /// The token runs of this account start with; none when the account has no token.
+    /// Removes a secret of the account, and with it a run token still in the platform store.
+    pub async fn clear_secret(
+        &self,
+        id: Id<Account>,
+        purpose: SecretPurpose,
+        expected: Version,
+    ) -> Result<Account, AppError> {
+        if purpose != SecretPurpose::RunToken {
+            return Err(purpose_unsupported(purpose));
+        }
+        let _guard = self.lock(id).await;
+        let current = self.current(id, expected).await?;
+        let next = current
+            .secret_changed(self.clock.now())
+            .with_sealed_run_token(false)
+            .without_token_ref();
+        let account = if self.vault.has(id, purpose).await? {
+            match self.vault.delete(&next, purpose, expected).await? {
+                SecretWrite::Applied(change) => {
+                    self.signal.notify(&change);
+                    next
+                }
+                SecretWrite::Stale | SecretWrite::Absent => {
+                    return Err(AppError::version_conflict("account", id));
+                }
+                SecretWrite::NoAccount => return Err(not_found(id)),
+            }
+        } else if current.token_ref().is_some() {
+            let change = self.repository.update(&next, expected).await?;
+            self.signal.notify(&change);
+            next
+        } else {
+            current.clone()
+        };
+        self.drop_legacy_token(&current).await;
+        Ok(account)
+    }
+
+    /// The token runs start with, from the vault or else the platform store; none without one.
     pub async fn run_token(&self, id: Id<Account>) -> Result<Option<SecretValue>, AppError> {
         let account = self.get(id).await?;
         if !account.enabled() {
             return Err(unavailable(account.slug(), "it is disabled"));
+        }
+        if let Some(token) = self.vault.reveal(&account, SecretPurpose::RunToken).await? {
+            let text = std::str::from_utf8(token.expose()).map_err(AppError::internal)?;
+            return Ok(Some(SecretValue::new(text)));
         }
         let Some(reference) = account.token_ref() else {
             return Ok(None);
@@ -487,8 +565,8 @@ impl AccountService {
         }
     }
 
-    /// Every key an account's token may sit under: the one by id, and the row's own reference.
-    fn token_refs(id: Id<Account>, account: &Account) -> Vec<String> {
+    /// Every key an old run token may sit under: the one by id, and the row's own reference.
+    fn legacy_refs(id: Id<Account>, account: &Account) -> Vec<String> {
         let key = token_key(id);
         match account.token_ref() {
             Some(reference) if reference != key => vec![key, reference.to_owned()],
@@ -496,17 +574,12 @@ impl AccountService {
         }
     }
 
-    /// Puts a secret back as it was before a change failing afterwards.
-    async fn restore(&self, reference: &str, previous: Option<SecretValue>) {
-        let undone = match previous {
-            Some(value) => self.secrets.put(reference, &value).await,
-            None => self.secrets.delete(reference).await,
-        };
-        if let Err(error) = undone {
-            tracing::warn!(
-                code = error.code(),
-                "token not restored in the secret store"
-            );
+    /// Deletes a run token left in the platform store; a failure leaves only the stale entry.
+    async fn drop_legacy_token(&self, account: &Account) {
+        for reference in Self::legacy_refs(account.id(), account) {
+            if let Err(error) = self.secrets.delete(&reference).await {
+                tracing::warn!(account = %account.slug(), code = error.code(), "token left in the secret store");
+            }
         }
     }
 

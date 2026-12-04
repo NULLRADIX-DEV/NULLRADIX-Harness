@@ -1,9 +1,9 @@
 //! Port to the sealed secrets kept beside their accounts in the database.
 
 use async_trait::async_trait;
-use nullradix_domain::{Account, Id, Version};
+use nullradix_domain::{Account, Id, Timestamp, Version};
 
-use super::vault::{KeyVersion, Sealed, SecretPurpose};
+use super::vault::{KeyVersion, Sealed, SecretPurpose, VaultId};
 use crate::{AppError, Change};
 
 /// A sealed secret with the version of the data key that sealed it.
@@ -11,6 +11,15 @@ use crate::{AppError, Change};
 pub struct StoredSecret {
     pub key_version: KeyVersion,
     pub sealed: Sealed,
+}
+
+/// The one row that names the data key of the database and proves the key right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultRecord {
+    pub vault_id: VaultId,
+    pub key_version: KeyVersion,
+    pub canary: Sealed,
+    pub created_at: Timestamp,
 }
 
 /// How a write guarded by the account version ended.
@@ -49,7 +58,7 @@ pub trait SecretRepository: Send + Sync {
         purpose: SecretPurpose,
     ) -> Result<bool, AppError>;
 
-    /// Stores the secret and moves the row to `next` if the row has version `expected`.
+    /// Stores the secret and moves the row to `next` (token reference too) at version `expected`.
     async fn put_secret(
         &self,
         next: &Account,
@@ -65,6 +74,15 @@ pub trait SecretRepository: Send + Sync {
         purpose: SecretPurpose,
         expected: Version,
     ) -> Result<SecretWrite, AppError>;
+
+    /// The vault row, none before the first secret.
+    async fn vault(&self) -> Result<Option<VaultRecord>, AppError>;
+
+    /// Writes the vault row unless there is one; returns the row that stands.
+    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultRecord, AppError>;
+
+    /// Whether any account holds a sealed secret.
+    async fn has_any_secret(&self) -> Result<bool, AppError>;
 
     /// Every account with a token reference, and whether its run token is sealed already.
     async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError>;

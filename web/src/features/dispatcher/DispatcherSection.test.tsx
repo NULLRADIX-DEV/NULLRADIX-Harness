@@ -25,6 +25,7 @@ const account = (slug: string, name: string, enabled = true) => ({
   fallback: false,
   limitFiveHour: null,
   limitWeek: null,
+  kind: 'claude',
   hasRunToken: false,
   createdAt: 1,
   updatedAt: 1,
