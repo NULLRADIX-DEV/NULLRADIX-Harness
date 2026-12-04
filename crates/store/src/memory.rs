@@ -285,10 +285,7 @@ fn marked(text: String) -> Option<String> {
 /// A body hit read from the text after front matter, else from the description; else none.
 fn body_snippet(body: &str) -> Option<String> {
     // the marks must not hide a fence or a key from the front matter reader
-    let plain: String = body
-        .chars()
-        .filter(|letter| *letter != MATCH_START && *letter != MATCH_END)
-        .collect();
+    let plain = without_marks(body);
     let (_, plain_rest) = SourceFrontMatter::split(&plain);
     let rest_at = marked_offset(body, plain.len() - plain_rest.len());
     let rest = &body[rest_at..];
@@ -296,11 +293,50 @@ fn body_snippet(body: &str) -> Option<String> {
         return Some(window(rest));
     }
     // a hit in any other front matter line, such as the name, shows nothing
-    let (front, _) = SourceFrontMatter::split(body);
+    let keyed = keys_without_marks(&body[..rest_at]);
+    let (front, _) = SourceFrontMatter::split(&keyed);
     front
         .description()
         .filter(|description| description.contains(MATCH_START))
         .map(|description| window(&description))
+}
+
+/// The front matter block with no mark in a fence or a key; the values keep their marks.
+fn keys_without_marks(block: &str) -> String {
+    block
+        .split_inclusive('\n')
+        .map(line_without_key_marks)
+        .collect()
+}
+
+/// A line whose fence or key, in the places the front matter reader looks, carries no marks.
+fn line_without_key_marks(line: &str) -> String {
+    let plain = without_marks(line);
+    if matches!(plain.trim_end(), "---" | "...") {
+        return plain;
+    }
+    let Some((key, value)) = line.split_once(':') else {
+        return line.to_owned();
+    };
+    let key_plain = without_marks(key);
+    // only a top level key or an indented `description` is read by key; text of a block is not
+    if key_plain.starts_with(char::is_whitespace) && key_plain.trim() != "description" {
+        return line.to_owned();
+    }
+    // a hit that runs on from the key into the value keeps its mark in the value
+    let open = key.matches(MATCH_START).count() > key.matches(MATCH_END).count();
+    let reopen = if open {
+        MATCH_START.to_string()
+    } else {
+        String::new()
+    };
+    format!("{key_plain}:{reopen}{value}")
+}
+
+fn without_marks(text: &str) -> String {
+    text.chars()
+        .filter(|letter| *letter != MATCH_START && *letter != MATCH_END)
+        .collect()
 }
 
 /// The byte offset in marked text where the text without marks has used `plain` bytes.

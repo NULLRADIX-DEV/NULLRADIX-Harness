@@ -295,7 +295,7 @@ async fn a_hit_in_the_body_after_the_front_matter_shows_body_text_only() {
     assert!(snippet.contains("\u{2}axolotl\u{3}"), "{snippet:?}");
     assert!(!snippet.contains("---"), "{snippet:?}");
     assert!(!snippet.contains("name:"), "{snippet:?}");
-    assert!(!snippet.contains("quokka"), "{snippet:?}");
+    assert!(!snippet.contains("Quokka"), "{snippet:?}");
 }
 
 async fn create_plain(fx: &Fixture, body: &str) {
@@ -357,6 +357,66 @@ async fn a_hit_in_a_block_scalar_description_shows_its_text() {
     assert!(snippet.contains("\u{2}platypus\u{3}"), "{snippet:?}");
     assert!(!snippet.contains("description:"), "{snippet:?}");
     assert!(!snippet.contains("type:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_term_that_is_inside_the_description_key_still_shows_the_description_hit() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: Run the build script first\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "script").await.unwrap();
+    assert!(
+        snippet.contains("build \u{2}script\u{3} first"),
+        "{snippet:?}"
+    );
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("des"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_term_that_is_inside_the_key_of_a_block_scalar_description_shows_its_hit() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: >-\n  Folded text about\n  the motion habit\ntype: x\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "tion").await.unwrap();
+    assert!(snippet.contains("mo\u{2}tion\u{3} habit"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("type:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_term_that_is_inside_a_metadata_description_key_shows_the_description_hit() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\nmetadata:\n  description: Run the build script first\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "script").await.unwrap();
+    assert!(
+        snippet.contains("build \u{2}script\u{3} first"),
+        "{snippet:?}"
+    );
+    assert!(!snippet.contains("metadata"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_hit_in_the_description_and_the_body_shows_the_body_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: Run the build script first\n---\nThe body has a script too.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "script").await.unwrap();
+    assert!(snippet.contains("a \u{2}script\u{3} too"), "{snippet:?}");
+    assert!(!snippet.contains("build"), "{snippet:?}");
 }
 
 #[tokio::test]
