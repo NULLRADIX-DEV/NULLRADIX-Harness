@@ -43,6 +43,7 @@ export function entry(overrides: Partial<Memory> = {}): Memory {
 
 export const LIST = '/api/v1/memory';
 export const DETAIL = `/api/v1/memory/${ENTRY_ID}`;
+export const COUNTS = '/api/v1/memory/counts';
 
 export function page(items: MemorySummary[], next: string | null = null) {
   return json(200, { items, more: next !== null, next });
@@ -59,6 +60,7 @@ export function memoryServer(routes: Record<string, Handler> = {}) {
       }),
     'GET /api/v1/boards': () => json(200, { items: [board()] }),
     [`GET ${LIST}`]: () => page([summary()]),
+    [`GET ${COUNTS}`]: () => json(200, { items: [] }),
     [`GET ${DETAIL}`]: () => json(200, entry()),
     ...routes,
   });

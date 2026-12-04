@@ -39,7 +39,15 @@ export function MemoryEditForm({ memory, onDone }: { memory: Memory; onDone: () 
   }
 
   return (
-    <form className="mem-edit" aria-label="Edit the entry" onSubmit={submit}>
+    <form
+      className="mem-edit"
+      aria-label="Edit the entry"
+      onSubmit={submit}
+      onKeyDown={(event) => {
+        // the page closes the entry on Escape, which would drop the unsaved edit
+        if (event.key === 'Escape') event.stopPropagation();
+      }}
+    >
       <MemoryFields
         draft={draft}
         problem={update.error}

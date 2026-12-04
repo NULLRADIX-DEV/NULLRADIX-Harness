@@ -8,10 +8,13 @@ import { Snippet, snippetParts } from './snippet';
 export function MemoryRow({
   entry,
   selected,
+  showArea,
   onOpen,
 }: {
   entry: MemorySummary;
   selected: boolean;
+  // names the area of the entry, for a list that spans several
+  showArea: boolean;
   onOpen: (id: string) => void;
 }) {
   const { main, muted } = rowText(entry);
@@ -51,6 +54,7 @@ export function MemoryRow({
           )}
         </span>
         <span className="mem-row-side">
+          {showArea && <span className="mem-row-area">{entry.projectKey ?? 'General'}</span>}
           <Badge size="sm">{KIND_LABELS[entry.kind]}</Badge>
           {entry.always && (
             <Badge size="sm" tone="accent" title="Goes into every run prompt of its scope">

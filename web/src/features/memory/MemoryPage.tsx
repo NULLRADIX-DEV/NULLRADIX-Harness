@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { COUNT_CAP, formatCount } from '../../app/layout/navCounts';
 import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
@@ -23,6 +23,16 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
   { value: 'code', label: 'Code' },
 ];
+
+const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
+
+// A field that takes typed text: Escape there is not meant for the page.
+function isTextEntry(target: EventTarget): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
 
 export function MemoryPage() {
   const { view, setView, filter, setFilter, entryId, openEntry } = useMemoryRoute();
@@ -51,6 +61,33 @@ export function MemoryPage() {
     const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-memory-id]') ?? []);
     (rows.find((row) => row.dataset['memoryId'] === id) ?? list.current)?.focus();
   }, [entryId]);
+
+  // Up and Down move over the rows in the order they show, and stop at the first and the last.
+  function onListKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const step = ARROW_STEPS[event.key];
+    const from =
+      event.target instanceof HTMLElement ? event.target.closest('[data-memory-id]') : null;
+    if (step === undefined || from === null || event.altKey || event.ctrlKey || event.metaKey)
+      return;
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-memory-id]') ?? []);
+    const next =
+      rows[Math.min(rows.length - 1, Math.max(0, rows.indexOf(from as HTMLElement) + step))];
+    event.preventDefault();
+    next?.focus();
+  }
+
+  // the focus goes back to the row of the entry once it is closed
+  function closeEntry(id: string) {
+    leaving.current = { id };
+    openEntry(null);
+  }
+
+  // Escape closes the open entry; a text field, the edit form, a dialog or a menu keeps its own.
+  function onLayoutKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || entryId === null || event.defaultPrevented) return;
+    if (isTextEntry(event.target)) return;
+    closeEntry(entryId);
+  }
 
   // a new entry starts in the scope of the area the person is in
   const initial: Partial<MemoryDraft> =
@@ -98,15 +135,24 @@ export function MemoryPage() {
         />
       </div>
       <div className="mem-body">
-        <MemoryAreas project={filter.project} onChoose={chooseArea} />
+        <MemoryAreas project={filter.project} state={filter.state} onChoose={chooseArea} />
         <div className="mem-main">
           {view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />
           ) : (
             <>
               <MemoryFilters filter={filter} onChange={setFilter} />
-              <div className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}>
-                <section ref={list} tabIndex={-1} className="mem-list" aria-label="Memory list">
+              <div
+                className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}
+                onKeyDown={onLayoutKeyDown}
+              >
+                <section
+                  ref={list}
+                  tabIndex={-1}
+                  className="mem-list"
+                  aria-label="Memory list"
+                  onKeyDown={onListKeyDown}
+                >
                   <Tabs
                     label="State"
                     tabs={tabs}
@@ -124,8 +170,7 @@ export function MemoryPage() {
                     key={entryId}
                     id={entryId}
                     onClose={() => {
-                      leaving.current = { id: entryId };
-                      openEntry(null);
+                      closeEntry(entryId);
                     }}
                     onDeleted={() => {
                       leaving.current = { id: null };

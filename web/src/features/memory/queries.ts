@@ -8,7 +8,7 @@ import { api, type components } from '../../shared/api/client';
 import { unwrap, unwrapEmpty } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
-import { NO_FILTER, type MemoryFilter } from './filter';
+import { NO_FILTER, searchesAllAreas, type MemoryFilter } from './filter';
 
 export type Memory = components['schemas']['MemoryDto'];
 export type MemorySummary = components['schemas']['MemorySummaryDto'];
@@ -27,31 +27,35 @@ export const memoryKeys = {
   all: ['memory'] as const,
   lists: () => [...memoryKeys.all, 'list'] as const,
   list: (filter: MemoryFilter, limit: number) => [...memoryKeys.lists(), filter, limit] as const,
+  counts: (state: MemoryState) => [...memoryKeys.all, 'counts', state] as const,
   detail: (id: string) => [...memoryKeys.all, 'detail', id] as const,
   proposed: () => [...memoryKeys.all, 'proposed'] as const,
   proposedIn: (project: string, board: string) =>
     [...memoryKeys.all, 'proposed-in', project, board] as const,
 };
 
-// Deleting a board or a project deletes the entries of its scope.
+// Deleting a board or a project deletes its entries; lists and area counts share the prefix.
 export const memoryLive: ChangeRegistry = {
   memory: [memoryKeys.all],
   board: [memoryKeys.all],
   project: [memoryKeys.all],
 };
 
-// The list filter as the daemon takes it: General is the global scope, a board narrows a project.
+// The filter as the daemon takes it: General is global scope; a search in all areas names none.
 function listQuery(filter: MemoryFilter, limit: number) {
   const tag = filter.tag.trim().toLowerCase();
+  const everywhere = searchesAllAreas(filter);
   return {
     state: filter.state,
     limit,
     ...(filter.q === '' ? {} : { q: filter.q }),
     ...(filter.kind === '' ? {} : { kind: filter.kind }),
     ...(tag === '' ? {} : { tag }),
-    ...(filter.project === '' ? { scope: 'global' as const } : {}),
-    ...(filter.project !== '' && filter.board === '' ? { project: filter.project } : {}),
-    ...(filter.project !== '' && filter.board !== '' ? { board: filter.board } : {}),
+    ...(!everywhere && filter.project === '' ? { scope: 'global' as const } : {}),
+    ...(!everywhere && filter.project !== '' && filter.board === ''
+      ? { project: filter.project }
+      : {}),
+    ...(!everywhere && filter.project !== '' && filter.board !== '' ? { board: filter.board } : {}),
   };
 }
 
@@ -72,6 +76,19 @@ export function memoryListQuery(filter: MemoryFilter, limit = PAGE_SIZE) {
         }),
       ),
     getNextPageParam: (page) => page.next ?? undefined,
+  });
+}
+
+// Entries of a state by project key, General under ''; an area without entries is not in it.
+export function memoryCountsQuery(state: MemoryState) {
+  return queryOptions({
+    queryKey: memoryKeys.counts(state),
+    queryFn: async () => {
+      const counts = unwrap(
+        await api.GET('/api/v1/memory/counts', { params: { query: { state } } }),
+      );
+      return new Map(counts.items.map((item) => [item.projectKey ?? '', item.count]));
+    },
   });
 }
 
