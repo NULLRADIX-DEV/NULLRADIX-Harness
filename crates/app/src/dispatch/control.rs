@@ -48,6 +48,11 @@ pub(super) fn dispatcher_paused() -> AppError {
     )
 }
 
+/// The refusal of a start when no Claude account is free; `reason` is the text of the choice.
+pub(super) fn no_account_free(reason: String) -> AppError {
+    AppError::conflict("dispatch-no-account", reason)
+}
+
 /// The refusal of a move that would start a run while one holds the ticket.
 fn run_under_way(record: &TicketRecord, what: &str) -> AppError {
     AppError::conflict(
@@ -301,9 +306,7 @@ impl DispatcherService {
                 Err(AppError::invalid("work-not-ready", reason))
             }
             StartOutcome::FolderBusy(reason) => Err(AppError::conflict("work-folder-busy", reason)),
-            StartOutcome::WaitsForAccount(reason) => {
-                Err(AppError::conflict("dispatch-no-account", reason))
-            }
+            StartOutcome::WaitsForAccount(reason) => Err(no_account_free(reason)),
             StartOutcome::Conflict(reason) => {
                 Err(AppError::conflict("work-start-conflict", reason))
             }

@@ -61,10 +61,6 @@ pub enum PlanTrigger {
     Auto,
 }
 
-fn paused(message: String) -> AppError {
-    AppError::conflict("dispatch-paused", message)
-}
-
 fn running(key: &str) -> AppError {
     AppError::conflict(
         "plan-running",
@@ -284,7 +280,7 @@ impl PlanningRuns {
         {
             AccountPick::Picked(chosen) => chosen,
             AccountPick::Waiting { reason, .. } => {
-                return Err(paused(format!("no Claude account is free - {reason}")));
+                return Err(super::control::no_account_free(reason));
             }
         };
         let agent = agent_of(&text);
@@ -900,7 +896,9 @@ impl PlanningRuns {
                     report.errors.push(format!("{key}: {}", error.message()));
                 }
                 // a busy account or a pause ends the round without blaming anything
-                Err(error) if error.code() == "dispatch-paused" => break,
+                Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
+                    break;
+                }
                 Err(error) => {
                     self.suspend(context.now, &key, &error, report).await?;
                     break;

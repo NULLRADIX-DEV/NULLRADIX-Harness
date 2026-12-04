@@ -759,7 +759,7 @@ pub(crate) struct ResearchRunPath {
             headers(("Location" = String, description = "URL of the run"))),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Researching already, or the dispatcher is paused or has no account free", body = Problem),
+        (status = 409, description = "`research-running`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free)", body = Problem),
         (status = 422, description = "The question is not open or has no board with a repository", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
@@ -794,7 +794,7 @@ pub(crate) struct PlanRunPath {
             headers(("Location" = String, description = "URL of the run"))),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Planning already, claimed by another agent, or the dispatcher is paused or has no account free", body = Problem),
+        (status = 409, description = "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free)", body = Problem),
         (status = 422, description = "The ticket cannot be planned now: its status, an open question, another run or no board with a repository", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
@@ -855,7 +855,7 @@ pub(crate) struct WorkRunPath {
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: tokens and agents may not start work by hand", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`", body = Problem),
+        (status = 409, description = "`dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict`", body = Problem),
         (status = 422, description = "`work-not-ready`: the ticket is not planned or lacks a plan, handbook or acceptance, or its board has no repository", body = Problem),
         (status = 503, description = "`work-start-failed`: the runner could not start it or the daemon shuts down", body = Problem),
     )

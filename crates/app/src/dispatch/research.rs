@@ -65,10 +65,6 @@ pub enum ResearchTrigger {
     Auto,
 }
 
-fn paused(message: String) -> AppError {
-    AppError::conflict("dispatch-paused", message)
-}
-
 fn not_open(key: &QuestionKey) -> AppError {
     AppError::invalid(
         "question-not-open",
@@ -211,9 +207,7 @@ impl ResearchRuns {
                 let now = self.parts.clock.now();
                 let state = self.parts.state.get().await?;
                 if state.paused_until(now).is_some() {
-                    return Err(paused(String::from(
-                        "the dispatcher is paused - resume it or wait for the pause to end",
-                    )));
+                    return Err(super::control::dispatcher_paused());
                 }
                 self.start(key, ResearchTrigger::Manual, 1, &config).await
             })
@@ -328,7 +322,7 @@ impl ResearchRuns {
         {
             AccountPick::Picked(chosen) => chosen,
             AccountPick::Waiting { reason, .. } => {
-                return Err(paused(format!("no Claude account is free - {reason}")));
+                return Err(super::control::no_account_free(reason));
             }
         };
         let (run, path) = self.launch(&text, &root, trigger, &choice, &chosen).await?;
@@ -983,7 +977,9 @@ impl ResearchRuns {
                 Ok(None)
             }
             // a busy account or a pause ends the round without blaming anything
-            Err(error) if error.code() == "dispatch-paused" => Err(error),
+            Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
+                Err(error)
+            }
             Err(error) => {
                 self.suspend(context.now, key, &error, report).await?;
                 Err(error)

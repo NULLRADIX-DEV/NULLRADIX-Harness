@@ -1202,7 +1202,7 @@ pub(crate) async fn update_ticket(
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (also when no account is free for a plan run), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`", body = Problem),
+        (status = 409, description = "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict`", body = Problem),
         (status = 422, description = "The move is invalid, or from a person moving into In Planning: `plan-not-possible`, `plan-waiting-person`, `plan-waiting-question` or `plan-no-repo`; into In Progress: `work-not-ready`", body = Problem),
         (status = 503, description = "From a person moving into In Planning or In Progress: the runner could not start the run (`runner-failed`, or `work-start-failed` for the work)", body = Problem),
     )

@@ -10233,3 +10233,111 @@ async fn a_move_into_in_progress_that_fails_after_the_claim_counts_an_attempt_an
         ]
     );
 }
+
+impl Fixture {
+    /// Two accounts, both full: the first by its five hours, the second by its week.
+    async fn with_no_account_free(&self) -> Vec<Account> {
+        let accounts = self.with_accounts(&["Max", "Pro"]).await;
+        self.limits
+            .set(accounts[0].id(), 95, 10, Fixture::resets_in(3));
+        self.limits
+            .set(accounts[1].id(), 20, 91, Fixture::resets_in(5));
+        accounts
+    }
+
+    /// Room on both accounts again.
+    fn free_the_accounts(&self, accounts: &[Account]) {
+        for account in accounts {
+            self.limits.set(account.id(), 10, 10, Fixture::resets_in(4));
+        }
+    }
+}
+
+/// What a start says when no account is free: one text, the reason of the account choice.
+fn assert_no_account_free(error: &AppError) {
+    assert_eq!(error.code(), "dispatch-no-account");
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+    let message = error.message();
+    assert!(
+        message.starts_with("no account free (default: disabled; max: full"),
+        "{message}"
+    );
+    assert!(!message.contains("Claude account"), "{message}");
+}
+
+#[tokio::test]
+async fn a_plan_start_with_no_account_free_says_so_once_and_leaves_the_ticket() {
+    let f = fixture().await;
+    f.with_no_account_free().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    let before = f.record(&key).await;
+    let error = f.dispatcher.service.start_planning(&key).await.unwrap_err();
+    assert_no_account_free(&error);
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.plan_runs(&key).await.is_empty());
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn a_move_into_in_planning_with_no_account_free_says_so_and_moves_nothing() {
+    let f = fixture().await;
+    f.with_no_account_free().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    let before = f.record(&key).await;
+    let error = f
+        .move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap_err();
+    assert_no_account_free(&error);
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.plan_runs(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn automatic_planning_with_no_account_free_waits_without_pausing_itself() {
+    let f = fixture().await;
+    let accounts = f.with_no_account_free().await;
+    f.auto_planning(5).await;
+    assert!(f.dispatcher.pass.run().await.planned.is_empty());
+    f.advance(1);
+    let key = f.unplanned("Plan me", None).await;
+    let report = f.dispatcher.pass.run().await;
+    // a busy account is no fault of the ticket and no environment fault: nothing is marked
+    assert!(
+        report.planned.is_empty() && report.errors.is_empty(),
+        "{report:?}"
+    );
+    assert!(f.plan_runs(&key).await.is_empty());
+    f.free_the_accounts(&accounts);
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.planned, [key], "{report:?}");
+}
+
+#[tokio::test]
+async fn a_research_start_with_no_account_free_says_so() {
+    let f = fixture().await;
+    f.with_no_account_free().await;
+    let key = f.open_question("Which database?").await;
+    let error = f.dispatcher.service.start_research(&key).await.unwrap_err();
+    assert_no_account_free(&error);
+    assert!(f.research_runs(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn automatic_research_with_no_account_free_waits_without_pausing_itself() {
+    let f = fixture().await;
+    let accounts = f.with_no_account_free().await;
+    f.auto_research(5, 5).await;
+    f.dispatcher.pass.run().await;
+    f.advance(1);
+    let key = f.open_question("Which database?").await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(
+        report.research.is_empty() && report.errors.is_empty(),
+        "{report:?}"
+    );
+    let research = f.dispatcher.service.overview(None).await.unwrap().research;
+    assert_eq!(research.automation.retry_at, None);
+    f.free_the_accounts(&accounts);
+    assert_eq!(f.dispatcher.pass.run().await.research, [key]);
+}
