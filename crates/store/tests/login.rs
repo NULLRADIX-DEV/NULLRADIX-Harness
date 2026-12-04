@@ -10,6 +10,7 @@ use nullradix_app::login::{
     LoginProcess, LoginRunner, LoginService, LoginSpec, LoginState, LoginStatus,
 };
 use nullradix_app::secrets::MemorySecretStore;
+use nullradix_app::secrets::testing::memory_vault;
 use nullradix_app::usage::{ClaudeLogins, LoginRead};
 use nullradix_app::{AppError, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{Account, AccountSlug, ConfigDir};
@@ -128,6 +129,7 @@ async fn fixture_with(timeout: Option<Duration>) -> Fixture {
     let accounts = Arc::new(AccountService::new(
         store.clone(),
         Arc::new(MemorySecretStore::new()),
+        memory_vault(store.clone()),
         Arc::new(Folders),
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),

@@ -56,6 +56,7 @@ const account: Account = {
   fallback: false,
   limitFiveHour: null,
   limitWeek: null,
+  kind: 'claude',
   hasRunToken: false,
   createdAt: 1,
   updatedAt: 1,

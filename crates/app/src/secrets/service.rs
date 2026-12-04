@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use nullradix_domain::{Account, AccountKind, Id};
+use nullradix_domain::{Account, AccountKind, Id, Version};
 use parking_lot::Mutex;
 
-use super::repository::{SecretRepository, StoredSecret, VaultRecord};
+use super::repository::{SecretRepository, SecretWrite, StoredSecret, VaultRecord};
 use super::secret_store_failed;
 use super::vault::{
     DataKey, DataKeyProvider, KeyError, KeyVersion, MAX_PLAINTEXT_LEN, Plaintext, SecretContext,
@@ -157,6 +157,54 @@ impl SecretVault {
             key_version: stored.key_version,
         };
         open(&loaded.key, &context, &stored.sealed).map_err(vault_failed)
+    }
+
+    /// Seals `plaintext` for the account `next` and stores it with the row in one transaction.
+    pub async fn put(
+        &self,
+        next: &Account,
+        purpose: SecretPurpose,
+        plaintext: &[u8],
+        expected: Version,
+    ) -> Result<SecretWrite, AppError> {
+        let stored = self
+            .seal(next.id(), next.kind(), purpose, plaintext)
+            .await?;
+        self.repository
+            .put_secret(next, purpose, &stored, expected)
+            .await
+    }
+
+    /// The opened secret of an account; none when it has none.
+    pub async fn reveal(
+        &self,
+        account: &Account,
+        purpose: SecretPurpose,
+    ) -> Result<Option<Plaintext>, AppError> {
+        let Some(stored) = self.repository.get_secret(account.id(), purpose).await? else {
+            return Ok(None);
+        };
+        self.open(account.id(), account.kind(), purpose, &stored)
+            .await
+            .map(Some)
+    }
+
+    pub async fn has(
+        &self,
+        account: Id<Account>,
+        purpose: SecretPurpose,
+    ) -> Result<bool, AppError> {
+        self.repository.has_secret(account, purpose).await
+    }
+
+    /// Removes the secret and moves the row to `next` in one transaction.
+    pub async fn delete(
+        &self,
+        next: &Account,
+        purpose: SecretPurpose,
+        expected: Version,
+    ) -> Result<SecretWrite, AppError> {
+        self.repository.delete_secret(next, purpose, expected).await
     }
 
     /// Whether secrets can be sealed and opened now; creates and changes nothing.

@@ -12,7 +12,7 @@ use sqlx::SqliteConnection;
 use crate::error::database;
 use crate::{Store, StoreError, accounts, change_feed};
 
-/// Writes the account row as `next` if it still has version `expected`; `Some` is the refusal.
+/// Writes version, time and token reference of `next` at version `expected`; `Some` is the refusal.
 async fn move_account(
     connection: &mut SqliteConnection,
     next: &Account,
@@ -23,9 +23,11 @@ async fn move_account(
     let updated_at = next.updated_at().as_millis();
     let expected = expected.value();
     let moved = sqlx::query!(
-        "UPDATE claude_accounts SET version = ?, updated_at = ? WHERE id = ? AND version = ?",
+        "UPDATE claude_accounts SET version = ?, updated_at = ?, token_secret_ref = ?
+         WHERE id = ? AND version = ?",
         version,
         updated_at,
+        next.token_ref(),
         id,
         expected,
     )
@@ -812,5 +814,68 @@ mod tests {
         assert!(store.has_any_secret().await.unwrap());
         applied(remove(&store, &max, RUN_TOKEN, 7).await);
         assert!(!store.has_any_secret().await.unwrap());
+    }
+
+    async fn pointed(store: &Store, base: &Account) -> Account {
+        let next = base
+            .with_token_ref(Some(String::from("account-token/x")), at(6))
+            .unwrap();
+        store.update(&next, base.version()).await.unwrap();
+        next
+    }
+
+    #[tokio::test]
+    async fn a_put_and_a_delete_write_the_token_reference_of_the_next_state() {
+        let base = account(1, "max", AccountKind::Claude);
+        let store = store_with(&base).await;
+        let current = pointed(&store, &base).await;
+        let kept = current.secret_changed(at(6));
+        applied(
+            store
+                .put_secret(&kept, RUN_TOKEN, &secret(2, 20), current.version())
+                .await
+                .unwrap(),
+        );
+        let current = stored(&store, &base).await;
+        assert_eq!(current.token_ref(), Some("account-token/x"));
+        let next = current.secret_changed(at(7)).without_token_ref();
+        let write = store
+            .put_secret(&next, RUN_TOKEN, &secret(1, 20), current.version())
+            .await
+            .unwrap();
+        applied(write);
+        let after_put = stored(&store, &base).await;
+        assert_eq!(after_put.token_ref(), None);
+        assert_eq!(after_put.version(), current.version().next());
+
+        let again = pointed(&store, &after_put).await;
+        let next = again.secret_changed(at(9)).without_token_ref();
+        applied(
+            store
+                .delete_secret(&next, RUN_TOKEN, again.version())
+                .await
+                .unwrap(),
+        );
+        let after_delete = stored(&store, &base).await;
+        assert_eq!(after_delete.token_ref(), None);
+        assert!(!store.has_secret(base.id(), RUN_TOKEN).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_stale_write_leaves_the_token_reference_as_it_was() {
+        let base = account(1, "max", AccountKind::Claude);
+        let store = store_with(&base).await;
+        let current = pointed(&store, &base).await;
+        let next = current.secret_changed(at(7)).without_token_ref();
+        let stale = store
+            .put_secret(&next, RUN_TOKEN, &secret(1, 20), base.version())
+            .await
+            .unwrap();
+        assert_eq!(stale, SecretWrite::Stale);
+        assert_eq!(
+            stored(&store, &base).await.token_ref(),
+            Some("account-token/x")
+        );
+        assert_eq!(rows(&store).await, 0);
     }
 }

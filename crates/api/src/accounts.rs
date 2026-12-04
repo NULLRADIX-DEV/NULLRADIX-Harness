@@ -7,7 +7,7 @@ use nullradix_app::AppError;
 use nullradix_app::accounts::AccountPatch;
 use nullradix_app::auth::Principal;
 use nullradix_app::dispatch::accounts::AccountPause;
-use nullradix_domain::{Account, Id};
+use nullradix_domain::{Account, AccountKind, Id};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -16,7 +16,36 @@ use crate::auth::{AgentContext, command_writer};
 use crate::tickets::present;
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
-/// A Claude account as the API shows it; the run token itself never leaves the daemon.
+/// Provider an account belongs to; fixed when the account is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccountKindDto {
+    Claude,
+    Codex,
+    Openrouter,
+}
+
+impl From<AccountKind> for AccountKindDto {
+    fn from(kind: AccountKind) -> Self {
+        match kind {
+            AccountKind::Claude => Self::Claude,
+            AccountKind::Codex => Self::Codex,
+            AccountKind::Openrouter => Self::Openrouter,
+        }
+    }
+}
+
+impl From<AccountKindDto> for AccountKind {
+    fn from(kind: AccountKindDto) -> Self {
+        match kind {
+            AccountKindDto::Claude => Self::Claude,
+            AccountKindDto::Codex => Self::Codex,
+            AccountKindDto::Openrouter => Self::Openrouter,
+        }
+    }
+}
+
+/// An account as the API shows it; its secrets never leave the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountDto {
@@ -24,6 +53,7 @@ pub struct AccountDto {
     /// Short id used in labels such as `account:max` and on the command line.
     pub slug: String,
     pub name: String,
+    pub kind: AccountKindDto,
     /// Claude folder as typed; none for the default account, using the server login.
     pub config_dir: Option<String>,
     pub enabled: bool,
@@ -50,6 +80,7 @@ impl From<Account> for AccountDto {
             id: account.id().as_uuid(),
             slug: account.slug().to_string(),
             name: account.name().as_str().to_owned(),
+            kind: account.kind().into(),
             config_dir: account.config_dir().map(|dir| dir.as_str().to_owned()),
             enabled: account.enabled(),
             fallback: account.fallback(),
@@ -57,7 +88,7 @@ impl From<Account> for AccountDto {
                 .limit_five_hour()
                 .map(|limit| i64::from(limit.percent())),
             limit_week: account.limit_week().map(|limit| i64::from(limit.percent())),
-            has_run_token: account.token_ref().is_some(),
+            has_run_token: account.has_run_token(),
             paused_until: None,
             pause_reason: None,
             created_at: account.created_at().as_millis(),
@@ -98,6 +129,9 @@ pub struct CreateAccount {
     /// An existing Claude folder to take over, such as `~/.mcacc/work`; else a new one is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
+    /// Provider of the account, `claude` when left out; it cannot be changed later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AccountKindDto>,
 }
 
 /// A change of fields; left out fields stay, `null` removes a limit.
@@ -225,7 +259,12 @@ pub(crate) async fn create_account(
         .await?;
     let account = state
         .accounts
-        .create(&input.name, input.config_dir.as_deref(), refusal)
+        .create_of_kind(
+            &input.name,
+            input.config_dir.as_deref(),
+            input.kind.map_or(AccountKind::Claude, AccountKind::from),
+            refusal,
+        )
         .await?;
     crate::claude_theme::resync(&state).await;
     let account = AccountDto::from(account);
@@ -723,6 +762,68 @@ mod tests {
         )
         .await;
         assert_eq!(problem(status, &json), (422, "path-invalid"));
+    }
+
+    #[tokio::test]
+    async fn the_kind_is_chosen_when_creating_and_cannot_be_changed() {
+        let api = test_api().await;
+        let (status, plain) = call(
+            &api,
+            Request::post("/api/v1/accounts"),
+            Some(json!({ "name": "Plain" })),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), plain["kind"].as_str()),
+            (201, Some("claude"))
+        );
+        let (status, router) = call(
+            &api,
+            Request::post("/api/v1/accounts"),
+            Some(json!({ "name": "Router", "kind": "openrouter" })),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), router["kind"].as_str()),
+            (201, Some("openrouter"))
+        );
+        let id = router["id"].as_str().unwrap().to_owned();
+        let (status, bad) = call(
+            &api,
+            Request::post("/api/v1/accounts"),
+            Some(json!({ "name": "Odd", "kind": "gemini" })),
+        )
+        .await;
+        assert_eq!(status, 422, "{bad}");
+        let (status, _) = call(
+            &api,
+            Request::patch(format!("/api/v1/accounts/{id}")),
+            Some(json!({ "version": 1, "kind": "claude" })),
+        )
+        .await;
+        assert_eq!(status, 422);
+        let (_, renamed) = call(
+            &api,
+            Request::patch(format!("/api/v1/accounts/{id}")),
+            Some(json!({ "version": 1, "name": "Router 2" })),
+        )
+        .await;
+        assert_eq!(renamed["kind"], "openrouter");
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        let kinds: Vec<&str> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["claude", "claude", "openrouter"]);
+        let (status, refused) = call(
+            &api,
+            Request::put(format!("/api/v1/accounts/{id}/run-token")),
+            Some(json!({ "token": TOKEN, "version": 2 })),
+        )
+        .await;
+        assert_eq!(problem(status, &refused), (422, "secret-purpose-invalid"));
     }
 
     #[tokio::test]

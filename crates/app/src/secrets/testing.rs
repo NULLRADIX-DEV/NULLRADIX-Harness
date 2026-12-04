@@ -1,9 +1,24 @@
 //! Secret storage doubles for tests; they sit beside `MemorySecretStore`.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 
-use super::{SecretStore, SecretValue, secret_store_failed};
-use crate::AppError;
+use super::repository::SecretRepository;
+use super::service::SecretVault;
+use super::vault::SecretStoreKeys;
+use super::{MemorySecretStore, SecretStore, SecretValue, secret_store_failed};
+use crate::{AppError, SystemClock};
+
+/// A vault over `repository` with its data key in a memory store.
+#[must_use]
+pub fn memory_vault(repository: Arc<dyn SecretRepository>) -> Arc<SecretVault> {
+    Arc::new(SecretVault::new(
+        repository,
+        Arc::new(SecretStoreKeys::new(Arc::new(MemorySecretStore::new()))),
+        Arc::new(SystemClock),
+    ))
+}
 
 fn unreachable_store() -> AppError {
     secret_store_failed(std::io::Error::other("secret store unreachable"))

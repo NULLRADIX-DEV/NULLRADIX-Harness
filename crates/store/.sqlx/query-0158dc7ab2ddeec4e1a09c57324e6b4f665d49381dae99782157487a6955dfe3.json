@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                      limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                      created_at, updated_at, version\n               FROM claude_accounts WHERE id = ?",
+  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                  limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                  EXISTS (SELECT 1 FROM account_secrets\n                          WHERE account_id = claude_accounts.id AND purpose = 'run-token')\n                    AS \"sealed_run_token!: i64\",\n                  created_at, updated_at, version\n           FROM claude_accounts\n           WHERE token_secret_ref IS NOT NULL\n           ORDER BY position, created_at, slug",
   "describe": {
     "columns": [
       {
@@ -125,8 +125,14 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "sealed_run_token!: i64",
         "ordinal": 11,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +143,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +154,7 @@
       },
       {
         "name": "version",
-        "ordinal": 13,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +165,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -175,8 +181,9 @@
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "3321749898f9a770b9aa05aa2a67f61d9862070954942b7e3303ffd6bd442a62"
+  "hash": "0158dc7ab2ddeec4e1a09c57324e6b4f665d49381dae99782157487a6955dfe3"
 }
