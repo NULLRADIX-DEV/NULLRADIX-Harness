@@ -26,6 +26,14 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
 
 const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
 
+// A field that takes typed text: Escape there is not meant for the page.
+function isTextEntry(target: EventTarget): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
+
 export function MemoryPage() {
   const { view, setView, filter, setFilter, entryId, openEntry } = useMemoryRoute();
   const [creating, setCreating] = useState(false);
@@ -74,9 +82,10 @@ export function MemoryPage() {
     openEntry(null);
   }
 
-  // Escape closes the open entry; the edit form, a dialog or a menu that took the key keeps it.
+  // Escape closes the open entry; a text field, the edit form, a dialog or a menu keeps its own.
   function onLayoutKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape' || entryId === null || event.defaultPrevented) return;
+    if (isTextEntry(event.target)) return;
     closeEntry(entryId);
   }
 

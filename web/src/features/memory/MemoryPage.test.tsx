@@ -502,6 +502,21 @@ describe('MemoryPage entry', () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Use pnpm 9');
   });
 
+  it('keeps the note of a proposal when Escape is pressed in it', async () => {
+    memoryServer({
+      [`GET ${DETAIL}`]: () => json(200, entry({ state: 'proposed', origin: 'agent' })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?state=proposed&entry=${ENTRY_ID}`);
+
+    const note = await screen.findByRole('textbox', { name: 'Note (optional)' });
+    await user.type(note, 'fits');
+    await user.keyboard('{Escape}');
+
+    expect(screen.getByRole('article', { name: /Use pnpm/ })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Note (optional)' })).toHaveValue('fits');
+  });
+
   it('leaves Escape to the delete dialog: it closes, the entry stays open', async () => {
     memoryServer();
     const user = userEvent.setup();
