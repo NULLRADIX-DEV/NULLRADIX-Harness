@@ -10075,3 +10075,161 @@ async fn a_manual_ticket_started_by_a_move_is_merged() {
     assert!(report.errors.is_empty(), "{report:?}");
     assert_eq!(f.jobs_of(&key).await.len(), 1, "{report:?}");
 }
+
+#[tokio::test]
+async fn a_merge_under_way_refuses_a_move_that_starts_a_run() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    // the conflict waits for a session the paused dispatcher may not start; the run is settled
+    f.dispatcher
+        .service
+        .pause(nullradix_app::dispatch::control::PauseFor::Minutes(15))
+        .await
+        .unwrap();
+    f.conflict_in(&["a.rs"]);
+    f.dispatcher.pass.run().await;
+    f.dispatcher.service.resume().await.unwrap();
+    assert!(f.job(&key).await.phase.active());
+    assert!(f.active_runs().await.is_empty());
+    for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+        let before = f.record(&key).await;
+        let error = f.move_by_person(&key, to).await.unwrap_err();
+        assert_eq!(error.code(), "ticket-run-under-way", "{to:?}");
+        assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+        assert!(error.message().contains("a merge under way"), "{error:?}");
+        assert_eq!(f.record(&key).await, before, "{to:?}");
+    }
+    assert!(f.plan_runs(&key).await.is_empty());
+    // the work run of the finished ticket is the only one that started
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+#[tokio::test]
+async fn a_setup_under_way_refuses_a_move_that_starts_a_run() {
+    let f = fixture().await;
+    f.configure(|config| {
+        setup_config(config);
+        config.enabled = false;
+    })
+    .await;
+    let gate = Arc::new(Notify::new());
+    *f.setup.release.lock().unwrap() = Some(gate.clone());
+    let key = f.ready("Build", &["manual"]).await;
+    let started = f.dispatcher.service.start_work(&key).await.unwrap();
+    assert_eq!(
+        started,
+        nullradix_app::dispatch::control::WorkStart::SettingUp
+    );
+    f.setup.entered.notified().await;
+    assert!(f.dispatcher.starter.launching_keys().contains(&key));
+    for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+        let before = f.record(&key).await;
+        let error = f.move_by_person(&key, to).await.unwrap_err();
+        assert_eq!(error.code(), "ticket-run-under-way", "{to:?}");
+        assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+        assert!(
+            error.message().contains("a setup or checks under way"),
+            "{error:?}"
+        );
+        assert_eq!(f.record(&key).await, before, "{to:?}");
+    }
+    assert!(f.plan_runs(&key).await.is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    // the refused moves started nothing: the one run is the one the setup was for
+    assert_eq!(f.started_cwds().len(), 1);
+    assert_eq!(f.active_runs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn checks_under_way_refuse_a_move_that_starts_a_run() {
+    let f = fixture().await;
+    f.configure(|config| {
+        config.autopilot.enabled = true;
+        config.checks = vec![check_step("cargo test", true)];
+    })
+    .await;
+    f.enable().await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let key = f.start_tickets(1).await.remove(0);
+    f.agent_changes(&key, "done", None).await;
+    f.finish_run(&key).await;
+    f.dispatcher.pass.run().await;
+    f.checks.entered.notified().await;
+    assert!(f.dispatcher.starter.launching_keys().contains(&key));
+    for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+        let before = f.record(&key).await;
+        let error = f.move_by_person(&key, to).await.unwrap_err();
+        assert_eq!(error.code(), "ticket-run-under-way", "{to:?}");
+        assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+        // the run waits for its checks, so it is not evaluated yet
+        assert!(
+            error
+                .message()
+                .contains("a work run that is not evaluated yet"),
+            "{error:?}"
+        );
+        assert_eq!(f.record(&key).await, before, "{to:?}");
+    }
+    assert!(f.plan_runs(&key).await.is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+#[tokio::test]
+async fn a_person_start_that_fails_after_the_claim_counts_as_an_attempt_like_the_dispatchers() {
+    let f = fixture().await;
+    f.machine.fail_create.store(true, Ordering::SeqCst);
+    let key = f.ready("Build", &["manual"]).await;
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "work-start-failed");
+    let after_first = f.record(&key).await;
+    assert_eq!(after_first.assignee, None, "the claim was given back");
+    assert_eq!(after_first.status, TicketStatus::Planned);
+    // the comment is the one the dispatcher writes for a failed start, and it is the count
+    assert_eq!(
+        f.abort_bodies(&key).await,
+        [
+            "[dispatch] abort: attempt 1/2: the worker could not be started: git is broken.\nThe ticket goes back to planned."
+        ]
+    );
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "work-start-failed");
+    let last = f.record(&key).await;
+    assert_eq!(last.status, TicketStatus::Blocked);
+    assert_eq!(last.assignee, None);
+    assert_eq!(
+        last.blocked_reason.as_deref(),
+        Some("Automatic implementation aborted 2 times - please look at it")
+    );
+    let bodies = f.abort_bodies(&key).await;
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert!(bodies[1].contains("attempt 2/2"), "{bodies:?}");
+    assert!(
+        bodies[1].contains("the ticket goes to blocked."),
+        "{bodies:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_move_into_in_progress_that_fails_after_the_claim_counts_an_attempt_and_stays_put() {
+    let f = fixture().await;
+    f.machine.fail_create.store(true, Ordering::SeqCst);
+    let key = f.ready("Build", &["manual"]).await;
+    let error = f
+        .move_by_person(&key, TicketStatus::InProgress)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "work-start-failed");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.assignee, None);
+    assert_eq!(
+        f.abort_bodies(&key).await,
+        [
+            "[dispatch] abort: attempt 1/2: the worker could not be started: git is broken.\nThe ticket goes back to planned."
+        ]
+    );
+}
