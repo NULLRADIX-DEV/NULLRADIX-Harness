@@ -226,6 +226,7 @@ pub struct Account {
     limit_five_hour: Option<Limit>,
     limit_week: Option<Limit>,
     token_ref: Option<String>,
+    sealed_run_token: bool,
     created_at: Timestamp,
     updated_at: Timestamp,
     version: Version,
@@ -253,10 +254,25 @@ impl Account {
             limit_five_hour: None,
             limit_week: None,
             token_ref: None,
+            sealed_run_token: false,
             created_at: now,
             updated_at: now,
             version: Version::INITIAL,
         }
+    }
+
+    /// The new account of a provider other than Claude; the kind is fixed from here on.
+    #[must_use]
+    pub fn of_kind(mut self, kind: AccountKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// The account marked as holding a sealed run token or not; the row itself does not change.
+    #[must_use]
+    pub fn with_sealed_run_token(mut self, sealed: bool) -> Self {
+        self.sealed_run_token = sealed;
+        self
     }
 
     /// Rebuilds a stored account; only persistence adapters call this.
@@ -287,6 +303,7 @@ impl Account {
             limit_five_hour: limits.0,
             limit_week: limits.1,
             token_ref,
+            sealed_run_token: false,
             created_at: times.0,
             updated_at: times.1,
             version,
@@ -390,7 +407,20 @@ impl Account {
         self.limit_week
     }
 
-    /// Key of the token in the secret store, when one is set.
+    /// The account without a reference to an old token; version and time stay.
+    #[must_use]
+    pub fn without_token_ref(mut self) -> Self {
+        self.token_ref = None;
+        self
+    }
+
+    /// Whether runs start with a run token: a sealed one, or one still in the platform store.
+    #[must_use]
+    pub fn has_run_token(&self) -> bool {
+        self.sealed_run_token || self.token_ref.is_some()
+    }
+
+    /// Key of the token in the platform secret store, when an old token is still there.
     #[must_use]
     pub fn token_ref(&self) -> Option<&str> {
         self.token_ref.as_deref()
@@ -455,6 +485,43 @@ mod tests {
             .with_token_ref(Some(String::from("t")), Timestamp::from_millis(6))
             .unwrap();
         assert_eq!(changed.kind(), AccountKind::Claude);
+    }
+
+    #[test]
+    fn an_account_of_another_kind_keeps_it_through_every_change() {
+        let codex = account().of_kind(AccountKind::Codex);
+        assert_eq!(codex.kind(), AccountKind::Codex);
+        let changed = codex
+            .changed(
+                AccountChanges {
+                    enabled: Some(false),
+                    ..AccountChanges::default()
+                },
+                Timestamp::from_millis(6),
+            )
+            .unwrap();
+        assert_eq!(changed.kind(), AccountKind::Codex);
+        let sealed = codex
+            .secret_changed(Timestamp::from_millis(7))
+            .with_sealed_run_token(true);
+        assert_eq!(sealed.kind(), AccountKind::Codex);
+    }
+
+    #[test]
+    fn a_run_token_is_sealed_or_still_in_the_platform_store() {
+        let plain = account();
+        assert!(!plain.has_run_token());
+        assert!(plain.clone().with_sealed_run_token(true).has_run_token());
+        let legacy = plain
+            .with_token_ref(Some(String::from("t")), Timestamp::from_millis(6))
+            .unwrap();
+        assert!(legacy.has_run_token());
+        assert!(
+            !legacy
+                .with_token_ref(None, Timestamp::from_millis(7))
+                .unwrap()
+                .has_run_token()
+        );
     }
 
     #[test]

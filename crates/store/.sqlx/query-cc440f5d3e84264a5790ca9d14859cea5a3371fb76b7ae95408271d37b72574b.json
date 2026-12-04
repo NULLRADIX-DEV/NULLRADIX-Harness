@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                  limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                  created_at, updated_at, version\n           FROM claude_accounts\n           WHERE token_secret_ref IS NOT NULL\n           ORDER BY position, created_at, slug",
+  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                      limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                      EXISTS (SELECT 1 FROM account_secrets\n                              WHERE account_id = claude_accounts.id AND purpose = 'run-token')\n                        AS \"sealed_run_token!: i64\",\n                      created_at, updated_at, version\n               FROM claude_accounts ORDER BY position, created_at, slug",
   "describe": {
     "columns": [
       {
@@ -125,8 +125,14 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "sealed_run_token!: i64",
         "ordinal": 11,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +143,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +154,7 @@
       },
       {
         "name": "version",
-        "ordinal": 13,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -175,8 +181,9 @@
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "23b2ca0ac9038b1c46c9754974e8884e9e27b1655448f754d4b7b635b4a6447b"
+  "hash": "cc440f5d3e84264a5790ca9d14859cea5a3371fb76b7ae95408271d37b72574b"
 }

@@ -2592,7 +2592,7 @@ export interface components {
             /** Format: int64 */
             version?: number | null;
         };
-        /** @description A Claude account as the API shows it; the run token itself never leaves the daemon. */
+        /** @description An account as the API shows it; its secrets never leave the daemon. */
         AccountDto: {
             /** @description Claude folder as typed; none for the default account, using the server login. */
             configDir?: string | null;
@@ -2605,6 +2605,7 @@ export interface components {
             hasRunToken: boolean;
             /** Format: uuid */
             id: string;
+            kind: components["schemas"]["AccountKindDto"];
             /**
              * Format: int64
              * @description Usage ceiling in percent for the five hour window; none uses the dispatcher's default.
@@ -2630,6 +2631,11 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        /**
+         * @description Provider an account belongs to; fixed when the account is created.
+         * @enum {string}
+         */
+        AccountKindDto: "claude" | "codex" | "openrouter";
         AccountList: {
             /** @description Folder where new accounts get their own subfolders. */
             accountsDir: string;
@@ -3396,6 +3402,7 @@ export interface components {
         CreateAccount: {
             /** @description An existing Claude folder to take over, such as `~/.mcacc/work`; else a new one is made. */
             configDir?: string | null;
+            kind?: components["schemas"]["AccountKindDto"] | null;
             name: string;
         };
         CreateAccountLogin: {

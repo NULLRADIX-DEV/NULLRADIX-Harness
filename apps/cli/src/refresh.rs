@@ -739,7 +739,7 @@ mod tests {
         serde_json::from_value(json!({
             "id": uuid::Uuid::now_v7(), "slug": name.to_lowercase(), "name": name,
             "configDir": dir, "enabled": true, "fallback": false, "limitFiveHour": null,
-            "limitWeek": null, "hasRunToken": false, "pausedUntil": null, "pauseReason": null,
+            "kind": "claude", "limitWeek": null, "hasRunToken": false, "pausedUntil": null, "pauseReason": null,
             "createdAt": 0, "updatedAt": 0, "version": 1,
         }))
         .unwrap()

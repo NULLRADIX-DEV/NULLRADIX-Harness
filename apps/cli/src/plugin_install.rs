@@ -269,6 +269,7 @@ mod tests {
                     "fallback": false,
                     "limitFiveHour": null,
                     "limitWeek": null,
+                    "kind": "claude",
                     "hasRunToken": false,
                     "pausedUntil": null,
                     "pauseReason": null,
