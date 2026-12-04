@@ -26,13 +26,6 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
 
 const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
 
-function typesText(target: EventTarget): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-  );
-}
-
 export function MemoryPage() {
   const { view, setView, filter, setFilter, entryId, openEntry } = useMemoryRoute();
   const [creating, setCreating] = useState(false);
@@ -75,12 +68,16 @@ export function MemoryPage() {
     next?.focus();
   }
 
-  // Escape closes the open entry; a field, a dialog or a menu that took the key keeps it.
+  // the focus goes back to the row of the entry once it is closed
+  function closeEntry(id: string) {
+    leaving.current = { id };
+    openEntry(null);
+  }
+
+  // Escape closes the open entry; the edit form, a dialog or a menu that took the key keeps it.
   function onLayoutKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape' || entryId === null || event.defaultPrevented) return;
-    if (typesText(event.target)) return;
-    leaving.current = { id: entryId };
-    openEntry(null);
+    closeEntry(entryId);
   }
 
   // a new entry starts in the scope of the area the person is in
@@ -164,8 +161,7 @@ export function MemoryPage() {
                     key={entryId}
                     id={entryId}
                     onClose={() => {
-                      leaving.current = { id: entryId };
-                      openEntry(null);
+                      closeEntry(entryId);
                     }}
                     onDeleted={() => {
                       leaving.current = { id: null };

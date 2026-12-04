@@ -419,14 +419,25 @@ describe('MemoryPage entry', () => {
     expect(router.state.location.search).toContain(`entry=${OTHER_ID}`);
   });
 
-  it('skips the rows of a folded group', async () => {
-    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+  it('jumps over a folded group between two rows', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ id: 'r1', title: 'A rule', kind: 'rule' }),
+          summary({ id: 'k1', title: 'Fact one', kind: 'knowledge' }),
+          summary({ id: 'k2', title: 'Fact two', kind: 'knowledge' }),
+          summary({ id: 'e1', title: 'An experience', kind: 'experience' }),
+        ]),
+    });
     const user = userEvent.setup();
     renderApp('/memory');
 
-    await user.click(await screen.findByRole('button', { name: 'Knowledge (3)' }));
+    await user.click(await screen.findByRole('button', { name: 'Knowledge (2)' }));
     const rule = screen.getByRole('button', { name: /A rule/ });
+    const experience = screen.getByRole('button', { name: /An experience/ });
     rule.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(experience).toHaveFocus();
     await user.keyboard('{ArrowUp}');
     expect(rule).toHaveFocus();
   });
@@ -472,6 +483,38 @@ describe('MemoryPage entry', () => {
 
     await user.click(detail.getByRole('button', { name: 'Close the entry' }));
     expect(router.state.location.search).not.toContain('entry=');
+  });
+
+  it('keeps an unsaved edit when Escape is pressed in the edit form', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const form = within(await screen.findByRole('form', { name: 'Edit the entry' }));
+    const title = form.getByRole('textbox', { name: 'Title' });
+    await user.clear(title);
+    await user.type(title, 'Use pnpm 9');
+    form.getByRole('button', { name: 'Save' }).focus();
+    await user.keyboard('{Escape}');
+
+    expect(screen.getByRole('form', { name: 'Edit the entry' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Use pnpm 9');
+  });
+
+  it('leaves Escape to the delete dialog: it closes, the entry stays open', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await screen.findByRole('alertdialog', { name: 'Delete the entry' });
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('article', { name: /Use pnpm/ })).toBeInTheDocument();
   });
 
   it('names the file of an entry from a source and marks imports', async () => {
