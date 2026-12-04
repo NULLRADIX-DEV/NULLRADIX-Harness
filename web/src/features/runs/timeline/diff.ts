@@ -88,7 +88,7 @@ export function fileDiffs(name: string, input: unknown): FileDiff[] {
       const before = fieldsOfEdit && text(fieldsOfEdit, 'old_string');
       const after = fieldsOfEdit && text(fieldsOfEdit, 'new_string');
       if (typeof before !== 'string' || typeof after !== 'string') continue;
-      lines.push(...replacement(before, after));
+      for (const line of replacement(before, after)) lines.push(line);
     }
     return lines.length === 0 ? [] : [fileDiff(path, lines, false)];
   }

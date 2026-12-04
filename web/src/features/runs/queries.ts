@@ -76,6 +76,8 @@ export interface RunOutputState<T = OutputLine> {
   lines: readonly T[];
   count: number;
   finished: boolean;
+  // The first page has arrived, so no lines yet means there are none.
+  loaded: boolean;
   // The daemon cannot be reached right now; polling goes on.
   retrying: boolean;
   // The daemon refused the output; polling has stopped.
@@ -93,6 +95,7 @@ function useRunLog<T>(
     lines: [],
     count: 0,
     finished: false,
+    loaded: false,
     retrying: false,
     refused: null,
   });
@@ -120,6 +123,7 @@ function useRunLog<T>(
           lines: received,
           count: received.length,
           finished: page.finished,
+          loaded: true,
           retrying: false,
           refused: null,
         });

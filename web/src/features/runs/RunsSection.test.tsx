@@ -134,6 +134,23 @@ describe('RunsSection', () => {
     expect(within(output).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   });
 
+  it('takes the cancel button away once the timeline says the run ended', async () => {
+    const server = runsServer([run()]);
+    server.api.set(outputRoute(BUILD_ID), (request) => {
+      const timeline = new URL(request.url).searchParams.get('raw') === 'false';
+      const lines = [{ seq: 1, stream: 'stdout', text: 'plain line' }];
+      return json(200, { lines, lastSeq: 1, finished: timeline, more: false });
+    });
+    renderApp('/dashboard');
+    await open(/cargo build/);
+    const output = await screen.findByRole('region', { name: 'cargo build' });
+    expect(await within(output).findByRole('button', { name: 'Cancel run' })).toBeInTheDocument();
+    await userEvent.click(within(output).getByRole('radio', { name: 'Timeline' }));
+    await waitFor(() => {
+      expect(within(output).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+    });
+  });
+
   it('shows the chosen run as a timeline of its events and back as plain output', async () => {
     const event = {
       type: 'assistant',

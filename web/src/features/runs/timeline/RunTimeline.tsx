@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -13,7 +14,7 @@ import { Button } from '../../../shared/ui/Button';
 import { FormError } from '../../../shared/ui/FormError';
 import { Segmented } from '../../../shared/ui/Segmented';
 import { useRunEvents } from '../queries';
-import { buildTimeline } from './build';
+import { TimelineBuilder } from './build';
 import { FILTERS, MAIN_AGENT, filterOf, type FilterKind, type TimelineItem } from './model';
 import { TimelineRow } from './TimelineRow';
 import './timeline.css';
@@ -174,13 +175,25 @@ export function TeamMessages({ items }: { items: readonly TeamItem[] }) {
 }
 
 // A run as a timeline: what the agent said, called, changed and failed at, filtered by kind.
-export function RunTimeline({ runId, active }: { runId: string; active: boolean }) {
+export function RunTimeline({
+  runId,
+  active,
+  onFinished,
+}: {
+  runId: string;
+  active: boolean;
+  // Called once the log has ended, which may be before the list of runs says so.
+  onFinished?: () => void;
+}) {
   const log = useRunEvents(runId);
-  const over = log.finished || !active;
+  useEffect(() => {
+    if (log.finished) onFinished?.();
+  }, [log.finished, onFinished]);
+  // the timeline goes on from the lines already read; the count says how many there are
+  const [incremental] = useState(() => new TimelineBuilder());
   const timeline = useMemo(
-    () => buildTimeline(log.lines, over),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the lines grow in place, count tells
-    [log.lines, log.count, over],
+    () => incremental.update(log.lines, log.count, log.finished),
+    [incremental, log.lines, log.count, log.finished],
   );
   const [hidden, setHidden] = useState<ReadonlySet<FilterKind>>(new Set());
   const [chosen, setChosen] = useState(MAIN_AGENT);
@@ -275,11 +288,14 @@ export function RunTimeline({ runId, active }: { runId: string; active: boolean 
           active={active && !log.finished}
         />
       )}
-      {shown.length === 0 && !log.refused && (
+      {shown.length === 0 && !log.refused && !log.loaded && !log.retrying && (
+        <p className="muted">Loading the transcript...</p>
+      )}
+      {shown.length === 0 && !log.refused && log.loaded && (
         <p className="muted">
           {own.length > 0
             ? 'No step matches the filters.'
-            : log.finished || !active
+            : log.finished
               ? 'Nothing was logged.'
               : 'No lines yet.'}
         </p>

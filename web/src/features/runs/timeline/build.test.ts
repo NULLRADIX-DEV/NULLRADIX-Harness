@@ -7,7 +7,15 @@ import {
   toolResultEvent,
   toolUse,
 } from '../../../test/runFixtures';
-import { MAX_JOINED, buildTimeline, joinPieces, toolLabel, toolSummary } from './build';
+import {
+  MAX_JOINED,
+  TimelineBuilder,
+  buildTimeline,
+  joinPieces,
+  toolLabel,
+  toolSummary,
+  type LogEntry,
+} from './build';
 import { MAIN_AGENT, filterOf } from './model';
 
 function build(...entries: Parameters<typeof buildTimeline>[0]) {
@@ -21,7 +29,7 @@ describe('joinPieces', () => {
     const lines = joinPieces(
       [
         { seq: 1, stream: 'stdout', text: text.slice(0, half), continues: true },
-        { seq: 1, stream: 'stdout', text: text.slice(half) },
+        { seq: 2, stream: 'stdout', text: text.slice(half) },
       ],
       false,
     );
@@ -34,9 +42,9 @@ describe('joinPieces', () => {
     const lines = joinPieces(
       [
         { seq: 1, stream: 'stdout', text: 'out ', continues: true },
-        { seq: 1, stream: 'stderr', text: 'err ', continues: true },
-        { seq: 1, stream: 'stdout', text: 'end' },
-        { seq: 1, stream: 'stderr', text: 'end' },
+        { seq: 2, stream: 'stderr', text: 'err ', continues: true },
+        { seq: 3, stream: 'stdout', text: 'end' },
+        { seq: 4, stream: 'stderr', text: 'end' },
       ],
       false,
     );
@@ -57,7 +65,7 @@ describe('joinPieces', () => {
     const lines = joinPieces(
       [
         { seq: 9, stream: 'stdout', text: piece, continues: true },
-        { seq: 9, stream: 'stdout', text: piece },
+        { seq: 10, stream: 'stdout', text: piece },
       ],
       false,
     );
@@ -223,7 +231,7 @@ describe('buildTimeline', () => {
     const half = 'x'.repeat(MAX_JOINED / 2 + 1);
     const { items } = build(
       { seq: 1, stream: 'stdout', text: half, continues: true },
-      { seq: 1, stream: 'stdout', text: half },
+      { seq: 2, stream: 'stdout', text: half },
     );
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: 'raw' });
@@ -310,5 +318,124 @@ describe('toolSummary and toolLabel', () => {
   it('reads the server and tool of an MCP tool', () => {
     expect(toolLabel('mcp__github__create_issue')).toBe('github \u00b7 create_issue');
     expect(toolLabel('Bash')).toBe('Bash');
+  });
+});
+
+// The log as the hook keeps it: one array that grows in place, and a count of what is in it.
+function log() {
+  const lines: LogEntry[] = [];
+  const builder = new TimelineBuilder();
+  return {
+    add(...entries: LogEntry[]) {
+      for (const entry of entries) lines.push(entry);
+    },
+    update(over = false) {
+      return builder.update(lines, lines.length, over);
+    },
+  };
+}
+
+describe('TimelineBuilder', () => {
+  it('gives the same timeline back while nothing new is in the log', () => {
+    const run = log();
+    run.add(logEvent(1, assistantEvent([textBlock('one')])));
+    const first = run.update();
+    expect(run.update()).toBe(first);
+  });
+
+  it('keeps the steps it already has when the log grows', () => {
+    const run = log();
+    run.add(
+      logEvent(1, assistantEvent([textBlock('one')], 'm1')),
+      logEvent(
+        2,
+        assistantEvent(
+          [toolUse('c1', 'Edit', { file_path: 'a', old_string: 'x', new_string: 'y' })],
+          'm2',
+        ),
+      ),
+      logEvent(3, toolResultEvent('c1', 'done')),
+    );
+    const before = run.update();
+    run.add(logEvent(4, assistantEvent([textBlock('two')], 'm3')));
+    const after = run.update();
+    expect(after).not.toBe(before);
+    expect(after.items).toHaveLength(3);
+    expect(after.items[0]).toBe(before.items[0]);
+    expect(after.items[1]).toBe(before.items[1]);
+    expect(before.items).toHaveLength(2);
+  });
+
+  it('computes the diff of an edit once, however long the log goes on', () => {
+    const run = log();
+    run.add(
+      logEvent(1, assistantEvent([toolUse('w1', 'Write', { file_path: 'a', content: 'x' })])),
+    );
+    const diffs = run.update().items.map((item) => (item.kind === 'tool' ? item.diffs : null));
+    for (let at = 2; at < 20; at += 1)
+      run.add(logEvent(at, assistantEvent([textBlock(String(at))], `m${String(at)}`)));
+    const later = run.update().items.map((item) => (item.kind === 'tool' ? item.diffs : null));
+    expect(later[0]).toBe(diffs[0]);
+  });
+
+  it('replaces a call by a copy when its result comes, and no other step', () => {
+    const run = log();
+    run.add(
+      logEvent(1, assistantEvent([textBlock('before')], 'm1')),
+      logEvent(2, assistantEvent([toolUse('c1', 'Bash', { command: 'ls' })], 'm2')),
+      logEvent(3, assistantEvent([textBlock('after')], 'm3')),
+    );
+    const before = run.update();
+    run.add(logEvent(4, toolResultEvent('c1', 'files')));
+    const after = run.update();
+    expect(after.items[0]).toBe(before.items[0]);
+    expect(after.items[2]).toBe(before.items[2]);
+    expect(after.items[1]).not.toBe(before.items[1]);
+    expect(before.items[1]).toMatchObject({ result: null });
+    expect(after.items[1]).toMatchObject({ result: { text: 'files' } });
+  });
+
+  it('puts later tokens of a message on its first step by a copy, only when they differ', () => {
+    const message = (content: unknown[], output: number) =>
+      logEvent(1, {
+        type: 'assistant',
+        message: { id: 'msg', content, usage: { input_tokens: 5, output_tokens: output } },
+      });
+    const run = log();
+    run.add(message([textBlock('first')], 4));
+    const first = run.update();
+    run.add(message([toolUse('c1', 'Glob', { pattern: '*' })], 4));
+    const same = run.update();
+    expect(same.items[0]).toBe(first.items[0]);
+    run.add(message([toolUse('c2', 'Glob', { pattern: '*' })], 9));
+    const grown = run.update();
+    expect(grown.items[0]).not.toBe(first.items[0]);
+    expect(grown.items[0]?.usage).toMatchObject({ output: 9 });
+    expect(grown.items[1]).toBe(same.items[1]);
+  });
+
+  it('joins a line split over two pages of the log, and shows nothing of it before', () => {
+    const text = JSON.stringify(assistantEvent([textBlock('a long thought')]));
+    const half = Math.floor(text.length / 2);
+    const run = log();
+    run.add({ seq: 1, stream: 'stdout', text: text.slice(0, half), continues: true });
+    expect(run.update().items).toEqual([]);
+    run.add({ seq: 2, stream: 'stdout', text: text.slice(half) });
+    expect(run.update().items).toMatchObject([{ kind: 'say', text: 'a long thought', key: '1.0' }]);
+  });
+
+  it('shows a line left open as it is once the run is over', () => {
+    const run = log();
+    run.add({ seq: 1, stream: 'stdout', text: 'cut off', continues: true });
+    expect(run.update(false).items).toEqual([]);
+    expect(run.update(true).items).toMatchObject([{ kind: 'raw', text: 'cut off' }]);
+  });
+
+  it('starts over when it is given another log', () => {
+    const builder = new TimelineBuilder();
+    const one = [logEvent(1, assistantEvent([textBlock('one')]))];
+    const two = [logEvent(1, assistantEvent([textBlock('two')]))];
+    expect(builder.update(one, 1, true).items).toMatchObject([{ text: 'one' }]);
+    expect(builder.update(two, 1, true).items).toMatchObject([{ text: 'two' }]);
   });
 });

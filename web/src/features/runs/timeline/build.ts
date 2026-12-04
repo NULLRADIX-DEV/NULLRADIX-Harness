@@ -38,39 +38,42 @@ function parseObject(text: string): unknown {
   }
 }
 
-// Whole lines out of the pieces; lines still being written wait, unless the run is over.
-export function joinPieces(entries: readonly LogEntry[], over: boolean): Whole[] {
-  const lines: Whole[] = [];
-  const open: Record<'stdout' | 'stderr', Open | undefined> = {
+type Stream = LogEntry['stream'];
+
+function finish(entry: Open, stderr: boolean): Whole {
+  const text = entry.tooLong ? null : entry.parts.join('');
+  return {
+    seq: entry.seq,
+    stderr,
+    text,
+    event: text === null ? undefined : parseObject(text),
+    tooLong: entry.tooLong,
+  };
+}
+
+// Puts the pieces of long lines together, one line at a time as the pieces come.
+class Joiner {
+  private readonly open: Record<Stream, Open | undefined> = {
     stdout: undefined,
     stderr: undefined,
   };
-  const finish = (entry: Open, stderr: boolean) => {
-    const text = entry.tooLong ? null : entry.parts.join('');
-    lines.push({
-      seq: entry.seq,
-      stderr,
-      text,
-      event: text === null ? undefined : parseObject(text),
-      tooLong: entry.tooLong,
-    });
-  };
-  for (const entry of entries) {
+
+  // The whole line this entry ends, if it ends one.
+  add(entry: LogEntry): Whole | null {
     const stderr = entry.stream === 'stderr';
     const piece = entry.text ?? '';
-    const started = open[entry.stream];
+    const started = this.open[entry.stream];
     if (!started && entry.continues !== true) {
-      lines.push({
+      return {
         seq: entry.seq,
         stderr,
         text: entry.event === undefined || entry.event === null ? piece : null,
         event: entry.event ?? undefined,
         tooLong: false,
-      });
-      continue;
+      };
     }
     const current = started ?? { seq: entry.seq, parts: [], size: 0, tooLong: false };
-    open[entry.stream] = current;
+    this.open[entry.stream] = current;
     current.size += piece.length;
     if (current.size > MAX_JOINED) {
       current.tooLong = true;
@@ -78,18 +81,37 @@ export function joinPieces(entries: readonly LogEntry[], over: boolean): Whole[]
     } else if (!current.tooLong) {
       current.parts.push(piece);
     }
-    if (entry.continues !== true) {
-      finish(current, stderr);
-      open[entry.stream] = undefined;
-    }
+    if (entry.continues === true) return null;
+    this.open[entry.stream] = undefined;
+    return finish(current, stderr);
   }
-  if (over) {
+
+  // The lines still being written, as far as they got.
+  rest(): Whole[] {
+    const lines: Whole[] = [];
     for (const stream of ['stdout', 'stderr'] as const) {
-      const rest = open[stream];
-      if (rest) finish(rest, stream === 'stderr');
+      const open = this.open[stream];
+      if (open) lines.push(finish(open, stream === 'stderr'));
+      this.open[stream] = undefined;
     }
+    return lines;
   }
-  return lines.sort((left, right) => left.seq - right.seq);
+}
+
+function bySeq(left: Whole, right: Whole): number {
+  return left.seq - right.seq;
+}
+
+// Whole lines out of the pieces; lines still being written wait, unless the run is over.
+export function joinPieces(entries: readonly LogEntry[], over: boolean): Whole[] {
+  const joiner = new Joiner();
+  const lines: Whole[] = [];
+  for (const entry of entries) {
+    const whole = joiner.add(entry);
+    if (whole) lines.push(whole);
+  }
+  if (over) for (const line of joiner.rest()) lines.push(line);
+  return lines.sort(bySeq);
 }
 
 type Fields = Record<string, unknown>;
@@ -192,13 +214,25 @@ function time(event: Fields): number | null {
 
 type ToolItem = Extract<TimelineItem, { kind: 'tool' }>;
 
+function sameUsage(left: StepUsage | null, right: StepUsage): boolean {
+  return (
+    left !== null &&
+    left.input === right.input &&
+    left.output === right.output &&
+    left.cacheRead === right.cacheRead &&
+    left.cacheWrite === right.cacheWrite
+  );
+}
+
+// A pushed step is not changed, a later event replaces it by a copy: the rest keeps identity.
 class Builder {
-  readonly items: TimelineItem[] = [];
+  private readonly items: TimelineItem[] = [];
   private readonly agents = new Map<string, Agent>([
     [MAIN_AGENT, { id: MAIN_AGENT, label: 'Main agent', parent: null }],
   ]);
-  private readonly calls = new Map<string, ToolItem>();
-  private readonly messages = new Map<string, TimelineItem>();
+  // The place in `items` of the call with this id, and of the first step of a message.
+  private readonly calls = new Map<string, number>();
+  private readonly messages = new Map<string, number>();
   // The agents that Task calls name, before their first event arrives.
   private readonly spawned = new Map<string, { label: string; parent: string }>();
 
@@ -214,7 +248,7 @@ class Builder {
   }
 
   timeline(): Timeline {
-    return { agents: [...this.agents.values()], items: this.items };
+    return { agents: [...this.agents.values()], items: [...this.items] };
   }
 
   private push(item: TimelineItem): void {
@@ -310,17 +344,22 @@ class Builder {
       }
       if (item === null) continue;
       slot += 1;
-      this.push(item);
       // each content block arrives as its own event with the tokens of the message so far
-      if (messageId !== null && usage) {
-        const first = this.messages.get(messageId);
-        if (first) first.usage = usage;
-        else {
-          item.usage = usage;
-          this.messages.set(messageId, item);
-        }
+      const first = messageId === null ? undefined : this.messages.get(messageId);
+      if (messageId !== null && usage && first === undefined) {
+        item = { ...item, usage };
+        this.messages.set(messageId, this.items.length);
       }
+      if (item.kind === 'tool') this.calls.set(item.id, this.items.length);
+      this.push(item);
+      if (usage && first !== undefined) this.recount(first, usage);
     }
+  }
+
+  private recount(at: number, usage: StepUsage): void {
+    const step = this.items[at];
+    if (step === undefined || sameUsage(step.usage, usage)) return;
+    this.items[at] = { ...step, usage };
   }
 
   private call(base: ReturnType<Builder['base']>, block: Fields, agent: string): ToolItem {
@@ -338,7 +377,6 @@ class Builder {
       diffs: fileDiffs(name, input),
       durationMs: null,
     };
-    this.calls.set(id, item);
     if (name === 'Task' || name === 'Agent') {
       this.spawned.set(id, { label: item.summary || 'Sub-agent', parent: agent });
       const known = this.agents.get(id);
@@ -382,11 +420,13 @@ class Builder {
       text: resultText(block['content']),
       isError: block['is_error'] === true,
     };
-    const call = id === null ? undefined : this.calls.get(id);
-    if (call) {
-      call.result = result;
+    const at = id === null ? undefined : this.calls.get(id);
+    const call = at === undefined ? undefined : this.items[at];
+    if (at !== undefined && call?.kind === 'tool') {
       const ended = time(event);
-      if (ended !== null && call.at !== null) call.durationMs = Math.max(0, ended - call.at);
+      const durationMs =
+        ended !== null && call.at !== null ? Math.max(0, ended - call.at) : call.durationMs;
+      this.items[at] = { ...call, result, durationMs };
       return;
     }
     // a result whose call is not in the log, such as one cut off before it
@@ -404,9 +444,43 @@ class Builder {
   }
 }
 
-// The timeline of a run from its log; lines of the log still being written are left out.
+// The timeline of a run, taken up where it ended as the log grows; open lines wait for the end.
+export class TimelineBuilder {
+  private joiner = new Joiner();
+  private builder = new Builder();
+  private view: Timeline | null = null;
+  private source: readonly LogEntry[] | null = null;
+  private used = 0;
+  private over = false;
+
+  // The timeline of the first `count` entries of `lines`; the same one while nothing is new.
+  update(lines: readonly LogEntry[], count: number, over: boolean): Timeline {
+    if (lines !== this.source || count < this.used) {
+      this.joiner = new Joiner();
+      this.builder = new Builder();
+      this.view = null;
+      this.source = lines;
+      this.used = 0;
+      this.over = false;
+    }
+    const wholes: Whole[] = [];
+    for (const entry of lines.slice(this.used, count)) {
+      const whole = this.joiner.add(entry);
+      if (whole) wholes.push(whole);
+    }
+    this.used = count;
+    if (over && !this.over) {
+      this.over = true;
+      for (const line of this.joiner.rest()) wholes.push(line);
+    }
+    if (wholes.length === 0 && this.view) return this.view;
+    for (const line of wholes.sort(bySeq)) this.builder.add(line);
+    this.view = this.builder.timeline();
+    return this.view;
+  }
+}
+
+// The timeline of a whole log at once.
 export function buildTimeline(entries: readonly LogEntry[], over: boolean): Timeline {
-  const builder = new Builder();
-  for (const line of joinPieces(entries, over)) builder.add(line);
-  return builder.timeline();
+  return new TimelineBuilder().update(entries, entries.length, over);
 }

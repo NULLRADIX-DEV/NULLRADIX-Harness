@@ -4,6 +4,7 @@ import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../../app/queryClient';
 import { fakeApi, json, problem } from '../../../test/fakeApi';
+import { gate } from '../../../test/gate';
 import {
   assistantEvent,
   logEvent,
@@ -14,7 +15,7 @@ import {
   toolUse,
 } from '../../../test/runFixtures';
 import { layOutTimeline, TIMELINE_VIEW_HEIGHT } from '../../../test/timelineLayout';
-import { OUTPUT_RETRY_MS } from '../queries';
+import { OUTPUT_POLL_MS, OUTPUT_RETRY_MS } from '../queries';
 import { CLAMP_LINES, RESULT_CHARS } from './TimelineRow';
 import { DIFF_LINES } from './DiffView';
 import { RunTimeline, STEP_ESTIMATE, TeamMessages, WINDOW_FROM } from './RunTimeline';
@@ -439,6 +440,27 @@ describe('RunTimeline states', () => {
     expect(await screen.findByText('Nothing was logged.')).toBeInTheDocument();
   });
 
+  it('says it is loading, not that nothing was logged, until the first page is there', async () => {
+    const held = gate();
+    fakeApi({
+      [`GET /api/v1/runs/${RUN}/log`]: async () => {
+        await held.opened;
+        return json(200, logPage([]));
+      },
+    });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <RunTimeline runId={RUN} active={false} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Loading the transcript...')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing was logged.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No lines yet.')).not.toBeInTheDocument();
+    held.open();
+    expect(await screen.findByText('Nothing was logged.')).toBeInTheDocument();
+    expect(screen.queryByText('Loading the transcript...')).not.toBeInTheDocument();
+  });
+
   it('says that a run which goes on has no lines yet', async () => {
     show({ lines: [], lastSeq: 0, finished: false, more: false }, { active: true });
     expect(await screen.findByText('No lines yet.')).toBeInTheDocument();
@@ -472,10 +494,57 @@ describe('RunTimeline states', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText('Cannot reach the transcript, retrying.')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing was logged.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading the transcript...')).not.toBeInTheDocument();
     expect(
       await screen.findByText('back', {}, { timeout: OUTPUT_RETRY_MS * 2 }),
     ).toBeInTheDocument();
     expect(screen.queryByText('Cannot reach the transcript, retrying.')).not.toBeInTheDocument();
+  });
+});
+
+describe('RunTimeline pages', () => {
+  it('shows a line that is cut at the end of a page only when its rest comes', async () => {
+    const text = JSON.stringify(assistantEvent([textBlock('whole thought')]));
+    const half = Math.floor(text.length / 2);
+    const pages = [
+      {
+        lines: [{ seq: 1, stream: 'stdout', text: text.slice(0, half), continues: true }],
+        lastSeq: 1,
+        finished: false,
+        more: false,
+      },
+      logPage([{ seq: 2, stream: 'stdout', text: text.slice(half) }]),
+    ];
+    fakeApi({ [`GET /api/v1/runs/${RUN}/log`]: () => json(200, pages.shift() ?? logPage([])) });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <RunTimeline runId={RUN} active />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('No lines yet.')).toBeInTheDocument();
+    expect(screen.queryByText(/"type":"assistant"/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText('whole thought', {}, { timeout: OUTPUT_POLL_MS * 3 }),
+    ).toBeInTheDocument();
+    expect(document.querySelectorAll('.rt-raw')).toHaveLength(0);
+  });
+
+  it('keeps the rows it drew when a later page adds steps', async () => {
+    const pages = [
+      { ...logPage([say(1, 'first step')]), finished: false },
+      logPage([say(2, 'second step')]),
+    ];
+    fakeApi({ [`GET /api/v1/runs/${RUN}/log`]: () => json(200, pages.shift() ?? logPage([])) });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <RunTimeline runId={RUN} active />
+      </QueryClientProvider>,
+    );
+    const first = await screen.findByText('first step');
+    const row = first.closest('li');
+    await screen.findByText('second step', {}, { timeout: OUTPUT_POLL_MS * 3 });
+    expect(screen.getByText('first step').closest('li')).toBe(row);
   });
 });
 
