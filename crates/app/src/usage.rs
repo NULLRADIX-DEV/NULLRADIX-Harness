@@ -874,6 +874,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_expired_login_of_an_account_with_only_a_sealed_token_is_renewed() {
+        let (rig, renewer) = renewing(Renewal::Renewed);
+        let sealed = account(true).with_sealed_run_token(true);
+        assert_eq!(sealed.token_ref(), None);
+        let usage = rig.service.usage(&sealed, false).await;
+        assert!(usage.available());
+        assert_eq!(*rig.api.tokens.lock(), ["new"]);
+        assert_eq!(*renewer.calls.lock(), 1);
+    }
+
+    #[tokio::test]
     async fn accounts_without_a_run_token_are_never_renewed() {
         let (rig, renewer) = renewing(Renewal::Renewed);
         let usage = rig.service.usage(&account(true), false).await;

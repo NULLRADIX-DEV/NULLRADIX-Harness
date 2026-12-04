@@ -407,6 +407,13 @@ impl Account {
         self.limit_week
     }
 
+    /// The account without a reference to an old token; version and time stay.
+    #[must_use]
+    pub fn without_token_ref(mut self) -> Self {
+        self.token_ref = None;
+        self
+    }
+
     /// Whether runs start with a run token: a sealed one, or one still in the platform store.
     #[must_use]
     pub fn has_run_token(&self) -> bool {

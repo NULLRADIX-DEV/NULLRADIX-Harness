@@ -58,7 +58,7 @@ pub trait SecretRepository: Send + Sync {
         purpose: SecretPurpose,
     ) -> Result<bool, AppError>;
 
-    /// Stores the secret and moves the row to `next` if the row has version `expected`.
+    /// Stores the secret and moves the row to `next` (token reference too) at version `expected`.
     async fn put_secret(
         &self,
         next: &Account,

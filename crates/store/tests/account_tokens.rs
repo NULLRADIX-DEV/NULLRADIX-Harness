@@ -247,18 +247,44 @@ async fn a_stale_version_is_a_conflict_and_leaves_no_row_and_no_bump() {
 }
 
 #[tokio::test]
-async fn an_account_that_is_gone_gets_no_token() {
+async fn a_late_set_after_the_removal_is_not_found_and_stores_nothing() {
     let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    f.accounts
+        .remove(max.id(), max.version(), false)
+        .await
+        .unwrap();
     let error = f
         .accounts
-        .set_token(
-            Id::from_uuid(uuid::Uuid::from_u128(5)),
-            TOKEN,
-            Version::INITIAL,
-        )
+        .set_token(max.id(), TOKEN, max.version())
         .await
         .unwrap_err();
     assert_eq!(error.code(), "account-not-found");
+    assert!(!f.store.has_any_secret().await.unwrap());
+    assert_eq!(f.legacy.keys(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_stale_set_leaves_the_token_that_was_stored() {
+    let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    let set = f
+        .accounts
+        .set_token(max.id(), TOKEN, max.version())
+        .await
+        .unwrap();
+    let stale = f
+        .accounts
+        .set_token(max.id(), "sk-ant-oat01-other", max.version())
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "version-conflict");
+    let kept = f.accounts.run_token(max.id()).await.unwrap().unwrap();
+    assert_eq!(kept.expose(), TOKEN);
+    assert_eq!(
+        f.accounts.get(max.id()).await.unwrap().version(),
+        set.version()
+    );
 }
 
 #[tokio::test]
@@ -423,6 +449,32 @@ async fn a_token_still_in_the_platform_store_is_found_until_it_is_moved() {
         .set_token(max.id(), TOKEN, old.version())
         .await
         .unwrap();
+    assert_eq!(set.token_ref(), None);
+    assert_eq!(
+        f.legacy.keys(),
+        Vec::<String>::new(),
+        "the old entry is gone"
+    );
+    assert_eq!(
+        f.accounts
+            .run_token(max.id())
+            .await
+            .unwrap()
+            .unwrap()
+            .expose(),
+        TOKEN
+    );
+
+    let again = set
+        .with_token_ref(Some(reference.clone()), Timestamp::from_millis(120))
+        .unwrap();
+    f.legacy
+        .put(&reference, &SecretValue::new("sk-ant-oat01-from-before"))
+        .await
+        .unwrap();
+    AccountRepository::update(f.store.as_ref(), &again, set.version())
+        .await
+        .unwrap();
     assert_eq!(
         f.accounts
             .run_token(max.id())
@@ -431,9 +483,9 @@ async fn a_token_still_in_the_platform_store_is_found_until_it_is_moved() {
             .unwrap()
             .expose(),
         TOKEN,
-        "the vault wins over the old entry"
+        "the vault wins over an old entry"
     );
-    assert_eq!(f.legacy.keys(), vec![reference]);
+    let set = again;
 
     let cleared = f
         .accounts
@@ -444,6 +496,93 @@ async fn a_token_still_in_the_platform_store_is_found_until_it_is_moved() {
     assert_eq!(cleared.token_ref(), None);
     assert_eq!(f.legacy.keys(), Vec::<String>::new());
     assert!(!sealed(&f.store, &max).await);
+}
+
+#[tokio::test]
+async fn a_stray_entry_without_a_row_reference_is_cleared_and_removed_too() {
+    let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    let key = legacy_key(max.id());
+    let stray = SecretValue::new("sk-ant-oat01-stray");
+    f.legacy.put(&key, &stray).await.unwrap();
+    let cleared = f
+        .accounts
+        .clear_token(max.id(), max.version())
+        .await
+        .unwrap();
+    assert_eq!(cleared.version(), max.version());
+    assert_eq!(f.legacy.keys(), Vec::<String>::new());
+
+    f.legacy.put(&key, &stray).await.unwrap();
+    f.accounts
+        .remove(max.id(), max.version(), false)
+        .await
+        .unwrap();
+    assert_eq!(f.legacy.keys(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_set_clears_a_stray_entry_too() {
+    let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    f.legacy
+        .put(
+            &legacy_key(max.id()),
+            &SecretValue::new("sk-ant-oat01-stray"),
+        )
+        .await
+        .unwrap();
+    f.accounts
+        .set_token(max.id(), TOKEN, max.version())
+        .await
+        .unwrap();
+    assert_eq!(f.legacy.keys(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_stale_clear_leaves_the_row_the_reference_and_the_old_entry() {
+    let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    let set = f
+        .accounts
+        .set_token(max.id(), TOKEN, max.version())
+        .await
+        .unwrap();
+    let reference = legacy_key(max.id());
+    f.legacy
+        .put(&reference, &SecretValue::new("sk-ant-oat01-from-before"))
+        .await
+        .unwrap();
+    let pointed = set
+        .with_token_ref(Some(reference.clone()), Timestamp::from_millis(150))
+        .unwrap();
+    AccountRepository::update(f.store.as_ref(), &pointed, set.version())
+        .await
+        .unwrap();
+    let changes = f.store.changes_since(0, 100).await.unwrap().len();
+
+    let stale = f
+        .accounts
+        .clear_token(max.id(), set.version())
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "version-conflict");
+    let kept = f.accounts.get(max.id()).await.unwrap();
+    assert_eq!(kept, pointed);
+    assert_eq!(kept.token_ref(), Some(reference.as_str()));
+    assert!(sealed(&f.store, &kept).await);
+    assert_eq!(f.legacy.keys(), vec![reference]);
+    assert_eq!(f.store.changes_since(0, 100).await.unwrap().len(), changes);
+
+    let cleared = f
+        .accounts
+        .clear_token(max.id(), pointed.version())
+        .await
+        .unwrap();
+    assert_eq!(cleared.version(), pointed.version().next());
+    assert_eq!(cleared.token_ref(), None);
+    assert!(!sealed(&f.store, &kept).await);
+    assert_eq!(f.legacy.keys(), Vec::<String>::new());
 }
 
 #[tokio::test]

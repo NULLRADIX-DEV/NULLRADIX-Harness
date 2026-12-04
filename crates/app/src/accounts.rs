@@ -486,7 +486,8 @@ impl AccountService {
         }
         let next = current
             .secret_changed(self.clock.now())
-            .with_sealed_run_token(true);
+            .with_sealed_run_token(true)
+            .without_token_ref();
         match self
             .vault
             .put(&next, purpose, plaintext.as_bytes(), expected)
@@ -494,6 +495,7 @@ impl AccountService {
         {
             SecretWrite::Applied(change) => {
                 self.signal.notify(&change);
+                self.drop_legacy_token(&current).await;
                 Ok(next)
             }
             SecretWrite::Stale | SecretWrite::Absent => {
@@ -515,26 +517,28 @@ impl AccountService {
         }
         let _guard = self.lock(id).await;
         let current = self.current(id, expected).await?;
-        let mut account = current.clone();
-        if let Some(next) = current.with_token_ref(None, self.clock.now()) {
-            let change = self.repository.update(&next, expected).await?;
-            self.signal.notify(&change);
-            account = next;
-        }
-        if self.vault.has(id, purpose).await? {
-            let next = account
-                .secret_changed(self.clock.now())
-                .with_sealed_run_token(false);
-            match self.vault.delete(&next, purpose, account.version()).await? {
+        let next = current
+            .secret_changed(self.clock.now())
+            .with_sealed_run_token(false)
+            .without_token_ref();
+        let account = if self.vault.has(id, purpose).await? {
+            match self.vault.delete(&next, purpose, expected).await? {
                 SecretWrite::Applied(change) => {
                     self.signal.notify(&change);
-                    account = next;
+                    next
                 }
-                SecretWrite::Absent => account = account.with_sealed_run_token(false),
-                SecretWrite::Stale => return Err(AppError::version_conflict("account", id)),
+                SecretWrite::Stale | SecretWrite::Absent => {
+                    return Err(AppError::version_conflict("account", id));
+                }
                 SecretWrite::NoAccount => return Err(not_found(id)),
             }
-        }
+        } else if current.token_ref().is_some() {
+            let change = self.repository.update(&next, expected).await?;
+            self.signal.notify(&change);
+            next
+        } else {
+            current.clone()
+        };
         self.drop_legacy_token(&current).await;
         Ok(account)
     }
@@ -563,14 +567,10 @@ impl AccountService {
 
     /// Every key an old run token may sit under: the one by id, and the row's own reference.
     fn legacy_refs(id: Id<Account>, account: &Account) -> Vec<String> {
-        let Some(reference) = account.token_ref() else {
-            return Vec::new();
-        };
         let key = token_key(id);
-        if reference == key {
-            vec![key]
-        } else {
-            vec![key, reference.to_owned()]
+        match account.token_ref() {
+            Some(reference) if reference != key => vec![key, reference.to_owned()],
+            _ => vec![key],
         }
     }
 
