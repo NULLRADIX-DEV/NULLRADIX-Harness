@@ -108,7 +108,6 @@ fn hot_paths(c: &mut Criterion) {
     group.bench_function("event_feed", |b| {
         b.iter(|| black_box(api.replay_events(since, seeded.head).unwrap()));
     });
-    bench_big_run(&mut group, &api, home.path(), &binary);
     let written = format!("/api/v1/tickets/{}", seeded.keys[1]);
     let version = Cell::new(version_of(&api.get(&written).unwrap()));
     let toggle = Cell::new(false);
@@ -121,6 +120,8 @@ fn hot_paths(c: &mut Criterion) {
             version.set(version_of(&ticket));
         });
     });
+    // last, so the run it adds changes nothing the benchmarks above read
+    bench_big_run(&mut group, &api, home.path(), &binary);
     group.finish();
     daemon.stop().unwrap();
 
