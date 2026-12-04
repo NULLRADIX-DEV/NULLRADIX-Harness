@@ -2,17 +2,22 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nullradix_domain::{CodePackage, EdgeKind, ParsedFile, SymbolKind, crate_ident, rust_module};
+use nullradix_domain::{
+    CodePackage, CodeWorkspace, EdgeKind, ParsedFile, SymbolKind, crate_ident, rust_module,
+    rust_package,
+};
 use tree_sitter::{Node, Tree};
 
 use std::time::Instant;
 
-use crate::common::{CLOCK_EVERY, NewSymbol, Next, Sink, Visit, line_at, walk};
+use crate::common::{CLOCK_EVERY, NewSymbol, Next, Sink, Visit, children, line_at, walk};
 
 /// Segments a `use` path may have; longer ones are not followed.
 const USE_DEPTH_MAX: usize = 64;
 /// Names one `use` declaration may bring in.
 const USE_ITEMS_MAX: usize = 10_000;
+/// Blocks with a `use` that may nest; deeper ones share the names of the last scope.
+const SCOPE_DEPTH_MAX: usize = 16;
 
 /// What names resolve against inside a container such as an impl block or a trait.
 struct Container {
@@ -33,6 +38,23 @@ struct Ctx {
     container: Option<usize>,
     /// Inside a function body, whose items are not mapped.
     in_fn: bool,
+    /// The innermost block that brought names in with `use`.
+    scope: Option<usize>,
+}
+
+/// Where a path is written: its module and the innermost block that imported names.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    module: &'a str,
+    scope: Option<usize>,
+}
+
+/// The names a block brings in with `use`, seen inside that block only.
+struct Scope {
+    parent: Option<usize>,
+    depth: usize,
+    bindings: HashMap<String, String>,
+    glob: bool,
 }
 
 struct Extractor<'s> {
@@ -46,6 +68,12 @@ struct Extractor<'s> {
     globs: HashSet<String>,
     containers: Vec<Container>,
     types: HashMap<String, usize>,
+    scopes: Vec<Scope>,
+    /// Crates the code of this package writes under another name, by that name.
+    renames: HashMap<String, String>,
+    deadline: Instant,
+    /// A walk inside a macro body ran past the deadline.
+    timed_out: bool,
 }
 
 /// One name a `use` brings in.
@@ -60,6 +88,7 @@ pub(crate) fn extract(
     tree: &Tree,
     path: &str,
     packages: &[CodePackage],
+    workspace: &CodeWorkspace,
     deadline: Instant,
 ) -> Option<ParsedFile> {
     let module = rust_module(path, packages);
@@ -69,6 +98,13 @@ pub(crate) fn extract(
         .map(|package| crate_ident(&package.name))
         .collect();
     local_crates.insert(crate_name.clone());
+    // a rename of a crate outside the repository changes nothing
+    let renames = rust_package(path, packages)
+        .map_or_default(|package| workspace.renames_of(&package.dir))
+        .iter()
+        .filter(|rename| local_crates.contains(&rename.package))
+        .map(|rename| (rename.alias.clone(), rename.package.clone()))
+        .collect();
     let mut extractor = Extractor {
         sink: Sink::new(source),
         crate_name,
@@ -78,6 +114,10 @@ pub(crate) fn extract(
         globs: HashSet::new(),
         containers: Vec::new(),
         types: HashMap::new(),
+        scopes: Vec::new(),
+        renames,
+        deadline,
+        timed_out: false,
     };
     let root = tree.root_node();
     let qualified = module.qualified();
@@ -107,8 +147,9 @@ pub(crate) fn extract(
         module: file_module,
         container: None,
         in_fn: false,
+        scope: None,
     };
-    if !walk(&mut extractor, root, ctx, deadline) {
+    if !walk(&mut extractor, root, ctx, deadline) || extractor.timed_out {
         return None;
     }
     Some(extractor.sink.finish())
@@ -222,22 +263,11 @@ impl<'s> Extractor<'s> {
                 }
                 "use_declaration" => {
                     let module = modules[current].clone();
-                    for item in self.use_items(node) {
-                        if item.glob {
-                            self.globs.insert(module.clone());
-                            continue;
-                        }
-                        let Some(path) = self.absolute(&item.path, &module) else {
-                            continue;
-                        };
-                        let local = item.alias.clone().or_else(|| item.path.last().cloned());
-                        if let Some(local) = local.filter(|local| local != "_") {
-                            self.bindings
-                                .entry(module.clone())
-                                .or_default()
-                                .insert(local, path);
-                        }
+                    let (names, glob) = self.use_bindings(node, &module);
+                    if glob {
+                        self.globs.insert(module.clone());
                     }
+                    self.bindings.entry(module).or_default().extend(names);
                     continue;
                 }
                 _ => {}
@@ -248,9 +278,63 @@ impl<'s> Extractor<'s> {
         true
     }
 
+    /// What a `use` declaration binds in `module`, and whether it has a glob.
+    fn use_bindings(&self, declaration: Node<'_>, module: &str) -> (Vec<(String, String)>, bool) {
+        let mut names = Vec::new();
+        let mut glob = false;
+        for item in self.use_items(declaration) {
+            if item.glob {
+                glob = true;
+                continue;
+            }
+            let Some(path) = self.absolute(&item.path, module) else {
+                continue;
+            };
+            let local = item.alias.clone().or_else(|| item.path.last().cloned());
+            if let Some(local) = local.filter(|local| local != "_") {
+                names.push((local, path));
+            }
+        }
+        (names, glob)
+    }
+
     /// The path a name of `module` was brought in as.
     fn bound(&self, module: &str, name: &str) -> Option<&String> {
         self.bindings.get(module)?.get(name)
+    }
+
+    /// The path a name stands for at a place: a block import first, else the module.
+    fn visible(&self, module: &str, scope: Option<usize>, name: &str) -> Option<&String> {
+        let mut at = scope;
+        while let Some(current) = at {
+            let scope = &self.scopes[current];
+            if let Some(path) = scope.bindings.get(name) {
+                return Some(path);
+            }
+            at = scope.parent;
+        }
+        self.bound(module, name)
+    }
+
+    /// Whether a block around the place has a glob import.
+    fn scope_globbed(&self, scope: Option<usize>) -> bool {
+        let mut at = scope;
+        while let Some(current) = at {
+            let scope = &self.scopes[current];
+            if scope.glob {
+                return true;
+            }
+            at = scope.parent;
+        }
+        false
+    }
+
+    /// A path that leaves the module as written, but for a renamed crate at its head.
+    fn external(&self, path: &[String]) -> String {
+        match path.first().and_then(|first| self.renames.get(first)) {
+            Some(package) => join(package, &path[1..]),
+            None => join("", path),
+        }
     }
 
     fn declares(&self, module: &str, name: &str) -> bool {
@@ -353,35 +437,38 @@ impl<'s> Extractor<'s> {
             _ if self.declares(module, first) && self.bound(module, first).is_none() => {
                 join(module, path)
             }
-            _ => join("", path),
+            _ => self.external(path),
         })
     }
 
-    /// Where a path used in code leads, seen from `module`; none for a name nothing explains.
+    /// Where a path used in code leads, seen from a place; none for a name nothing explains.
     fn qualify(
         &self,
         segments: &[String],
-        module: &str,
+        place: Place<'_>,
         self_type: Option<&str>,
         globbed: bool,
     ) -> Option<String> {
+        let Place { module, scope } = place;
         let first = segments.first()?;
         let rest = &segments[1..];
         match first.as_str() {
             "crate" | "self" | "super" => self.absolute(segments, module),
             "Self" => self_type.map(|own| join(own, rest)),
             _ => {
-                if let Some(bound) = self.bound(module, first) {
+                if let Some(bound) = self.visible(module, scope, first) {
                     return Some(join(bound, rest));
                 }
                 if self.declares(module, first)
-                    || (globbed && self.globs.contains(module) && segments.len() == 1)
+                    || (globbed
+                        && segments.len() == 1
+                        && (self.globs.contains(module) || self.scope_globbed(scope)))
                 {
                     return Some(join(module, segments));
                 }
                 // an unknown capitalized head is a prelude type, a lowercase one a crate
                 (segments.len() > 1 && !first.starts_with(char::is_uppercase))
-                    .then(|| join("", segments))
+                    .then(|| self.external(segments))
             }
         }
     }
@@ -520,6 +607,7 @@ impl<'s> Extractor<'s> {
             module,
             container: None,
             in_fn: false,
+            scope: None,
         })
     }
 
@@ -565,8 +653,12 @@ impl<'s> Extractor<'s> {
             return Next::Nodes(vec![(body, ctx)]);
         };
         let module = self.module_path(ctx);
+        let place = Place {
+            module: &module,
+            scope: ctx.scope,
+        };
         let type_path = self
-            .qualify(&type_segments, &module, None, false)
+            .qualify(&type_segments, place, None, false)
             .unwrap_or_else(|| join(&module, &type_segments));
         let type_name = type_segments.last().cloned().unwrap_or_default();
         let trait_node = node.child_by_field_name("trait");
@@ -623,7 +715,11 @@ impl<'s> Extractor<'s> {
             return;
         };
         let module = self.module_path(ctx);
-        let Some(path) = self.qualify(&segments, &module, self.self_type(ctx), true) else {
+        let place = Place {
+            module: &module,
+            scope: ctx.scope,
+        };
+        let Some(path) = self.qualify(&segments, place, self.self_type(ctx), true) else {
             return;
         };
         let (name, target) = self.target(&path);
@@ -642,42 +738,54 @@ impl<'s> Extractor<'s> {
         let line = line_at(node);
         match function.kind() {
             "identifier" | "scoped_identifier" => {
-                let Some(segments) = self.segments(function) else {
-                    return;
-                };
-                let module = self.module_path(ctx);
-                // a capitalized name nobody declared is a variant or tuple struct of a prelude
-                let unknown_constructor = segments.len() == 1
-                    && segments[0].starts_with(char::is_uppercase)
-                    && self.bound(&module, &segments[0]).is_none()
-                    && !self.declares(&module, &segments[0]);
-                if unknown_constructor {
-                    return;
-                }
-                if let Some(path) = self.qualify(&segments, &module, self.self_type(ctx), true) {
-                    let (name, target) = self.target(&path);
-                    self.sink
-                        .add_edge(ctx.owner, EdgeKind::Calls, &name, target, line);
+                if let Some(segments) = self.segments(function) {
+                    self.path_call(&segments, ctx, line);
                 }
             }
             "field_expression" => {
                 let Some(field) = function.child_by_field_name("field") else {
                     return;
                 };
-                let name = self.text(field);
                 let on_self = function
                     .child_by_field_name("value")
                     .is_some_and(|value| value.kind() == "self");
-                let path = if on_self {
-                    self.self_type(ctx).map(|own| format!("{own}::{name}"))
-                } else {
-                    None
-                };
-                self.sink
-                    .add_edge(ctx.owner, EdgeKind::Calls, name, path, line);
+                self.method_call(self.text(field), on_self, ctx, line);
             }
             _ => {}
         }
+    }
+
+    /// A call of a function or constructor named by a path.
+    fn path_call(&mut self, segments: &[String], ctx: Ctx, line: u32) {
+        let module = self.module_path(ctx);
+        let place = Place {
+            module: &module,
+            scope: ctx.scope,
+        };
+        // a capitalized name nobody declared is a variant or tuple struct of a prelude
+        let unknown_constructor = segments.len() == 1
+            && segments[0].starts_with(char::is_uppercase)
+            && self.visible(&module, ctx.scope, &segments[0]).is_none()
+            && !self.declares(&module, &segments[0]);
+        if unknown_constructor {
+            return;
+        }
+        if let Some(path) = self.qualify(segments, place, self.self_type(ctx), true) {
+            let (name, target) = self.target(&path);
+            self.sink
+                .add_edge(ctx.owner, EdgeKind::Calls, &name, target, line);
+        }
+    }
+
+    /// A method call; only a receiver that is `self` says where the method lives.
+    fn method_call(&mut self, name: &str, on_self: bool, ctx: Ctx, line: u32) {
+        let path = if on_self {
+            self.self_type(ctx).map(|own| format!("{own}::{name}"))
+        } else {
+            None
+        };
+        self.sink
+            .add_edge(ctx.owner, EdgeKind::Calls, name, path, line);
     }
 
     fn type_use(&mut self, node: Node<'_>, ctx: Ctx, parent: Option<Node<'_>>) {
@@ -695,8 +803,12 @@ impl<'s> Extractor<'s> {
             return;
         }
         let module = self.module_path(ctx);
+        let place = Place {
+            module: &module,
+            scope: ctx.scope,
+        };
         if let Some(path) = self
-            .qualify(&segments, &module, self.self_type(ctx), false)
+            .qualify(&segments, place, self.self_type(ctx), false)
             .filter(|path| self.is_local(path))
         {
             let (name, target) = self.target(&path);
@@ -719,8 +831,11 @@ impl<'t> Visit<'t> for Extractor<'_> {
             | "inner_attribute_item"
             | "line_comment"
             | "block_comment"
-            | "macro_invocation"
             | "macro_definition" => Next::Skip,
+            "macro_invocation" => {
+                self.macro_calls(node, ctx);
+                Next::Skip
+            }
             "call_expression" => {
                 self.call(node, ctx);
                 Next::Children(ctx)
@@ -729,6 +844,7 @@ impl<'t> Visit<'t> for Extractor<'_> {
                 self.type_use(node, ctx, parent);
                 Next::Skip
             }
+            "block" => self.block(node, ctx),
             _ if ctx.in_fn => Next::Children(ctx),
             "mod_item" => self.mod_item(node, ctx),
             "struct_item" | "union_item" => self.owned(node, ctx, SymbolKind::Struct),
@@ -752,7 +868,219 @@ impl<'t> Visit<'t> for Extractor<'_> {
     }
 }
 
+/// The token of a macro body read last, as far as it matters to a call.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Last {
+    #[default]
+    Other,
+    Dot,
+    /// A dot right after a bare `self`.
+    DotOnSelf,
+    Separator,
+    /// An item keyword, so the name next to it is declared.
+    Keyword,
+}
+
+/// How the path read last began.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Head {
+    #[default]
+    Plain,
+    /// Right after a dot, so it names a method.
+    Method,
+    /// Right after `self` and a dot.
+    SelfMethod,
+}
+
+/// What the tokens of a macro body read so far say about a call.
+#[derive(Default)]
+struct Reading<'t> {
+    /// The names of the path read last, outermost first.
+    path: Vec<Node<'t>>,
+    last: Last,
+    head: Head,
+    /// The path names something declared, not called.
+    declares: bool,
+    /// Depth of the generic arguments after `::<`.
+    generics: usize,
+    /// How much of `#` and `!` an attribute has shown: 1 after `#`, 2 after `#!`.
+    attribute: u8,
+    /// The body of a `macro_rules!` definition comes next; no edges come from it.
+    definition: bool,
+}
+
 impl Extractor<'_> {
+    /// The calls in the body of a macro: tokens only, so a name followed by parentheses.
+    fn macro_calls(&mut self, invocation: Node<'_>, ctx: Ctx) {
+        let Some(body) = children(invocation)
+            .into_iter()
+            .find(|child| child.kind() == "token_tree")
+        else {
+            return;
+        };
+        // a stack of open token trees: the tokens, how many were read and what they said
+        let mut open = vec![(children(body), 0_usize, Reading::default())];
+        let mut handled = 0_usize;
+        while let Some((tokens, read, reading)) = open.last_mut() {
+            let Some(&token) = tokens.get(*read) else {
+                open.pop();
+                continue;
+            };
+            let following = tokens.get(*read + 1).copied();
+            *read += 1;
+            handled += 1;
+            if handled.is_multiple_of(CLOCK_EVERY) && Instant::now() >= self.deadline {
+                self.timed_out = true;
+                return;
+            }
+            if let Some(inner) = self.read_token(token, following, reading, ctx) {
+                open.push((children(inner), 0, Reading::default()));
+            }
+        }
+    }
+
+    /// Takes one token of a macro body in; the token tree to read next, if one is.
+    fn read_token<'t>(
+        &mut self,
+        token: Node<'t>,
+        following: Option<Node<'t>>,
+        reading: &mut Reading<'t>,
+        ctx: Ctx,
+    ) -> Option<Node<'t>> {
+        let kind = token.kind();
+        if reading.generics > 0 {
+            reading.generics = match kind {
+                "<" => reading.generics + 1,
+                "<<" => reading.generics + 2,
+                ">" => reading.generics - 1,
+                ">>" => reading.generics.saturating_sub(2),
+                _ => reading.generics,
+            };
+            return None;
+        }
+        let attribute = std::mem::take(&mut reading.attribute);
+        let last = std::mem::take(&mut reading.last);
+        if !matches!(kind, "identifier" | "!" | "token_tree") {
+            reading.definition = false;
+        }
+        match kind {
+            "identifier" | "self" | "super" | "crate" | "primitive_type" => {
+                reading.definition |= self.text(token) == "macro_rules";
+                if last == Last::Separator && !reading.path.is_empty() {
+                    reading.path.push(token);
+                } else {
+                    reading.path.clear();
+                    reading.path.push(token);
+                    reading.head = match last {
+                        Last::Dot => Head::Method,
+                        Last::DotOnSelf => Head::SelfMethod,
+                        _ => Head::Plain,
+                    };
+                    reading.declares = last == Last::Keyword;
+                }
+            }
+            "::" if !reading.path.is_empty() => reading.last = Last::Separator,
+            "<" if last == Last::Separator => reading.generics = 1,
+            "." => {
+                let on_self = reading.path.len() == 1
+                    && reading.path[0].kind() == "self"
+                    && reading.head == Head::Plain;
+                reading.last = if on_self { Last::DotOnSelf } else { Last::Dot };
+                reading.path.clear();
+            }
+            "!" => {
+                reading.path.clear();
+                if attribute == 1 {
+                    reading.attribute = 2;
+                }
+            }
+            "#" => {
+                reading.path.clear();
+                reading.attribute = 1;
+            }
+            "token_tree" => {
+                let opens = token.child(0).map_or("", |opening| opening.kind());
+                let path = std::mem::take(&mut reading.path);
+                let named = !path.is_empty() && last != Last::Separator && !reading.declares;
+                // tokens cannot tell `Name(x) =>` patterns from calls, so skip those
+                let pattern = path
+                    .last()
+                    .is_some_and(|last| self.text(*last).starts_with(char::is_uppercase))
+                    && following.is_some_and(|next| matches!(next.kind(), "=>" | "=" | "|"));
+                if opens == "(" && named && !pattern {
+                    self.macro_call(&path, reading.head, ctx);
+                }
+                reading.declares = false;
+                let skipped =
+                    std::mem::take(&mut reading.definition) || (attribute > 0 && opens == "[");
+                return (!skipped).then_some(token);
+            }
+            _ => {
+                reading.path.clear();
+                if matches!(kind, "fn" | "struct" | "enum" | "trait" | "type" | "mod") {
+                    reading.last = Last::Keyword;
+                }
+            }
+        }
+        None
+    }
+
+    /// A call found among the tokens of a macro body, by the rules of a call in code.
+    fn macro_call(&mut self, path: &[Node<'_>], head: Head, ctx: Ctx) {
+        let Some(first) = path.first() else {
+            return;
+        };
+        let line = line_at(*first);
+        if head != Head::Plain {
+            if let [name] = path {
+                self.method_call(self.text(*name), head == Head::SelfMethod, ctx, line);
+            }
+            return;
+        }
+        let segments: Vec<String> = path
+            .iter()
+            .map(|name| self.text(*name).to_owned())
+            .collect();
+        self.path_call(&segments, ctx, line);
+    }
+
+    /// A block that imports names with `use` gets a scope of its own.
+    fn block<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
+        let uses: Vec<Node<'t>> = children(node)
+            .into_iter()
+            .filter(|child| child.kind() == "use_declaration")
+            .collect();
+        if uses.is_empty() {
+            return Next::Children(ctx);
+        }
+        let module = self.module_path(ctx);
+        let mut bindings = HashMap::new();
+        let mut glob = false;
+        for declaration in uses {
+            let (names, globbed) = self.use_bindings(declaration, &module);
+            bindings.extend(names);
+            glob |= globbed;
+        }
+        let parent = ctx.scope;
+        let depth = parent.map_or(0, |parent| self.scopes[parent].depth + 1);
+        if let Some(parent) = parent.filter(|_| depth >= SCOPE_DEPTH_MAX) {
+            let shared = &mut self.scopes[parent];
+            shared.bindings.extend(bindings);
+            shared.glob |= glob;
+            return Next::Children(ctx);
+        }
+        self.scopes.push(Scope {
+            parent,
+            depth,
+            bindings,
+            glob,
+        });
+        Next::Children(Ctx {
+            scope: Some(self.scopes.len() - 1),
+            ..ctx
+        })
+    }
+
     /// A definition whose references belong to it.
     fn owned<'t>(&mut self, node: Node<'t>, ctx: Ctx, kind: SymbolKind) -> Next<'t, Ctx> {
         match self.define(node, ctx, kind) {
@@ -762,5 +1090,29 @@ impl Extractor<'_> {
             }),
             None => Next::Skip,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tree_sitter::Parser;
+
+    use super::*;
+
+    #[test]
+    fn a_macro_body_read_past_the_deadline_gives_the_file_up() {
+        let calls = "a(), ".repeat(2 * CLOCK_EVERY);
+        let code = format!("fn f() {{ m!({calls}); }}\n");
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(&code, None).unwrap();
+        let workspace = CodeWorkspace::default();
+        let far = Instant::now() + Duration::from_secs(600);
+        assert!(extract(&code, &tree, "a.rs", &[], &workspace, far).is_some());
+        assert!(extract(&code, &tree, "a.rs", &[], &workspace, Instant::now()).is_none());
     }
 }

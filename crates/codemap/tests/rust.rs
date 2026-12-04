@@ -8,10 +8,14 @@
 
 mod support;
 
+use std::fmt::Write as _;
+
 use nullradix_app::code_map::{CodeParser, ParseInput};
 use nullradix_codemap::TreeSitterParser;
-use nullradix_domain::{CodeLanguage, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind};
-use support::{edge, edges, map, parse, position, symbol};
+use nullradix_domain::{
+    CodeLanguage, CodeRename, CodeWorkspace, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind,
+};
+use support::{edge, edges, map, map_with, parse, parse_with, position, python_packages, symbol};
 
 const STORE: &str = r#"//! Memory rows.
 use std::collections::HashMap;
@@ -416,6 +420,7 @@ fn invalid_utf8_is_read_with_replacement_characters() {
             source: &source,
             packages: &[],
             python_roots: &[],
+            workspace: &CodeWorkspace::default(),
         })
         .unwrap();
     assert!(file.symbols.iter().any(|symbol| symbol.name == "ok"));
@@ -430,6 +435,7 @@ fn a_parse_that_takes_too_long_is_given_up() {
         source: code.as_bytes(),
         packages: &[],
         python_roots: &[],
+        workspace: &CodeWorkspace::default(),
     });
     assert!(result.is_err());
 }
@@ -481,6 +487,7 @@ fn a_deeply_nested_file_is_given_up_at_its_deadline() {
             source: code.as_bytes(),
             packages: &[],
             python_roots: &[],
+            workspace: &CodeWorkspace::default(),
         });
     assert!(result.is_err());
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
@@ -508,5 +515,279 @@ fn a_use_or_a_module_inside_a_function_body_stays_in_that_function() {
         edges(&file, "nullradix_app::m::third", EdgeKind::Calls),
         vec![edge("inner::deep", None)],
         "its names are no names of the module"
+    );
+}
+
+const MACROS: &str = r#"use crate::x::{bar, baz, foo};
+use crate::y::Helper;
+
+struct S;
+
+impl S {
+    fn run(&self) {
+        let v = vec![foo(1), Helper::go(2)];
+        println!("{}", bar(self.load()).z());
+        assert_eq!(baz(), 1);
+        tokio::select! { Some(x) = rx.recv() => { other(x); } }
+    }
+
+    fn load(&self) {}
+}
+"#;
+
+#[test]
+fn calls_inside_macro_bodies_are_found_by_the_rules_of_calls_in_code() {
+    let file = parse("crates/app/src/m.rs", MACROS);
+    assert_eq!(
+        edges(&file, "nullradix_app::m::S::run", EdgeKind::Calls),
+        vec![
+            edge("foo", Some("nullradix_app::x::foo")),
+            edge("go", Some("nullradix_app::y::Helper::go")),
+            edge("bar", Some("nullradix_app::x::bar")),
+            edge("load", Some("nullradix_app::m::S::load")),
+            edge("z", None),
+            edge("baz", Some("nullradix_app::x::baz")),
+            edge("recv", None),
+        ]
+    );
+}
+
+#[test]
+fn a_macro_call_is_exact_only_when_the_resolver_can_prove_the_target() {
+    let mapped = map(&[
+        ("crates/app/src/x.rs", "pub fn foo() {}\n"),
+        ("crates/app/src/z.rs", "pub fn load() {}\n"),
+        (
+            "crates/store/src/m.rs",
+            "use nullradix_app::x::foo;\nfn run() { vec![foo(), item.load()]; }\n",
+        ),
+    ]);
+    let run = "nullradix_store::m::run";
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "foo"),
+        Some(("nullradix_app::x::foo".to_owned(), Resolution::Exact))
+    );
+    assert_eq!(mapped.target(run, EdgeKind::Calls, "load"), None);
+}
+
+#[test]
+fn names_a_macro_declares_and_attributes_in_its_body_are_no_calls() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "struct W(u8);\nfn helper() {}\nfn run() { gen! { fn helper(x: u8) {} struct W(u8); #[helper(1)] struct X; } }\nmacro_rules! own { () => { helper() }; }\nfn nested() { outer! { macro_rules! inner { () => { helper() }; } } }\n",
+    );
+    for owner in ["run", "nested"] {
+        assert_eq!(
+            edges(
+                &file,
+                &format!("nullradix_app::m::{owner}"),
+                EdgeKind::Calls
+            ),
+            Vec::new(),
+            "{owner}"
+        );
+    }
+}
+
+#[test]
+fn a_tuple_pattern_in_a_macro_is_no_constructor_call() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "struct W(u8);\nfn run() { select! { W(x) = rx.recv() => {} W(y) | W(z) => {} } build!(W(1)); }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::run", EdgeKind::Calls),
+        vec![edge("recv", None), edge("W", Some("nullradix_app::m::W"))],
+        "only the call in an expression counts"
+    );
+}
+
+#[test]
+fn generic_arguments_in_a_macro_do_not_hide_the_call_after_them() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "use crate::x::foo;\nfn run() { vec![a.iter().collect::<Vec<_>>(), foo::<u8>(1), foo::<(u8, Vec<u8>)>(2)]; }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::run", EdgeKind::Calls),
+        vec![
+            edge("iter", None),
+            edge("collect", None),
+            edge("foo", Some("nullradix_app::x::foo"))
+        ]
+    );
+}
+
+#[test]
+fn a_macro_at_item_level_gives_its_calls_to_the_module() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "use crate::x::make;\nthread_local! { static CACHE: u8 = make(); }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m", EdgeKind::Calls),
+        vec![edge("make", Some("nullradix_app::x::make"))]
+    );
+}
+
+#[test]
+fn a_deeply_nested_macro_body_is_read_without_recursion() {
+    let depth = 5_000;
+    let code = format!(
+        "use crate::x::foo;\nfn f() {{ show!{}foo(){}; }}\n",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    );
+    let file = parse("crates/app/src/deep.rs", &code);
+    assert_eq!(
+        edges(&file, "nullradix_app::deep::f", EdgeKind::Calls),
+        vec![edge("foo", Some("nullradix_app::x::foo"))]
+    );
+}
+
+#[test]
+fn a_use_inside_a_function_counts_in_that_function_and_its_blocks_only() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "fn first() { use crate::x::Helper; Helper::go(); let a: Helper = make(); }\nfn second() { Helper::go(); }\nfn third() { { use crate::y::Helper; Helper::go(); } Helper::go(); }\nfn fourth() { use crate::z::Part as P; P::run(); }\n",
+    );
+    let calls = |owner: &str| {
+        edges(
+            &file,
+            &format!("nullradix_app::m::{owner}"),
+            EdgeKind::Calls,
+        )
+    };
+    assert_eq!(
+        calls("first"),
+        vec![edge("go", Some("nullradix_app::x::Helper::go"))]
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::first", EdgeKind::UsesType),
+        vec![edge("Helper", Some("nullradix_app::x::Helper"))]
+    );
+    assert_eq!(calls("second"), Vec::new());
+    assert_eq!(
+        calls("third"),
+        vec![edge("go", Some("nullradix_app::y::Helper::go"))],
+        "the block's import ends with the block"
+    );
+    assert_eq!(
+        calls("fourth"),
+        vec![edge("run", Some("nullradix_app::z::Part::run"))]
+    );
+}
+
+#[test]
+fn a_glob_and_a_constructor_import_inside_a_function_work_too() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "fn glob() { use super::*; build(); }\nfn ctor() { use crate::x::Wrap; Wrap(1); }\nfn plain() { Wrap(1); build(); }\n",
+    );
+    let calls = |owner: &str| {
+        edges(
+            &file,
+            &format!("nullradix_app::m::{owner}"),
+            EdgeKind::Calls,
+        )
+    };
+    assert_eq!(
+        calls("glob"),
+        vec![edge("build", Some("nullradix_app::m::build"))]
+    );
+    assert_eq!(
+        calls("ctor"),
+        vec![edge("Wrap", Some("nullradix_app::x::Wrap"))]
+    );
+    assert_eq!(calls("plain"), Vec::new());
+}
+
+#[test]
+fn imports_of_blocks_nested_beyond_the_scope_limit_stay_visible() {
+    let depth = 40;
+    let mut code = String::from("fn f() ");
+    for level in 0..depth {
+        write!(code, "{{ use crate::x::N{level}; ").unwrap();
+    }
+    code.push_str("N0::first(); N39::last();");
+    code.push_str(&"}".repeat(depth));
+    code.push('\n');
+    let file = parse("crates/app/src/m.rs", &code);
+    assert_eq!(
+        edges(&file, "nullradix_app::m::f", EdgeKind::Calls),
+        vec![
+            edge("first", Some("nullradix_app::x::N0::first")),
+            edge("last", Some("nullradix_app::x::N39::last"))
+        ]
+    );
+}
+
+fn renames() -> CodeWorkspace {
+    let rename = |dir: &str, alias: &str, package: &str| CodeRename {
+        dir: dir.to_owned(),
+        alias: alias.to_owned(),
+        package: package.to_owned(),
+    };
+    CodeWorkspace::new(
+        vec![
+            rename("crates/store", "app_alias", "nullradix_app"),
+            rename("crates/store", "ext", "serde"),
+        ],
+        Vec::new(),
+    )
+}
+
+#[test]
+fn a_renamed_dependency_leads_to_the_crate_of_the_repository_behind_it() {
+    let file = parse_with(
+        &python_packages(),
+        &renames(),
+        "crates/store/src/x.rs",
+        "use app_alias::memory::list;\nuse app_alias as other;\nfn f() { app_alias::run(); list(); ext::go(); other::run(); }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_store::x", EdgeKind::Imports),
+        vec![
+            edge("list", Some("nullradix_app::memory::list")),
+            edge("nullradix_app", Some("nullradix_app")),
+        ]
+    );
+    assert_eq!(
+        edges(&file, "nullradix_store::x::f", EdgeKind::Calls),
+        vec![
+            edge("run", Some("nullradix_app::run")),
+            edge("list", Some("nullradix_app::memory::list")),
+            edge("ext::go", None),
+        ]
+    );
+}
+
+#[test]
+fn a_rename_holds_for_the_package_that_declares_it_only() {
+    let file = parse_with(
+        &python_packages(),
+        &renames(),
+        "crates/app/src/y.rs",
+        "fn f() { app_alias::run(); }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::y::f", EdgeKind::Calls),
+        vec![edge("app_alias::run", None)]
+    );
+}
+
+#[test]
+fn a_renamed_call_is_proven_exact_against_the_crate_it_names() {
+    let mapped = map_with(
+        &python_packages(),
+        &renames(),
+        &[
+            ("crates/app/src/lib.rs", "pub fn run() {}\n"),
+            ("crates/store/src/x.rs", "fn f() { app_alias::run(); }\n"),
+        ],
+    );
+    assert_eq!(
+        mapped.target("nullradix_store::x::f", EdgeKind::Calls, "run"),
+        Some(("nullradix_app::run".to_owned(), Resolution::Exact))
     );
 }

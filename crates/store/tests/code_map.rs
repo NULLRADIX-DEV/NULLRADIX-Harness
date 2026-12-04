@@ -143,6 +143,7 @@ impl CodeSource for ScriptedSource {
                 .collect(),
             packages: self.packages.lock().unwrap().clone(),
             skipped: 2,
+            ..SourceScan::default()
         })
     }
 
@@ -982,6 +983,7 @@ fn time_parse_only(root: &Path) {
                 source: &bytes,
                 packages: &scan.packages,
                 python_roots: &python_roots,
+                workspace: &scan.workspace,
             })
             .unwrap();
         edges += parsed.edges.len();

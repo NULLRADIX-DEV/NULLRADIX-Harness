@@ -16,6 +16,96 @@ pub fn crate_ident(package: &str) -> String {
     package.replace('-', "_")
 }
 
+/// A dependency a Cargo manifest lists under another name than its package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeRename {
+    /// Folder of the package whose manifest renames it, relative to the root.
+    pub dir: String,
+    /// The crate identifier the code of that package writes.
+    pub alias: String,
+    /// The crate identifier of the package behind it.
+    pub package: String,
+}
+
+/// A package of an npm workspace whose source the repository holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpmPackage {
+    pub name: String,
+    /// The module a bare import of the package leads to.
+    pub entry: String,
+    /// Modules the package exports under a subpath written without `./`.
+    pub subpaths: Vec<(String, String)>,
+}
+
+/// What the manifests of a checkout say about names that paths and imports use.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeWorkspace {
+    renames: Vec<CodeRename>,
+    npm_packages: Vec<NpmPackage>,
+}
+
+impl CodeWorkspace {
+    /// Keeps the lookups cheap: renames by folder, packages by name, the first of equals.
+    #[must_use]
+    pub fn new(mut renames: Vec<CodeRename>, mut npm_packages: Vec<NpmPackage>) -> Self {
+        renames.sort_by(|a, b| (&a.dir, &a.alias).cmp(&(&b.dir, &b.alias)));
+        renames.dedup_by(|b, a| a.dir == b.dir && a.alias == b.alias);
+        npm_packages.sort_by(|a, b| a.name.cmp(&b.name));
+        npm_packages.dedup_by(|b, a| a.name == b.name);
+        Self {
+            renames,
+            npm_packages,
+        }
+    }
+
+    #[must_use]
+    pub fn renames(&self) -> &[CodeRename] {
+        &self.renames
+    }
+
+    #[must_use]
+    pub fn npm_packages(&self) -> &[NpmPackage] {
+        &self.npm_packages
+    }
+
+    /// The renames of the package in `dir`.
+    #[must_use]
+    pub fn renames_of(&self, dir: &str) -> &[CodeRename] {
+        let start = self
+            .renames
+            .partition_point(|rename| rename.dir.as_str() < dir);
+        let length = self.renames[start..].partition_point(|rename| rename.dir == dir);
+        &self.renames[start..start + length]
+    }
+
+    /// The module an import of a workspace package leads to; none for any other specifier.
+    #[must_use]
+    pub fn npm_import(&self, specifier: &str) -> Option<&str> {
+        let end = if specifier.starts_with('@') {
+            specifier.match_indices('/').nth(1).map(|(at, _)| at)
+        } else {
+            specifier.find('/')
+        };
+        let (name, subpath) = match end {
+            Some(at) => (&specifier[..at], Some(&specifier[at + 1..])),
+            None => (specifier, None),
+        };
+        let index = self
+            .npm_packages
+            .binary_search_by(|package| package.name.as_str().cmp(name))
+            .ok()?;
+        let package = &self.npm_packages[index];
+        match subpath {
+            None => Some(package.entry.as_str()),
+            Some(subpath) => package
+                .subpaths
+                .iter()
+                .find(|(key, _)| key == subpath)
+                .map(|(_, module)| module.as_str()),
+        }
+    }
+}
+
 /// The module a Rust file defines: its crate and the names below it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustModule {
@@ -43,13 +133,19 @@ fn inside(path: &str, dir: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// The nearest package that holds the file at `path`.
+#[must_use]
+pub fn rust_package<'p>(path: &str, packages: &'p [CodePackage]) -> Option<&'p CodePackage> {
+    packages
+        .iter()
+        .filter(|package| inside(path, &package.dir))
+        .max_by_key(|package| package.dir.len())
+}
+
 /// The module of the Rust file at `path`, below the nearest package.
 #[must_use]
 pub fn rust_module(path: &str, packages: &[CodePackage]) -> RustModule {
-    let package = packages
-        .iter()
-        .filter(|package| inside(path, &package.dir))
-        .max_by_key(|package| package.dir.len());
+    let package = rust_package(path, packages);
     let (crate_name, rest) = match package {
         Some(package) => (
             crate_ident(&package.name),
@@ -289,6 +385,87 @@ mod tests {
             module("crates/appendix/src/a.rs"),
             "root_crate::crates::appendix::src::a"
         );
+    }
+
+    fn rename(dir: &str, alias: &str, package: &str) -> CodeRename {
+        CodeRename {
+            dir: dir.to_owned(),
+            alias: alias.to_owned(),
+            package: package.to_owned(),
+        }
+    }
+
+    fn npm(name: &str, entry: &str, subpaths: &[(&str, &str)]) -> NpmPackage {
+        NpmPackage {
+            name: name.to_owned(),
+            entry: entry.to_owned(),
+            subpaths: subpaths
+                .iter()
+                .map(|(key, module)| ((*key).to_owned(), (*module).to_owned()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn renames_are_found_by_the_folder_of_their_package() {
+        let workspace = CodeWorkspace::new(
+            vec![
+                rename("crates/b", "x", "one"),
+                rename("crates/a", "y", "two"),
+                rename("crates/a", "x", "three"),
+                rename("crates/a", "x", "ignored"),
+                rename("crates/ab", "z", "four"),
+            ],
+            Vec::new(),
+        );
+        assert_eq!(
+            workspace.renames_of("crates/a"),
+            [
+                rename("crates/a", "x", "three"),
+                rename("crates/a", "y", "two")
+            ]
+        );
+        assert_eq!(workspace.renames_of("crates/b").len(), 1);
+        assert_eq!(workspace.renames_of("crates"), []);
+        assert_eq!(workspace.renames_of(""), []);
+        assert_eq!(workspace.renames().len(), 4);
+    }
+
+    #[test]
+    fn a_workspace_package_is_imported_by_its_name_or_an_exported_subpath() {
+        let workspace = CodeWorkspace::new(
+            Vec::new(),
+            vec![
+                npm("@scope/sdk", "sdk/src", &[("parts", "sdk/src/parts")]),
+                npm("plain", "plain/src/main", &[]),
+                npm("@scope/sdk", "other/src", &[]),
+            ],
+        );
+        let import = |specifier| workspace.npm_import(specifier);
+        assert_eq!(import("@scope/sdk"), Some("sdk/src"));
+        assert_eq!(import("@scope/sdk/parts"), Some("sdk/src/parts"));
+        assert_eq!(import("@scope/sdk/hidden"), None);
+        assert_eq!(import("plain"), Some("plain/src/main"));
+        assert_eq!(import("plain/deep"), None);
+        assert_eq!(import("@scope"), None);
+        assert_eq!(import("@scope/other"), None);
+        assert_eq!(import("react"), None);
+        assert_eq!(import("./plain"), None);
+        assert_eq!(import(""), None);
+        assert_eq!(workspace.npm_packages().len(), 2);
+    }
+
+    #[test]
+    fn a_file_belongs_to_its_nearest_package() {
+        let all = packages();
+        let nearest = |path| rust_package(path, &all).map(|package| package.dir.as_str());
+        assert_eq!(nearest("crates/app/src/lib.rs"), Some("crates/app"));
+        assert_eq!(
+            nearest("crates/app/inner/src/a.rs"),
+            Some("crates/app/inner")
+        );
+        assert_eq!(nearest("tools/a.rs"), Some(""));
+        assert_eq!(rust_package("a.rs", &[]), None);
     }
 
     #[test]

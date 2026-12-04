@@ -79,8 +79,9 @@ pub use code_map::{
     SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
 };
 pub use code_paths::{
-    CodePackage, RustModule, crate_ident, csharp_module, python_absolute, python_import,
-    python_module, python_roots, rust_module, script_import, script_module,
+    CodePackage, CodeRename, CodeWorkspace, NpmPackage, RustModule, crate_ident, csharp_module,
+    python_absolute, python_import, python_module, python_roots, rust_module, rust_package,
+    script_import, script_module,
 };
 pub use code_resolve::{EdgeTarget, EdgeToResolve, PATH_ALTERNATIVES_SEPARATOR, Resolver, accepts};
 pub use code_view::{

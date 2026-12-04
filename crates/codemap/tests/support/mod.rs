@@ -9,8 +9,8 @@
 use nullradix_app::code_map::{CodeParser, ParseInput};
 use nullradix_codemap::TreeSitterParser;
 use nullradix_domain::{
-    CodeLanguage, CodePackage, EdgeKind, ParsedFile, ParsedSymbol, Resolution, Resolver, SymbolId,
-    SymbolRef,
+    CodeLanguage, CodePackage, CodeWorkspace, EdgeKind, ParsedFile, ParsedSymbol, Resolution,
+    Resolver, SymbolId, SymbolRef,
 };
 
 pub(crate) fn packages() -> Vec<CodePackage> {
@@ -46,6 +46,16 @@ pub(crate) fn parse(path: &str, code: &str) -> ParsedFile {
 
 /// A file parsed in a checkout whose top-level Python packages are `roots`.
 pub(crate) fn parse_in(roots: &[CodePackage], path: &str, code: &str) -> ParsedFile {
+    parse_with(roots, &CodeWorkspace::default(), path, code)
+}
+
+/// A file parsed in a checkout with the renamed dependencies and npm packages of `workspace`.
+pub(crate) fn parse_with(
+    roots: &[CodePackage],
+    workspace: &CodeWorkspace,
+    path: &str,
+    code: &str,
+) -> ParsedFile {
     let language = CodeLanguage::of_path(path).expect("a known language");
     let parsed = TreeSitterParser::default()
         .parse(&ParseInput {
@@ -54,6 +64,7 @@ pub(crate) fn parse_in(roots: &[CodePackage], path: &str, code: &str) -> ParsedF
             source: code.as_bytes(),
             packages: &packages(),
             python_roots: roots,
+            workspace,
         })
         .expect("the file parses");
     assert_eq!(parsed.validate(), Ok(()));
@@ -111,10 +122,19 @@ pub(crate) fn map(files: &[(&str, &str)]) -> Mapped {
 
 /// Several files of a checkout with the top-level Python packages `roots`, matched to each other.
 pub(crate) fn map_in(roots: &[CodePackage], files: &[(&str, &str)]) -> Mapped {
+    map_with(roots, &CodeWorkspace::default(), files)
+}
+
+/// Several files of a checkout with the renamed dependencies and npm packages of `workspace`.
+pub(crate) fn map_with(
+    roots: &[CodePackage],
+    workspace: &CodeWorkspace,
+    files: &[(&str, &str)],
+) -> Mapped {
     let mut symbols = Vec::new();
     let mut edges = Vec::new();
     for (path, code) in files {
-        let parsed = parse_in(roots, path, code);
+        let parsed = parse_with(roots, workspace, path, code);
         let language = CodeLanguage::of_path(path).unwrap();
         let first = symbols.len();
         for symbol in &parsed.symbols {

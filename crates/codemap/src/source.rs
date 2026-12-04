@@ -1,5 +1,6 @@
 //! The files of a checkout: what is walked, what is left out and where `HEAD` stands.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -8,7 +9,8 @@ use std::time::UNIX_EPOCH;
 use ignore::WalkBuilder;
 use nullradix_app::code_map::{CodeSource, HeadState, SourceError, SourceFile, SourceScan};
 use nullradix_domain::{
-    CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CodeLanguage, CodePackage, NetworkShares,
+    CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CodeFamily, CodeLanguage, CodePackage, CodeRename,
+    CodeWorkspace, NetworkShares, NpmPackage, crate_ident, script_module,
 };
 
 /// Folders that never hold source worth mapping.
@@ -22,8 +24,17 @@ const SKIPPED_FOLDERS: [&str; 8] = [
     "venv",
     "site-packages",
 ];
-/// Packages one repository may declare.
+/// Manifests of one kind one repository may have read.
 const PACKAGES_MAX: usize = 2000;
+/// Renamed dependencies one repository may declare.
+const RENAMES_MAX: usize = 10_000;
+/// Subpaths one npm package may export.
+const SUBPATHS_MAX: usize = 1000;
+/// Patterns one `workspaces` list may hold, each at most this many characters long.
+const WORKSPACE_PATTERNS_MAX: usize = 200;
+const WORKSPACE_PATTERN_MAX: usize = 256;
+/// Manifests with a `workspaces` list that count.
+const WORKSPACE_ROOTS_MAX: usize = 20;
 /// Bytes at the start of a file that tell whether a tool wrote it.
 const GENERATED_SCAN: usize = 1024;
 const GENERATED_MARKERS: [&str; 7] = [
@@ -135,17 +146,388 @@ fn skipped_folder(root: &Path, path: &Path, name: &str) -> bool {
 /// Bytes of a Cargo.toml read.
 const MANIFEST_MAX: u64 = 1024 * 1024;
 
-fn package_of(root: &Path, relative: &str) -> Option<CodePackage> {
+fn folder_of(relative: &str) -> String {
+    relative
+        .rsplit_once('/')
+        .map_or(String::new(), |(dir, _)| dir.to_owned())
+}
+
+fn join_dir(dir: &str, rest: &str) -> String {
+    if dir.is_empty() {
+        rest.to_owned()
+    } else {
+        format!("{dir}/{rest}")
+    }
+}
+
+/// Whether `inner` is `outer` or lies below it.
+fn is_within(outer: &str, inner: &str) -> bool {
+    outer.is_empty()
+        || inner == outer
+        || inner
+            .strip_prefix(outer)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// What a Cargo.toml says that the code map uses.
+struct CargoManifest {
+    dir: String,
+    name: Option<String>,
+    /// Dependencies renamed here, or taken from the workspace when the package is none.
+    dependencies: Vec<(String, Option<String>)>,
+    /// Whether the manifest has a `[workspace]` table, and the packages it renames.
+    shared: Option<HashMap<String, String>>,
+}
+
+fn push_dependency_tables<'a>(owner: &'a toml::Table, found: &mut Vec<&'a toml::Table>) {
+    for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(table) = owner.get(kind).and_then(toml::Value::as_table) {
+            found.push(table);
+        }
+    }
+}
+
+fn renamed_package(entry: &toml::Value) -> Option<&str> {
+    entry.as_table()?.get("package")?.as_str()
+}
+
+fn read_cargo(root: &Path, relative: &str) -> Option<CargoManifest> {
     let text = read_plain(&root.join(relative), MANIFEST_MAX)?;
     let table: toml::Table = text.parse().ok()?;
-    let name = table.get("package")?.get("name")?.as_str()?;
-    let dir = relative
-        .rsplit_once('/')
-        .map_or(String::new(), |(dir, _)| dir.to_owned());
-    Some(CodePackage {
-        dir,
-        name: name.to_owned(),
+    let name = table
+        .get("package")
+        .and_then(|package| package.get("name"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    let mut tables = Vec::new();
+    push_dependency_tables(&table, &mut tables);
+    if let Some(targets) = table.get("target").and_then(toml::Value::as_table) {
+        for target in targets.values().filter_map(toml::Value::as_table) {
+            push_dependency_tables(target, &mut tables);
+        }
+    }
+    let mut dependencies = Vec::new();
+    for (key, entry) in tables.into_iter().flatten() {
+        if let Some(package) = renamed_package(entry) {
+            dependencies.push((key.clone(), Some(package.to_owned())));
+        } else if entry
+            .as_table()
+            .and_then(|entry| entry.get("workspace"))
+            .and_then(toml::Value::as_bool)
+            == Some(true)
+        {
+            dependencies.push((key.clone(), None));
+        }
+    }
+    let shared = table
+        .get("workspace")
+        .and_then(toml::Value::as_table)
+        .map(|workspace| {
+            workspace
+                .get("dependencies")
+                .and_then(toml::Value::as_table)
+                .into_iter()
+                .flatten()
+                .filter_map(|(key, entry)| Some((key.clone(), renamed_package(entry)?.to_owned())))
+                .collect()
+        });
+    Some(CargoManifest {
+        dir: folder_of(relative),
+        name,
+        dependencies,
+        shared,
     })
+}
+
+/// The dependencies the packages rename, those inherited from a workspace included.
+fn cargo_renames(manifests: &[CargoManifest]) -> Vec<CodeRename> {
+    let mut renames = Vec::new();
+    for manifest in manifests {
+        if manifest.dependencies.is_empty() {
+            continue;
+        }
+        let shared = manifests
+            .iter()
+            .filter(|other| other.shared.is_some() && is_within(&other.dir, &manifest.dir))
+            .max_by_key(|other| other.dir.len())
+            .and_then(|other| other.shared.as_ref());
+        for (key, package) in &manifest.dependencies {
+            let package = match package {
+                Some(package) => package,
+                None => match shared.and_then(|shared| shared.get(key)) {
+                    Some(package) => package,
+                    None => continue,
+                },
+            };
+            let (alias, package) = (crate_ident(key), crate_ident(package));
+            if alias != package && renames.len() < RENAMES_MAX {
+                renames.push(CodeRename {
+                    dir: manifest.dir.clone(),
+                    alias,
+                    package,
+                });
+            }
+        }
+    }
+    renames
+}
+
+/// What a package.json says that the code map uses.
+struct NpmManifest {
+    dir: String,
+    name: Option<String>,
+    workspaces: Vec<String>,
+    /// Files the bare name may lead to, most likely first.
+    entries: Vec<String>,
+    /// Exported subpaths without the leading `./`, each with the files it may lead to.
+    subpaths: Vec<(String, Vec<String>)>,
+}
+
+/// Condition names of `exports` in the order their files are tried.
+const EXPORT_CONDITIONS: [&str; 8] = [
+    "types", "source", "import", "module", "default", "require", "node", "browser",
+];
+/// Files one export may name.
+const EXPORT_FILES_MAX: usize = 64;
+
+fn condition_rank(key: &str) -> usize {
+    EXPORT_CONDITIONS
+        .iter()
+        .position(|condition| *condition == key)
+        .unwrap_or(EXPORT_CONDITIONS.len())
+}
+
+/// The files an export value names, conditions in their order of preference.
+fn exported_files(value: &serde_json::Value) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut stack = vec![value];
+    while let Some(value) = stack.pop() {
+        if files.len() >= EXPORT_FILES_MAX {
+            break;
+        }
+        match value {
+            serde_json::Value::String(file) => files.push(file.clone()),
+            serde_json::Value::Array(list) => stack.extend(list.iter().rev()),
+            serde_json::Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort_by_key(|key| (condition_rank(key), key.as_str()));
+                stack.extend(keys.into_iter().rev().filter_map(|key| map.get(key)));
+            }
+            _ => {}
+        }
+    }
+    files
+}
+
+fn strings(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str().map(str::to_owned))
+        .take(WORKSPACE_PATTERNS_MAX)
+        .collect()
+}
+
+fn read_npm(root: &Path, relative: &str) -> Option<NpmManifest> {
+    let text = read_plain(&root.join(relative), MANIFEST_MAX)?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let object = value.as_object()?;
+    let workspaces = match object.get("workspaces") {
+        Some(serde_json::Value::Object(map)) => strings(map.get("packages")),
+        other => strings(other),
+    };
+    let mut entries = Vec::new();
+    let mut subpaths = Vec::new();
+    match object.get("exports") {
+        Some(serde_json::Value::Object(map)) if map.keys().any(|key| key.starts_with('.')) => {
+            for (key, value) in map {
+                if key == "." {
+                    entries.extend(exported_files(value));
+                } else if let Some(subpath) = key.strip_prefix("./")
+                    && !subpath.contains('*')
+                    && subpaths.len() < SUBPATHS_MAX
+                {
+                    subpaths.push((subpath.to_owned(), exported_files(value)));
+                }
+            }
+        }
+        Some(other) => entries.extend(exported_files(other)),
+        None => {}
+    }
+    for field in ["types", "typings", "module", "main", "source"] {
+        if let Some(file) = object.get(field).and_then(serde_json::Value::as_str) {
+            entries.push(file.to_owned());
+        }
+    }
+    Some(NpmManifest {
+        dir: folder_of(relative),
+        name: object
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        workspaces,
+        entries,
+        subpaths,
+    })
+}
+
+/// Whether `pattern` of a `workspaces` list, with `*` and `**`, names the folder `path`.
+fn workspace_glob(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
+    let segments: Vec<&str> = path.split('/').collect();
+    // `reach[at]` says the segments before `at` are matched by the pattern read so far
+    let mut reach = vec![false; segments.len() + 1];
+    reach[0] = true;
+    for part in pattern.split('/') {
+        let mut next = vec![false; segments.len() + 1];
+        if part == "**" {
+            let mut any = false;
+            for (at, reached) in reach.iter().enumerate() {
+                any |= reached;
+                next[at] = any;
+            }
+        } else {
+            for (at, segment) in segments.iter().enumerate() {
+                next[at + 1] = reach[at] && segment_glob(part, segment);
+            }
+        }
+        reach = next;
+    }
+    reach[segments.len()]
+}
+
+/// `*` stands for any run of characters and `?` for one, within one path segment.
+fn segment_glob(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut at, mut read) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while read < text.len() {
+        if at < pattern.len() && (pattern[at] == '?' || pattern[at] == text[read]) {
+            at += 1;
+            read += 1;
+        } else if at < pattern.len() && pattern[at] == '*' {
+            star = Some((at, read));
+            at += 1;
+        } else if let Some((star_at, star_read)) = star {
+            at = star_at + 1;
+            read = star_read + 1;
+            star = Some((star_at, star_read + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[at..].iter().all(|symbol| *symbol == '*')
+}
+
+/// Whether the manifests of `workspace` list the folder `dir` as a member.
+fn is_member(workspace: &NpmManifest, dir: &str) -> bool {
+    if workspace.dir == dir || !is_within(&workspace.dir, dir) {
+        return false;
+    }
+    let relative = if workspace.dir.is_empty() {
+        dir
+    } else {
+        &dir[workspace.dir.len() + 1..]
+    };
+    let mut member = false;
+    for pattern in workspace
+        .workspaces
+        .iter()
+        .filter(|pattern| pattern.len() <= WORKSPACE_PATTERN_MAX)
+    {
+        match pattern.strip_prefix('!') {
+            Some(excluded) if workspace_glob(excluded, relative) => return false,
+            Some(_) => {}
+            None => member |= workspace_glob(pattern, relative),
+        }
+    }
+    member
+}
+
+/// Folders build tools write to, which a package points its entry at.
+const BUILD_FOLDERS: [&str; 5] = ["dist", "build", "lib", "out", "esm"];
+/// Where the entry of a package lies when its manifest names none we can find.
+const DEFAULT_ENTRIES: [&str; 2] = ["src/index", "index"];
+
+/// The module of a scanned file that `target`, a path of a manifest in `dir`, stands for.
+fn source_module(dir: &str, target: &str, modules: &HashSet<String>) -> Option<String> {
+    let target = target.strip_prefix("./").unwrap_or(target);
+    if target.is_empty()
+        || target.starts_with('/')
+        || target.split('/').any(|part| part == ".." || part == ".")
+    {
+        return None;
+    }
+    let mut candidates = vec![join_dir(dir, target)];
+    // a build folder holds what the sources below `src` make
+    for folder in BUILD_FOLDERS {
+        if target == folder {
+            candidates.push(join_dir(dir, "src"));
+        } else if let Some(rest) = target
+            .strip_prefix(folder)
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            candidates.push(join_dir(dir, &format!("src/{rest}")));
+        }
+    }
+    candidates
+        .iter()
+        .map(|path| script_module(path))
+        .find(|module| modules.contains(module))
+}
+
+/// The npm workspace packages whose entry is a source file of the scan.
+fn npm_packages(manifests: &[NpmManifest], files: &[SourceFile]) -> Vec<NpmPackage> {
+    let modules: HashSet<String> = files
+        .iter()
+        .filter(|file| file.language.family() == CodeFamily::Script)
+        .map(|file| script_module(&file.path))
+        .collect();
+    let workspaces: Vec<&NpmManifest> = manifests
+        .iter()
+        .filter(|manifest| !manifest.workspaces.is_empty())
+        .take(WORKSPACE_ROOTS_MAX)
+        .collect();
+    let mut packages = Vec::new();
+    for manifest in manifests {
+        let Some(name) = manifest.name.as_ref().filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        if !workspaces
+            .iter()
+            .any(|workspace| is_member(workspace, &manifest.dir))
+        {
+            continue;
+        }
+        let defaults = DEFAULT_ENTRIES.iter().map(|entry| (*entry).to_owned());
+        let entry = manifest
+            .entries
+            .iter()
+            .cloned()
+            .chain(defaults)
+            .find_map(|target| source_module(&manifest.dir, &target, &modules));
+        let Some(entry) = entry else {
+            continue;
+        };
+        let subpaths = manifest
+            .subpaths
+            .iter()
+            .filter_map(|(key, targets)| {
+                let module = targets
+                    .iter()
+                    .find_map(|target| source_module(&manifest.dir, target, &modules))?;
+                Some((key.clone(), module))
+            })
+            .collect();
+        packages.push(NpmPackage {
+            name: name.clone(),
+            entry,
+            subpaths,
+        });
+    }
+    packages
 }
 
 fn leading_bytes(path: &Path) -> Vec<u8> {
@@ -179,6 +561,8 @@ impl CodeSource for FsCodeSource {
             })
             .build();
         let mut scan = SourceScan::default();
+        let mut cargo = Vec::new();
+        let mut npm = Vec::new();
         for entry in walker {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -193,11 +577,26 @@ impl CodeSource for FsCodeSource {
             let Some(path) = relative(root, entry.path()) else {
                 continue;
             };
-            if path.rsplit('/').next() == Some("Cargo.toml") {
-                if scan.packages.len() < PACKAGES_MAX
-                    && let Some(package) = package_of(root, &path)
+            let file_name = path.rsplit('/').next();
+            if file_name == Some("Cargo.toml") {
+                if cargo.len() < PACKAGES_MAX
+                    && let Some(manifest) = read_cargo(root, &path)
                 {
-                    scan.packages.push(package);
+                    if let Some(name) = &manifest.name {
+                        scan.packages.push(CodePackage {
+                            dir: manifest.dir.clone(),
+                            name: name.clone(),
+                        });
+                    }
+                    cargo.push(manifest);
+                }
+                continue;
+            }
+            if file_name == Some("package.json") {
+                if npm.len() < PACKAGES_MAX
+                    && let Some(manifest) = read_npm(root, &path)
+                {
+                    npm.push(manifest);
                 }
                 continue;
             }
@@ -221,6 +620,7 @@ impl CodeSource for FsCodeSource {
                 size,
             });
         }
+        scan.workspace = CodeWorkspace::new(cargo_renames(&cargo), npm_packages(&npm, &scan.files));
         Ok(scan)
     }
 
@@ -383,7 +783,36 @@ fn commit_of(git: &Path, common: Option<&Path>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::plain_drive_path;
+    use super::{plain_drive_path, workspace_glob};
+
+    #[test]
+    fn workspace_globs_match_whole_segments_with_star_and_double_star() {
+        for (pattern, path) in [
+            ("packages/*", "packages/a"),
+            ("packages/**", "packages/a/b"),
+            ("packages/**", "packages"),
+            ("a/**/z", "a/z"),
+            ("a/**/z", "a/b/c/z"),
+            ("pkg-*", "pkg-core"),
+            ("*-sdk", "theme-sdk"),
+            ("a?c", "abc"),
+            ("./web/", "web"),
+            ("*a*b*", "xaxxbx"),
+        ] {
+            assert!(workspace_glob(pattern, path), "{pattern} on {path}");
+        }
+        for (pattern, path) in [
+            ("packages/*", "packages/a/b"),
+            ("packages/*", "packages"),
+            ("pkg-*", "pkgcore"),
+            ("a?c", "ac"),
+            ("web", "web2"),
+            ("a/**/z", "a/b"),
+            ("*a*b*", "xbxa"),
+        ] {
+            assert!(!workspace_glob(pattern, path), "{pattern} on {path}");
+        }
+    }
 
     #[test]
     fn only_a_verbatim_drive_path_loses_its_prefix() {
