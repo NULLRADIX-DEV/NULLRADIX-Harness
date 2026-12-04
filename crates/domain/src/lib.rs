@@ -8,6 +8,7 @@ mod check;
 mod code_map;
 mod code_paths;
 mod code_resolve;
+mod code_view;
 mod comment;
 mod css_check;
 mod customization;
@@ -25,6 +26,7 @@ mod image;
 mod inbox;
 mod memory;
 mod memory_source;
+mod memory_summary;
 mod merge;
 mod merge_session;
 mod network_path;
@@ -71,16 +73,20 @@ pub use code_map::{
     CODE_DEPTH_MAX, CODE_ERROR_MAX, CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CODE_LIMIT_DEFAULT,
     CODE_LIMIT_MAX, CODE_PATH_MAX, CODE_QUERY_MAX, CodeFamily, CodeIndex, CodeIndexId,
     CodeIndexRecord, CodeLanguage, CodeMapError, DOC_LINE_MAX, Dependency, DepsQuery, Direction,
-    EDGES_PER_FILE_MAX, EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexState, IndexedFile,
-    NewCodeIndex, ParsedEdge, ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, Resolution,
-    SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolId, SymbolKind, SymbolQuery,
-    SymbolRef, SymbolSite, clamp_chars,
+    EDGES_PER_FILE_MAX, EdgeEnd, EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexState,
+    IndexedFile, NewCodeIndex, ParsedEdge, ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX,
+    Resolution, SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolId, SymbolKind,
+    SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
 };
 pub use code_paths::{
     CodePackage, RustModule, crate_ident, csharp_module, python_absolute, python_import,
     python_module, python_roots, rust_module, script_import, script_module,
 };
 pub use code_resolve::{EdgeTarget, EdgeToResolve, PATH_ALTERNATIVES_SEPARATOR, Resolver, accepts};
+pub use code_view::{
+    EntryKind, FolderEntry, MODULE_LINKS_MAX, Module, ModuleCount, ModuleDependency, ModuleLink,
+    ModulesQuery, OutlineSymbol, SymbolLookup, normalize_path,
+};
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
 pub use customization::{
     Base, BaseState, ExtensionPoint, Finding, FrontMatter, OVERLAY_CONTENT_MAX, OVERLAY_NAME_MAX,
@@ -101,11 +107,12 @@ pub use dispatch_pass::{
     ABORT_PREFIX, ACCOUNT_LABEL_PREFIX, AccountChoice, AccountChoiceInput, AccountReserve,
     AccountState, AllowedAccounts, DispatcherPhase, DispatcherState, DispatcherStateRecord,
     EstimatedReserve, IdleReason, LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady,
-    PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, ReadinessFacts, RepositoryFact, ReserveFor,
-    RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts, choose_account,
-    choose_profile, clock_text, escalate, estimate_reserve, failed_attempts, idle_reason, is_abort,
-    is_abort_of, known_tools, label_keywords, label_overrides, label_problem, minutes_of_day,
-    not_ready, pending_reserve, phase, plan_estimate, plan_file_count,
+    PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode,
+    RepositoryFact, ReserveFor, RunningWork, UsageSample, UsageSnapshot, account_label,
+    allowed_accounts, choose_account, choose_profile, clock_text, escalate, estimate_reserve,
+    failed_attempts, idle_reason, is_abort, is_abort_of, known_tools, label_keywords,
+    label_overrides, label_problem, minutes_of_day, not_ready, pending_reserve, phase,
+    plan_estimate, plan_file_count,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -126,7 +133,7 @@ pub use dispatcher_config::{
     PlaceholderInfo, PlanRun, PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates,
     PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule,
     RuleCondition, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep, allowed_models,
-    default_template, effort_problem, missing_parts, model_problem, placeholder_names,
+    default_template, effort_problem, is_auto, missing_parts, model_problem, placeholder_names,
     placeholders, render_prompt, render_template, required_parts, size_problem,
     unknown_placeholders,
 };
@@ -157,6 +164,7 @@ pub use memory_source::{
     SourceFrontMatter, content_hash, parse_source_file, source_error_text, source_path,
     source_path_key,
 };
+pub use memory_summary::{MEMORY_SUMMARY_MAX, memory_summary};
 pub use merge::{
     HOLD_FILES_MAX, HOLD_NOTICE_MINUTES, HoldKind, MERGE_PROBLEM_MAX, MERGE_REASON_MAX, MergeJob,
     MergeJobRecord, MergePhase, SQUASH_LIST_MAX, conflict_problem, hold_files, merge_block_reason,

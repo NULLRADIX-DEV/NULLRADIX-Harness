@@ -14,6 +14,7 @@ use nullradix_app::backups::{RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_map::{CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions};
+use nullradix_app::code_query::{CodeQueryParts, CodeQueryService};
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
@@ -47,6 +48,7 @@ use nullradix_app::questions::QuestionService;
 use nullradix_app::repositories::RunnerService;
 use nullradix_app::review::{ReviewParts, ReviewService};
 use nullradix_app::runs::RunService;
+use nullradix_app::secrets::migration::SecretMigration;
 use nullradix_app::secrets::service::SecretVault;
 use nullradix_app::secrets::vault::SecretStoreKeys;
 use nullradix_app::sessions::SessionService;
@@ -302,12 +304,13 @@ async fn serve(
         .sync_hash()
         .await
         .context("cannot record the dispatcher configuration")?;
-    let account_services = start_accounts(config, &store, &signal).await?;
+    let account_services = start_accounts(config, &store, &signal, &shutdown).await?;
     let roots =
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
     let board = start_board(&store, &runners, &signal).await?;
-    let mut code_map = start_code_map(config, &store, &runners, &signal, &shutdown);
+    let (code_map_service, mut code_map) =
+        start_code_map(config, &store, &runners, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
         &store,
         runner,
@@ -345,7 +348,17 @@ async fn serve(
         signal.clone(),
     ));
     let (favorites, sessions) = start_sessions(&store, &runners, &signal);
-    let hooks = start_hooks(config, &store, &sessions, &shutdown);
+    let code_query = Arc::new(CodeQueryService::new(CodeQueryParts {
+        indexes: Arc::new(store.clone()),
+        views: Arc::new(store.clone()),
+        requests: code_map_service,
+        projects: projects.clone(),
+        boards: board.boards.clone(),
+        runners: runners.clone(),
+        runs: runs.clone(),
+        sessions: sessions.clone(),
+    }));
+    let hooks = start_hooks(config, &store, &sessions, &code_query, &shutdown);
     let memory = memory_service(&store, &signal);
     let memory_sources = memory_source_service(&store, &memory, &signal);
     let dispatcher_prompts =
@@ -442,6 +455,7 @@ async fn serve(
         backups: backups.clone(),
         memory,
         memory_sources,
+        code_query,
         changes: Arc::new(store.clone()),
         signal,
         shutdown: shutdown.clone(),
@@ -525,8 +539,8 @@ fn start_code_map(
     runners: &RunnerService,
     signal: &ChangeSignal,
     shutdown: &CancellationToken,
-) -> task::JoinHandle<()> {
-    let service = CodeMapService::new(CodeMapParts {
+) -> (Arc<CodeMapService>, task::JoinHandle<()>) {
+    let service = Arc::new(CodeMapService::new(CodeMapParts {
         indexes: Arc::new(store.clone()),
         checkouts: Arc::new(store.clone()),
         source: Arc::new(FsCodeSource::default().with_shares(network_shares(config))),
@@ -536,15 +550,17 @@ fn start_code_map(
         shutdown: shutdown.clone(),
         check_every: CHECK_EVERY,
         extractors: ExtractorVersions::default(),
-    });
+    }));
     let (feed, signal, stop) = (store.clone(), signal.clone(), shutdown.clone());
-    tokio::spawn(async move {
+    let worker = Arc::clone(&service);
+    let handle = tokio::spawn(async move {
         tokio::select! {
             () = stop.cancelled() => return,
             () = tokio::time::sleep(CODE_MAP_DELAY) => {}
         }
-        service.run_worker(&feed, &signal).await;
-    })
+        worker.run_worker(&feed, &signal).await;
+    });
+    (service, handle)
 }
 
 /// Local time as the machine tells it, per moment because daylight saving moves it.
@@ -774,6 +790,7 @@ async fn start_accounts(
     config: &Config,
     store: &Store,
     signal: &ChangeSignal,
+    shutdown: &CancellationToken,
 ) -> anyhow::Result<AccountServices> {
     let secret_store = Arc::new(OsSecretStore::open(config).await?);
     let vault = Arc::new(SecretVault::new(
@@ -781,6 +798,17 @@ async fn start_accounts(
         Arc::new(SecretStoreKeys::new(secret_store.clone())),
         Arc::new(SystemClock),
     ));
+    spawn_secret_migration(
+        SecretMigration::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            vault.clone(),
+            secret_store.clone(),
+            Arc::new(SystemClock),
+            signal.clone(),
+        ),
+        shutdown.clone(),
+    );
     let accounts = Arc::new(AccountService::new(
         Arc::new(store.clone()),
         secret_store,
@@ -815,6 +843,19 @@ async fn start_accounts(
         usage,
         logins,
     })
+}
+
+/// Moves old run tokens into the vault in the background; a pass cut short by a stop is safe.
+fn spawn_secret_migration(migration: SecretMigration, shutdown: CancellationToken) {
+    tokio::spawn(async move {
+        tokio::select! {
+            () = shutdown.cancelled() => {}
+            result = migration.run() => match result {
+                Ok(report) => tracing::debug!(moved = report.moved, skipped = report.skipped, "old run tokens checked"),
+                Err(error) => tracing::warn!(code = error.code(), "old run tokens could not be checked"),
+            },
+        }
+    });
 }
 
 /// The login runner; a home override gives it the home and default folder the usage reading uses.
@@ -1310,11 +1351,13 @@ fn start_hooks(
     config: &Config,
     store: &Store,
     sessions: &Arc<SessionService>,
+    hints: &Arc<CodeQueryService>,
     shutdown: &CancellationToken,
 ) -> Arc<HookService> {
     let hooks = Arc::new(
         HookService::new(Arc::new(store.clone()), Arc::new(SystemClock))
-            .with_sessions(Arc::clone(sessions)),
+            .with_sessions(Arc::clone(sessions))
+            .with_hints(hints.clone()),
     );
     let spool = Spool::in_dir(&config.paths.data);
     intake::start(Arc::clone(&hooks), spool, shutdown.clone());

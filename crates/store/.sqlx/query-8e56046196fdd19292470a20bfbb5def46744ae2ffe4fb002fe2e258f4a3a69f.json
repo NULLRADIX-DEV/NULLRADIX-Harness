@@ -1,0 +1,49 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT name AS \"name!: String\", max(is_folder) AS \"is_folder!: i64\",\n                      min(language) AS \"language!: String\", count(*) AS \"files!: i64\",\n                      sum(symbols) AS \"symbols!: i64\"\n               FROM (SELECT CASE WHEN instr(rest, '/') > 0 THEN substr(rest, 1, instr(rest, '/') - 1)\n                                 ELSE rest END AS name,\n                            instr(rest, '/') > 0 AS is_folder, language, symbols\n                     FROM (SELECT substr(f.path, ?2 + 1) AS rest, f.language,\n                                  (SELECT count(*) FROM code_symbols s WHERE s.file_id = f.id)\n                                  AS symbols\n                           FROM code_files f\n                           WHERE f.index_id = ?1 AND f.path >= ?3 AND (?4 IS NULL OR f.path < ?4)))\n               WHERE ?5 IS NULL OR name > ?5\n               GROUP BY name ORDER BY name LIMIT ?6",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "is_folder!: i64",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "language!: String",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "files!: i64",
+        "ordinal": 3,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "symbols!: i64",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "8e56046196fdd19292470a20bfbb5def46744ae2ffe4fb002fe2e258f4a3a69f"
+}

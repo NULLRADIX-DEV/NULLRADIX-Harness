@@ -187,6 +187,8 @@ pub struct MemorySummary {
     pub title: String,
     /// The first characters of the body.
     pub excerpt: String,
+    /// Front matter description or first text line, at most 200 characters.
+    pub summary: String,
     pub tags: Vec<String>,
     pub always: bool,
     pub origin: MemoryOrigin,
@@ -984,6 +986,7 @@ mod tests {
                         state: record.state,
                         title: record.title.clone(),
                         excerpt: record.body.clone(),
+                        summary: nullradix_domain::memory_summary(&record.body),
                         tags: record.tags.clone(),
                         always: record.always,
                         origin: record.origin,

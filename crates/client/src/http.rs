@@ -1921,6 +1921,13 @@ mod tests {
         ))
     }
 
+    /// The client tests never index.
+    struct NoIndexRequests;
+
+    impl nullradix_app::code_query::IndexRequests for NoIndexRequests {
+        fn request(&self, _: nullradix_domain::Id<nullradix_domain::Repository>) {}
+    }
+
     #[allow(clippy::too_many_lines, reason = "wires every service")]
     async fn test_state(
         ready: std::sync::mpsc::Sender<Secret>,
@@ -2084,6 +2091,18 @@ mod tests {
         );
         let themes = theme_service(&store, &signal);
         let catalog = catalog_service(&store, &themes, &signal);
+        let code_query = Arc::new(nullradix_app::code_query::CodeQueryService::new(
+            nullradix_app::code_query::CodeQueryParts {
+                indexes: store.clone(),
+                views: store.clone(),
+                requests: Arc::new(NoIndexRequests),
+                projects: projects.clone(),
+                boards: boards.clone(),
+                runners: runners.clone(),
+                runs: runs.clone(),
+                sessions: sessions.clone(),
+            },
+        ));
 
         ApiState {
             auth,
@@ -2194,6 +2213,7 @@ mod tests {
             )),
             memory,
             memory_sources,
+            code_query,
             changes: store,
             signal,
             shutdown: tokio_util::sync::CancellationToken::new(),

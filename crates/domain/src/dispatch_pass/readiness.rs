@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::dispatcher_config::{opt_in_missing, opted_out};
 use crate::{AccountSlug, DispatcherConfig, TicketKey, TicketStatus};
 
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
@@ -112,13 +113,21 @@ impl fmt::Display for NotReady {
     }
 }
 
-fn has(labels: &[String], wanted: &str) -> bool {
-    labels.iter().any(|label| label == wanted)
+/// Who starts the run; a person skips the opt labels and the board switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadinessMode {
+    Dispatcher,
+    Person,
 }
 
-/// The first missing point in a fixed order, or `None` when the dispatcher may take the ticket.
+/// The first missing point in a fixed order, or `None` when the run may start.
 #[must_use]
-pub fn not_ready(config: &DispatcherConfig, facts: &ReadinessFacts<'_>) -> Option<NotReady> {
+pub fn not_ready(
+    config: &DispatcherConfig,
+    facts: &ReadinessFacts<'_>,
+    mode: ReadinessMode,
+) -> Option<NotReady> {
+    let dispatcher = mode == ReadinessMode::Dispatcher;
     if facts.status != TicketStatus::Planned {
         return Some(NotReady::NotPlanned);
     }
@@ -128,15 +137,11 @@ pub fn not_ready(config: &DispatcherConfig, facts: &ReadinessFacts<'_>) -> Optio
     if facts.needs_planning {
         return Some(NotReady::NeedsPlanning);
     }
-    if let Some(label) = &config.opt_out_label
-        && has(facts.labels, label)
-    {
-        return Some(NotReady::OptedOut(label.clone()));
+    if dispatcher && let Some(label) = opted_out(config, facts.labels) {
+        return Some(NotReady::OptedOut(label.to_owned()));
     }
-    if let Some(label) = &config.opt_in_label
-        && !has(facts.labels, label)
-    {
-        return Some(NotReady::OptInMissing(label.clone()));
+    if dispatcher && let Some(label) = opt_in_missing(config, facts.labels) {
+        return Some(NotReady::OptInMissing(label.to_owned()));
     }
     if facts.plan.trim().is_empty() {
         return Some(NotReady::NoPlan);
@@ -173,7 +178,7 @@ pub fn not_ready(config: &DispatcherConfig, facts: &ReadinessFacts<'_>) -> Optio
     {
         return Some(NotReady::BadAccountLabel(slug.to_owned()));
     }
-    if !facts.board_dispatch {
+    if dispatcher && !facts.board_dispatch {
         return Some(NotReady::BoardOff);
     }
     match &facts.repository {
@@ -258,7 +263,10 @@ mod tests {
     #[test]
     fn a_complete_opted_in_ticket_is_taken() {
         let parts = parts();
-        assert_eq!(not_ready(&config(), &facts(&parts)), None);
+        assert_eq!(
+            not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher),
+            None
+        );
     }
 
     #[test]
@@ -268,39 +276,62 @@ mod tests {
         let mut ticket = facts(&parts);
         ticket.status = TicketStatus::Backlog;
         ticket.assignee = Some("worker-ARC-1");
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::NotPlanned));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NotPlanned)
+        );
         ticket.status = TicketStatus::Planned;
         assert_eq!(
-            not_ready(&config, &ticket).unwrap().to_string(),
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher)
+                .unwrap()
+                .to_string(),
             "already assigned to worker-ARC-1"
         );
         ticket.assignee = None;
         ticket.needs_planning = true;
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::NeedsPlanning));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NeedsPlanning)
+        );
         ticket.needs_planning = false;
         ticket.plan = " ";
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::NoPlan));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NoPlan)
+        );
         ticket.plan = "p";
         ticket.handbook = "";
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::NoHandbook));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NoHandbook)
+        );
         ticket.handbook = "h";
         ticket.acceptance = "";
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::NoAcceptance));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NoAcceptance)
+        );
         parts.open = vec![key("ARC-2")];
         parts.unmerged = vec![key("ARC-3")];
         assert_eq!(
-            not_ready(&config, &facts(&parts)).unwrap().to_string(),
+            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher)
+                .unwrap()
+                .to_string(),
             "waits for ARC-0002"
         );
         parts.open = Vec::new();
         assert_eq!(
-            not_ready(&config, &facts(&parts)).unwrap().to_string(),
+            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher)
+                .unwrap()
+                .to_string(),
             "waits for the merge of ARC-0003"
         );
         parts.unmerged = Vec::new();
         parts.questions = vec![String::from("ARC-Q0001")];
         assert_eq!(
-            not_ready(&config, &facts(&parts)).unwrap().to_string(),
+            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher)
+                .unwrap()
+                .to_string(),
             "waits for question ARC-Q0001"
         );
     }
@@ -311,12 +342,12 @@ mod tests {
         let config = config();
         parts.labels = vec![String::from("docs")];
         assert_eq!(
-            not_ready(&config, &facts(&parts)),
+            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher),
             Some(NotReady::OptInMissing(String::from("auto")))
         );
         parts.labels = vec![String::from("auto"), String::from("manual")];
         assert_eq!(
-            not_ready(&config, &facts(&parts)),
+            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher),
             Some(NotReady::OptedOut(String::from("manual")))
         );
         let open = DispatcherConfig {
@@ -324,27 +355,33 @@ mod tests {
             ..config
         };
         parts.labels = vec![String::from("docs")];
-        assert_eq!(not_ready(&open, &facts(&parts)), None);
+        assert_eq!(
+            not_ready(&open, &facts(&parts), ReadinessMode::Dispatcher),
+            None
+        );
     }
 
     #[test]
     fn an_account_label_must_look_like_an_account_id() {
         let mut parts = parts();
         parts.labels = vec![String::from("auto"), String::from("account:Max Private")];
-        let reason = not_ready(&config(), &facts(&parts)).unwrap();
+        let reason = not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher).unwrap();
         assert_eq!(
             reason.to_string(),
             "label account:Max Private - not a valid account id"
         );
         parts.labels = vec![String::from("auto"), String::from("account:max")];
-        assert_eq!(not_ready(&config(), &facts(&parts)), None);
+        assert_eq!(
+            not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher),
+            None
+        );
     }
 
     #[test]
     fn a_model_or_effort_label_must_be_valid() {
         let mut parts = parts();
         parts.labels = vec![String::from("auto"), String::from("model:gpt")];
-        let reason = not_ready(&config(), &facts(&parts)).unwrap();
+        let reason = not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher).unwrap();
         assert!(matches!(reason, NotReady::BadLabel(_)));
         assert!(
             reason
@@ -356,20 +393,26 @@ mod tests {
             String::from("model:haiku"),
             String::from("effort:low"),
         ];
-        assert_eq!(not_ready(&config(), &facts(&parts)), None);
+        assert_eq!(
+            not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher),
+            None
+        );
     }
 
     #[test]
     fn a_profile_label_must_name_a_profile() {
         let mut parts = parts();
         parts.labels = vec![String::from("auto"), String::from("profile:huge")];
-        let reason = not_ready(&config(), &facts(&parts)).unwrap();
+        let reason = not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher).unwrap();
         assert_eq!(
             reason.to_string(),
             "label profile:huge - there is no such profile (small, medium, large)"
         );
         parts.labels = vec![String::from("auto"), String::from("profile:large")];
-        assert_eq!(not_ready(&config(), &facts(&parts)), None);
+        assert_eq!(
+            not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher),
+            None
+        );
     }
 
     #[test]
@@ -378,15 +421,64 @@ mod tests {
         let config = config();
         let mut ticket = facts(&parts);
         ticket.repository = RepositoryFact::Missing;
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::NoRepository));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NoRepository)
+        );
         ticket.repository = RepositoryFact::NoCheckout;
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::NoCheckout));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NoCheckout)
+        );
         ticket.repository = RepositoryFact::FolderGone(String::from("/gone"));
         assert_eq!(
-            not_ready(&config, &ticket).unwrap().to_string(),
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher)
+                .unwrap()
+                .to_string(),
             "the repository folder /gone does not exist"
         );
         ticket.board_dispatch = false;
-        assert_eq!(not_ready(&config, &ticket), Some(NotReady::BoardOff));
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::BoardOff)
+        );
+    }
+
+    #[test]
+    fn a_person_ignores_both_opt_labels() {
+        let mut parts = parts();
+        parts.labels = vec![String::from("manual")];
+        let config = config();
+        assert_eq!(
+            not_ready(&config, &facts(&parts), ReadinessMode::Person),
+            None
+        );
+        assert_eq!(
+            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher),
+            Some(NotReady::OptedOut(String::from("manual")))
+        );
+    }
+
+    #[test]
+    fn a_person_ignores_the_board_switch() {
+        let parts = parts();
+        let mut ticket = facts(&parts);
+        ticket.board_dispatch = false;
+        assert_eq!(not_ready(&config(), &ticket, ReadinessMode::Person), None);
+        assert_eq!(
+            not_ready(&config(), &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::BoardOff)
+        );
+    }
+
+    #[test]
+    fn a_person_still_needs_a_plan() {
+        let parts = parts();
+        let mut ticket = facts(&parts);
+        ticket.plan = "";
+        assert_eq!(
+            not_ready(&config(), &ticket, ReadinessMode::Person),
+            Some(NotReady::NoPlan)
+        );
     }
 }

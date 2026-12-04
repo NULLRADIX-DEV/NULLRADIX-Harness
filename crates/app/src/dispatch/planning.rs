@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use nullradix_domain::{
     AbortCategory, DispatchOutcome, DispatcherConfig, IdleReason, LabelOverrides,
     PLAN_AGENT_PREFIX, Run, RunKind, RunStatus, RunTrigger, SystemMarker, TicketRecord,
-    TicketStatus, Timestamp, idle_reason, planning_candidate,
+    TicketStatus, Timestamp, idle_reason, is_auto, planning_candidate,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -697,9 +697,10 @@ impl PlanningRuns {
         Ok(())
     }
 
-    /// Tickets needing planning since the switch, on boards with a checkout here.
+    /// Auto tickets needing planning since the switch, on boards with a checkout here.
     async fn candidates(
         &self,
+        config: &DispatcherConfig,
         roots: &[BoardRoot],
         since: Timestamp,
         now: Timestamp,
@@ -717,6 +718,7 @@ impl PlanningRuns {
             for view in self.parts.tickets.list(&filter).await? {
                 let record = view.ticket.record();
                 if view.open_questions.is_empty()
+                    && is_auto(config, &record.labels)
                     && planning_candidate(record, now)
                     && record.created_at.max(record.updated_at) >= since
                 {
@@ -790,7 +792,7 @@ impl PlanningRuns {
         }
         let roots = self.board_roots().await?;
         let tried = self.parts.tracking.all(TrackKind::Planning).await?;
-        for record in self.candidates(&roots, since, context.now).await? {
+        for record in self.candidates(config, &roots, since, context.now).await? {
             if free <= 0 {
                 break;
             }

@@ -10,7 +10,8 @@ export type TranscriptLine = components['schemas']['TranscriptLineDto'];
 export type LineKind = components['schemas']['LineKindDto'];
 export type Screenshot = components['schemas']['ScreenshotDto'];
 
-export const TRANSCRIPT_PAGE = 1000;
+// The daemon's cap per request; one page holds most runs and `more` asks for the rest.
+export const TRANSCRIPT_PAGE = 50_000;
 export const TRANSCRIPT_POLL_MS = 1000;
 export const TRANSCRIPT_RETRY_MS = 3000;
 

@@ -5,7 +5,7 @@ use nullradix_app::AppError;
 use nullradix_app::code_map::{CodeIndexRepository, StoredFile};
 use nullradix_domain::{
     CodeIndex, CodeIndexId, CodeIndexRecord, CodeLanguage, Dependency, DepsQuery, Direction,
-    EdgeId, EdgeKind, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState,
+    EdgeEnd, EdgeId, EdgeKind, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState,
     IndexedFile, NewCodeIndex, Repository, Resolution, SymbolId, SymbolKind, SymbolQuery,
     SymbolRef, SymbolSite, Timestamp, Version,
 };
@@ -15,15 +15,15 @@ use uuid::Uuid;
 use crate::error::database;
 use crate::{Store, StoreError};
 
-fn corrupt(what: &str) -> StoreError {
+pub(crate) fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid code map {what}"))
 }
 
-fn count(value: i64, what: &str) -> Result<u64, StoreError> {
+pub(crate) fn count(value: i64, what: &str) -> Result<u64, StoreError> {
     u64::try_from(value).map_err(|_| corrupt(what))
 }
 
-fn line(value: i64) -> Result<u32, StoreError> {
+pub(crate) fn line(value: i64) -> Result<u32, StoreError> {
     u32::try_from(value).map_err(|_| corrupt("line"))
 }
 
@@ -252,25 +252,26 @@ impl SiteRow {
 }
 
 /// One edge with the symbols at its ends.
-struct EdgeRow {
-    kind: String,
-    line: i64,
-    resolution: Option<String>,
-    target_name: String,
-    from_id: i64,
-    from_kind: String,
-    from_qualified: String,
-    from_path: String,
-    from_line: i64,
-    to_id: Option<i64>,
-    to_kind: Option<String>,
-    to_qualified: Option<String>,
-    to_path: Option<String>,
-    to_line: Option<i64>,
+pub(crate) struct EdgeRow {
+    pub(crate) kind: String,
+    pub(crate) line: i64,
+    pub(crate) resolution: Option<String>,
+    pub(crate) match_mode: i64,
+    pub(crate) target_name: String,
+    pub(crate) from_id: i64,
+    pub(crate) from_kind: String,
+    pub(crate) from_qualified: String,
+    pub(crate) from_path: String,
+    pub(crate) from_line: i64,
+    pub(crate) to_id: Option<i64>,
+    pub(crate) to_kind: Option<String>,
+    pub(crate) to_qualified: Option<String>,
+    pub(crate) to_path: Option<String>,
+    pub(crate) to_line: Option<i64>,
 }
 
 impl EdgeRow {
-    fn into_dependency(self, depth: u8) -> Result<Dependency, StoreError> {
+    pub(crate) fn into_dependency(self, depth: u8) -> Result<Dependency, StoreError> {
         let to = match (
             self.to_id,
             self.to_kind,
@@ -296,6 +297,8 @@ impl EdgeRow {
             }
             _ => None,
         };
+        let end =
+            EdgeEnd::of_mode(self.match_mode, to.is_some()).map_err(|_| corrupt("match mode"))?;
         Ok(Dependency {
             depth,
             kind: EdgeKind::parse(&self.kind).map_err(|_| corrupt("edge kind"))?,
@@ -311,6 +314,7 @@ impl EdgeRow {
             target_name: self.target_name,
             line: line(self.line)?,
             resolution,
+            end,
         })
     }
 }
@@ -325,7 +329,7 @@ async fn edges_out(
 ) -> Result<Vec<EdgeRow>, sqlx::Error> {
     sqlx::query_as!(
         EdgeRow,
-        r#"SELECT e.kind, e.line, e.resolution, e.target_name,
+        r#"SELECT e.kind, e.line, e.resolution, e.match_mode, e.target_name,
                   fs.id AS "from_id!: i64", fs.kind AS from_kind,
                   fs.qualified_name AS from_qualified, ff.path AS from_path,
                   fs.start_line AS from_line,
@@ -359,7 +363,7 @@ async fn edges_in(
 ) -> Result<Vec<EdgeRow>, sqlx::Error> {
     sqlx::query_as!(
         EdgeRow,
-        r#"SELECT e.kind, e.line, e.resolution, e.target_name,
+        r#"SELECT e.kind, e.line, e.resolution, e.match_mode, e.target_name,
                   fs.id AS "from_id!: i64", fs.kind AS from_kind,
                   fs.qualified_name AS from_qualified, ff.path AS from_path,
                   fs.start_line AS from_line,

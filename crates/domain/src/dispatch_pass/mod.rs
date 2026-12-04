@@ -23,7 +23,7 @@ pub use profile_choice::{
     PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, choose_profile, plan_estimate,
     plan_file_count,
 };
-pub use readiness::{NotReady, ReadinessFacts, RepositoryFact, not_ready};
+pub use readiness::{NotReady, ReadinessFacts, ReadinessMode, RepositoryFact, not_ready};
 pub use state::{
     DispatcherPhase, DispatcherState, DispatcherStateRecord, IdleReason, idle_reason, phase,
 };

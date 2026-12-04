@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"id!: i64\", s.kind, s.name, s.qualified_name, f.path,\n                              s.start_line, s.end_line, s.signature, s.doc\n                       FROM code_symbols s JOIN code_files f ON f.id = s.file_id\n                       WHERE f.index_id = ?1\n                         AND s.id IN (SELECT rowid FROM code_symbol_search\n                                      WHERE code_symbol_search MATCH ?2)\n                         AND (s.name = ?3 OR s.qualified_name = ?3)\n                       ORDER BY (s.qualified_name = ?3) DESC, s.id LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "qualified_name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "qualified_name"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "start_line",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "start_line"
+          }
+        }
+      },
+      {
+        "name": "end_line",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "end_line"
+          }
+        }
+      },
+      {
+        "name": "signature",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "signature"
+          }
+        }
+      },
+      {
+        "name": "doc",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "doc"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2eacef3c89ebde40c6b5d05eb600531fdfba6b6a878a24343fecab1f1ba114ff"
+}

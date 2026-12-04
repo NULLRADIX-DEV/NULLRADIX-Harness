@@ -4,6 +4,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::Response;
 use nullradix_app::AppError;
 use nullradix_app::auth::Principal;
 use nullradix_app::dispatch::runs::RunSubject;
@@ -15,6 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::require_token;
 use crate::dispatch_runs::{DispatchDto, RunDetailDto, RunKindDto, RunResultDto};
+use crate::run_log::{drained, json_body};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 const DEFAULT_LIST: u32 = 50;
@@ -116,14 +118,20 @@ pub struct OutputLineDto {
     pub text: String,
 }
 
+impl From<OutputStream> for OutputStreamDto {
+    fn from(stream: OutputStream) -> Self {
+        match stream {
+            OutputStream::Stdout => Self::Stdout,
+            OutputStream::Stderr => Self::Stderr,
+        }
+    }
+}
+
 impl From<OutputLine> for OutputLineDto {
     fn from(line: OutputLine) -> Self {
         Self {
             seq: line.seq,
-            stream: match line.stream {
-                OutputStream::Stdout => OutputStreamDto::Stdout,
-                OutputStream::Stderr => OutputStreamDto::Stderr,
-            },
+            stream: line.stream.into(),
             text: line.text,
         }
     }
@@ -308,23 +316,25 @@ pub(crate) async fn run_output(
     State(state): State<ApiState>,
     ApiPath(path): ApiPath<RunPath>,
     ApiQuery(query): ApiQuery<OutputQuery>,
-) -> Result<Json<RunOutput>, ApiError> {
+) -> Result<Response, ApiError> {
     let limit = query.limit.unwrap_or(MAX_OUTPUT).clamp(1, MAX_OUTPUT);
+    let _page = state.limits.run_page().await?;
     let (run, progress) = state
         .runs
         .output(Id::from_uuid(path.id), query.after, limit)
         .await?;
     // a lost run has no report but will not write more either
     let ended = progress.report.is_some() || !run.status().is_active();
-    let finished = ended && u32::try_from(progress.lines.len()).is_ok_and(|n| n < limit);
-    Ok(Json(RunOutput {
+    let finished = ended && drained(&progress, limit);
+    json_body(move || RunOutput {
         lines: progress
             .lines
             .into_iter()
             .map(OutputLineDto::from)
             .collect(),
         finished,
-    }))
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ use serde_json::Value;
 use ureq::Agent;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// The largest body `get_len` reads.
+const MAX_BODY: u64 = 64 * 1024 * 1024;
 
 fn agent(timeout: Duration) -> Agent {
     Agent::config_builder()
@@ -53,6 +55,24 @@ impl Api {
             .header("Authorization", &self.bearer)
             .call()?;
         read(response, path)
+    }
+
+    /// Reads a whole response unparsed and returns its size, so a big page costs the daemon only.
+    pub fn get_len(&self, path: &str) -> Result<usize> {
+        let mut response = self
+            .agent
+            .get(&format!("{}{path}", self.base))
+            .header("Authorization", &self.bearer)
+            .call()?;
+        if !response.status().is_success() {
+            bail!("{path} answered {}", response.status());
+        }
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_BODY)
+            .read_to_vec()?;
+        Ok(body.len())
     }
 
     pub fn post(&self, path: &str, body: &Value) -> Result<Value> {

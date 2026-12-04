@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use nullradix_app::dispatch::stream::ClaudeOutput;
-use nullradix_app::runs::{ClaudeReport, OutputLine, OutputStream, RunReport};
+use nullradix_app::runs::{ClaudeReport, OUTPUT_READ_BYTES, OutputLine, OutputStream, RunReport};
 use nullradix_domain::{
     CheckReport, CheckResult, CheckStatus, DeniedTool, ModelUsage, RunEnd, RunOutcome, RunUsage,
     Screenshot,
@@ -465,33 +465,48 @@ fn open_existing(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
-/// Output lines after `after`, at most `limit`; lines still being written are left for later.
-pub(crate) fn read_output(files: &RunFiles, after: i64, limit: u32) -> io::Result<Vec<OutputLine>> {
+/// Lines read from the output, and whether more wait beyond the byte budget.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct OutputRead {
+    pub(crate) lines: Vec<OutputLine>,
+    pub(crate) more: bool,
+}
+
+/// Output lines after `after`, at most `limit` and about `OUTPUT_READ_BYTES`; torn lines wait.
+pub(crate) fn read_output(files: &RunFiles, after: i64, limit: u32) -> io::Result<OutputRead> {
     let after = u64::try_from(after).unwrap_or(0);
     let Some(mut index) = open_existing(&files.index())? else {
-        return Ok(Vec::new());
+        return Ok(OutputRead::default());
     };
     let position = after.saturating_mul(INDEX_ENTRY);
     // an entry still being written counts as missing
     if position.saturating_add(INDEX_ENTRY) > index.metadata()?.len() {
-        return Ok(Vec::new());
+        return Ok(OutputRead::default());
     }
     index.seek(SeekFrom::Start(position))?;
     let mut entry = [0; 8];
     index.read_exact(&mut entry)?;
     let Some(output) = open_existing(&files.output())? else {
-        return Ok(Vec::new());
+        return Ok(OutputRead::default());
     };
     let mut reader = BufReader::new(output);
     reader.seek(SeekFrom::Start(u64::from_le_bytes(entry)))?;
     let capacity = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut lines = Vec::new();
     let mut buffer = Vec::new();
+    let mut read = 0_usize;
+    let mut more = false;
     while lines.len() < capacity {
         buffer.clear();
+        if read >= OUTPUT_READ_BYTES {
+            // a line still being written is not more output yet
+            more = reader.read_until(b'\n', &mut buffer)? > 0 && buffer.last() == Some(&b'\n');
+            break;
+        }
         if reader.read_until(b'\n', &mut buffer)? == 0 || buffer.last() != Some(&b'\n') {
             break;
         }
+        read = read.saturating_add(buffer.len());
         let record: OutputRecord = serde_json::from_slice(&buffer)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let stream = record
@@ -505,7 +520,7 @@ pub(crate) fn read_output(files: &RunFiles, after: i64, limit: u32) -> io::Resul
             continues: record.continues,
         });
     }
-    Ok(lines)
+    Ok(OutputRead { lines, more })
 }
 
 #[cfg(test)]
@@ -514,16 +529,16 @@ mod tests {
 
     use super::*;
 
-    /// Writes output the way the supervisor does, then a torn line without its index entry.
-    fn write_lines(files: &RunFiles, count: i64) {
+    /// Writes output the way the supervisor does, and the index entries of its lines.
+    fn write_texts(files: &RunFiles, texts: impl Iterator<Item = String>) -> u64 {
         let mut output = File::create(files.output()).unwrap();
         let mut index = File::create(files.index()).unwrap();
         let mut offset: u64 = 0;
-        for seq in 1..=count {
+        for (seq, text) in (1..).zip(texts) {
             let mut line = serde_json::to_vec(&OutputRecord {
                 seq,
                 stream: String::from("stdout"),
-                text: format!("line {seq}"),
+                text,
                 continues: false,
             })
             .unwrap();
@@ -532,6 +547,14 @@ mod tests {
             index.write_all(&offset.to_le_bytes()).unwrap();
             offset += u64::try_from(line.len()).unwrap();
         }
+        offset
+    }
+
+    /// Writes output the way the supervisor does, then a torn line without its index entry.
+    fn write_lines(files: &RunFiles, count: i64) {
+        let offset = write_texts(files, (1..=count).map(|seq| format!("line {seq}")));
+        let mut output = File::options().append(true).open(files.output()).unwrap();
+        let mut index = File::options().append(true).open(files.index()).unwrap();
         output.write_all(br#"{"seq":99,"str"#).unwrap();
         index.write_all(&offset.to_le_bytes()[..3]).unwrap();
     }
@@ -540,11 +563,12 @@ mod tests {
     fn reads_output_after_a_sequence_number_with_a_limit() {
         let dir = tempfile::tempdir().unwrap();
         let files = RunFiles::at(dir.path());
-        assert_eq!(read_output(&files, 0, 10).unwrap(), Vec::new());
+        assert_eq!(read_output(&files, 0, 10).unwrap(), OutputRead::default());
         write_lines(&files, 4);
         let seqs = |after, limit| {
             read_output(&files, after, limit)
                 .unwrap()
+                .lines
                 .iter()
                 .map(|line| line.seq)
                 .collect::<Vec<_>>()
@@ -561,12 +585,58 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let files = RunFiles::at(dir.path());
         write_lines(&files, 2);
-        assert_eq!(read_output(&files, 2, 10).unwrap(), Vec::new());
+        assert_eq!(read_output(&files, 2, 10).unwrap(), OutputRead::default());
         let mut index = File::options().append(true).open(files.index()).unwrap();
         index.write_all(&[0; 5]).unwrap();
         // now the index points at the torn line; it has no newline yet
-        assert_eq!(read_output(&files, 2, 10).unwrap(), Vec::new());
-        assert_eq!(read_output(&files, 0, 10).unwrap().len(), 2);
+        assert_eq!(read_output(&files, 2, 10).unwrap(), OutputRead::default());
+        assert_eq!(read_output(&files, 0, 10).unwrap().lines.len(), 2);
+    }
+
+    #[test]
+    fn a_read_stops_at_the_byte_budget_and_says_more_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = RunFiles::at(dir.path());
+        let piece = || "x".repeat(64 * 1024);
+        // 128 pieces of 64 KiB reach the budget exactly, as their records are a little longer
+        write_texts(&files, (0..128).map(|_| piece()));
+        let whole = read_output(&files, 0, u32::MAX).unwrap();
+        assert_eq!((whole.lines.len(), whole.more), (128, false));
+        write_texts(&files, (0..131).map(|_| piece()));
+        let first = read_output(&files, 0, u32::MAX).unwrap();
+        assert_eq!((first.lines.len(), first.more), (128, true));
+        let last = first.lines.last().unwrap().seq;
+        assert_eq!(last, 128);
+        let rest = read_output(&files, last, u32::MAX).unwrap();
+        assert_eq!((rest.lines.len(), rest.more), (3, false));
+        // the limit of lines stops a read first, without a claim of more
+        let few = read_output(&files, 0, 5).unwrap();
+        assert_eq!((few.lines.len(), few.more), (5, false));
+    }
+
+    #[test]
+    fn a_half_written_line_after_the_budget_is_not_more_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = RunFiles::at(dir.path());
+        write_texts(&files, (0..128).map(|_| "x".repeat(64 * 1024)));
+        let mut output = File::options().append(true).open(files.output()).unwrap();
+        output.write_all(br#"{"seq":129,"str"#).unwrap();
+        let read = read_output(&files, 0, u32::MAX).unwrap();
+        assert_eq!((read.lines.len(), read.more), (128, false));
+    }
+
+    #[test]
+    fn a_read_holds_at_least_one_line_however_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = RunFiles::at(dir.path());
+        write_texts(
+            &files,
+            ["x".repeat(OUTPUT_READ_BYTES + 1), String::from("next")].into_iter(),
+        );
+        let first = read_output(&files, 0, 10).unwrap();
+        assert_eq!((first.lines.len(), first.more), (1, true));
+        let rest = read_output(&files, 1, 10).unwrap();
+        assert_eq!(rest.lines[0].text, "next");
     }
 
     #[test]

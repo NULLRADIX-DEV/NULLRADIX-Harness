@@ -27,6 +27,11 @@
       "name": "output after the second line",
       "http": { "method": "GET", "path": "/api/v1/runs/{{run}}/output?after=2&limit=1" }
     },
+    { "name": "its log", "http": { "method": "GET", "path": "/api/v1/runs/{{run}}/log" } },
+    {
+      "name": "log after the second line",
+      "http": { "method": "GET", "path": "/api/v1/runs/{{run}}/log?after=2&limit=1" }
+    },
     { "name": "list in the CLI", "cli": { "args": ["run", "list"] } },
     { "name": "logs in the CLI", "cli": { "args": ["run", "logs", "{{run}}"] } }
   ]

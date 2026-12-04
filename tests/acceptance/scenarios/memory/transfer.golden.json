@@ -304,6 +304,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
+            "summary": "It went well.",
             "tags": [],
             "title": "Imported experience",
             "updatedAt": "<TIME>",
@@ -323,6 +324,7 @@
             "proposedBy": null,
             "scope": "project",
             "state": "active",
+            "summary": "A fact with a marker line below.",
             "tags": [
               "imported"
             ],
@@ -467,6 +469,7 @@
             "scope": "project",
             "snippet": "\u0002Deploy\u0003 notes",
             "state": "active",
+            "summary": "Use the blue lane.",
             "tags": [],
             "title": "Deploy notes",
             "updatedAt": "<TIME>",

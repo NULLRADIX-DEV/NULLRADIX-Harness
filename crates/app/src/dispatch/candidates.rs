@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use nullradix_domain::{
-    Board, DispatcherConfig, Id, NotReady, ReadinessFacts, RepositoryFact, Ticket, TicketKey,
-    TicketStatus, not_ready,
+    Board, DispatcherConfig, Id, NotReady, ReadinessFacts, ReadinessMode, RepositoryFact, Ticket,
+    TicketKey, TicketStatus, not_ready,
 };
 
 use crate::AppError;
@@ -148,7 +148,7 @@ impl Candidates {
                     repository: fact.clone(),
                 };
                 found.push(Candidate {
-                    not_ready: not_ready(config, &facts),
+                    not_ready: not_ready(config, &facts, ReadinessMode::Dispatcher),
                     view: view.clone(),
                     board: board.id(),
                     root: root.clone(),

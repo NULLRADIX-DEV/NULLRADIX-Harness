@@ -1,0 +1,996 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "file": "<WORK>/arches/src/lib.rs",
+    "lines": 0,
+    "name": "the entry of the crate"
+  },
+  {
+    "file": "<WORK>/arches/src/store.rs",
+    "lines": 0,
+    "name": "the store"
+  },
+  {
+    "name": "no repository, no map",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map"
+    },
+    "response": {
+      "json": {
+        "code": "code-repository-missing",
+        "detail": "project ARC has no repository; point one of its boards to a repository",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:code-repository-missing"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "the board points to the repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-5>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "repositoryName": "arches"
+      },
+      "status": 200
+    }
+  },
+  {
+    "field": "repositories.0.map.indexedAt",
+    "name": "the daemon maps the repository",
+    "reached": null,
+    "wait": "/api/v1/projects/<ID-1>/code-map"
+  },
+  {
+    "name": "the state of the map",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map"
+    },
+    "response": {
+      "json": {
+        "omitted": 0,
+        "project": "ARC",
+        "repositories": {
+          "0": {
+            "map": {
+              "files": 2,
+              "lastError": null,
+              "skipped": 0,
+              "state": "idle",
+              "symbols": 6
+            },
+            "repository": {
+              "name": "arches"
+            }
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the folders",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/modules"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "map": {
+              "commit": null,
+              "edges": 7,
+              "files": 2,
+              "indexedAt": "<TIME>",
+              "lastError": null,
+              "skipped": 0,
+              "state": "idle",
+              "symbols": 6
+            },
+            "modules": [
+              {
+                "dependsOn": [],
+                "files": 2,
+                "folder": "src",
+                "symbols": 6
+              }
+            ],
+            "more": false,
+            "next": null,
+            "repository": {
+              "id": "<ID-6>",
+              "name": "arches"
+            }
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a search",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/symbols?q=lookup"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "map": {
+              "commit": null,
+              "edges": 7,
+              "files": 2,
+              "indexedAt": "<TIME>",
+              "lastError": null,
+              "skipped": 0,
+              "state": "idle",
+              "symbols": 6
+            },
+            "more": false,
+            "repository": {
+              "id": "<ID-6>",
+              "name": "arches"
+            },
+            "symbols": [
+              {
+                "doc": "",
+                "endLine": 12,
+                "id": 6,
+                "kind": "method",
+                "line": 10,
+                "name": "lookup",
+                "path": "src/store.rs",
+                "qualifiedName": "crate::store::Store::lookup",
+                "signature": "pub fn lookup(&self, key: &str) -> usize"
+              }
+            ]
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the outline of a file",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/outline?path=src/store.rs"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "map": {
+              "commit": null,
+              "edges": 7,
+              "files": 2,
+              "indexedAt": "<TIME>",
+              "lastError": null,
+              "skipped": 0,
+              "state": "idle",
+              "symbols": 6
+            },
+            "outline": {
+              "entries": [],
+              "kind": "file",
+              "more": false,
+              "next": null,
+              "others": 0,
+              "path": "src/store.rs",
+              "symbol": null,
+              "symbols": [
+                {
+                  "endLine": 14,
+                  "id": 3,
+                  "kind": "module",
+                  "name": "store",
+                  "parent": null,
+                  "signature": "",
+                  "startLine": 1
+                },
+                {
+                  "endLine": 3,
+                  "id": 4,
+                  "kind": "struct",
+                  "name": "Store",
+                  "parent": 3,
+                  "signature": "pub struct Store",
+                  "startLine": 1
+                },
+                {
+                  "endLine": 8,
+                  "id": 5,
+                  "kind": "method",
+                  "name": "new",
+                  "parent": 4,
+                  "signature": "pub fn new() -> Self",
+                  "startLine": 6
+                },
+                {
+                  "endLine": 12,
+                  "id": 6,
+                  "kind": "method",
+                  "name": "lookup",
+                  "parent": 4,
+                  "signature": "pub fn lookup(&self, key: &str) -> usize",
+                  "startLine": 10
+                }
+              ]
+            },
+            "repository": {
+              "id": "<ID-6>",
+              "name": "arches"
+            }
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the outline of a folder",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/outline?path=src"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "map": {
+              "commit": null,
+              "edges": 7,
+              "files": 2,
+              "indexedAt": "<TIME>",
+              "lastError": null,
+              "skipped": 0,
+              "state": "idle",
+              "symbols": 6
+            },
+            "outline": {
+              "entries": [
+                {
+                  "files": 1,
+                  "folder": false,
+                  "language": "rust",
+                  "name": "lib.rs",
+                  "symbols": 2
+                },
+                {
+                  "files": 1,
+                  "folder": false,
+                  "language": "rust",
+                  "name": "store.rs",
+                  "symbols": 4
+                }
+              ],
+              "kind": "folder",
+              "more": false,
+              "next": null,
+              "others": 0,
+              "path": "src",
+              "symbol": null,
+              "symbols": []
+            },
+            "repository": {
+              "id": "<ID-6>",
+              "name": "arches"
+            }
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "who refers to a method",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/dependencies?symbol=lookup&direction=in"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "map": {
+              "commit": null,
+              "edges": 7,
+              "files": 2,
+              "indexedAt": "<TIME>",
+              "lastError": null,
+              "skipped": 0,
+              "state": "idle",
+              "symbols": 6
+            },
+            "repository": {
+              "id": "<ID-6>",
+              "name": "arches"
+            },
+            "result": {
+              "candidates": [],
+              "dependencies": [],
+              "more": false,
+              "nameOnly": [
+                {
+                  "depth": 1,
+                  "end": "name-only",
+                  "from": {
+                    "id": 2,
+                    "kind": "function",
+                    "line": 3,
+                    "path": "src/lib.rs",
+                    "qualifiedName": "crate::handle"
+                  },
+                  "kind": "calls",
+                  "line": 5,
+                  "resolution": null,
+                  "targetName": "lookup",
+                  "to": null
+                }
+              ],
+              "nameOnlyMore": false,
+              "outcome": "found",
+              "symbol": {
+                "doc": "",
+                "endLine": 12,
+                "id": 6,
+                "kind": "method",
+                "line": 10,
+                "name": "lookup",
+                "path": "src/store.rs",
+                "qualifiedName": "crate::store::Store::lookup",
+                "signature": "pub fn lookup(&self, key: &str) -> usize"
+              }
+            }
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a limit out of range",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/symbols?q=lookup&limit=201"
+    },
+    "response": {
+      "json": {
+        "code": "limit-invalid",
+        "detail": "the limit is a number from 1 to 200",
+        "errors": [
+          {
+            "field": "limit",
+            "message": "the limit is a number from 1 to 200"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:limit-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a symbol the map lacks",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/dependencies?symbol=nothing"
+    },
+    "response": {
+      "json": {
+        "code": "code-symbol-unknown",
+        "detail": "no symbol nothing in the map; code_find searches by name",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:code-symbol-unknown"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "the tools",
+    "request": {
+      "body": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "tools/list"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "result": {
+          "tools": {
+            "4": {
+              "annotations": {
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Shows the symbols of a file as a tree with lines and signatures, the files and folders of a folder, or the symbols below a module, namespace or type named by its qualified name.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "after": {
+                    "description": "The entry of a folder to continue after, from the hint of the answer before",
+                    "type": "string"
+                  },
+                  "module": {
+                    "description": "The same as path, for a module or namespace",
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "A file or folder relative to the repository root (. is the root), or the qualified name of a module, namespace or type",
+                    "type": "string"
+                  },
+                  "project": {
+                    "description": "Project key such as ARC, or project id; the project of the run or session when left out",
+                    "type": "string"
+                  },
+                  "repository": {
+                    "description": "Name of one repository of the project; needed to continue after a cursor when the project has several",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "code_outline",
+              "title": "Outline of a file or module"
+            },
+            "5": {
+              "annotations": {
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Shows what refers to a symbol (in) or what it refers to (out) with path:line. References found only by name are marked by name; calls on a receiver of unknown type are listed apart as name-only and are not proven callers; references to code outside the repository are marked external.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "depth": {
+                    "description": "Steps to follow, 1 when left out",
+                    "maximum": 3,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "direction": {
+                    "description": "in: what refers to it; out: what it refers to; both when left out",
+                    "enum": [
+                      "in",
+                      "out",
+                      "both"
+                    ],
+                    "type": "string"
+                  },
+                  "kinds": {
+                    "description": "Only references of these kinds",
+                    "items": {
+                      "enum": [
+                        "imports",
+                        "calls",
+                        "extends",
+                        "implements",
+                        "uses-type"
+                      ],
+                      "type": "string"
+                    },
+                    "maxItems": 5,
+                    "type": "array"
+                  },
+                  "limit": {
+                    "description": "References to return, 50 when left out",
+                    "maximum": 200,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "project": {
+                    "description": "Project key such as ARC, or project id; the project of the run or session when left out",
+                    "type": "string"
+                  },
+                  "repository": {
+                    "description": "Name of one repository of the project; needed to continue after a cursor when the project has several",
+                    "type": "string"
+                  },
+                  "symbol": {
+                    "description": "A name, a qualified name or path:line of the symbol",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "symbol"
+                ],
+                "type": "object"
+              },
+              "name": "code_deps",
+              "title": "References to and from a symbol"
+            }
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "code_overview",
+    "request": {
+      "body": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "project": "ARC"
+          },
+          "name": "code_overview"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "src  2 files, 6 symbols\n",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "cut": false,
+            "repositories": [
+              {
+                "map": "idle",
+                "more": false,
+                "repository": "arches",
+                "shown": true
+              }
+            ]
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "code_find",
+    "request": {
+      "body": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "project": "ARC",
+            "query": "lookup"
+          },
+          "name": "code_find"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "method crate::store::Store::lookup src/store.rs:10\n  pub fn lookup(&self, key: &str) -> usize\n",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "cut": false,
+            "repositories": [
+              {
+                "map": "idle",
+                "more": false,
+                "repository": "arches",
+                "shown": true
+              }
+            ]
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "code_outline",
+    "request": {
+      "body": {
+        "id": 4,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "path": "src/store.rs",
+            "project": "ARC"
+          },
+          "name": "code_outline"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 4,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "src/store.rs  4 symbols\n1-14 module store\n  1-3 struct pub struct Store\n    6-8 method pub fn new() -> Self\n    10-12 method pub fn lookup(&self, key: &str) -> usize\n",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "cut": false,
+            "repositories": [
+              {
+                "map": "idle",
+                "more": false,
+                "repository": "arches",
+                "shown": true
+              }
+            ]
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "code_deps keeps what is proven apart from what is a name",
+    "request": {
+      "body": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "direction": "in",
+            "project": "ARC",
+            "symbol": "lookup"
+          },
+          "name": "code_deps"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "method crate::store::Store::lookup src/store.rs:10  direction in, depth 1\nName-only callers (the receiver type is unknown, so they may or may not call it):\nsrc/lib.rs:5 calls <- crate::handle\n",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "cut": false,
+            "repositories": [
+              {
+                "map": "idle",
+                "more": false,
+                "repository": "arches",
+                "shown": true
+              }
+            ]
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "what handle refers to",
+    "request": {
+      "body": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "direction": "out",
+            "project": "ARC",
+            "symbol": "handle"
+          },
+          "name": "code_deps"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "function crate::handle src/lib.rs:3  direction out, depth 1\nReferences (exact unless marked):\nsrc/lib.rs:4 calls crate::store::Store::new (src/store.rs:6)\nName-only references (the receiver type is unknown, so the callee is not proven):\nsrc/lib.rs:5 calls .lookup [name-only, receiver type unknown]\n",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "cut": false,
+            "repositories": [
+              {
+                "map": "idle",
+                "more": false,
+                "repository": "arches",
+                "shown": true
+              }
+            ]
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a call that names no project",
+    "request": {
+      "body": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "query": "lookup"
+          },
+          "name": "code_find"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "code-scope-missing: name the project: the request names none and comes from no run or session of a repository\n- project: a project key or id is needed",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "code": "code-scope-missing"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the first session of a folder is placed behind its start and told nothing yet",
+    "request": {
+      "body": {
+        "cwd": "<WORK>/arches",
+        "id": "<ID-7>",
+        "occurredAt": "<TIME>",
+        "sessionId": "code-session-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/hooks/session-start"
+    },
+    "response": {
+      "json": {
+        "additionalContext": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "field": "repositoryId",
+    "name": "the daemon places the session in its repository",
+    "reached": null,
+    "wait": "/api/v1/sessions/code-session-1"
+  },
+  {
+    "name": "the next session in the folder is told about the tools",
+    "request": {
+      "body": {
+        "cwd": "<WORK>/arches",
+        "id": "<ID-8>",
+        "occurredAt": "<TIME>",
+        "sessionId": "code-session-3"
+      },
+      "method": "POST",
+      "path": "/api/v1/hooks/session-start"
+    },
+    "response": {
+      "json": {
+        "additionalContext": "NULLRADIX code map: the code of arches is mapped (2 files, 6 symbols). For definitions, callers and structure ask the MCP tools code_overview, code_find, code_outline and code_deps of the NULLRADIX memory server before you search or read many files."
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a session starting elsewhere is told nothing",
+    "request": {
+      "body": {
+        "cwd": "<WORK>",
+        "id": "<ID-9>",
+        "occurredAt": "<TIME>",
+        "sessionId": "code-session-2"
+      },
+      "method": "POST",
+      "path": "/api/v1/hooks/session-start"
+    },
+    "response": {
+      "json": {
+        "additionalContext": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a token holder cannot ask for an indexing",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/code-map/index"
+    },
+    "response": {
+      "json": {
+        "code": "code-index-needs-person",
+        "detail": "only the person in the app asks for a new indexing",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:code-index-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person asks for an indexing",
+    "request": {
+      "auth": "session",
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/code-map/index"
+    },
+    "response": {
+      "json": {
+        "repositories": {
+          "0": {
+            "name": "arches"
+          }
+        }
+      },
+      "status": 202
+    }
+  },
+  {
+    "field": "repositories.0.map.state",
+    "name": "the map is still there",
+    "reached": "idle",
+    "wait": "/api/v1/projects/<ID-1>/code-map"
+  }
+]

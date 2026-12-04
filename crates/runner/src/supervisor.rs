@@ -585,7 +585,7 @@ mod tests {
         let report = result(&files);
         assert_eq!(report.outcome, "failed");
         assert_eq!(report.exit_code, Some(3));
-        let lines = read_output(&files, 0, 10).unwrap();
+        let lines = read_output(&files, 0, 10).unwrap().lines;
         let texts: Vec<&str> = lines.iter().map(|line| line.text.trim()).collect();
         assert_eq!(texts, vec!["first", "second"]);
         assert_eq!(lines[1].seq, 2);
@@ -745,6 +745,7 @@ next",
         supervise(files.dir()).unwrap();
         let lengths: Vec<usize> = read_output(&files, 0, 10)
             .unwrap()
+            .lines
             .iter()
             .filter(|line| line.stream == nullradix_app::runs::OutputStream::Stdout)
             .map(|line| line.text.len())
@@ -781,7 +782,7 @@ next",
         let files = RunFiles::at(dir.path());
         supervise(files.dir()).unwrap();
         assert_eq!(result(&files).outcome, "succeeded");
-        let lines = read_output(&files, 0, 10).unwrap();
+        let lines = read_output(&files, 0, 10).unwrap().lines;
         assert_eq!(lines[0].text.trim(), "hello from the script");
     }
 
@@ -793,7 +794,7 @@ next",
         let files = claude_spec(dir.path(), ".\\fake.cmd", &[]);
         supervise(files.dir()).unwrap();
         assert_eq!(result(&files).outcome, "succeeded");
-        let lines = read_output(&files, 0, 10).unwrap();
+        let lines = read_output(&files, 0, 10).unwrap().lines;
         assert_eq!(lines[0].text.trim(), "from the batch");
     }
 
@@ -952,7 +953,7 @@ next",
             150_000
         );
         assert!(!claude.error_text.contains("AAAA"));
-        let lines = read_output(&files, 0, 10).unwrap();
+        let lines = read_output(&files, 0, 10).unwrap().lines;
         assert!(lines.len() > 1 && lines[0].continues && !lines[lines.len() - 1].continues);
     }
 
@@ -1041,7 +1042,7 @@ a
         let files = RunFiles::at(dir.path());
         supervise(files.dir()).unwrap();
         assert_eq!(result(&files).outcome, "succeeded");
-        let lines = read_output(&files, 0, 10).unwrap();
+        let lines = read_output(&files, 0, 10).unwrap().lines;
         let texts: Vec<&str> = lines.iter().map(|line| line.text.trim()).collect();
         assert_eq!(texts, vec!["b", "a"]);
     }

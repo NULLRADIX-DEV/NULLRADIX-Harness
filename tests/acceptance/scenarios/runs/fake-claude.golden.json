@@ -125,6 +125,123 @@
     }
   },
   {
+    "name": "its log",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-1>/log"
+    },
+    "response": {
+      "json": {
+        "finished": true,
+        "lastSeq": 4,
+        "lines": [
+          {
+            "event": {
+              "model": "fake-opus",
+              "subtype": "init",
+              "type": "system"
+            },
+            "seq": 1,
+            "stream": "stdout"
+          },
+          {
+            "event": {
+              "message": {
+                "content": [
+                  {
+                    "text": "Reading the ticket.",
+                    "type": "text"
+                  },
+                  {
+                    "input": {
+                      "command": "nullradix ticket show ARC-0007"
+                    },
+                    "name": "Bash",
+                    "type": "tool_use"
+                  }
+                ]
+              },
+              "type": "assistant"
+            },
+            "seq": 2,
+            "stream": "stdout"
+          },
+          {
+            "event": {
+              "message": {
+                "content": [
+                  {
+                    "content": "denied",
+                    "is_error": true,
+                    "type": "tool_result"
+                  }
+                ]
+              },
+              "type": "user"
+            },
+            "seq": 3,
+            "stream": "stdout"
+          },
+          {
+            "event": {
+              "duration_ms": 60000,
+              "is_error": false,
+              "num_turns": 3,
+              "permission_denials": [
+                {
+                  "tool_input": {
+                    "command": "git push"
+                  },
+                  "tool_name": "Bash"
+                }
+              ],
+              "result": "done",
+              "subtype": "success",
+              "type": "result"
+            },
+            "seq": 4,
+            "stream": "stdout"
+          }
+        ],
+        "more": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "log after the second line",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-1>/log?after=2&limit=1"
+    },
+    "response": {
+      "json": {
+        "finished": false,
+        "lastSeq": 3,
+        "lines": [
+          {
+            "event": {
+              "message": {
+                "content": [
+                  {
+                    "content": "denied",
+                    "is_error": true,
+                    "type": "tool_result"
+                  }
+                ]
+              },
+              "type": "user"
+            },
+            "seq": 3,
+            "stream": "stdout"
+          }
+        ],
+        "more": true
+      },
+      "status": 200
+    }
+  },
+  {
     "cli": [
       "run",
       "list"

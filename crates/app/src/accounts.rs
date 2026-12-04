@@ -240,6 +240,15 @@ fn token_key(id: Id<Account>) -> String {
     format!("account-token/{id}")
 }
 
+/// Every key an old run token may sit under: the one by id, and the row's own reference.
+pub(crate) fn legacy_refs(id: Id<Account>, account: &Account) -> Vec<String> {
+    let key = token_key(id);
+    match account.token_ref() {
+        Some(reference) if reference != key => vec![key, reference.to_owned()],
+        _ => vec![key],
+    }
+}
+
 impl AccountService {
     #[must_use]
     pub fn new(
@@ -581,18 +590,9 @@ impl AccountService {
         }
     }
 
-    /// Every key an old run token may sit under: the one by id, and the row's own reference.
-    fn legacy_refs(id: Id<Account>, account: &Account) -> Vec<String> {
-        let key = token_key(id);
-        match account.token_ref() {
-            Some(reference) if reference != key => vec![key, reference.to_owned()],
-            _ => vec![key],
-        }
-    }
-
     /// Deletes a run token left in the platform store; a failure leaves only the stale entry.
     async fn drop_legacy_token(&self, account: &Account) {
-        for reference in Self::legacy_refs(account.id(), account) {
+        for reference in legacy_refs(account.id(), account) {
             if let Err(error) = self.secrets.delete(&reference).await {
                 tracing::warn!(account = %account.slug(), code = error.code(), "token left in the secret store");
             }

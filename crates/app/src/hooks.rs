@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nullradix_domain::{HookError, HookEvent, HookKind, Timestamp};
+use nullradix_domain::{HookError, HookEvent, HookKind, Id, Repository, Timestamp};
 
 use crate::sessions::SessionService;
 use crate::{AppError, Clock};
@@ -18,6 +18,13 @@ pub trait HookRepository: Send + Sync {
     async fn recent(&self, limit: u32) -> Result<Vec<HookEvent>, AppError>;
     /// Deletes events received before `before` and returns how many.
     async fn prune_before(&self, before: Timestamp) -> Result<u64, AppError>;
+}
+
+/// Words a starting session is told about what the daemon can do for its repository.
+#[async_trait]
+pub trait SessionHints: Send + Sync {
+    /// The text for a session in `repository`, none if nothing to tell; the hook waits 1 s.
+    async fn hint(&self, repository: Id<Repository>) -> Option<String>;
 }
 
 /// What the hook hands back to Claude Code.
@@ -48,6 +55,7 @@ pub struct HookService {
     repository: Arc<dyn HookRepository>,
     clock: Arc<dyn Clock>,
     sessions: Option<Arc<SessionService>>,
+    hints: Option<Arc<dyn SessionHints>>,
 }
 
 impl std::fmt::Debug for HookService {
@@ -63,7 +71,15 @@ impl HookService {
             repository,
             clock,
             sessions: None,
+            hints: None,
         }
+    }
+
+    /// Also tells each starting session what `hints` has for its folder.
+    #[must_use]
+    pub fn with_hints(mut self, hints: Arc<dyn SessionHints>) -> Self {
+        self.hints = Some(hints);
+        self
     }
 
     /// Also keeps the session of each event, in the write recording it.
@@ -94,28 +110,38 @@ impl HookService {
             ..HookReply::default()
         };
         if event.kind() == HookKind::SessionStart {
-            reply.env = self.session_env(event).await;
+            let (env, repository) = self.session_env(event).await;
+            reply.env = env;
+            // no folder lookup here: a session not placed in its repository yet hears nothing
+            if let (Some(hints), Some(repository)) = (&self.hints, repository) {
+                reply.additional_context = hints.hint(repository).await;
+            }
         }
         Ok(reply)
     }
 
-    /// The session id and its first ticket for the session's environment.
-    async fn session_env(&self, event: &HookEvent) -> BTreeMap<String, String> {
+    /// The session id and its first ticket for the session's environment, and its repository.
+    async fn session_env(
+        &self,
+        event: &HookEvent,
+    ) -> (BTreeMap<String, String>, Option<Id<Repository>>) {
         let id = event.session().as_str();
         let mut env = BTreeMap::from([(SESSION_VAR.to_owned(), id.to_owned())]);
         let Some(sessions) = &self.sessions else {
-            return env;
+            return (env, None);
         };
+        let mut repository = None;
         // the hook answer must not fail on a lookup of what was just stored
         match sessions.get(id).await {
             Ok(session) => {
+                repository = session.session.record().repository;
                 if let Some(ticket) = session.tickets.first() {
                     env.insert(TICKET_VAR.to_owned(), ticket.key.to_string());
                 }
             }
             Err(error) => tracing::warn!(%error, session = id, "cannot read the session"),
         }
-        env
+        (env, repository)
     }
 
     pub async fn recent(&self, limit: u32) -> Result<Vec<HookEvent>, AppError> {

@@ -178,6 +178,7 @@ impl RunnerPort for Machine {
             .collect();
         Ok(RunProgress {
             lines,
+            more: false,
             report: None,
             alive: true,
         })
@@ -6072,11 +6073,17 @@ impl Fixture {
 const AGENT_P1: &str = "planner-ARC-0001";
 
 impl Fixture {
-    /// A backlog ticket needing planning.
+    /// An Auto backlog ticket needing planning.
     async fn unplanned(&self, title: &str, priority: Option<&str>) -> String {
+        self.unplanned_with(title, priority, &["auto"]).await
+    }
+
+    /// A backlog ticket needing planning, with these labels.
+    async fn unplanned_with(&self, title: &str, priority: Option<&str>, labels: &[&str]) -> String {
         let input = NewTicket {
             title: title.to_owned(),
             priority: priority.map(str::to_owned),
+            labels: labels.iter().map(|label| (*label).to_owned()).collect(),
             ..NewTicket::default()
         };
         self.tickets
@@ -7794,6 +7801,26 @@ async fn the_planning_automation_takes_up_only_tickets_newer_than_its_switch() {
     f.advance(1);
     let again = f.unplanned("Again", None).await;
     assert_eq!(f.dispatcher.pass.run().await.planned, [again]);
+}
+
+#[tokio::test]
+async fn auto_planning_skips_manual_tickets() {
+    let f = fixture().await;
+    f.advance(1);
+    f.auto_planning(5).await;
+    f.dispatcher.pass.run().await;
+    f.advance(1);
+    let auto = f.unplanned_with("Auto", None, &["auto"]).await;
+    let plain = f.unplanned_with("Plain", None, &[]).await;
+    let manual = f.unplanned_with("Manual", None, &["auto", "manual"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.planned, [auto.clone()], "{report:?}");
+    assert_eq!(f.plan_runs(&auto).await.len(), 1);
+    assert!(f.plan_runs(&plain).await.is_empty());
+    assert!(f.plan_runs(&manual).await.is_empty());
+    // a person's start still plans a manual ticket
+    f.dispatcher.service.start_planning(&manual).await.unwrap();
+    assert_eq!(f.plan_runs(&manual).await.len(), 1);
 }
 
 #[tokio::test]

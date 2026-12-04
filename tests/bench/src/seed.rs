@@ -1,4 +1,10 @@
-use anyhow::{Context, Result};
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use crate::api::Api;
@@ -6,6 +12,8 @@ use crate::api::Api;
 /// Changes the event stream must hold; a replay has a full page to read.
 const MIN_CHANGES: i64 = 1_100;
 const SIDE_TICKETS: usize = 10;
+/// How long a short run may take to end.
+const RUN_END: Duration = Duration::from_secs(30);
 
 /// What the benchmarks need to know about the seeded daemon.
 #[derive(Debug, Clone)]
@@ -95,4 +103,73 @@ pub fn seed(api: &Api, tickets: usize) -> Result<Seeded> {
         keys,
         head: api.event_head()?,
     })
+}
+
+/// One stream-json event of a Claude session: a remark, a tool call and its result in turn.
+fn session_event(number: usize) -> Value {
+    match number % 3 {
+        0 => json!({
+            "type": "assistant",
+            "message": { "id": format!("m{number}"), "content": [
+                { "type": "text", "text": "I read the module and found where the change belongs." }
+            ] }
+        }),
+        1 => json!({
+            "type": "assistant",
+            "message": { "id": format!("m{number}"), "content": [
+                { "type": "tool_use", "id": format!("toolu_{number:06}"), "name": "Read",
+                  "input": { "file_path": format!("crates/api/src/module_{}.rs", number % 40) } }
+            ] }
+        }),
+        _ => json!({
+            "type": "user",
+            "message": { "content": [
+                { "type": "tool_result", "tool_use_id": format!("toolu_{:06}", number - 1),
+                  "content": "pub fn handler() -> Result<(), Error> {\n    Ok(())\n}\n".repeat(8) }
+            ] }
+        }),
+    }
+}
+
+/// A short run the daemon knows, its output then replaced by `events` lines of stream-json.
+pub fn seed_big_run(api: &Api, home: &Path, program: &Path, events: usize) -> Result<String> {
+    let started = api.post(
+        "/api/v1/runs",
+        &json!({
+            "label": "big run",
+            "program": program,
+            "args": ["--version"],
+            "cwd": std::env::temp_dir(),
+        }),
+    )?;
+    let id = text(&started, "id")?;
+    let deadline = Instant::now() + RUN_END;
+    while matches!(
+        text(&api.get(&format!("/api/v1/runs/{id}"))?, "status")?.as_str(),
+        "starting" | "running"
+    ) {
+        if Instant::now() > deadline {
+            bail!("the short run did not end in time");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let folder = home.join("data").join("runs").join(&id);
+    let mut output = BufWriter::new(File::create(folder.join("output.jsonl"))?);
+    let mut index = BufWriter::new(File::create(folder.join("output.idx"))?);
+    let mut offset = 0_u64;
+    for number in 0..events {
+        let record = json!({
+            "seq": number + 1,
+            "stream": "stdout",
+            "text": session_event(number).to_string(),
+        });
+        let line = format!("{record}\n");
+        output.write_all(line.as_bytes())?;
+        index.write_all(&offset.to_le_bytes())?;
+        offset += u64::try_from(line.len())?;
+    }
+    output.flush()?;
+    index.flush()?;
+    fs::metadata(folder.join("output.jsonl")).context("the output was not written")?;
+    Ok(id)
 }

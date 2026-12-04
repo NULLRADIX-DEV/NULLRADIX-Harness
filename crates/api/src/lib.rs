@@ -7,6 +7,7 @@ mod backups;
 mod boards;
 mod body_guard;
 mod claude_theme;
+mod code_map;
 mod comments;
 mod customizations;
 mod daemon_stop;
@@ -29,6 +30,7 @@ mod known_values;
 mod limits;
 mod login;
 mod mcp;
+mod mcp_code;
 mod memory;
 mod memory_sources;
 mod merge;
@@ -39,6 +41,7 @@ mod projects;
 mod questions;
 mod repositories;
 mod review;
+mod run_log;
 mod runs;
 mod server;
 mod session_detail;
@@ -66,6 +69,7 @@ use nullradix_app::autostart::AutostartService;
 use nullradix_app::backups::BackupService;
 use nullradix_app::boards::BoardService;
 use nullradix_app::claude_theme::ClaudeThemeService;
+use nullradix_app::code_query::CodeQueryService;
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
@@ -124,6 +128,15 @@ pub use backups::{
 };
 pub use boards::{BoardDeleted, BoardDto, BoardList, CreateBoard, RenameBoard, SetBoardRepository};
 pub use claude_theme::{ClaudeThemeDto, ClaudeThemeStateDto, ClaudeThemeTargetDto, SetClaudeTheme};
+pub use code_map::{
+    CodeDependencyDto, CodeDepsDto, CodeDepsList, CodeDepsOutcome, CodeDirectionDto,
+    CodeEdgeEndDto, CodeEdgeKindDto, CodeEntryDto, CodeIndexDto, CodeIndexRequestedDto,
+    CodeLanguageDto, CodeMapDto, CodeMapStateKind, CodeModuleDto, CodeModuleList, CodeOutlineDto,
+    CodeOutlineKind, CodeOutlineList, CodeOutlineSymbolDto, CodeRepositoryDto, CodeResolutionDto,
+    CodeSiteDto, CodeSymbolDto, CodeSymbolKindDto, CodeSymbolList, ModuleDependencyDto,
+    RepositoryDepsDto, RepositoryMapDto, RepositoryModulesDto, RepositoryOutlineDto,
+    RepositorySymbolsDto,
+};
 pub use comments::{ActorKindDto, AddComment, CommentDto, CommentList, SystemMarkerDto};
 pub use customizations::{
     BaseStateDto, CreateCustomization, CustomizationDto, CustomizationList, EffectiveDto,
@@ -211,6 +224,7 @@ pub use review::{
     AcceptReview, ReturnReview, ReviewDto, ReviewFileContentDto, ReviewFileDto, ReviewPatchDto,
     ReviewStateDto, TestRunDto,
 };
+pub use run_log::{RunLogLineDto, RunLogPage};
 pub use runs::{
     OutputLineDto, OutputStreamDto, RunDto, RunList, RunOutput, RunStatusDto, StartRun,
 };
@@ -255,7 +269,7 @@ pub const API_PREFIX: &str = "/api/v1";
 #[derive(OpenApi)]
 #[openapi(
     info(title = "NULLRADIX API"),
-    components(schemas(Problem, ChangeDto, StreamPosition)),
+    components(schemas(Problem, ChangeDto, StreamPosition, CodeDirectionDto)),
     modifiers(&SecuritySchemes),
     security(("bearer" = []), ("session" = [], "key" = []))
 )]
@@ -337,6 +351,7 @@ pub struct ApiState {
     pub snippets: Arc<SnippetService>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
+    pub code_query: Arc<CodeQueryService>,
     pub changes: Arc<dyn ChangeFeed>,
     pub signal: ChangeSignal,
     /// Cancelled when the daemon stops; long-lived responses end with it.
@@ -451,12 +466,23 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::import_memory))
 }
 
+fn code_map_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(code_map::get_code_map))
+        .routes(routes!(code_map::index_code_map))
+        .routes(routes!(code_map::list_code_modules))
+        .routes(routes!(code_map::find_code_symbols))
+        .routes(routes!(code_map::code_outline))
+        .routes(routes!(code_map::code_dependencies))
+}
+
 fn run_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(runs::list_runs, runs::start_run))
         .routes(routes!(runs::get_run))
         .routes(routes!(runs::cancel_run))
         .routes(routes!(runs::run_output))
+        .routes(routes!(run_log::run_log))
         .routes(routes!(dispatch_runs::run_transcript))
         .routes(routes!(dispatch_runs::list_screenshots))
         .routes(routes!(dispatch_runs::screenshot))
@@ -621,7 +647,8 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(review_routes());
     let v1 = extension_routes(v1)
         .merge(dispatcher_routes())
-        .merge(memory_source_routes());
+        .merge(memory_source_routes())
+        .merge(code_map_routes());
     let mut doc = ApiDoc::openapi();
     doc.info.version = API_VERSION.to_string();
     doc.info.license = Some(
@@ -702,12 +729,19 @@ fn compression() -> CompressionLayer<impl Predicate> {
         .compress_when(SizeAbove::new(COMPRESS_ABOVE).and(Compressible))
 }
 
+/// Goes out unpacked: the 4.4 MB big-run log took 169 ms with gzip, 149 brotli, 84 plain.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Uncompressed;
+
 /// Only types that shrink: JSON, text, scripts and SVG; never the event stream, which must flow.
 #[derive(Clone, Copy)]
 struct Compressible;
 
 impl Predicate for Compressible {
     fn should_compress<B: axum::body::HttpBody>(&self, response: &Response<B>) -> bool {
+        if response.extensions().get::<Uncompressed>().is_some() {
+            return false;
+        }
         let Some(kind) = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -784,6 +818,7 @@ pub(crate) mod tests {
     use nullradix_app::SystemClock;
     use nullradix_app::UuidV7Generator;
     use nullradix_app::auth::Secret;
+    use nullradix_app::code_query::CodeQueryParts;
     use nullradix_store::Store;
     use tower::ServiceExt;
 
@@ -805,11 +840,15 @@ pub(crate) mod tests {
         pub(crate) fetcher: Arc<crate::theme_catalog::fake::Fetcher>,
         pub(crate) assets: Arc<crate::theme_fetch::fake::Hosts>,
         pub(crate) store: Arc<Store>,
+        pub(crate) index_requests: Arc<IndexRequestLog>,
+        pub(crate) sessions: Arc<SessionService>,
         pub(crate) slots: Arc<crate::claude_theme::fake::Slots>,
         pub(crate) plugin: Arc<crate::plugin::fake::Installer>,
         pub(crate) backups: Arc<BackupService>,
         pub(crate) backups_dir: tempfile::TempDir,
         pub(crate) _accounts_dir: tempfile::TempDir,
+        /// Where the test runner keeps the folders of its runs.
+        pub(crate) runs_dir: tempfile::TempDir,
     }
 
     pub(crate) async fn test_api() -> TestApi {
@@ -888,10 +927,11 @@ pub(crate) mod tests {
     async fn test_runners(
         store: &Arc<Store>,
         signal: &ChangeSignal,
+        runs_dir: &std::path::Path,
     ) -> (Arc<nullradix_runner::LocalRunner>, Arc<RunnerService>) {
         let runner = Arc::new(
             nullradix_runner::LocalRunner::new(
-                std::env::temp_dir().join("nullradix-api-tests"),
+                runs_dir.to_path_buf(),
                 nullradix_runner::SupervisorCommand {
                     program: PathBuf::from("nullradix-missing-supervisor"),
                     args: Vec::new(),
@@ -917,7 +957,7 @@ pub(crate) mod tests {
         store: &Arc<Store>,
         runners: &Arc<RunnerService>,
         signal: &ChangeSignal,
-    ) -> (Arc<SessionService>, Arc<FavoriteService>, Arc<HookService>) {
+    ) -> (Arc<SessionService>, Arc<FavoriteService>) {
         let favorites = Arc::new(FavoriteService::new(
             store.clone(),
             runners.clone(),
@@ -932,10 +972,25 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
-        let hooks = Arc::new(
-            HookService::new(store.clone(), Arc::new(SystemClock)).with_sessions(sessions.clone()),
-        );
-        (sessions, favorites, hooks)
+        (sessions, favorites)
+    }
+
+    /// Records the repositories asked to be indexed.
+    #[derive(Default)]
+    pub(crate) struct IndexRequestLog(
+        std::sync::Mutex<Vec<nullradix_domain::Id<nullradix_domain::Repository>>>,
+    );
+
+    impl IndexRequestLog {
+        pub(crate) fn taken(&self) -> Vec<nullradix_domain::Id<nullradix_domain::Repository>> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    impl nullradix_app::code_query::IndexRequests for IndexRequestLog {
+        fn request(&self, repository: nullradix_domain::Id<nullradix_domain::Repository>) {
+            self.0.lock().unwrap().push(repository);
+        }
     }
 
     /// A logged in account with a fixed answer from the usage endpoint.
@@ -1109,7 +1164,8 @@ pub(crate) mod tests {
         ));
         let (accounts, accounts_dir) = test_accounts(&store, &signal);
         let changes: Arc<dyn ChangeFeed> = store.clone();
-        let (runner, runners) = test_runners(&store, &signal).await;
+        let runs_dir = tempfile::tempdir().unwrap();
+        let (runner, runners) = test_runners(&store, &signal, runs_dir.path()).await;
         let boards = Arc::new(BoardService::new(
             store.clone(),
             store.clone(),
@@ -1164,7 +1220,23 @@ pub(crate) mod tests {
             runner,
             "nullradix",
         ));
-        let (sessions, favorites, hooks) = session_services(&store, &runners, &signal);
+        let (sessions, favorites) = session_services(&store, &runners, &signal);
+        let index_requests = Arc::new(IndexRequestLog::default());
+        let code_query = Arc::new(CodeQueryService::new(CodeQueryParts {
+            indexes: store.clone(),
+            views: store.clone(),
+            requests: index_requests.clone(),
+            projects: projects.clone(),
+            boards: boards.clone(),
+            runners: runners.clone(),
+            runs: runs.clone(),
+            sessions: sessions.clone(),
+        }));
+        let hooks = Arc::new(
+            HookService::new(store.clone(), Arc::new(SystemClock))
+                .with_sessions(sessions.clone())
+                .with_hints(code_query.clone()),
+        );
         let logins = test_logins(&accounts);
         let customizations = Arc::new(CustomizationService::new(
             store.clone(),
@@ -1332,7 +1404,7 @@ pub(crate) mod tests {
             runs,
             dispatch_runs,
             hooks,
-            sessions,
+            sessions: sessions.clone(),
             favorites,
             themes: themes.clone(),
             theme_assets,
@@ -1364,6 +1436,7 @@ pub(crate) mod tests {
             snippets,
             memory,
             memory_sources,
+            code_query,
             changes: changes.clone(),
             signal,
             shutdown: shutdown.clone(),
@@ -1388,11 +1461,14 @@ pub(crate) mod tests {
             fetcher,
             assets,
             store: store.clone(),
+            index_requests,
+            sessions,
             slots,
             plugin,
             backups,
             backups_dir,
             _accounts_dir: accounts_dir,
+            runs_dir,
         }
     }
 

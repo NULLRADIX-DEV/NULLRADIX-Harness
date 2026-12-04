@@ -1,11 +1,13 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use nullradix_app::AppError;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use crate::{API_PREFIX, problem};
 
@@ -19,6 +21,8 @@ pub const BACKUP_TIMEOUT: Duration = Duration::from_mins(30);
 const MAX_CONNECTIONS: usize = 128;
 /// One stream per open tab; the rest of the connections stay free for requests.
 const MAX_EVENT_STREAMS: usize = 32;
+/// Pages of run output built at once; each holds up to 8 MiB read, plus its copies and its JSON.
+pub(crate) const RUN_PAGES: usize = 4;
 
 /// Time and count limits of the HTTP edge.
 #[derive(Debug, Clone)]
@@ -30,6 +34,26 @@ pub struct Limits {
     /// Connections served at once; more wait in the accept queue.
     pub max_connections: usize,
     streams: Arc<Semaphore>,
+    pages: Arc<Semaphore>,
+    /// Requests waiting for a page.
+    waiting: Arc<AtomicUsize>,
+}
+
+/// One request waiting for a page; it leaves the count when the wait ends or is cancelled.
+struct Waiting(Arc<AtomicUsize>);
+
+impl Waiting {
+    /// Joins the wait; the number waiting, this one included.
+    fn join(count: &Arc<AtomicUsize>) -> (Self, usize) {
+        let waiting = count.fetch_add(1, Ordering::SeqCst) + 1;
+        (Self(Arc::clone(count)), waiting)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Limits {
@@ -45,7 +69,36 @@ impl Limits {
             request_timeout,
             max_connections: max_connections.max(1),
             streams: Arc::new(Semaphore::new(max_event_streams)),
+            pages: Arc::new(Semaphore::new(RUN_PAGES)),
+            waiting: Arc::default(),
         }
+    }
+
+    /// Waits for the right to build one page of run output; drop it before the page is sent.
+    pub(crate) async fn run_page(&self) -> Result<OwnedSemaphorePermit, AppError> {
+        match Arc::clone(&self.pages).try_acquire_owned() {
+            Ok(permit) => return Ok(permit),
+            Err(TryAcquireError::NoPermits) => {}
+            Err(error @ TryAcquireError::Closed) => return Err(AppError::internal(error)),
+        }
+        let (_waiting, count) = Waiting::join(&self.waiting);
+        tracing::debug!(waiting = count, "a run page waits for a free slot");
+        Arc::clone(&self.pages)
+            .acquire_owned()
+            .await
+            .map_err(AppError::internal)
+    }
+
+    /// Requests now waiting for a page.
+    #[cfg(test)]
+    pub(crate) fn waiting_run_pages(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
+    }
+
+    /// Pages that could be built now.
+    #[cfg(test)]
+    pub(crate) fn free_run_pages(&self) -> usize {
+        self.pages.available_permits()
     }
 
     /// A place for one more event stream, held until the stream ends.
