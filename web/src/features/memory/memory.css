@@ -147,6 +147,12 @@
   flex: none;
 }
 
+.mem-row-area {
+  flex: none;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
 .mem-row-source {
   min-width: 0;
   max-width: 14rem;
@@ -277,6 +283,16 @@
 
 .mem-area-key {
   font-weight: 600;
+}
+
+.mem-area-count {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mem-area.on .mem-area-count {
+  color: inherit;
 }
 
 .mem-area-name {

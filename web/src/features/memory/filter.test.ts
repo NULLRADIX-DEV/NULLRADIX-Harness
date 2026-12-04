@@ -17,6 +17,7 @@ describe('memory filter in the address', () => {
       project: 'ARC',
       board: 'b1',
       tag: 'ci',
+      all: false,
     });
     expect(readFilter(new URLSearchParams('state=gone&kind=nonsense'))).toEqual(NO_FILTER);
   });
@@ -33,6 +34,7 @@ describe('memory filter in the address', () => {
       project: 'ARC',
       board: 'b1',
       tag: 'ci',
+      all: false,
     });
     expect(written.get('entry')).toBe('e1');
     expect(written.get('q')).toBe('a b');
@@ -46,6 +48,16 @@ describe('memory filter in the address', () => {
   it('drops the board with the project', () => {
     const written = writeFilter(new URLSearchParams(), { ...NO_FILTER, board: 'b1' });
     expect(written.toString()).toBe('');
+  });
+
+  it('round-trips all=1 and reads anything else as off', () => {
+    expect(readFilter(new URLSearchParams('all=1')).all).toBe(true);
+    expect(readFilter(new URLSearchParams('all=0')).all).toBe(false);
+    expect(readFilter(new URLSearchParams('all=yes')).all).toBe(false);
+    const written = writeFilter(new URLSearchParams('entry=e1'), { ...NO_FILTER, all: true });
+    expect(written.get('all')).toBe('1');
+    expect(written.get('entry')).toBe('e1');
+    expect(writeFilter(written, NO_FILTER).has('all')).toBe(false);
   });
 
   it('counts anything but the area and the state as filtering', () => {

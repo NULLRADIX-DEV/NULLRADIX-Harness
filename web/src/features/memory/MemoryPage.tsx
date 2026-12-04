@@ -98,7 +98,7 @@ export function MemoryPage() {
         />
       </div>
       <div className="mem-body">
-        <MemoryAreas project={filter.project} onChoose={chooseArea} />
+        <MemoryAreas project={filter.project} state={filter.state} onChoose={chooseArea} />
         <div className="mem-main">
           {view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />

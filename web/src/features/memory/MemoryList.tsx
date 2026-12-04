@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { Alert } from '../../shared/ui/Alert';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
-import { isFiltering, type MemoryFilter } from './filter';
+import { isFiltering, searchesAllAreas, type MemoryFilter } from './filter';
 import { groupFoldId, sectionFoldId, useFoldedGroups } from './foldedGroups';
 import { sectionsOf } from './group';
 import { MemoryRow } from './MemoryRow';
@@ -117,6 +117,7 @@ export function MemoryList({
     );
   }
   const searching = filter.q.trim() !== '';
+  const everywhere = searchesAllAreas(filter);
   const sections = sectionsOf(items, {
     ranked: searching,
     boards: filter.project !== '' && filter.board === '',
@@ -172,6 +173,7 @@ export function MemoryList({
                             key={entry.id}
                             entry={entry}
                             selected={entry.id === selectedId}
+                            showArea={everywhere}
                             onOpen={onOpen}
                           />
                         ))}
