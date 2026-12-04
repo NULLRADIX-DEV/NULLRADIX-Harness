@@ -418,7 +418,7 @@ async fn removing_deletes_the_row_the_token_and_on_request_the_folder() {
     let max = f.add("Max").await;
     let with_token = f
         .accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     assert!(
@@ -487,7 +487,7 @@ async fn tokens_of_the_wrong_shape_are_refused_before_anything_is_stored() {
     for bad in ["", "sk-ant-api03-key", "sk-ant-oat01 abc", "sk-ant-oat"] {
         let refused = f
             .accounts
-            .set_token(max.id(), bad, max.version())
+            .set_token(max.id(), bad, max.version(), None)
             .await
             .unwrap_err();
         assert_eq!(code(&refused), (ErrorKind::Invalid, "run-token-invalid"));
@@ -495,7 +495,7 @@ async fn tokens_of_the_wrong_shape_are_refused_before_anything_is_stored() {
     }
     let stale = f
         .accounts
-        .set_token(max.id(), TOKEN, Version::from_stored(5))
+        .set_token(max.id(), TOKEN, Version::from_stored(5), None)
         .await
         .unwrap_err();
     assert_eq!(code(&stale), (ErrorKind::Conflict, "version-conflict"));
@@ -544,7 +544,7 @@ async fn changes_name_the_account_entity_and_never_carry_secrets() {
     let f = fixture().await;
     let max = f.add("Max").await;
     f.accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     let changes = f.store.changes_since(0, 100).await.unwrap();

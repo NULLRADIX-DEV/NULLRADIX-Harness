@@ -2661,7 +2661,8 @@ mod tests {
             .unwrap();
         assert!(!updated.enabled);
         assert_eq!(updated.limit_week, Some(80));
-        let with_token = client
+        // a token never changes a run token; the person does in the app
+        let refused = client
             .set_run_token(
                 created.id,
                 &SetRunToken {
@@ -2669,16 +2670,21 @@ mod tests {
                     version: updated.version,
                 },
             )
-            .unwrap();
-        assert!(with_token.has_run_token);
-        let without = client
-            .clear_run_token(created.id, with_token.version)
-            .unwrap();
-        assert!(!without.has_run_token);
+            .unwrap_err();
+        assert!(matches!(
+            refused,
+            ClientError::Refused { status: 403, ref code, .. } if code == "command-change-needs-person"
+        ));
+        let refused = client
+            .clear_run_token(created.id, updated.version)
+            .unwrap_err();
+        assert!(matches!(refused, ClientError::Refused { status: 403, .. }));
+        let unchanged = client.list_accounts().unwrap();
+        assert!(unchanged.items.iter().all(|account| !account.has_run_token));
         let resumed = client.resume_account(created.id).unwrap();
         assert_eq!(resumed.paused_until, None);
         client
-            .delete_account(created.id, without.version, true)
+            .delete_account(created.id, updated.version, true)
             .unwrap();
         assert_eq!(client.list_accounts().unwrap().items.len(), 1);
         let gone = client.delete_account(created.id, 1, false).unwrap_err();

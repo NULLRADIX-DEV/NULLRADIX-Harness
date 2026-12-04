@@ -153,7 +153,7 @@ async fn a_run_token_is_not_plaintext_in_the_database_file_nor_in_the_platform_s
     let accounts = service(&store, legacy.clone(), Arc::new(MemorySecretStore::new()));
     let max = accounts.create("Max", None, None).await.unwrap();
     let set = accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     assert!(sealed(&store, &set).await);
@@ -180,7 +180,7 @@ async fn a_set_token_comes_back_from_run_token_and_the_flag_follows() {
     assert_eq!(f.accounts.run_token(max.id()).await.unwrap(), None);
     let set = f
         .accounts
-        .set_token(max.id(), &format!("  {TOKEN}\n"), max.version())
+        .set_token(max.id(), &format!("  {TOKEN}\n"), max.version(), None)
         .await
         .unwrap();
     assert!(set.has_run_token());
@@ -197,7 +197,7 @@ async fn a_set_token_comes_back_from_run_token_and_the_flag_follows() {
     assert!(f.accounts.get(max.id()).await.unwrap().has_run_token());
     let again = f
         .accounts
-        .set_token(max.id(), "sk-ant-oat01-other", set.version())
+        .set_token(max.id(), "sk-ant-oat01-other", set.version(), None)
         .await
         .unwrap();
     assert_eq!(
@@ -231,7 +231,7 @@ async fn a_stale_version_is_a_conflict_and_leaves_no_row_and_no_bump() {
     for stale in [max.version(), Version::from_stored(9)] {
         let error = f
             .accounts
-            .set_token(max.id(), TOKEN, stale)
+            .set_token(max.id(), TOKEN, stale, None)
             .await
             .unwrap_err();
         assert_eq!(
@@ -256,7 +256,7 @@ async fn a_late_set_after_the_removal_is_not_found_and_stores_nothing() {
         .unwrap();
     let error = f
         .accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "account-not-found");
@@ -270,12 +270,12 @@ async fn a_stale_set_leaves_the_token_that_was_stored() {
     let max = f.accounts.create("Max", None, None).await.unwrap();
     let set = f
         .accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     let stale = f
         .accounts
-        .set_token(max.id(), "sk-ant-oat01-other", max.version())
+        .set_token(max.id(), "sk-ant-oat01-other", max.version(), None)
         .await
         .unwrap_err();
     assert_eq!(stale.code(), "version-conflict");
@@ -294,16 +294,16 @@ async fn clearing_and_removing_delete_the_sealed_row() {
     let other = f.accounts.create("Other", None, None).await.unwrap();
     let set = f
         .accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     f.accounts
-        .set_token(other.id(), TOKEN, other.version())
+        .set_token(other.id(), TOKEN, other.version(), None)
         .await
         .unwrap();
     let cleared = f
         .accounts
-        .clear_token(max.id(), set.version())
+        .clear_token(max.id(), set.version(), None)
         .await
         .unwrap();
     assert!(!cleared.has_run_token());
@@ -312,7 +312,7 @@ async fn clearing_and_removing_delete_the_sealed_row() {
     assert_eq!(f.accounts.run_token(max.id()).await.unwrap(), None);
     let twice = f
         .accounts
-        .clear_token(max.id(), cleared.version())
+        .clear_token(max.id(), cleared.version(), None)
         .await
         .unwrap();
     assert_eq!(twice.version(), cleared.version());
@@ -336,7 +336,7 @@ async fn secrets_a_non_claude_account_cannot_hold_or_unknown_purposes_are_refuse
         .unwrap();
     let error = f
         .accounts
-        .set_token(router.id(), TOKEN, router.version())
+        .set_token(router.id(), TOKEN, router.version(), None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -347,7 +347,7 @@ async fn secrets_a_non_claude_account_cannot_hold_or_unknown_purposes_are_refuse
     for purpose in [SecretPurpose::ApiKey, SecretPurpose::OauthCredentials] {
         let error = f
             .accounts
-            .set_secret(max.id(), purpose, "value", max.version())
+            .set_secret(max.id(), purpose, "value", max.version(), None)
             .await
             .unwrap_err();
         assert_eq!(error.code(), "secret-purpose-invalid");
@@ -446,7 +446,7 @@ async fn a_token_still_in_the_platform_store_is_found_until_it_is_moved() {
 
     let set = f
         .accounts
-        .set_token(max.id(), TOKEN, old.version())
+        .set_token(max.id(), TOKEN, old.version(), None)
         .await
         .unwrap();
     assert_eq!(set.token_ref(), None);
@@ -489,7 +489,7 @@ async fn a_token_still_in_the_platform_store_is_found_until_it_is_moved() {
 
     let cleared = f
         .accounts
-        .clear_token(max.id(), set.version())
+        .clear_token(max.id(), set.version(), None)
         .await
         .unwrap();
     assert!(!cleared.has_run_token());
@@ -507,7 +507,7 @@ async fn a_stray_entry_without_a_row_reference_is_cleared_and_removed_too() {
     f.legacy.put(&key, &stray).await.unwrap();
     let cleared = f
         .accounts
-        .clear_token(max.id(), max.version())
+        .clear_token(max.id(), max.version(), None)
         .await
         .unwrap();
     assert_eq!(cleared.version(), max.version());
@@ -533,7 +533,7 @@ async fn a_set_clears_a_stray_entry_too() {
         .await
         .unwrap();
     f.accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     assert_eq!(f.legacy.keys(), Vec::<String>::new());
@@ -545,7 +545,7 @@ async fn a_stale_clear_leaves_the_row_the_reference_and_the_old_entry() {
     let max = f.accounts.create("Max", None, None).await.unwrap();
     let set = f
         .accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     let reference = legacy_key(max.id());
@@ -563,7 +563,7 @@ async fn a_stale_clear_leaves_the_row_the_reference_and_the_old_entry() {
 
     let stale = f
         .accounts
-        .clear_token(max.id(), set.version())
+        .clear_token(max.id(), set.version(), None)
         .await
         .unwrap_err();
     assert_eq!(stale.code(), "version-conflict");
@@ -576,7 +576,7 @@ async fn a_stale_clear_leaves_the_row_the_reference_and_the_old_entry() {
 
     let cleared = f
         .accounts
-        .clear_token(max.id(), pointed.version())
+        .clear_token(max.id(), pointed.version(), None)
         .await
         .unwrap();
     assert_eq!(cleared.version(), pointed.version().next());
@@ -602,7 +602,7 @@ async fn a_token_only_in_the_platform_store_is_cleared_too() {
         .unwrap();
     let cleared = f
         .accounts
-        .clear_token(max.id(), pointed.version())
+        .clear_token(max.id(), pointed.version(), None)
         .await
         .unwrap();
     assert!(!cleared.has_run_token());
@@ -620,7 +620,7 @@ async fn an_unreachable_key_store_fails_the_set_and_changes_nothing() {
     );
     let max = accounts.create("Max", None, None).await.unwrap();
     let error = accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "secret-store-failed");
@@ -660,19 +660,24 @@ async fn the_token_never_shows_in_events_debug_output_errors_or_logs() {
 
     let mut seen = Vec::new();
     let set = accounts
-        .set_token(max.id(), TOKEN, pointed.version())
+        .set_token(max.id(), TOKEN, pointed.version(), None)
         .await
         .unwrap();
     seen.push(format!("{set:?}"));
     let found = accounts.run_token(max.id()).await.unwrap().unwrap();
     seen.push(format!("{found:?}"));
     let wrong = accounts
-        .set_token(max.id(), &format!("{TOKEN} x"), set.version())
+        .set_token(max.id(), &format!("{TOKEN} x"), set.version(), None)
         .await;
     seen.push(format!("{:?}", wrong.unwrap_err()));
-    let stale = accounts.set_token(max.id(), TOKEN, max.version()).await;
+    let stale = accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await;
     seen.push(format!("{:?}", stale.unwrap_err()));
-    let cleared = accounts.clear_token(max.id(), set.version()).await.unwrap();
+    let cleared = accounts
+        .clear_token(max.id(), set.version(), None)
+        .await
+        .unwrap();
     seen.push(format!("{cleared:?}"));
     for change in store.changes_since(0, 100).await.unwrap() {
         seen.push(format!("{change:?}"));
@@ -699,11 +704,19 @@ async fn racing_token_writes_leave_the_token_of_the_one_that_won() {
     let (id, version) = (max.id(), max.version());
     let first = tokio::spawn({
         let accounts = accounts.clone();
-        async move { accounts.set_token(id, "sk-ant-oat01-first", version).await }
+        async move {
+            accounts
+                .set_token(id, "sk-ant-oat01-first", version, None)
+                .await
+        }
     });
     let second = tokio::spawn({
         let accounts = accounts.clone();
-        async move { accounts.set_token(id, "sk-ant-oat01-second", version).await }
+        async move {
+            accounts
+                .set_token(id, "sk-ant-oat01-second", version, None)
+                .await
+        }
     });
     let results = [first.await.unwrap(), second.await.unwrap()];
     let winners: Vec<usize> = (0..2).filter(|at| results[*at].is_ok()).collect();

@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { FakeEventSource } from '../../test/eventSource';
-import { fakeApi, json, problem } from '../../test/fakeApi';
+import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { CONFLICT_MESSAGE, LIMIT_MESSAGE, REASONS } from './AccountsSection';
 import type { Account, AccountStatus } from './queries';
@@ -36,7 +36,12 @@ function defaultAccount(): Account {
 }
 
 // In-memory daemon for the accounts routes.
-function accountsServer(initial: Account[] = [defaultAccount(), account()]) {
+function accountsServer(
+  initial: Account[] = [defaultAccount(), account()],
+  // routes added to the daemon, and a refusal of token changes while it answers
+  extra: Record<string, Handler> = {},
+  refuseTokens: () => Response | null = () => null,
+) {
   let items = [...initial];
   const find = (request: Request) => {
     const id = new URL(request.url).pathname.split('/')[4];
@@ -71,6 +76,8 @@ function accountsServer(initial: Account[] = [defaultAccount(), account()]) {
       return json(200, change(current.id, patch));
     },
     [`PUT /api/v1/accounts/${MAX_ID}/run-token`]: async (request) => {
+      const refused = refuseTokens();
+      if (refused) return refused;
       const body = (await request.json()) as { token: string; version: number };
       const current = find(request);
       if (!current) return problem(404, 'account-not-found', 'no such account');
@@ -85,6 +92,8 @@ function accountsServer(initial: Account[] = [defaultAccount(), account()]) {
       return json(200, change(current.id, { pausedUntil: null, pauseReason: null }));
     },
     [`DELETE /api/v1/accounts/${MAX_ID}/run-token`]: (request) => {
+      const refused = refuseTokens();
+      if (refused) return refused;
       const current = find(request);
       if (!current) return problem(404, 'account-not-found', 'no such account');
       return json(200, change(current.id, { hasRunToken: false }));
@@ -97,6 +106,7 @@ function accountsServer(initial: Account[] = [defaultAccount(), account()]) {
       items = items.filter((item) => item.id !== current.id);
       return new Response(null, { status: 204 });
     },
+    ...extra,
   });
   return {
     api,
@@ -345,6 +355,66 @@ describe('AccountsSection', () => {
       'This does not look like a token of `claude setup-token`',
     );
     expect(document.body.textContent).not.toContain('sk-ant-api03-not-a-run-token');
+  });
+
+  it('asks for a confirmation first and saves the run token after it', async () => {
+    let elevatedUntil: number | null = null;
+    const { api } = accountsServer(
+      undefined,
+      {
+        'GET /api/v1/auth/me': () => json(200, { kind: 'session', elevatedUntil }),
+        'POST /api/v1/auth/step-up': () => {
+          elevatedUntil = Date.now() + 600_000;
+          return json(200, { elevatedUntil });
+        },
+      },
+      () =>
+        elevatedUntil === null
+          ? problem(403, 'step-up-required', 'needs a confirmation first')
+          : null,
+    );
+    renderApp('/settings#accounts');
+    const max = await row('Max');
+    const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+    expect(await form.findByLabelText('Confirmation code')).toBeInTheDocument();
+    await userEvent.type(form.getByLabelText('Run token'), FAKE_TOKEN);
+    await userEvent.click(form.getByRole('button', { name: 'Save token' }));
+    await waitFor(() => {
+      expect(api.requests(`PUT /api/v1/accounts/${MAX_ID}/run-token`)).toHaveLength(1);
+    });
+    expect(form.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.type(form.getByLabelText('Confirmation code'), 'ABC123');
+    await userEvent.click(form.getByRole('button', { name: 'Confirm' }));
+    expect(await form.findByText('Confirmed - save the token now.')).toBeInTheDocument();
+    expect(form.queryByLabelText('Confirmation code')).not.toBeInTheDocument();
+    await userEvent.click(form.getByRole('button', { name: 'Save token' }));
+    expect(await max.findByText('set')).toBeInTheDocument();
+    expect(api.requests(`PUT /api/v1/accounts/${MAX_ID}/run-token`)).toHaveLength(2);
+    expect(document.body.textContent).not.toContain(FAKE_TOKEN);
+  });
+
+  it('shows no confirmation panel to a confirmed session', async () => {
+    accountsServer(undefined, {
+      'GET /api/v1/auth/me': () =>
+        json(200, { kind: 'session', elevatedUntil: Date.now() + 600_000 }),
+    });
+    renderApp('/settings#accounts');
+    await row('Max');
+    const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+    expect(form.queryByLabelText('Confirmation code')).not.toBeInTheDocument();
+  });
+
+  it('tells where to confirm when removing a run token is refused', async () => {
+    accountsServer([defaultAccount(), account({ hasRunToken: true })], {}, () =>
+      problem(403, 'step-up-required', 'needs a confirmation first'),
+    );
+    renderApp('/settings#accounts');
+    const max = await row('Max');
+    await userEvent.click(max.getByRole('button', { name: 'Remove the run token of Max' }));
+    expect(await max.findByRole('alert')).toHaveTextContent(
+      /needs a confirmation.*nullradix confirm/,
+    );
+    expect(max.getByText('set')).toBeInTheDocument();
   });
 
   it('removes a run token', async () => {

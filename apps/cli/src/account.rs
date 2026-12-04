@@ -9,7 +9,7 @@ use nullradix_api::{
     AccountDto, AccountStatusDto, CreateAccount, CreateAccountLogin, LoginCode, LoginDto,
     LoginStateDto, SetRunToken, StartLogin, UpdateAccount, UsageReasonDto, UsageWindowDto,
 };
-use nullradix_client::Client;
+use nullradix_client::{Client, ClientError};
 
 /// How often a running login is looked at.
 const LOGIN_POLL: Duration = Duration::from_secs(1);
@@ -199,12 +199,16 @@ pub(crate) fn run(command: AccountCommand, client: &Client) -> anyhow::Result<Ex
                         version: found.version,
                     },
                 )
+                .map_err(|error| person_only(error, "set"))
                 .with_context(|| format!("cannot store the token of {account}"))?;
             println!("token stored for {account}");
         }
         AccountCommand::Token(TokenCommand::Clear { account }) => {
             let found = find(client, &account)?;
-            client.clear_run_token(found.id, found.version)?;
+            client
+                .clear_run_token(found.id, found.version)
+                .map_err(|error| person_only(error, "remove"))
+                .with_context(|| format!("cannot clear the token of {account}"))?;
             println!("token cleared for {account}");
         }
     }
@@ -435,6 +439,18 @@ fn find(client: &Client, slug: &str) -> anyhow::Result<AccountDto> {
     }
 }
 
+/// A token never sets or clears a run token; says where the person does it.
+fn person_only(error: ClientError, verb: &str) -> anyhow::Error {
+    match error {
+        ClientError::Refused { code, .. } if code == "command-change-needs-person" => {
+            anyhow::anyhow!(
+                "only the person in the app can {verb} a run token: run `nullradix confirm`, then {verb} it in Settings > Accounts"
+            )
+        }
+        other => other.into(),
+    }
+}
+
 /// The token on one line of standard input; people get a prompt, pipes do not.
 fn read_token(input: &mut impl BufRead, terminal: bool) -> anyhow::Result<String> {
     if terminal {
@@ -500,6 +516,37 @@ mod tests {
                 fetched_at: Some(1),
             },
         }
+    }
+
+    #[test]
+    fn a_refused_token_change_names_the_place_of_the_person() {
+        let refused = ClientError::Refused {
+            status: 403,
+            code: String::from("command-change-needs-person"),
+            detail: String::from("only the person can"),
+        };
+        let text = person_only(refused, "set").to_string();
+        assert!(text.contains("Settings > Accounts"), "{text}");
+        assert!(text.contains("nullradix confirm"), "{text}");
+        assert!(text.contains("set a run token"), "{text}");
+        let text = person_only(
+            ClientError::Refused {
+                status: 403,
+                code: String::from("command-change-needs-person"),
+                detail: String::new(),
+            },
+            "remove",
+        )
+        .to_string();
+        assert!(text.contains("remove a run token"), "{text}");
+        let other = ClientError::Refused {
+            status: 409,
+            code: String::from("version-conflict"),
+            detail: String::from("stale"),
+        };
+        let text = person_only(other, "set").to_string();
+        assert!(text.contains("version-conflict"), "{text}");
+        assert!(!text.contains("Settings"), "{text}");
     }
 
     #[test]

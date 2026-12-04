@@ -441,24 +441,26 @@ impl AccountService {
         Ok(())
     }
 
-    /// Stores the long-lived token of `claude setup-token` for runs of this account.
+    /// Stores the token of `claude setup-token`; `commands` refuses a writer that may not.
     pub async fn set_token(
         &self,
         id: Id<Account>,
         token: &str,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
-        self.set_secret(id, SecretPurpose::RunToken, token, expected)
+        self.set_secret(id, SecretPurpose::RunToken, token, expected, commands)
             .await
     }
 
-    /// Forgets the token; runs use the login in the account's folder again.
+    /// Forgets the token, as `set_token` guards; runs use the login in the folder again.
     pub async fn clear_token(
         &self,
         id: Id<Account>,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
-        self.clear_secret(id, SecretPurpose::RunToken, expected)
+        self.clear_secret(id, SecretPurpose::RunToken, expected, commands)
             .await
     }
 
@@ -469,7 +471,11 @@ impl AccountService {
         purpose: SecretPurpose,
         value: &str,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
+        if let Some(refusal) = commands {
+            return Err(refusal.error(&["token"]));
+        }
         let plaintext = Zeroizing::new(match purpose {
             SecretPurpose::RunToken => RunToken::parse(value)
                 .map_err(|error| invalid(&error))?
@@ -511,7 +517,11 @@ impl AccountService {
         id: Id<Account>,
         purpose: SecretPurpose,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
+        if let Some(refusal) = commands {
+            return Err(refusal.error(&["token"]));
+        }
         if purpose != SecretPurpose::RunToken {
             return Err(purpose_unsupported(purpose));
         }

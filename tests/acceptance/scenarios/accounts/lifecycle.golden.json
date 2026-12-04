@@ -284,21 +284,9 @@
       "set",
       "max-private"
     ],
-    "exitCode": 0,
-    "name": "set a token from standard input",
-    "stderr": "",
-    "stdout": "token stored for max-private\n"
-  },
-  {
-    "cli": [
-      "account",
-      "token",
-      "set",
-      "work"
-    ],
     "exitCode": 1,
-    "name": "refuse a token of the wrong shape",
-    "stderr": "error: cannot store the token of work: the daemon refused the request: a run token starts with sk-ant-oat and has no spaces (run-token-invalid)\n",
+    "name": "a token may not set a run token",
+    "stderr": "error: cannot store the token of max-private: only the person in the app can set a run token: run `nullradix confirm`, then set it in Settings > Accounts\n",
     "stdout": ""
   },
   {
@@ -320,7 +308,7 @@
     }
   },
   {
-    "name": "list shows the token as set",
+    "name": "list shows no token",
     "request": {
       "method": "GET",
       "path": "/api/v1/accounts"
@@ -351,7 +339,7 @@
             "createdAt": "<TIME>",
             "enabled": false,
             "fallback": true,
-            "hasRunToken": true,
+            "hasRunToken": false,
             "id": "<ID-1>",
             "kind": "claude",
             "limitFiveHour": 50,
@@ -361,7 +349,7 @@
             "pausedUntil": null,
             "slug": "max-private",
             "updatedAt": "<TIME>",
-            "version": 7
+            "version": 6
           },
           {
             "configDir": "<HOME>/data/accounts/work",
@@ -392,10 +380,10 @@
       "clear",
       "max-private"
     ],
-    "exitCode": 0,
-    "name": "clear the token",
-    "stderr": "",
-    "stdout": "token cleared for max-private\n"
+    "exitCode": 1,
+    "name": "a token may not clear a run token",
+    "stderr": "error: cannot clear the token of max-private: only the person in the app can remove a run token: run `nullradix confirm`, then remove it in Settings > Accounts\n",
+    "stdout": ""
   },
   {
     "cli": [
@@ -430,7 +418,7 @@
         "pausedUntil": null,
         "slug": "max-private",
         "updatedAt": "<TIME>",
-        "version": 8
+        "version": 6
       },
       "status": 200
     }

@@ -17,10 +17,8 @@ import { Panel } from '../../shared/ui/Panel';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { Spinner } from '../../shared/ui/Spinner';
 import { useToast } from '../../shared/ui/Toast';
-import { useNow } from '../../shared/lib/useNow';
-import { sessionQuery } from '../session/queries';
 import { StepUpPanel } from '../stepUp/StepUpPanel';
-import { stepUpSettingQuery } from '../stepUp/queries';
+import { askedForConfirmation, useConfirmation } from '../stepUp/useConfirmation';
 import { PLUGIN_LABEL } from './labels';
 import { useSectionLabel } from './sectionContext';
 import './listRows.css';
@@ -75,10 +73,6 @@ export function resultMessage(done: PluginInstall): string | null {
   if (changed > 0) return `Plugin installed in ${plural(changed, 'account')}.`;
   if (current > 0) return 'The plugin is up to date everywhere.';
   return null;
-}
-
-function askedForConfirmation(error: unknown): boolean {
-  return error instanceof ApiProblemError && error.code === 'step-up-required';
 }
 
 function installError(error: unknown): string | null {
@@ -137,15 +131,9 @@ export function PluginSection() {
   const label = useSectionLabel('Claude plugin');
   const data = status.data;
   const action = data ? pluginAction(data) : null;
-  const session = useQuery(sessionQuery());
-  const setting = useQuery(stepUpSettingQuery());
-  const until = session.data?.elevatedUntil ?? null;
-  const now = useNow(until !== null);
-  const confirmed = until !== null && until > now;
-  const refused = askedForConfirmation(install.error);
   // an install needs a confirmed session while the check is on
-  const needsConfirmation =
-    (setting.data?.required ?? true) && session.data !== undefined && !confirmed;
+  const { confirmed, needsConfirmation } = useConfirmation();
+  const refused = askedForConfirmation(install.error);
 
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>

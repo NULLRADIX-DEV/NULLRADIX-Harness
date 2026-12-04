@@ -349,6 +349,7 @@ pub(crate) async fn delete_account(
     responses(
         (status = 200, body = AccountDto),
         (status = 401, body = Problem),
+        (status = 403, description = "Only the person in the app sets a token: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "Stale version", body = Problem),
         (status = 422, description = "The token does not look like one of `claude setup-token`",
@@ -358,15 +359,22 @@ pub(crate) async fn delete_account(
 )]
 pub(crate) async fn set_run_token(
     State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<AccountPath>,
     ApiJson(input): ApiJson<SetRunToken>,
 ) -> Result<Json<AccountDto>, ApiError> {
+    let refusal = state
+        .auth
+        .command_refusal(command_writer(&principal, context))
+        .await?;
     let account = state
         .accounts
         .set_token(
             Id::from_uuid(path.account_id),
             &input.token,
             AppError::client_version(input.version)?,
+            refusal,
         )
         .await?;
     Ok(Json(present_account(&state, account).await?))
@@ -380,6 +388,7 @@ pub(crate) async fn set_run_token(
     responses(
         (status = 200, body = AccountDto),
         (status = 401, body = Problem),
+        (status = 403, description = "Only the person in the app removes a token: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "Stale version", body = Problem),
         (status = 422, body = Problem),
@@ -387,14 +396,21 @@ pub(crate) async fn set_run_token(
 )]
 pub(crate) async fn clear_run_token(
     State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<AccountPath>,
     ApiQuery(query): ApiQuery<VersionQuery>,
 ) -> Result<Json<AccountDto>, ApiError> {
+    let refusal = state
+        .auth
+        .command_refusal(command_writer(&principal, context))
+        .await?;
     let account = state
         .accounts
         .clear_token(
             Id::from_uuid(path.account_id),
             AppError::client_version(query.version)?,
+            refusal,
         )
         .await?;
     Ok(Json(present_account(&state, account).await?))
@@ -428,7 +444,9 @@ mod tests {
     use axum::http::Request;
     use serde_json::json;
 
-    use crate::tests::{TestApi, as_person, bearer, in_run, open_session, send, test_api};
+    use crate::tests::{
+        TestApi, as_person, bearer, in_run, in_session, open_session, send, test_api,
+    };
 
     const TOKEN: &str = "sk-ant-oat01-fake-token";
 
@@ -472,6 +490,34 @@ mod tests {
             .unwrap();
         let (status, _, json) = send(&api.router, request).await;
         (status, json)
+    }
+
+    async fn person_call(
+        api: &TestApi,
+        cookie: &str,
+        request: axum::http::request::Builder,
+        body: Option<serde_json::Value>,
+    ) -> (axum::http::StatusCode, serde_json::Value) {
+        let request = as_person(request, cookie);
+        let request = match body {
+            Some(body) => request
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        (status, json)
+    }
+
+    async fn max(api: &TestApi) -> String {
+        let (_, created) = call(
+            api,
+            Request::post("/api/v1/accounts"),
+            Some(json!({ "name": "Max" })),
+        )
+        .await;
+        created["id"].as_str().unwrap().to_owned()
     }
 
     fn problem(status: axum::http::StatusCode, json: &serde_json::Value) -> (u16, &str) {
@@ -817,8 +863,10 @@ mod tests {
             .map(|item| item["kind"].as_str().unwrap())
             .collect();
         assert_eq!(kinds, ["claude", "claude", "openrouter"]);
-        let (status, refused) = call(
+        let cookie = confirmed(&api).await;
+        let (status, refused) = person_call(
             &api,
+            &cookie,
             Request::put(format!("/api/v1/accounts/{id}/run-token")),
             Some(json!({ "token": TOKEN, "version": 2 })),
         )
@@ -829,15 +877,11 @@ mod tests {
     #[tokio::test]
     async fn run_tokens_are_stored_but_never_returned() {
         let api = test_api().await;
-        let (_, created) = call(
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let (status, set) = person_call(
             &api,
-            Request::post("/api/v1/accounts"),
-            Some(json!({ "name": "Max" })),
-        )
-        .await;
-        let id = created["id"].as_str().unwrap().to_owned();
-        let (status, set) = call(
-            &api,
+            &cookie,
             Request::put(format!("/api/v1/accounts/{id}/run-token")),
             Some(json!({ "token": TOKEN, "version": 1 })),
         )
@@ -850,8 +894,9 @@ mod tests {
         assert!(!list.to_string().contains(TOKEN));
         assert!(!list.to_string().contains("account-token"));
 
-        let (status, bad) = call(
+        let (status, bad) = person_call(
             &api,
+            &cookie,
             Request::put(format!("/api/v1/accounts/{id}/run-token")),
             Some(json!({ "token": "sk-ant-api03-not-a-run-token", "version": 2 })),
         )
@@ -859,8 +904,9 @@ mod tests {
         assert_eq!(problem(status, &bad), (422, "run-token-invalid"));
         assert!(!bad.to_string().contains("sk-ant-api03"));
 
-        let (status, cleared) = call(
+        let (status, cleared) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{id}/run-token?version=2")),
             None,
         )
@@ -868,6 +914,159 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(cleared["hasRunToken"], false);
         assert_eq!(cleared["version"], 3);
+    }
+
+    #[tokio::test]
+    async fn tokens_and_agents_may_not_set_or_clear_a_token() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let (status, _) = person_call(
+            &api,
+            &cookie,
+            Request::put(format!("/api/v1/accounts/{id}/run-token")),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let put = || Request::put(format!("/api/v1/accounts/{id}/run-token"));
+        let delete = || Request::delete(format!("/api/v1/accounts/{id}/run-token?version=2"));
+        let body = json!({ "token": "sk-ant-oat01-other", "version": 2 });
+
+        let (status, json) = call(&api, put(), Some(body.clone())).await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        assert_eq!(json["errors"][0]["field"], "token");
+        let (status, json) = call(&api, delete(), None).await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        // a run or a Claude session is no person, even in the confirmed browser session
+        for mark in [in_run, in_session] {
+            let request = mark(as_person(put(), &cookie))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let (status, _, json) = send(&api.router, request).await;
+            assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+            let request = mark(as_person(delete(), &cookie))
+                .body(Body::empty())
+                .unwrap();
+            let (status, _, json) = send(&api.router, request).await;
+            assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        }
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        let account = &list["items"][1];
+        assert_eq!(
+            (account["hasRunToken"].clone(), account["version"].clone()),
+            (json!(true), json!(2))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_without_a_confirmation_is_asked_for_one() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let plain = open_session(&api).await;
+        let put = format!("/api/v1/accounts/{id}/run-token");
+        let (status, json) = person_call(
+            &api,
+            &plain,
+            Request::put(&put),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(problem(status, &json), (403, "step-up-required"));
+        assert_eq!(json["errors"][0]["field"], "token");
+        assert!(!json.to_string().contains(TOKEN));
+
+        let cookie = confirmed(&api).await;
+        let (status, _) = person_call(
+            &api,
+            &cookie,
+            Request::put(&put),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, json) = person_call(
+            &api,
+            &plain,
+            Request::delete(format!("{put}?version=2")),
+            None,
+        )
+        .await;
+        assert_eq!(problem(status, &json), (403, "step-up-required"));
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        assert_eq!(list["items"][1]["hasRunToken"], true);
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_session_sets_replaces_and_clears_a_token() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let put = format!("/api/v1/accounts/{id}/run-token");
+        for (version, token) in [(1, TOKEN), (2, "sk-ant-oat01-replacement")] {
+            let (status, json) = person_call(
+                &api,
+                &cookie,
+                Request::put(&put),
+                Some(json!({ "token": token, "version": version })),
+            )
+            .await;
+            assert_eq!(status, 200, "{json}");
+            assert_eq!(json["hasRunToken"], true);
+            assert_eq!(json["version"], version + 1);
+        }
+        let (status, json) = person_call(
+            &api,
+            &cookie,
+            Request::delete(format!("{put}?version=3")),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["hasRunToken"], false);
+    }
+
+    #[tokio::test]
+    async fn with_the_check_off_a_person_sets_a_token_and_a_token_still_may_not() {
+        use nullradix_app::auth::CommandWriter;
+
+        let api = test_api().await;
+        let id = max(&api).await;
+        let code = api.auth.create_turn_off_code().unwrap();
+        api.auth
+            .set_step_up(
+                false,
+                CommandWriter::Person { elevated: false },
+                Some(code.expose()),
+            )
+            .await
+            .unwrap();
+        let plain = open_session(&api).await;
+        let put = format!("/api/v1/accounts/{id}/run-token");
+        let (status, json) = person_call(
+            &api,
+            &plain,
+            Request::put(&put),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        let (status, json) = call(
+            &api,
+            Request::put(&put),
+            Some(json!({ "token": TOKEN, "version": 2 })),
+        )
+        .await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        let (status, json) = person_call(
+            &api,
+            &plain,
+            Request::delete(format!("{put}?version=2")),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
     }
 
     #[tokio::test]

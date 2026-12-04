@@ -1,5 +1,5 @@
 {
-  "title": "Accounts are added, limited, disabled, given a token that never shows, and removed",
+  "title": "Accounts are added, limited, disabled, kept from token changes by a token, and removed",
   "steps": [
     { "name": "list in the CLI", "cli": { "args": ["account", "list"] } },
     {
@@ -71,17 +71,10 @@
       "cli": { "args": ["account", "disable", "max-private"] }
     },
     {
-      "name": "set a token from standard input",
+      "name": "a token may not set a run token",
       "cli": {
         "args": ["account", "token", "set", "max-private"],
         "stdin": "sk-ant-oat01-acceptance-fake-token\n"
-      }
-    },
-    {
-      "name": "refuse a token of the wrong shape",
-      "cli": {
-        "args": ["account", "token", "set", "work"],
-        "stdin": "not-a-run-token\n"
       }
     },
     {
@@ -89,10 +82,13 @@
       "http": { "method": "PUT", "path": "/api/v1/accounts/{{max}}/run-token", "body": {} }
     },
     {
-      "name": "list shows the token as set",
+      "name": "list shows no token",
       "http": { "method": "GET", "path": "/api/v1/accounts" }
     },
-    { "name": "clear the token", "cli": { "args": ["account", "token", "clear", "max-private"] } },
+    {
+      "name": "a token may not clear a run token",
+      "cli": { "args": ["account", "token", "clear", "max-private"] }
+    },
     { "name": "resume in the CLI", "cli": { "args": ["account", "resume", "max-private"] } },
     {
       "name": "resume over HTTP",

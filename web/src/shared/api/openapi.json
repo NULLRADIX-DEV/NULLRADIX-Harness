@@ -711,6 +711,16 @@
               }
             }
           },
+          "403": {
+            "description": "Only the person in the app sets a token: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -790,6 +800,16 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the person in the app removes a token: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation",
             "content": {
               "application/json": {
                 "schema": {
