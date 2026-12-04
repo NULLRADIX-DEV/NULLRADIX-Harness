@@ -247,6 +247,83 @@ async fn search_finds_words_in_title_body_and_tags_and_ranks_titles_first() {
     );
 }
 
+const FRONT: &str = "---\nname: Wombat notes\ndescription: Quokka habit of the team\n---\nThe body holds an axolotl.\n";
+
+async fn snippet_of(fx: &Fixture, query: &str) -> Option<String> {
+    let page = fx
+        .memory
+        .list(&MemoryActor::Person, &filter(query))
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1, "{query}");
+    page.items[0].snippet.clone()
+}
+
+#[tokio::test]
+async fn a_hit_in_the_front_matter_name_shows_no_snippet() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    assert_eq!(snippet_of(&fx, "wombat").await, None);
+}
+
+#[tokio::test]
+async fn a_hit_in_the_front_matter_description_shows_the_description_text() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "quokka").await.unwrap();
+    assert!(snippet.contains("\u{2}Quokka\u{3}"), "{snippet:?}");
+    assert!(!snippet.contains("---"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("axolotl"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_hit_in_the_body_after_the_front_matter_shows_body_text_only() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "axolotl").await.unwrap();
+    assert!(snippet.contains("\u{2}axolotl\u{3}"), "{snippet:?}");
+    assert!(!snippet.contains("---"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+    assert!(!snippet.contains("quokka"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_hit_on_the_front_matter_fence_shows_no_front_matter_line() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "---").await;
+    assert!(snippet.is_none_or(|text| !text.contains("name:")));
+}
+
+#[tokio::test]
+async fn a_hit_in_a_body_without_front_matter_is_cut_around_the_hit() {
+    let fx = fixture().await;
+    let body = format!("{} needle {}", "before ".repeat(20), "after ".repeat(20));
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Plain", &body))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "needle").await.unwrap();
+    assert!(snippet.contains("\u{2}needle\u{3}"), "{snippet:?}");
+    assert!(snippet.starts_with("..."), "{snippet:?}");
+    assert!(snippet.ends_with("..."), "{snippet:?}");
+    assert!(snippet.chars().count() < 40, "{snippet:?}");
+}
+
 #[tokio::test]
 async fn short_words_match_by_containment() {
     let fx = fixture().await;
