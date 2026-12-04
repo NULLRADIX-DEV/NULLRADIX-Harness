@@ -390,14 +390,16 @@ impl AccountService {
         Ok(next)
     }
 
-    /// Removes an account and its token; `delete_dir` also deletes its own folder.
+    /// Removes an account and its token (`delete_dir`: its folder too); `commands` refuses first.
     pub async fn remove(
         &self,
         id: Id<Account>,
         expected: Version,
         delete_dir: bool,
+        commands: Option<CommandRefusal>,
     ) -> Result<(), AppError> {
-        self.remove_with(id, expected, delete_dir, &NoHook).await
+        self.remove_with(id, expected, delete_dir, commands, &NoHook)
+            .await
     }
 
     /// Like [`remove`](Self::remove); `hook` runs after all refusals, before anything is deleted.
@@ -406,8 +408,12 @@ impl AccountService {
         id: Id<Account>,
         expected: Version,
         delete_dir: bool,
+        commands: Option<CommandRefusal>,
         hook: &dyn RemovalHook,
     ) -> Result<(), AppError> {
+        if let Some(refusal) = commands {
+            return Err(refusal.error(&["account"]));
+        }
         let _guard = self.lock(id).await;
         let current = self.current(id, expected).await?;
         if current.is_default() {

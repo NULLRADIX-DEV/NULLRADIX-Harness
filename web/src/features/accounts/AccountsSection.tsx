@@ -49,6 +49,11 @@ const MESSAGES = {
   'command-change-needs-person': 'Only the person in the app can change a run token.',
 };
 
+const REMOVE_MESSAGES = {
+  ...MESSAGES,
+  'command-change-needs-person': 'Only the person in the app can remove an account.',
+};
+
 const CLEAR_MESSAGES = {
   ...MESSAGES,
   'step-up-required': `Removing the run token needs a confirmation. ${STEP_UP_HOW}`,
@@ -537,7 +542,7 @@ function RunTokenDialog({ account, onClose }: { account: Account; onClose: () =>
         </>
       }
       submitLabel="Save token"
-      ready={token.trim() !== ''}
+      ready={token.trim() !== '' && !needsConfirmation}
       pending={set.isPending}
       dirty={token !== ''}
       onSubmit={() => {
@@ -589,6 +594,8 @@ function RemoveDialog({
 }) {
   const [deleteDir, setDeleteDir] = useState(false);
   const remove = useDeleteAccount();
+  const { confirmed, needsConfirmation } = useConfirmation();
+  const refused = askedForConfirmation(remove.error);
   const own = account.configDir?.startsWith(accountsDir) === true;
 
   return (
@@ -601,7 +608,7 @@ function RemoveDialog({
       }
       submitLabel="Remove"
       danger
-      ready
+      ready={!needsConfirmation}
       pending={remove.isPending}
       onSubmit={() => {
         remove.mutate(
@@ -623,8 +630,20 @@ function RemoveDialog({
           <span>Also delete its Claude folder with the login</span>
         </label>
       )}
+      {(needsConfirmation || refused) && (
+        <>
+          <p className="setting-hint">Removing an account needs a confirmed session.</p>
+          <StepUpPanel />
+        </>
+      )}
+      {refused && confirmed && <p role="status">Confirmed - remove the account now.</p>}
       <FormError
-        message={problemMessage(remove.error, MESSAGES, 'Could not remove the account.')}
+        message={
+          // the confirmation panel says it
+          refused
+            ? null
+            : problemMessage(remove.error, REMOVE_MESSAGES, 'Could not remove the account.')
+        }
       />
     </FormDialog>
   );

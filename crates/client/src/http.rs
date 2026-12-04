@@ -2683,14 +2683,17 @@ mod tests {
         assert!(unchanged.items.iter().all(|account| !account.has_run_token));
         let resumed = client.resume_account(created.id).unwrap();
         assert_eq!(resumed.paused_until, None);
-        client
-            .delete_account(created.id, updated.version, true)
-            .unwrap();
-        assert_eq!(client.list_accounts().unwrap().items.len(), 1);
-        let gone = client.delete_account(created.id, 1, false).unwrap_err();
-        assert!(matches!(gone, ClientError::Refused { status: 404, .. }));
-        let gone = client.resume_account(created.id).unwrap_err();
-        assert!(matches!(gone, ClientError::Refused { status: 404, .. }));
+        // nor does a token remove an account, with or without its folder
+        for delete_dir in [false, true] {
+            let refused = client
+                .delete_account(created.id, updated.version, delete_dir)
+                .unwrap_err();
+            assert!(matches!(
+                refused,
+                ClientError::Refused { status: 403, ref code, .. } if code == "command-change-needs-person"
+            ));
+        }
+        assert_eq!(client.list_accounts().unwrap().items.len(), 2);
     }
 
     #[test]

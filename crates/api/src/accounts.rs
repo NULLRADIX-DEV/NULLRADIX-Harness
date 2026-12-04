@@ -318,6 +318,7 @@ pub(crate) async fn update_account(
     responses(
         (status = 204, description = "The account is gone"),
         (status = 401, body = Problem),
+        (status = 403, description = "Removing an account deletes its token and maybe its folder: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "Stale version", body = Problem),
         (status = 422, description = "The default account stays, or the folder is not the account's own",
@@ -326,15 +327,27 @@ pub(crate) async fn update_account(
 )]
 pub(crate) async fn delete_account(
     State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<AccountPath>,
     ApiQuery(query): ApiQuery<DeleteAccountQuery>,
 ) -> Result<StatusCode, ApiError> {
     let id = Id::from_uuid(path.account_id);
     let expected = AppError::client_version(query.version)?;
+    let refusal = state
+        .auth
+        .command_refusal(command_writer(&principal, context))
+        .await?;
     // a running login holds files of the folder; it ends once every refusal is behind us
     state
         .accounts
-        .remove_with(id, expected, query.delete_dir, state.logins.as_ref())
+        .remove_with(
+            id,
+            expected,
+            query.delete_dir,
+            refusal,
+            state.logins.as_ref(),
+        )
         .await?;
     crate::claude_theme::resync(&state).await;
     Ok(StatusCode::NO_CONTENT)
@@ -574,15 +587,18 @@ mod tests {
         assert_eq!(cleared["limitWeek"], serde_json::Value::Null);
         assert_eq!(cleared["limitFiveHour"], 50);
 
-        let (status, stale) = call(
+        let cookie = confirmed(&api).await;
+        let (status, stale) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{id}?version=1")),
             None,
         )
         .await;
         assert_eq!(problem(status, &stale), (409, "version-conflict"));
-        let (status, _) = call(
+        let (status, _) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{id}?version=3&deleteDir=true")),
             None,
         )
@@ -614,8 +630,10 @@ mod tests {
         assert_eq!(status, 202);
         assert!(api.logins.status(account).is_some());
 
-        let (status, _) = call(
+        let cookie = confirmed(&api).await;
+        let (status, _) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{id}?version=7")),
             None,
         )
@@ -626,8 +644,9 @@ mod tests {
             Some(nullradix_app::login::LoginState::Running)
         );
 
-        let (status, _) = call(
+        let (status, _) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{id}?version=1&deleteDir=true")),
             None,
         )
@@ -661,15 +680,17 @@ mod tests {
             assert_eq!(status, 202);
         }
 
-        let (status, refused) = call(
+        let (status, refused) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{default}?version=1")),
             None,
         )
         .await;
         assert_eq!(problem(status, &refused), (422, "account-invalid"));
-        let (status, refused) = call(
+        let (status, refused) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{work}?version=1&deleteDir=true")),
             None,
         )
@@ -787,8 +808,9 @@ mod tests {
         )
         .await;
         assert_eq!(problem(status, &json), (422, "version-invalid"));
-        let (status, json) = call(
+        let (status, json) = person_call(
             &api,
+            &cookie,
             Request::delete(format!("/api/v1/accounts/{default}?version=1")),
             None,
         )
@@ -1067,6 +1089,114 @@ mod tests {
         )
         .await;
         assert_eq!(status, 200, "{json}");
+    }
+
+    #[tokio::test]
+    async fn tokens_and_agents_may_not_remove_an_account() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let (status, _) = person_call(
+            &api,
+            &cookie,
+            Request::put(format!("/api/v1/accounts/{id}/run-token")),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        let dir = list["items"][1]["configDir"].as_str().unwrap().to_owned();
+        let delete = || Request::delete(format!("/api/v1/accounts/{id}?version=2&deleteDir=true"));
+
+        let (status, json) = call(&api, delete(), None).await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        // a run or a Claude session is no person, even in the confirmed browser session
+        for mark in [in_run, in_session] {
+            let request = mark(as_person(delete(), &cookie))
+                .body(Body::empty())
+                .unwrap();
+            let (status, _, json) = send(&api.router, request).await;
+            assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        }
+        // the refusal comes before the lookup: a stale version and an unknown id say the same
+        let (status, json) = call(
+            &api,
+            Request::delete(format!("/api/v1/accounts/{id}?version=9")),
+            None,
+        )
+        .await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        let unknown = "0199ffff-ffff-7fff-8fff-ffffffffffff";
+        let (status, json) = call(
+            &api,
+            Request::delete(format!("/api/v1/accounts/{unknown}?version=1")),
+            None,
+        )
+        .await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        let account = &list["items"][1];
+        assert_eq!(
+            (account["hasRunToken"].clone(), account["version"].clone()),
+            (json!(true), json!(2))
+        );
+        assert!(std::path::Path::new(&dir).is_dir());
+    }
+
+    #[tokio::test]
+    async fn removing_an_account_needs_a_confirmed_session() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        let dir = list["items"][1]["configDir"].as_str().unwrap().to_owned();
+        let plain = open_session(&api).await;
+        let path = format!("/api/v1/accounts/{id}?version=1&deleteDir=true");
+        let (status, json) = person_call(&api, &plain, Request::delete(&path), None).await;
+        assert_eq!(problem(status, &json), (403, "step-up-required"));
+        assert_eq!(json["errors"][0]["field"], "account");
+        assert!(std::path::Path::new(&dir).is_dir());
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), 2);
+
+        let cookie = confirmed(&api).await;
+        let (status, _) = person_call(&api, &cookie, Request::delete(&path), None).await;
+        assert_eq!(status, 204);
+        assert!(!std::path::Path::new(&dir).exists());
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn with_the_check_off_a_person_removes_an_account_and_a_token_still_may_not() {
+        use nullradix_app::auth::CommandWriter;
+
+        let api = test_api().await;
+        let id = max(&api).await;
+        let code = api.auth.create_turn_off_code().unwrap();
+        api.auth
+            .set_step_up(
+                false,
+                CommandWriter::Person { elevated: false },
+                Some(code.expose()),
+            )
+            .await
+            .unwrap();
+        let plain = open_session(&api).await;
+        let (status, json) = call(
+            &api,
+            Request::delete(format!("/api/v1/accounts/{id}?version=1")),
+            None,
+        )
+        .await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        let (status, json) = person_call(
+            &api,
+            &plain,
+            Request::delete(format!("/api/v1/accounts/{id}?version=1")),
+            None,
+        )
+        .await;
+        assert_eq!(status, 204, "{json}");
     }
 
     #[tokio::test]

@@ -251,7 +251,7 @@ async fn a_late_set_after_the_removal_is_not_found_and_stores_nothing() {
     let f = fixture().await;
     let max = f.accounts.create("Max", None, None).await.unwrap();
     f.accounts
-        .remove(max.id(), max.version(), false)
+        .remove(max.id(), max.version(), false, None)
         .await
         .unwrap();
     let error = f
@@ -319,7 +319,7 @@ async fn clearing_and_removing_delete_the_sealed_row() {
 
     let other_now = f.accounts.get(other.id()).await.unwrap();
     f.accounts
-        .remove(other.id(), other_now.version(), false)
+        .remove(other.id(), other_now.version(), false, None)
         .await
         .unwrap();
     assert!(!sealed(&f.store, &other).await);
@@ -515,7 +515,7 @@ async fn a_stray_entry_without_a_row_reference_is_cleared_and_removed_too() {
 
     f.legacy.put(&key, &stray).await.unwrap();
     f.accounts
-        .remove(max.id(), max.version(), false)
+        .remove(max.id(), max.version(), false, None)
         .await
         .unwrap();
     assert_eq!(f.legacy.keys(), Vec::<String>::new());

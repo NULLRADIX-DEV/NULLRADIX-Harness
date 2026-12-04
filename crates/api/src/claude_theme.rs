@@ -396,12 +396,21 @@ mod tests {
             created["id"].as_str().unwrap(),
             created["version"]
         );
-        resyncs(
-            &api,
-            "delete account",
-            json!({ "method": "DELETE", "path": path }),
-        )
-        .await;
+        // the person removes an account, in a confirmed session
+        let cookie = open_session(&api).await;
+        let code = api.auth.create_step_up_code().unwrap();
+        let request = as_person(Request::post("/api/v1/auth/step-up"), &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "code": code.expose() }).to_string()))
+            .unwrap();
+        assert_eq!(send(&api.router, request).await.0, StatusCode::OK);
+        let before = api.slots.calls();
+        let request = as_person(Request::delete(path), &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+        assert!(api.slots.calls() > before, "delete account did not re-sync");
 
         upload(&api).await;
         resyncs(
