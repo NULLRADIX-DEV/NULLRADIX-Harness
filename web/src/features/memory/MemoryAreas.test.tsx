@@ -21,7 +21,7 @@ function params(request: Request | undefined): URLSearchParams {
 
 // the list requests, not the count of proposals the page asks for as well
 function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
-  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '50');
+  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '500');
 }
 
 describe('MemoryPage areas', () => {
@@ -102,7 +102,7 @@ describe('MemoryPage areas', () => {
     const headings = screen
       .getAllByRole('heading', { level: 4 })
       .map((heading) => heading.textContent);
-    expect(headings).toEqual(['Rules', 'Knowledge', 'Experience']);
+    expect(headings).toEqual(['Rules (2)', 'Knowledge (1)', 'Experience (1)']);
     const rules = within(screen.getByRole('list', { name: 'Rules' })).getAllByRole('button');
     expect(rules.map((row) => row.textContent)).toEqual([
       expect.stringContaining('A rule'),
@@ -150,7 +150,7 @@ describe('MemoryPage areas', () => {
       const titles = screen
         .getAllByRole('heading', { level: 3 })
         .map((heading) => heading.textContent);
-      expect(titles).toEqual(['Whole project', 'Board Main']);
+      expect(titles).toEqual(['Whole project (1)', 'Board Main (1)']);
     });
   });
 });

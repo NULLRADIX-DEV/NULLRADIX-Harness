@@ -25,71 +25,69 @@ function params(request: Request | undefined): URLSearchParams {
 }
 
 function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
-  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '50');
+  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '500');
 }
 
 describe('rules past the first page', () => {
-  it('shows every rule of the area first, though the daemon sorts it behind Load more', async () => {
+  it('shows a rule found on a later page in the Rules group, first', async () => {
     const old = summary({ id: 'r1', title: 'Old rule', kind: 'rule' });
     const api = memoryServer({
-      [`GET ${LIST}`]: (request) => {
-        const sent = params(request);
-        if (sent.get('kind') === 'rule') return page([old]);
-        if (sent.get('kind') === 'constraint') return page([]);
+      [`GET ${LIST}`]: (request) =>
         // the rule is older than the newest page
-        return sent.get('before') === 'c1'
+        params(request).get('before') === 'c1'
           ? page([old])
-          : page([summary({ id: 'k1', title: 'A fact', kind: 'knowledge' })], 'c1');
+          : page([summary({ id: 'k1', title: 'A fact', kind: 'knowledge' })], 'c1'),
+    });
+    renderApp('/memory');
+
+    const rules = within(await screen.findByRole('list', { name: 'Rules' }));
+    expect(await rules.findByRole('button', { name: /Old rule/ })).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent),
+    ).toEqual(['Rules (1)', 'Knowledge (1)']);
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    expect(listRequests(api).some((request) => params(request).get('before') === 'c1')).toBe(true);
+    expect(params(listRequests(api)[0]).get('limit')).toBe('500');
+    expect(screen.getAllByRole('button', { name: /Old rule/ })).toHaveLength(1);
+  });
+
+  it('follows the cursor until the daemon has no more', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: (request) => {
+        const before = params(request).get('before');
+        if (before === 'c2') return page([summary({ id: 'r3', title: 'Third rule' })]);
+        return before === 'c1'
+          ? page([summary({ id: 'r2', title: 'Second rule' })], 'c2')
+          : page([summary({ id: 'r1', title: 'First rule' })], 'c1');
+      },
+    });
+    renderApp('/memory');
+
+    const rules = within(await screen.findByRole('list', { name: 'Rules' }));
+    expect(await rules.findByRole('button', { name: /Third rule/ })).toBeInTheDocument();
+    expect(rules.getByRole('button', { name: /Second rule/ })).toBeInTheDocument();
+    expect(rules.getByRole('button', { name: /First rule/ })).toBeInTheDocument();
+  });
+
+  it('says so when a further page fails and tries it again', async () => {
+    let failing = true;
+    memoryServer({
+      [`GET ${LIST}`]: (request) => {
+        if (params(request).get('before') !== 'c1') {
+          return page([summary({ id: 'r1', title: 'First rule' })], 'c1');
+        }
+        return failing
+          ? problem(500, 'internal', 'boom')
+          : page([summary({ id: 'r2', title: 'Second rule' })]);
       },
     });
     const user = userEvent.setup();
     renderApp('/memory');
 
-    const rules = within(await screen.findByRole('list', { name: 'Rules' }));
-    expect(rules.getByRole('button', { name: /Old rule/ })).toBeInTheDocument();
-    expect(
-      screen.getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent),
-    ).toEqual(['Rules', 'Knowledge']);
-    expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
-    const ruleRequests = api
-      .requests(`GET ${LIST}`)
-      .filter((request) => params(request).get('kind') === 'rule');
-    expect(params(ruleRequests[0]).get('limit')).toBe('500');
-
-    await user.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => {
-      expect(listRequests(api).some((request) => params(request).get('before') === 'c1')).toBe(
-        true,
-      );
-    });
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
-    });
-    expect(screen.getAllByRole('button', { name: /Old rule/ })).toHaveLength(1);
-  });
-
-  it('follows the cursor of the rules until the daemon has no more', async () => {
-    const api = memoryServer({
-      [`GET ${LIST}`]: (request) => {
-        const sent = params(request);
-        if (sent.get('kind') === 'rule') {
-          return sent.get('before') === 'rc'
-            ? page([summary({ id: 'r2', title: 'Second rule' })])
-            : page([summary({ id: 'r1', title: 'First rule' })], 'rc');
-        }
-        return page([]);
-      },
-    });
-    renderApp('/memory');
-
-    const rules = within(await screen.findByRole('list', { name: 'Rules' }));
-    expect(await rules.findByRole('button', { name: /Second rule/ })).toBeInTheDocument();
-    expect(rules.getByRole('button', { name: /First rule/ })).toBeInTheDocument();
-    const before = api
-      .requests(`GET ${LIST}`)
-      .filter((request) => params(request).get('kind') === 'rule')
-      .map((request) => params(request).get('before'));
-    expect(before).toContain('rc');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more entries.');
+    failing = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: /Second rule/ })).toBeInTheDocument();
   });
 });
 

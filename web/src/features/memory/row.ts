@@ -1,5 +1,5 @@
 import type { BadgeTone } from '../../shared/ui/Badge';
-import type { MemoryState } from './queries';
+import type { MemoryState, MemorySummary } from './queries';
 
 export const STATE_TONES: Readonly<Record<MemoryState, BadgeTone>> = {
   active: 'ok',
@@ -34,4 +34,15 @@ export function sourceLabel(entry: {
   return entry.proposedBy == null || entry.proposedBy === ''
     ? 'Agent'
     : `Agent (${entry.proposedBy})`;
+}
+
+// What a row says: the title, or for a slug title (no space) its summary, then the other muted.
+export function rowText(entry: Pick<MemorySummary, 'title' | 'summary'>): {
+  main: string;
+  muted: string;
+} {
+  if (!entry.title.includes(' ') && entry.summary !== '') {
+    return { main: entry.summary, muted: entry.title };
+  }
+  return { main: entry.title, muted: entry.summary };
 }

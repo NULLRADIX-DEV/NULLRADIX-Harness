@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { json, problem } from '../../test/fakeApi';
 import {
   BOARD_ID,
@@ -18,7 +18,7 @@ import { choose } from '../../test/select';
 
 // the list requests, not the count of proposals the page asks for as well
 function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
-  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '50');
+  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '500');
 }
 
 function params(request: Request | undefined): URLSearchParams {
@@ -26,26 +26,17 @@ function params(request: Request | undefined): URLSearchParams {
 }
 
 describe('MemoryPage list', () => {
-  it('shows kind, scope, tags, always, source and the excerpt of each entry', async () => {
+  it('shows one line per entry with the summary, kind, always and source', async () => {
     const api = memoryServer({
       [`GET ${LIST}`]: () =>
         page([
-          summary({
-            scope: 'project',
-            projectKey: 'ARC',
-            tags: ['tooling', 'js'],
-            always: true,
-          }),
+          summary({ tags: ['tooling', 'js'], always: true }),
           summary({
             id: OTHER_ID,
             title: 'Keep PRs small',
             kind: 'experience',
-            scope: 'board',
-            projectKey: 'ARC',
-            boardId: BOARD_ID,
             origin: 'agent',
             proposedBy: 'run:abc',
-            excerpt: 'Small PRs merge faster.',
             summary: 'Small PRs merge faster.',
           }),
         ]),
@@ -53,20 +44,52 @@ describe('MemoryPage list', () => {
     renderApp('/memory');
 
     const first = within(await screen.findByRole('button', { name: /Use pnpm/ }));
+    expect(first.getByText('Use pnpm')).toBeInTheDocument();
+    expect(first.getByText('Run pnpm install before anything else.')).toBeInTheDocument();
     expect(first.getByText('Rule')).toBeInTheDocument();
     expect(first.getByText('Always')).toBeInTheDocument();
-    expect(first.getByText('ARC')).toBeInTheDocument();
     expect(first.getByText('Person')).toBeInTheDocument();
-    expect(first.getByText('tooling')).toBeInTheDocument();
-    expect(first.getByText('Run pnpm install before anything else.')).toBeInTheDocument();
+    // tags show in the detail only
+    expect(first.queryByText('tooling')).not.toBeInTheDocument();
+    const row = screen.getByRole('button', { name: /Use pnpm/ });
+    expect(row.textContent).not.toContain('---');
     const second = within(screen.getByRole('button', { name: /Keep PRs small/ }));
+    expect(second.getByText('Small PRs merge faster.')).toBeInTheDocument();
     expect(second.getByText('Agent (run:abc)')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(second.getByText('ARC / Main')).toBeInTheDocument();
-    });
     const sent = params(listRequests(api)[0]);
     expect(sent.get('state')).toBe('active');
     expect(sent.get('scope')).toBe('global');
+  });
+
+  it('shows the summary first for a slug title', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([summary({ title: 'zumble-mute-404', summary: 'Voice mute', kind: 'knowledge' })]),
+    });
+    renderApp('/memory');
+
+    const row = await screen.findByRole('button', { name: /Voice mute/ });
+    const main = within(row).getByText('Voice mute');
+    const muted = within(row).getByText('zumble-mute-404');
+    expect(main.compareDocumentPosition(muted) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(main).toHaveClass('mem-row-main');
+    expect(muted).toHaveClass('mem-row-muted');
+  });
+
+  it('keeps a title with spaces first and shows a row without a summary', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ summary: '' }),
+          summary({ id: OTHER_ID, title: 'slug-only', summary: '' }),
+        ]),
+    });
+    renderApp('/memory');
+
+    const first = await screen.findByRole('button', { name: /Use pnpm/ });
+    expect(within(first).getByText('Use pnpm')).toHaveClass('mem-row-main');
+    const second = screen.getByRole('button', { name: /slug-only/ });
+    expect(within(second).getByText('slug-only')).toHaveClass('mem-row-main');
   });
 
   it('renders the hits of a search as marks and the rest as plain text', async () => {
@@ -81,6 +104,30 @@ describe('MemoryPage list', () => {
     expect(marks).toEqual(['pnpm', 'pnpm']);
     expect(container.querySelector('b')).toBeNull();
     expect(params(listRequests(api)[0]).get('q')).toBe('pnpm');
+  });
+
+  it('renders the hits of a search on a slug-titled row, with the slug in the tooltip', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            title: 'zumble-mute-404',
+            summary: 'Voice mute',
+            snippet: 'Players are \u0002muted\u0003 when the bot joins',
+          }),
+        ]),
+    });
+    const { container } = renderApp('/memory?q=muted');
+
+    const row = await screen.findByRole('button', { name: /Voice mute/ });
+    expect(Array.from(container.querySelectorAll('mark')).map((mark) => mark.textContent)).toEqual([
+      'muted',
+    ]);
+    expect(within(row).getByText('Voice mute')).toHaveClass('mem-row-main');
+    expect(row.querySelector('.mem-row-text')).toHaveAttribute(
+      'title',
+      'Voice mute Players are muted when the bot joins zumble-mute-404',
+    );
   });
 
   it('keeps the filters in the address and sends them to the daemon', async () => {
@@ -124,18 +171,14 @@ describe('MemoryPage list', () => {
     expect(screen.getByRole('tab', { name: /Proposed/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('pages on with the cursor of the daemon, not by counting entries', async () => {
+  it('loads every page of the area without a button', async () => {
     const api = memoryServer({
       [`GET ${LIST}`]: (request) =>
         params(request).get('before') === 'cursor-1'
           ? page([summary(), summary({ id: OTHER_ID, title: 'Keep PRs small' })])
           : page([summary()], 'cursor-1'),
     });
-    const user = userEvent.setup();
     renderApp('/memory');
-
-    await screen.findByRole('button', { name: /Use pnpm/ });
-    await user.click(await screen.findByRole('button', { name: 'Load more' }));
 
     expect(await screen.findByRole('button', { name: /Keep PRs small/ })).toBeInTheDocument();
     const sent = listRequests(api).map((request) => params(request).get('before'));
@@ -175,6 +218,175 @@ describe('MemoryPage list', () => {
     });
     renderApp('/memory');
     expect(await screen.findByRole('tab', { name: 'Proposed 2' })).toBeInTheDocument();
+  });
+});
+
+const THREE_FACTS = [
+  summary({ id: 'k1', title: 'Fact one', kind: 'knowledge' }),
+  summary({ id: 'k2', title: 'Fact two', kind: 'knowledge' }),
+  summary({ id: 'k3', title: 'Fact three', kind: 'knowledge' }),
+  summary({ id: 'r1', title: 'A rule', kind: 'rule' }),
+];
+
+describe('MemoryPage folding', () => {
+  it('folds a group and remembers it per area', async () => {
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    const first = renderApp('/memory');
+
+    const header = await screen.findByRole('button', { name: 'Knowledge (3)' });
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    await user.click(header);
+
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Knowledge' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /A rule/ })).toBeInTheDocument();
+    expect(window.localStorage.getItem('nullradix.memory.folded.general')).toBe(
+      JSON.stringify(['group:all:knowledge']),
+    );
+
+    // a new visit keeps it folded
+    first.unmount();
+    renderApp('/memory');
+    await screen.findByRole('button', { name: /A rule/ });
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+
+    // another area has its own state
+    const areas = within(screen.getByRole('navigation', { name: 'Memory areas' }));
+    await user.click(await areas.findByRole('button', { name: /ARC/ }));
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await user.click(areas.getByRole('button', { name: /General/ }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  it('unfolds a folded group again', async () => {
+    window.localStorage.setItem(
+      'nullradix.memory.folded.general',
+      JSON.stringify(['group:all:knowledge']),
+    );
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: 'Knowledge (3)' }));
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    expect(window.localStorage.getItem('nullradix.memory.folded.general')).toBe('[]');
+  });
+
+  it('folds a board section with its groups', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            id: '1',
+            title: 'Board rule',
+            scope: 'board',
+            projectKey: 'ARC',
+            boardId: BOARD_ID,
+          }),
+          summary({ id: '2', title: 'Project rule', scope: 'project', projectKey: 'ARC' }),
+        ]),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory?project=ARC');
+
+    await user.click(await screen.findByRole('button', { name: 'Board Main (1)' }));
+    expect(screen.queryByRole('button', { name: /Board rule/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Project rule/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Whole project (1)' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(window.localStorage.getItem('nullradix.memory.folded.ARC')).toBe(
+      JSON.stringify([`section:board-${BOARD_ID}`]),
+    );
+  });
+
+  it('starts unfolded when the stored state is broken', async () => {
+    window.localStorage.setItem('nullradix.memory.folded.general', '{not json');
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Knowledge (3)' }));
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+  });
+
+  it('folds for the visit when the storage is blocked', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Knowledge (3)' }));
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  it('shows the hits of a search without groups and folds nothing', async () => {
+    window.localStorage.setItem(
+      'nullradix.memory.folded.general',
+      JSON.stringify(['group:all:knowledge', 'group:all:all', 'section:all']),
+    );
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    renderApp('/memory?q=fact');
+
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Memory entries' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Knowledge \(\d+\)/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
+  });
+
+  it('shows the hits in a folded board section of a project search', async () => {
+    window.localStorage.setItem(
+      'nullradix.memory.folded.ARC',
+      JSON.stringify([`section:board-${BOARD_ID}`, 'section:project']),
+    );
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            id: '1',
+            title: 'Board rule',
+            scope: 'board',
+            projectKey: 'ARC',
+            boardId: BOARD_ID,
+          }),
+          summary({ id: '2', title: 'Project rule', scope: 'project', projectKey: 'ARC' }),
+        ]),
+    });
+    renderApp('/memory?project=ARC&q=rule');
+
+    expect(await screen.findByRole('button', { name: /Board rule/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Project rule/ })).toBeInTheDocument();
+    // the section headings stay as plain labels: nothing to fold during a search
+    expect(screen.getByRole('heading', { level: 3, name: 'Board Main (1)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Board Main (1)' })).not.toBeInTheDocument();
   });
 });
 

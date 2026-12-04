@@ -85,69 +85,76 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-half);
 }
 
+/* one line per entry: the text is cut with an ellipsis, the badges and source stay */
 .mem-row-button {
   width: 100%;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
+  align-items: center;
+  gap: var(--space-3);
   text-align: left;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: transparent;
   color: inherit;
-  padding: var(--space-3);
+  padding: var(--space-1) var(--space-2);
   cursor: pointer;
 }
 
 .mem-row-button:hover {
-  border-color: var(--line-strong);
+  background: var(--nav-active-bg);
 }
 
 .mem-row-button.on {
   border-color: var(--accent);
-}
-
-.mem-row-head,
-.mem-row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.mem-row-title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.mem-row-meta {
-  color: var(--muted);
-  font-size: var(--text-sm);
+  background: var(--accent-soft);
 }
 
 .mem-row-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  color: var(--text-soft);
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: var(--text-ui);
 }
 
-.mem-row-text mark {
+.mem-row-main {
+  font-weight: 600;
+}
+
+.mem-row-muted {
+  color: var(--muted);
+}
+
+.mem-row-muted mark {
   background: var(--mark);
   color: var(--text);
   border-radius: var(--radius-sm);
 }
 
-.mem-more {
-  align-self: center;
+.mem-row-side {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mem-row-side .badge {
+  flex: none;
+}
+
+.mem-row-source {
+  min-width: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .mem-detail {
@@ -336,4 +343,50 @@
 /* an always entry reaches every prompt of its scope: marked by an accent edge */
 .mem-row-button.always {
   border-inline-start: 3px solid var(--accent);
+}
+
+/* a heading that folds its list: a chevron turns with the state */
+.mem-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mem-fold::before {
+  content: '';
+  flex: none;
+  width: 0.4em;
+  height: 0.4em;
+  margin-inline-end: var(--space-1);
+  border-inline-end: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.mem-fold[aria-expanded='true']::before {
+  transform: rotate(45deg);
+}
+
+.mem-fold:hover {
+  color: var(--text);
+}
+
+.mem-fold:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.mem-fold-count {
+  font-weight: 400;
 }

@@ -1,21 +1,31 @@
 import { Badge } from '../../shared/ui/Badge';
 import { KIND_LABELS } from './filter';
 import type { MemorySummary } from './queries';
-import { sourceLabel } from './row';
-import { Snippet } from './snippet';
+import { rowText, sourceLabel } from './row';
+import { Snippet, snippetParts } from './snippet';
 
-// One entry of the list: what it is, where it applies and the start of its text or the hits.
+// One line per entry: title and muted summary, then kind, always and where it comes from.
 export function MemoryRow({
   entry,
-  scope,
   selected,
   onOpen,
 }: {
   entry: MemorySummary;
-  scope: string;
   selected: boolean;
   onOpen: (id: string) => void;
 }) {
+  const { main, muted } = rowText(entry);
+  // the hits of a search stand where the muted text would; a slug they replace goes in the tooltip
+  const hits = entry.snippet ?? null;
+  const shown =
+    hits === null
+      ? muted
+      : snippetParts(hits)
+          .map((part) => part.text)
+          .join('');
+  const tooltip = [main, shown, ...(hits !== null && main !== entry.title ? [entry.title] : [])]
+    .filter((part) => part !== '')
+    .join(' ');
   return (
     <li>
       <button
@@ -29,27 +39,25 @@ export function MemoryRow({
           onOpen(entry.id);
         }}
       >
-        <span className="mem-row-head">
-          <span className="mem-row-title">{entry.title}</span>
+        <span className="mem-row-text" title={tooltip}>
+          <span className="mem-row-main">{main}</span>
+          {(hits !== null || muted !== '') && (
+            <>
+              {' '}
+              <span className="mem-row-muted">
+                {hits === null ? muted : <Snippet text={hits} />}
+              </span>
+            </>
+          )}
+        </span>
+        <span className="mem-row-side">
           <Badge size="sm">{KIND_LABELS[entry.kind]}</Badge>
           {entry.always && (
             <Badge size="sm" tone="accent" title="Goes into every run prompt of its scope">
               Always
             </Badge>
           )}
-        </span>
-        <span className="mem-row-meta">
-          <span>{scope}</span>
-          <span aria-hidden="true">&middot;</span>
-          <span>{sourceLabel(entry)}</span>
-          {entry.tags.map((tag) => (
-            <span key={tag} className="tag">
-              {tag}
-            </span>
-          ))}
-        </span>
-        <span className="mem-row-text">
-          {entry.snippet == null ? entry.excerpt : <Snippet text={entry.snippet} />}
+          <span className="mem-row-source">{sourceLabel(entry)}</span>
         </span>
       </button>
     </li>
