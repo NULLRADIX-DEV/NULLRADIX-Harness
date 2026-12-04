@@ -1,7 +1,13 @@
-import type { CodeDependency, CodeDeps, CodeSite } from './queries';
+import type { CodeDependency, CodeDeps, CodeSite, CodeSymbol } from './queries';
 
 export type SectionId =
-  'exact' | 'by-name' | 'name-only-callers' | 'name-only' | 'external' | 'unresolved';
+  | 'exact'
+  | 'by-name'
+  | 'after-by-name'
+  | 'name-only-callers'
+  | 'name-only'
+  | 'external'
+  | 'unresolved';
 
 export interface DepSection {
   id: SectionId;
@@ -18,6 +24,10 @@ const TITLES: Readonly<Record<SectionId, { title: string; note: string | null }>
   'by-name': {
     title: 'Matched by name only',
     note: 'Not proven: the code names a path the map could not follow, and only the name matched.',
+  },
+  'after-by-name': {
+    title: 'Behind a by-name step',
+    note: 'Not proven: an earlier step on the way here was matched by name only, so these may belong to another symbol.',
   },
   'name-only-callers': {
     title: 'Name-only callers',
@@ -37,6 +47,7 @@ const TITLES: Readonly<Record<SectionId, { title: string; note: string | null }>
 const ORDER: readonly SectionId[] = [
   'exact',
   'by-name',
+  'after-by-name',
   'name-only-callers',
   'name-only',
   'external',
@@ -44,6 +55,10 @@ const ORDER: readonly SectionId[] = [
 ];
 
 function sectionOf(dependency: CodeDependency): SectionId {
+  // a name-only call has its own section; every other guess is told by the daemon
+  if (!dependency.proven && dependency.end !== 'name-only' && dependency.resolution !== 'by-name') {
+    return 'after-by-name';
+  }
   switch (dependency.end) {
     case 'symbol':
       return dependency.resolution === 'by-name' ? 'by-name' : 'exact';
@@ -76,6 +91,19 @@ export function groupDependencies(result: CodeDeps): DepSection[] {
       },
     ];
   });
+}
+
+// What selects a candidate of an ambiguous answer, or null when the map cannot tell it apart.
+export function candidateRef(
+  candidate: CodeSymbol,
+  candidates: readonly CodeSymbol[],
+): string | null {
+  const others = candidates.filter((other) => other.id !== candidate.id);
+  if (!others.some((other) => siteRef(other) === siteRef(candidate))) return siteRef(candidate);
+  if (!others.some((other) => other.qualifiedName === candidate.qualifiedName)) {
+    return candidate.qualifiedName;
+  }
+  return null;
 }
 
 // `path:line`, the way the tools and the address name a symbol.

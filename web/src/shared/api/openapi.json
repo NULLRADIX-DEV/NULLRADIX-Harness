@@ -16096,7 +16096,8 @@
           "from",
           "targetName",
           "line",
-          "end"
+          "end",
+          "proven"
         ],
         "properties": {
           "depth": {
@@ -16118,6 +16119,10 @@
             "format": "int32",
             "description": "Line of the reference in the file of `from`.",
             "minimum": 0
+          },
+          "proven": {
+            "type": "boolean",
+            "description": "Every symbol step from the symbol asked about to this reference was matched exactly."
           },
           "resolution": {
             "oneOf": [

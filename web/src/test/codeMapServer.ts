@@ -78,6 +78,7 @@ export function dependency(overrides: Partial<CodeDependency> = {}): CodeDepende
     resolution: 'exact',
     targetName: 'build',
     to: site(),
+    proven: true,
     ...overrides,
   };
 }

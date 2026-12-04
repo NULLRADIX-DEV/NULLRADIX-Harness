@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use nullradix_app::AppError;
@@ -271,7 +271,12 @@ pub(crate) struct EdgeRow {
 }
 
 impl EdgeRow {
-    pub(crate) fn into_dependency(self, depth: u8) -> Result<Dependency, StoreError> {
+    /// `path_proven` says every step up to the symbol this edge leaves (or reaches) was exact.
+    pub(crate) fn into_dependency(
+        self,
+        depth: u8,
+        path_proven: bool,
+    ) -> Result<Dependency, StoreError> {
         let to = match (
             self.to_id,
             self.to_kind,
@@ -299,6 +304,8 @@ impl EdgeRow {
         };
         let end =
             EdgeEnd::of_mode(self.match_mode, to.is_some()).map_err(|_| corrupt("match mode"))?;
+        let proven =
+            path_proven && resolution != Some(Resolution::ByName) && end != EdgeEnd::NameOnly;
         Ok(Dependency {
             depth,
             kind: EdgeKind::parse(&self.kind).map_err(|_| corrupt("edge kind"))?,
@@ -315,7 +322,13 @@ impl EdgeRow {
             line: line(self.line)?,
             resolution,
             end,
+            proven,
         })
+    }
+
+    /// Whether the step this edge takes was matched exactly.
+    fn is_exact_step(&self) -> bool {
+        self.resolution.as_deref() != Some("by-name")
     }
 }
 
@@ -388,6 +401,40 @@ async fn edges_in(
     .await
 }
 
+/// The symbols one step further, each with whether every step to it was exact.
+#[derive(Default)]
+struct Frontier {
+    nodes: Vec<i64>,
+    proven: HashMap<i64, bool>,
+}
+
+impl Frontier {
+    fn start(symbol: i64) -> Self {
+        Self {
+            nodes: vec![symbol],
+            proven: HashMap::from([(symbol, true)]),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    fn proven(&self, node: i64) -> bool {
+        self.proven.get(&node).copied().unwrap_or(false)
+    }
+
+    /// Notes `node` as reached by a path that is `proven` or not; one exact path is enough.
+    fn reach(&mut self, seen: &mut HashSet<i64>, node: i64, proven: bool) {
+        if seen.insert(node) {
+            self.nodes.push(node);
+            self.proven.insert(node, proven);
+        } else if let Some(known) = self.proven.get_mut(&node) {
+            *known |= proven;
+        }
+    }
+}
+
 async fn walk(
     connection: &mut SqliteConnection,
     index: i64,
@@ -401,42 +448,40 @@ async fn walk(
     let mut out_seen: HashSet<i64> = HashSet::from([start]);
     let mut in_seen: HashSet<i64> = HashSet::from([start]);
     let mut out_frontier = if matches!(query.direction, Direction::Out | Direction::Both) {
-        vec![start]
+        Frontier::start(start)
     } else {
-        Vec::new()
+        Frontier::default()
     };
     let mut in_frontier = if matches!(query.direction, Direction::In | Direction::Both) {
-        vec![start]
+        Frontier::start(start)
     } else {
-        Vec::new()
+        Frontier::default()
     };
     let mut found: Vec<Dependency> = Vec::new();
     for depth in 1..=query.depth {
         if (out_frontier.is_empty() && in_frontier.is_empty()) || found.len() >= limit {
             break;
         }
-        let mut next_out = Vec::new();
-        let mut next_in = Vec::new();
+        let mut next_out = Frontier::default();
+        let mut next_in = Frontier::default();
         if !out_frontier.is_empty() {
-            let list = json_list(&out_frontier);
+            let list = json_list(&out_frontier.nodes);
             let room = i64::try_from(limit - found.len()).unwrap_or(i64::MAX);
             for row in edges_out(connection, index, &list, &kinds, room).await? {
-                if let Some(to) = row.to_id
-                    && out_seen.insert(to)
-                {
-                    next_out.push(to);
+                let before = out_frontier.proven(row.from_id);
+                if let Some(to) = row.to_id {
+                    next_out.reach(&mut out_seen, to, before && row.is_exact_step());
                 }
-                found.push(row.into_dependency(depth)?);
+                found.push(row.into_dependency(depth, before)?);
             }
         }
         if !in_frontier.is_empty() && found.len() < limit {
-            let list = json_list(&in_frontier);
+            let list = json_list(&in_frontier.nodes);
             let room = i64::try_from(limit - found.len()).unwrap_or(i64::MAX);
             for row in edges_in(connection, index, &list, &kinds, room).await? {
-                if in_seen.insert(row.from_id) {
-                    next_in.push(row.from_id);
-                }
-                found.push(row.into_dependency(depth)?);
+                let before = row.to_id.is_some_and(|to| in_frontier.proven(to));
+                next_in.reach(&mut in_seen, row.from_id, before && row.is_exact_step());
+                found.push(row.into_dependency(depth, before)?);
             }
         }
         out_frontier = next_out;

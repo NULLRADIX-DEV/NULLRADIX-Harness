@@ -49,9 +49,10 @@ export function useMemoryRoute(): MemoryRoute {
       setParams((prev) => {
         const next =
           withFilter === undefined ? new URLSearchParams(prev) : writeFilter(prev, withFilter);
-        // another project is another code map
+        // another project is another code map, and General has none
         if (withFilter !== undefined && withFilter.project !== readFilter(prev).project) {
           for (const name of CODE_PARAMS) if (name !== 'view') next.delete(name);
+          if (withFilter.project === '') next.delete('view');
         }
         if (id === null) next.delete(ENTRY_PARAM);
         else next.set(ENTRY_PARAM, id);

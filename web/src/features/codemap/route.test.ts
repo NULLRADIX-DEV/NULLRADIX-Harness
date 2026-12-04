@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clearCodeRoute, readCodeRoute, writeCodeRoute } from './route';
+import { readCodeRoute, writeCodeRoute } from './route';
 
 describe('readCodeRoute', () => {
   it('reads every field of the code view from the address', () => {
@@ -37,12 +37,5 @@ describe('writeCodeRoute', () => {
     });
     expect(next.has('cq')).toBe(false);
     expect(next.has('ct')).toBe(false);
-  });
-});
-
-describe('clearCodeRoute', () => {
-  it('removes the code parameters only', () => {
-    const next = clearCodeRoute(new URLSearchParams('project=ARC&view=code&repo=a&cs=x:1'));
-    expect(next.toString()).toBe('project=ARC');
   });
 });

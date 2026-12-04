@@ -158,7 +158,7 @@ impl CodeViewRepository for Store {
         .await
         .map_err(database)?;
         rows.into_iter()
-            .map(|row| row.into_dependency(1).map_err(AppError::from))
+            .map(|row| row.into_dependency(1, true).map_err(AppError::from))
             .collect()
     }
 

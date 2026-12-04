@@ -303,6 +303,11 @@
   overflow-wrap: anywhere;
 }
 
+.cm-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 /* the arrow between what refers and what is referred to */
 .cm-arrow::before {
   content: ' \2192 ';

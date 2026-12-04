@@ -43,7 +43,7 @@ export const codeKeys = {
 };
 
 // The map has no change events: it is read again while it builds.
-const WATCH_MS = 1500;
+export const WATCH_MS = 1500;
 
 export function isBuilding(map: CodeMap | undefined): boolean {
   return map?.repositories.some((entry) => entry.map.state === 'indexing') ?? false;

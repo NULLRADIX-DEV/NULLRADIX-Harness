@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dependency, deps, site } from '../../test/codeMapServer';
-import { flatten, groupDependencies, referenceAt, siteRef } from './deps';
+import { dependency, deps, site, symbol } from '../../test/codeMapServer';
+import { candidateRef, flatten, groupDependencies, referenceAt, siteRef } from './deps';
 
 const exact = dependency();
 const byName = dependency({ resolution: 'by-name', targetName: 'build' });
@@ -61,6 +61,67 @@ describe('groupDependencies', () => {
     expect(first?.rows).toEqual([exact]);
     expect(second?.id).toBe('by-name');
     expect(second?.rows).toEqual([byName, byName]);
+  });
+});
+
+describe('steps behind a by-name step', () => {
+  const behindExact = dependency({ depth: 2, proven: false });
+  const behindExternal = dependency({
+    depth: 2,
+    end: 'external',
+    to: null,
+    resolution: null,
+    targetName: 'serde',
+    proven: false,
+  });
+  const behindName = dependency({ depth: 2, resolution: 'by-name', proven: false });
+
+  it('puts an exact step the daemon did not prove into a section of its own', () => {
+    const sections = groupDependencies(
+      deps({ dependencies: [exact, behindExact, behindExternal, byName] }),
+    );
+    expect(sections.map((section) => section.id)).toEqual(['exact', 'by-name', 'after-by-name']);
+    expect(sections[0]?.rows).toEqual([exact]);
+    expect(sections[2]?.rows).toEqual([behindExact, behindExternal]);
+    expect(sections[2]?.proven).toBe(false);
+    expect(sections[2]?.note).toContain('Not proven');
+  });
+
+  it('keeps a by-name step in the by-name section however deep it is', () => {
+    const sections = groupDependencies(deps({ dependencies: [behindName, behindExact] }));
+    expect(sections.map((section) => [section.id, section.rows.length])).toEqual([
+      ['by-name', 1],
+      ['after-by-name', 1],
+    ]);
+  });
+
+  it('leaves a name-only call in its own section', () => {
+    const unproven = dependency({
+      end: 'name-only',
+      to: null,
+      resolution: null,
+      proven: false,
+    });
+    expect(groupDependencies(deps({ dependencies: [unproven] }))[0]?.id).toBe('name-only');
+  });
+});
+
+describe('candidateRef', () => {
+  const first = symbol({ id: 1, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 });
+  const second = symbol({ id: 2, qualifiedName: 'b::build', path: 'src/a.rs', line: 2 });
+  const third = symbol({ id: 3, qualifiedName: 'a::build', path: 'src/b.rs', line: 9 });
+
+  it('selects by place when no other candidate starts there', () => {
+    expect(candidateRef(third, [first, second, third])).toBe('src/b.rs:9');
+  });
+
+  it('selects by qualified name when another candidate starts on the same line', () => {
+    expect(candidateRef(second, [first, second])).toBe('b::build');
+  });
+
+  it('has no way to select what shares both place and name with another', () => {
+    const twin = symbol({ id: 4, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 });
+    expect(candidateRef(first, [first, twin])).toBeNull();
   });
 });
 

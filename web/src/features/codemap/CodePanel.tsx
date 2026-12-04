@@ -39,24 +39,38 @@ export function CodePanel({ project }: { project: Project }) {
     repositories?.[0];
   const name = entry?.repository.name ?? '';
   const indexedAt = entry?.map.indexedAt ?? null;
+  const lastError = entry?.map.lastError ?? null;
   const mapState = entry?.map.state;
-  const asked = useRef<{ indexedAt: number | null } | null>(null);
+  // what the map showed when an indexing was asked for
+  const asked = useRef<{
+    state: string | undefined;
+    indexedAt: number | null;
+    lastError: string | null;
+  } | null>(null);
 
-  // a map built again makes every answer read from it old
-  const seen = useRef<number | null | undefined>(undefined);
+  // a map built again makes every answer read from it old; another repository is no such case
+  const seen = useRef<{ name: string; indexedAt: number | null } | null>(null);
   useEffect(() => {
-    if (seen.current !== undefined && seen.current !== indexedAt) {
+    const before = seen.current;
+    if (before !== null && before.name === name && before.indexedAt !== indexedAt) {
       void queryClient.invalidateQueries({ queryKey: codeKeys.data(project.id) });
     }
-    seen.current = indexedAt;
-  }, [indexedAt, project.id, queryClient]);
+    seen.current = { name, indexedAt };
+  }, [name, indexedAt, project.id, queryClient]);
 
   // the map is read often after an indexing was asked for, until it shows a result or time is up
   useEffect(() => {
     if (!watching) return undefined;
+    // a failed map that still shows what it showed before the request is not the answer to it
+    const before = asked.current;
+    const changed =
+      before === null ||
+      before.state !== mapState ||
+      before.indexedAt !== indexedAt ||
+      before.lastError !== lastError;
     const done =
-      mapState === 'failed' ||
-      (asked.current !== null && mapState === 'idle' && asked.current.indexedAt !== indexedAt);
+      (mapState === 'failed' && changed) ||
+      (mapState === 'idle' && before !== null && before.indexedAt !== indexedAt);
     if (done) {
       setWatching(false);
       return undefined;
@@ -67,10 +81,10 @@ export function CodePanel({ project }: { project: Project }) {
     return () => {
       clearTimeout(timer);
     };
-  }, [watching, mapState, indexedAt]);
+  }, [watching, mapState, indexedAt, lastError]);
 
   function indexNow() {
-    asked.current = { indexedAt };
+    asked.current = { state: mapState, indexedAt, lastError };
     index.mutate(undefined, {
       onSuccess: () => {
         setWatching(true);

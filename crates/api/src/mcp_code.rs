@@ -124,8 +124,8 @@ pub(crate) fn tools() -> Value {
             "name": "code_deps",
             "title": "References to and from a symbol",
             "description": "Shows what refers to a symbol (in) or what it refers to (out) with \
-                path:line. References found only by name are marked by name; calls on a receiver \
-                of unknown type are listed apart as name-only and are not proven callers; \
+                path:line. References found only by name, or reached through such a step at depth \
+                2 or 3, are marked not proven; calls on a receiver of unknown type are listed apart as name-only and are not proven callers; \
                 references to code outside the repository are marked external.",
             "inputSchema": {
                 "type": "object",
@@ -616,10 +616,12 @@ pub(crate) fn render_outline(
     }
 }
 
-/// The mark of a reference found by its name alone.
-fn by_name_mark(dependency: &Dependency) -> &'static str {
+/// The mark of a reference that is a guess: found by its name, or reached through such a step.
+fn proof_mark(dependency: &Dependency) -> &'static str {
     if dependency.resolution == Some(Resolution::ByName) {
         " [by name, not proven]"
+    } else if !dependency.proven && dependency.end != EdgeEnd::NameOnly {
+        " [not proven: reached through a by-name step]"
     } else {
         ""
     }
@@ -634,15 +636,25 @@ fn target_text(dependency: &Dependency) -> String {
                 to.qualified_name,
                 to.path,
                 to.line,
-                by_name_mark(dependency)
+                proof_mark(dependency)
             )
         }
-        (None, EdgeEnd::External) => format!("{} [external]", dependency.target_name),
+        (None, EdgeEnd::External) => {
+            format!(
+                "{} [external]{}",
+                dependency.target_name,
+                proof_mark(dependency)
+            )
+        }
         (None, EdgeEnd::NameOnly) => format!(
             ".{} [name-only, receiver type unknown]",
             dependency.target_name
         ),
-        (None, _) => format!("{} [unresolved]", dependency.target_name),
+        (None, _) => format!(
+            "{} [unresolved]{}",
+            dependency.target_name,
+            proof_mark(dependency)
+        ),
     }
 }
 
@@ -661,7 +673,7 @@ fn dependency_line(dependency: &Dependency, root: SymbolId) -> String {
         format!(
             "<- {}{}",
             dependency.from.qualified_name,
-            by_name_mark(dependency)
+            proof_mark(dependency)
         )
     } else {
         format!(

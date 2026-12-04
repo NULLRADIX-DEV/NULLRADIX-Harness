@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { CODE_PARAMS } from '../memory/filter';
 
 export type CodeTab = 'modules' | 'search' | 'outline';
 export const CODE_TABS: readonly CodeTab[] = ['modules', 'search', 'outline'];
@@ -59,18 +58,14 @@ export function writeCodeRoute(
   return next;
 }
 
-export function clearCodeRoute(params: URLSearchParams): URLSearchParams {
-  const next = new URLSearchParams(params);
-  for (const name of CODE_PARAMS) next.delete(name);
-  return next;
-}
-
 export function useCodeRoute(): CodeRouteControl {
   const [params, setParams] = useSearchParams();
   const route = useMemo(() => readCodeRoute(params), [params]);
   const set = useCallback(
     (change: Partial<CodeRoute>) => {
-      setParams((prev) => writeCodeRoute(prev, change), { replace: true });
+      // choosing a folder or a symbol is a step the back button undoes; typing and tabs are not
+      const step = 'path' in change || 'symbol' in change;
+      setParams((prev) => writeCodeRoute(prev, change), { replace: !step });
     },
     [setParams],
   );

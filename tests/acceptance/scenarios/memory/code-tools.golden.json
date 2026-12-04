@@ -434,6 +434,7 @@
                   },
                   "kind": "calls",
                   "line": 5,
+                  "proven": false,
                   "resolution": null,
                   "targetName": "lookup",
                   "to": null
@@ -554,7 +555,7 @@
                 "openWorldHint": false,
                 "readOnlyHint": true
               },
-              "description": "Shows what refers to a symbol (in) or what it refers to (out) with path:line. References found only by name are marked by name; calls on a receiver of unknown type are listed apart as name-only and are not proven callers; references to code outside the repository are marked external.",
+              "description": "Shows what refers to a symbol (in) or what it refers to (out) with path:line. References found only by name, or reached through such a step at depth 2 or 3, are marked not proven; calls on a receiver of unknown type are listed apart as name-only and are not proven callers; references to code outside the repository are marked external.",
               "inputSchema": {
                 "additionalProperties": false,
                 "properties": {

@@ -1135,6 +1135,7 @@ mod views {
         );
         assert_eq!(caller.end, EdgeEnd::NameOnly);
         assert!(caller.to.is_none() && caller.resolution.is_none());
+        assert!(!caller.proven, "a name-only caller is never proven");
         assert_eq!(caller.kind, EdgeKind::Calls);
         assert!(
             store
@@ -1260,6 +1261,101 @@ mod views {
             .unwrap();
         assert_eq!(out[0].resolution, Some(Resolution::ByName));
         assert_eq!(out[0].end, EdgeEnd::Symbol);
+    }
+
+    #[tokio::test]
+    async fn a_step_after_a_by_name_step_is_not_proven_in_either_direction() {
+        let store = Store::in_memory().await.unwrap();
+        let repository = repository(&store, 1).await;
+        let index = index(&store, repository).await.id();
+        let module =
+            |name: &str, qualified: &str| symbol(SymbolKind::Module, name, qualified, None);
+        let function =
+            |name: &str, qualified: &str| symbol(SymbolKind::Function, name, qualified, Some(0));
+        // `guess` names a path that does not exist, so only the name finds `helper`
+        let guess = file(
+            "g.rs",
+            vec![module("g", "app::g"), function("guess", "app::g::guess")],
+            vec![call(1, "helper", Some("app::g::helper"), 2)],
+        );
+        let sure = file(
+            "s.rs",
+            vec![module("s", "app::s"), function("sure", "app::s::sure")],
+            vec![call(1, "helper", Some("app::h::helper"), 2)],
+        );
+        let helper = file(
+            "h.rs",
+            vec![module("h", "app::h"), function("helper", "app::h::helper")],
+            vec![call(1, "leaf", Some("app::l::leaf"), 2)],
+        );
+        let leaf = file(
+            "l.rs",
+            vec![module("l", "app::l"), function("leaf", "app::l::leaf")],
+            Vec::new(),
+        );
+        store
+            .replace_files(index, &[], &[guess, sure, helper, leaf])
+            .await
+            .unwrap();
+        resolve(&store, index).await;
+        let walk = |symbol: SymbolId, direction: Direction| {
+            let store = store.clone();
+            async move {
+                store
+                    .dependencies(
+                        index,
+                        &DepsQuery::parse(symbol, direction, Vec::new(), Some(2), None).unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|dependency| {
+                        (
+                            dependency.depth,
+                            dependency.from.qualified_name.clone(),
+                            dependency.target_name.clone(),
+                            dependency.resolution,
+                            dependency.proven,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }
+        };
+        let tuple = |depth: u8, from: &str, target: &str, resolution: Resolution, proven: bool| {
+            (
+                depth,
+                from.to_owned(),
+                target.to_owned(),
+                Some(resolution),
+                proven,
+            )
+        };
+
+        let guess_id = symbol_id(&store, index, "app::g::guess").await;
+        assert_eq!(
+            walk(guess_id, Direction::Out).await,
+            vec![
+                tuple(1, "app::g::guess", "helper", Resolution::ByName, false),
+                tuple(2, "app::h::helper", "leaf", Resolution::Exact, false),
+            ]
+        );
+        let sure_id = symbol_id(&store, index, "app::s::sure").await;
+        assert_eq!(
+            walk(sure_id, Direction::Out).await,
+            vec![
+                tuple(1, "app::s::sure", "helper", Resolution::Exact, true),
+                tuple(2, "app::h::helper", "leaf", Resolution::Exact, true),
+            ]
+        );
+        let leaf_id = symbol_id(&store, index, "app::l::leaf").await;
+        assert_eq!(
+            walk(leaf_id, Direction::In).await,
+            vec![
+                tuple(1, "app::h::helper", "leaf", Resolution::Exact, true),
+                tuple(2, "app::g::guess", "helper", Resolution::ByName, false),
+                tuple(2, "app::s::sure", "helper", Resolution::Exact, true),
+            ]
+        );
     }
 
     #[tokio::test]

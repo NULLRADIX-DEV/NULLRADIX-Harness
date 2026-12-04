@@ -660,6 +660,8 @@ pub struct Dependency {
     pub resolution: Option<Resolution>,
     /// Where the reference ends; a symbol exactly when `to` is set.
     pub end: EdgeEnd,
+    /// Every symbol step to this reference was exact; a name-only call is never proven.
+    pub proven: bool,
 }
 
 #[cfg(test)]

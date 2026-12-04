@@ -10,6 +10,8 @@ import { WindowedList } from './WindowedList';
 const ROW = 64;
 // A search starts this long after the last key.
 const TYPING_MS = 250;
+// the daemon takes no longer text
+const SEARCH_TEXT_MAX = 200;
 
 function SymbolRow({
   symbol,
@@ -57,21 +59,27 @@ export function SearchTab({
 }) {
   const [draft, setDraft] = useState(query);
   const [seen, setSeen] = useState(query);
-  // another address brings its own text
+  // the text this tab put into the address itself
+  const [sent, setSent] = useState(query);
+  // another address brings its own text; the text typed here is kept while it is on its way
   if (seen !== query) {
     setSeen(query);
-    setDraft(query);
+    if (query !== sent) {
+      setSent(query);
+      setDraft(query);
+    }
   }
   useEffect(() => {
     if (draft === query) return undefined;
     const timer = setTimeout(() => {
+      setSent(draft);
       onQuery(draft);
     }, TYPING_MS);
     return () => {
       clearTimeout(timer);
     };
   }, [draft, query, onQuery]);
-  const text = query.trim();
+  const text = query.trim().slice(0, SEARCH_TEXT_MAX);
   const found = useQuery({ ...symbolsQuery(projectId, repository, text), enabled: text !== '' });
   return (
     <>
@@ -81,7 +89,9 @@ export function SearchTab({
           value={draft}
           placeholder="Search symbols by name"
           aria-label="Search symbols"
-          onChange={setDraft}
+          onChange={(text) => {
+            setDraft(text.slice(0, SEARCH_TEXT_MAX));
+          }}
         />
       </div>
       {text === '' ? (
