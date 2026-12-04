@@ -239,7 +239,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -277,9 +277,9 @@
             "projectKey": null,
             "proposedBy": null,
             "scope": "global",
-            "snippet": "Use \u0002WAL\u0003 mode",
+            "snippet": "...s in **\u0002WAL\u0003** mode.",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -317,7 +317,7 @@
             "projectKey": "ARC",
             "proposedBy": null,
             "scope": "project",
-            "snippet": "\u0002Port\u0003s",
+            "snippet": "...opback \u0002port\u0003, go fi...",
             "state": "active",
             "summary": "The daemon picks a free loopback port, go figure.",
             "tags": [],
@@ -447,7 +447,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -486,7 +486,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -779,7 +779,7 @@
             "proposedBy": null,
             "scope": "project",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "store"
             ],

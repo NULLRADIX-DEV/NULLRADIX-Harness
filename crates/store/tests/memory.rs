@@ -247,6 +247,204 @@ async fn search_finds_words_in_title_body_and_tags_and_ranks_titles_first() {
     );
 }
 
+const FRONT: &str = "---\nname: Wombat notes\ndescription: Quokka habit of the team\n---\nThe body holds an axolotl.\n";
+
+async fn snippet_of(fx: &Fixture, query: &str) -> Option<String> {
+    let page = fx
+        .memory
+        .list(&MemoryActor::Person, &filter(query))
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1, "{query}");
+    page.items[0].snippet.clone()
+}
+
+#[tokio::test]
+async fn a_hit_in_the_front_matter_name_shows_no_snippet() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    assert_eq!(snippet_of(&fx, "wombat").await, None);
+}
+
+#[tokio::test]
+async fn a_hit_in_the_front_matter_description_shows_the_description_text() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "quokka").await.unwrap();
+    assert!(snippet.contains("\u{2}Quokka\u{3}"), "{snippet:?}");
+    assert!(!snippet.contains("---"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("axolotl"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_hit_in_the_body_after_the_front_matter_shows_body_text_only() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "axolotl").await.unwrap();
+    assert!(snippet.contains("\u{2}axolotl\u{3}"), "{snippet:?}");
+    assert!(!snippet.contains("---"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+    assert!(!snippet.contains("Quokka"), "{snippet:?}");
+}
+
+async fn create_plain(fx: &Fixture, body: &str) {
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", body))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_word_in_the_name_and_the_body_shows_the_body_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: legacy-parity\ndescription: Every feature moves over\n---\nKeep the legacy way.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "legacy").await.unwrap();
+    assert!(snippet.contains("\u{2}legacy\u{3}"), "{snippet:?}");
+    assert!(snippet.contains("way"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_word_in_the_name_and_the_description_shows_the_description_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: legacy-parity\ndescription: Every legacy feature moves over\n---\nThe body says little.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "legacy").await.unwrap();
+    assert!(snippet.contains("\u{2}legacy\u{3}"), "{snippet:?}");
+    assert!(snippet.contains("Every"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_word_only_in_the_name_with_other_front_matter_shows_no_snippet() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: legacy-parity\ndescription: Every feature moves over\n---\nThe body says little.\n",
+    )
+    .await;
+    assert_eq!(snippet_of(&fx, "legacy").await, None);
+}
+
+#[tokio::test]
+async fn a_hit_in_a_block_scalar_description_shows_its_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: >-\n  Folded text about\n  the platypus habit\ntype: x\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "platypus").await.unwrap();
+    assert!(snippet.contains("\u{2}platypus\u{3}"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("type:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_term_that_is_inside_the_description_key_still_shows_the_description_hit() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: Run the build script first\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "script").await.unwrap();
+    assert!(
+        snippet.contains("build \u{2}script\u{3} first"),
+        "{snippet:?}"
+    );
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("des"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_term_that_is_inside_the_key_of_a_block_scalar_description_shows_its_hit() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: >-\n  Folded text about\n  the motion habit\ntype: x\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "tion").await.unwrap();
+    assert!(snippet.contains("mo\u{2}tion\u{3} habit"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("type:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_term_that_is_inside_a_metadata_description_key_shows_the_description_hit() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\nmetadata:\n  description: Run the build script first\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "script").await.unwrap();
+    assert!(
+        snippet.contains("build \u{2}script\u{3} first"),
+        "{snippet:?}"
+    );
+    assert!(!snippet.contains("metadata"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_hit_in_the_description_and_the_body_shows_the_body_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: Run the build script first\n---\nThe body has a script too.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "script").await.unwrap();
+    assert!(snippet.contains("a \u{2}script\u{3} too"), "{snippet:?}");
+    assert!(!snippet.contains("build"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_hit_on_the_front_matter_fence_shows_no_front_matter_line() {
+    let fx = fixture().await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", FRONT))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "---").await;
+    assert!(snippet.is_none_or(|text| !text.contains("name:")));
+}
+
+#[tokio::test]
+async fn a_hit_in_a_body_without_front_matter_is_cut_around_the_hit() {
+    let fx = fixture().await;
+    let body = format!("{} needle {}", "before ".repeat(20), "after ".repeat(20));
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Plain", &body))
+        .await
+        .unwrap();
+    let snippet = snippet_of(&fx, "needle").await.unwrap();
+    assert!(snippet.contains("\u{2}needle\u{3}"), "{snippet:?}");
+    assert!(snippet.starts_with("..."), "{snippet:?}");
+    assert!(snippet.ends_with("..."), "{snippet:?}");
+    assert!(snippet.chars().count() < 40, "{snippet:?}");
+}
+
 #[tokio::test]
 async fn short_words_match_by_containment() {
     let fx = fixture().await;

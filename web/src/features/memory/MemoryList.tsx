@@ -5,7 +5,7 @@ import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { isFiltering, searchesAllAreas, type MemoryFilter } from './filter';
 import { groupFoldId, sectionFoldId, useFoldedGroups } from './foldedGroups';
-import { sectionsOf } from './group';
+import { sectionsOf, type EntryGroup, type Section } from './group';
 import { MemoryRow } from './MemoryRow';
 import { memoryProblem } from './messages';
 import { memoryListQuery, type MemorySummary } from './queries';
@@ -64,12 +64,13 @@ export function MemoryList({
   const list = useInfiniteQuery(memoryListQuery(filter));
   const folds = useFoldedGroups(filter.project === '' ? 'general' : filter.project);
   const boardName = useBoardName();
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = list;
   // the page count is a dependency: a page that arrives at once leaves no idle render between
   const pages = list.data?.pages.length ?? 0;
+  // no fetch of the next page while any fetch runs: it would cancel a refetch of a live change
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, pages, fetchNextPage]);
+    if (hasNextPage && !isFetching && !isFetchNextPageError) void fetchNextPage();
+  }, [hasNextPage, isFetching, isFetchNextPageError, pages, fetchNextPage]);
   // an entry edited between two pages can come again; the first one counts
   const items = useMemo(() => {
     const seen = new Set<string>();
@@ -123,11 +124,23 @@ export function MemoryList({
     boards: !everywhere && filter.project !== '' && filter.board === '',
     boardLabel: boardName,
   });
+  // a search never folds a section; a group without a label never folds either
+  const isSectionOpen = (section: Section) =>
+    searching || section.title === null || !folds.folded(sectionFoldId(section.id));
+  const isGroupOpen = (section: Section, group: EntryGroup) =>
+    group.label === '' || !folds.folded(groupFoldId(section.id, group.id));
+  // the rows on show in their order; Tab stops on one of them, the open entry's else the first
+  const shown = sections.flatMap((section) =>
+    isSectionOpen(section)
+      ? section.groups.flatMap((group) => (isGroupOpen(section, group) ? group.items : []))
+      : [],
+  );
+  const tabStop = shown.some((entry) => entry.id === selectedId) ? selectedId : shown[0]?.id;
   return (
     <>
       {sections.map((section) => {
         const sectionId = sectionFoldId(section.id);
-        const sectionOpen = searching || section.title === null || !folds.folded(sectionId);
+        const sectionOpen = isSectionOpen(section);
         return (
           <section key={section.id} className="mem-section" aria-label={section.title ?? undefined}>
             {section.title !== null && (
@@ -148,8 +161,7 @@ export function MemoryList({
             {sectionOpen &&
               section.groups.map((group) => {
                 const groupId = groupFoldId(section.id, group.id);
-                // a search has one unlabelled group per section: never folded
-                const open = group.label === '' || !folds.folded(groupId);
+                const open = isGroupOpen(section, group);
                 return (
                   <div key={group.id} className="mem-group">
                     {group.label !== '' && (
@@ -173,6 +185,7 @@ export function MemoryList({
                             key={entry.id}
                             entry={entry}
                             selected={entry.id === selectedId}
+                            tabStop={entry.id === tabStop}
                             showArea={everywhere}
                             onOpen={onOpen}
                           />

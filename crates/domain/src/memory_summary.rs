@@ -17,8 +17,7 @@ pub fn memory_summary(head: &str) -> String {
         return String::new();
     }
     let text = front
-        .get("description")
-        .or_else(|| front.get_under("metadata", "description"))
+        .description()
         .or_else(|| first_text_line(rest).map(str::to_owned));
     text.map_or_else(String::new, |text| tidy(&text))
 }
@@ -40,11 +39,135 @@ fn is_underline(line: &str) -> bool {
     line.chars().all(|letter| letter == '=') || line.chars().all(|letter| letter == '-')
 }
 
-/// Whitespace collapsed to single spaces and the text cut to the limit.
+/// Plain text with whitespace collapsed to single spaces, cut to the limit.
 fn tidy(text: &str) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain = plain_text(text);
+    let joined = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     let cut: String = joined.chars().take(MEMORY_SUMMARY_MAX).collect();
     cut.trim_end().to_owned()
+}
+
+/// The text of inline Markdown: link text and code stay, their marks and the emphasis go.
+fn plain_text(text: &str) -> String {
+    let linked = link_texts(text);
+    let pieces: Vec<&str> = linked.split('`').collect();
+    let last = pieces.len() - 1;
+    // letters between a pair of backticks are code and never emphasis marks
+    let letters: Vec<(char, bool)> = pieces
+        .iter()
+        .enumerate()
+        .flat_map(|(at, piece)| {
+            let code = at % 2 == 1 && at < last;
+            piece.chars().map(move |letter| (letter, code))
+        })
+        .collect();
+    let mut dropped = vec![false; letters.len()];
+    for run in paired_runs(&letters) {
+        dropped[run.at..run.at + run.len].fill(true);
+    }
+    letters
+        .iter()
+        .zip(&dropped)
+        .filter(|(_, dropped)| !**dropped)
+        .map(|((letter, _), _)| letter)
+        .collect()
+}
+
+/// `[text](url)` and `![text](url)` as `text`; other brackets stay.
+fn link_texts(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let link = after.find("](").and_then(|close| {
+            let url = &after[close + 2..];
+            let end = url.find(')')?;
+            let label = &after[..close];
+            (!label.contains('[')).then_some((label, &url[end + 1..]))
+        });
+        out.push_str(&rest[..open]);
+        if let Some((label, tail)) = link {
+            if out.ends_with('!') {
+                out.pop();
+            }
+            out.push_str(label);
+            rest = tail;
+        } else {
+            out.push('[');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A run of `*` or `_` and whether it can open or close emphasis.
+struct Run {
+    at: usize,
+    len: usize,
+    mark: char,
+    opens: bool,
+    closes: bool,
+}
+
+fn runs(letters: &[(char, bool)]) -> Vec<Run> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    while at < letters.len() {
+        let (mark, code) = letters[at];
+        if code || !matches!(mark, '*' | '_') {
+            at += 1;
+            continue;
+        }
+        let len = letters[at..]
+            .iter()
+            .take_while(|letter| **letter == (mark, false))
+            .count();
+        let before = at.checked_sub(1).map(|index| letters[index].0);
+        let after = letters.get(at + len).map(|letter| letter.0);
+        let left = after.is_some_and(|letter| !letter.is_whitespace());
+        let right = before.is_some_and(|letter| !letter.is_whitespace());
+        // inside a word only `*` marks emphasis, as in Markdown
+        let (opens, closes) = if mark == '_' {
+            (
+                left && !before.is_some_and(char::is_alphanumeric),
+                right && !after.is_some_and(char::is_alphanumeric),
+            )
+        } else {
+            (left, right)
+        };
+        runs.push(Run {
+            at,
+            len,
+            mark,
+            opens,
+            closes,
+        });
+        at += len;
+    }
+    runs
+}
+
+/// The runs that open emphasis and are closed by a run of the same mark and length.
+fn paired_runs(letters: &[(char, bool)]) -> Vec<Run> {
+    let mut open: Vec<Run> = Vec::new();
+    let mut paired = Vec::new();
+    for run in runs(letters) {
+        let partner = run
+            .closes
+            .then(|| {
+                open.iter()
+                    .rposition(|other| other.mark == run.mark && other.len == run.len)
+            })
+            .flatten();
+        if let Some(index) = partner {
+            paired.push(open.remove(index));
+            paired.push(run);
+        } else if run.opens {
+            open.push(run);
+        }
+    }
+    paired
 }
 
 #[cfg(test)]
@@ -114,5 +237,103 @@ mod tests {
     #[test]
     fn an_empty_text_gives_nothing() {
         assert_eq!(memory_summary(""), "");
+    }
+
+    #[test]
+    fn strips_strong_marks() {
+        assert_eq!(
+            memory_summary("A **bold** and __strong__ word\n"),
+            "A bold and strong word"
+        );
+    }
+
+    #[test]
+    fn strips_emphasis_around_words() {
+        assert_eq!(
+            memory_summary("An *italic* and _slanted_ word\n"),
+            "An italic and slanted word"
+        );
+        assert_eq!(memory_summary("***both*** here\n"), "both here");
+        assert_eq!(memory_summary("in*word*emphasis\n"), "inwordemphasis");
+    }
+
+    #[test]
+    fn keeps_marks_that_emphasize_nothing() {
+        assert_eq!(
+            memory_summary("snake_case_name and 2 * 3 * 4\n"),
+            "snake_case_name and 2 * 3 * 4"
+        );
+        assert_eq!(memory_summary("* item\n"), "* item");
+        assert_eq!(memory_summary("_private and *args\n"), "_private and *args");
+    }
+
+    #[test]
+    fn strips_backticks_and_keeps_the_code() {
+        assert_eq!(
+            memory_summary("Run `cargo test` now\n"),
+            "Run cargo test now"
+        );
+        assert_eq!(
+            memory_summary("Use `*args` and `_x_`\n"),
+            "Use *args and _x_"
+        );
+        assert_eq!(memory_summary("one ` lone tick\n"), "one lone tick");
+    }
+
+    #[test]
+    fn a_link_gives_its_text() {
+        assert_eq!(
+            memory_summary("See [the docs](https://x.dev/a_b) and [more](b)\n"),
+            "See the docs and more"
+        );
+        assert_eq!(
+            memory_summary("![badge](https://x/b.svg) text\n"),
+            "badge text"
+        );
+        assert_eq!(
+            memory_summary("a [not a link] and [x] here\n"),
+            "a [not a link] and [x] here"
+        );
+    }
+
+    #[test]
+    fn strips_marks_of_a_front_matter_description() {
+        assert_eq!(
+            memory_summary("---\ndescription: \"**Why** it `breaks`\"\n---\nBody\n"),
+            "Why it breaks"
+        );
+    }
+
+    #[test]
+    fn a_block_scalar_description_gives_its_lines() {
+        assert_eq!(
+            memory_summary(
+                "---\nname: x\ndescription: |\n  First line\n  second **line**\ntype: y\n---\nBody\n"
+            ),
+            "First line second line"
+        );
+        assert_eq!(
+            memory_summary("---\ndescription: >-\n  Folded\n  text\n---\nBody\n"),
+            "Folded text"
+        );
+        assert_eq!(
+            memory_summary(
+                "---\nmetadata:\n  description: |-\n    Nested\n    block\n  other: x\n---\nBody\n"
+            ),
+            "Nested block"
+        );
+    }
+
+    #[test]
+    fn a_block_scalar_without_lines_counts_as_no_description() {
+        for indicator in ["|", "|-", ">", ">-", "|+", ">2"] {
+            assert_eq!(
+                memory_summary(&format!(
+                    "---\ndescription: {indicator}\ntype: y\n---\nBody line\n"
+                )),
+                "Body line",
+                "{indicator}"
+            );
+        }
     }
 }

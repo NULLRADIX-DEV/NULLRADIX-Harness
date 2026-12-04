@@ -8,8 +8,8 @@ use nullradix_app::memory::{
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Board, EntrySource, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
-    MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, Timestamp, Validity, Version,
-    memory_summary,
+    MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp, Validity,
+    Version, memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -23,6 +23,10 @@ const EXCERPT_CHARS: i64 = 300;
 const SUMMARY_HEAD_CHARS: i64 = 4096;
 /// Entries one read of the export loads at once.
 const EXPORT_CHUNK: usize = 500;
+/// Trigram tokens a search snippet spans.
+const SNIPPET_TOKENS: u8 = 16;
+/// Letters a snippet spans: each trigram token adds one letter to its first three.
+const SNIPPET_CHARS: usize = SNIPPET_TOKENS as usize + 2;
 
 pub(crate) fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid memory entry {what}"))
@@ -222,7 +226,8 @@ async fn summaries(
         r#"SELECT m.seq AS "seq!: i64", m.id AS "id: Uuid", m.scope,
                m.project_id AS "project_id: Uuid", m.board_id AS "board_id: Uuid", m.kind,
                m.state, m.title, substr(m.body, 1, ?2) AS "excerpt!: String",
-               substr(m.body, 1, ?3) AS "head!: String", m.tags, m.always, m.origin, m.proposed_by, m.source_path, m.valid_from, m.valid_until,
+               substr(m.body, 1, ?3) AS "head!: String", m.tags, m.always, m.origin,
+               m.proposed_by, m.source_path, m.valid_from, m.valid_until,
                m.updated_at, m.version, p.key AS "project_key?"
            FROM json_each(?1) j
            JOIN memory_entries m ON m.seq = j.value
@@ -236,7 +241,7 @@ async fn summaries(
     .await?)
 }
 
-/// The text around the hits of `expression` in the entries of the page.
+/// The text around the hits of `expression`: body first, then title, then tags; no front matter.
 async fn snippets(
     connection: &mut SqliteConnection,
     expression: &str,
@@ -245,19 +250,154 @@ async fn snippets(
     let list = seq_list(seqs);
     let start = MATCH_START.to_string();
     let end = MATCH_END.to_string();
+    let tokens = i64::from(SNIPPET_TOKENS);
     let rows = sqlx::query!(
         r#"SELECT rowid AS "seq!: i64",
-               snippet(memory_search, -1, ?3, ?4, '...', 16) AS "snippet!: String"
+               snippet(memory_search, 0, ?3, ?4, '...', ?5) AS "title!: String",
+               highlight(memory_search, 1, ?3, ?4) AS "body!: String",
+               snippet(memory_search, 2, ?3, ?4, '...', ?5) AS "tags!: String"
            FROM memory_search
            WHERE memory_search MATCH ?1 AND rowid IN (SELECT value FROM json_each(?2))"#,
         expression,
         list,
         start,
         end,
+        tokens,
     )
     .fetch_all(&mut *connection)
     .await?;
-    Ok(rows.into_iter().map(|row| (row.seq, row.snippet)).collect())
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let snippet = body_snippet(&row.body)
+                .or_else(|| marked(row.title))
+                .or_else(|| marked(row.tags))?;
+            Some((row.seq, snippet))
+        })
+        .collect())
+}
+
+/// The text when it holds a hit.
+fn marked(text: String) -> Option<String> {
+    text.contains(MATCH_START).then_some(text)
+}
+
+/// A body hit read from the text after front matter, else from the description; else none.
+fn body_snippet(body: &str) -> Option<String> {
+    // the marks must not hide a fence or a key from the front matter reader
+    let plain = without_marks(body);
+    let (_, plain_rest) = SourceFrontMatter::split(&plain);
+    let rest_at = marked_offset(body, plain.len() - plain_rest.len());
+    let rest = &body[rest_at..];
+    if rest.contains(MATCH_START) {
+        return Some(window(rest));
+    }
+    // a hit in any other front matter line, such as the name, shows nothing
+    let keyed = keys_without_marks(&body[..rest_at]);
+    let (front, _) = SourceFrontMatter::split(&keyed);
+    front
+        .description()
+        .filter(|description| description.contains(MATCH_START))
+        .map(|description| window(&description))
+}
+
+/// The front matter block with no mark in a fence or a key; the values keep their marks.
+fn keys_without_marks(block: &str) -> String {
+    block
+        .split_inclusive('\n')
+        .map(line_without_key_marks)
+        .collect()
+}
+
+/// A line whose fence or key, in the places the front matter reader looks, carries no marks.
+fn line_without_key_marks(line: &str) -> String {
+    let plain = without_marks(line);
+    if matches!(plain.trim_end(), "---" | "...") {
+        return plain;
+    }
+    let Some((key, value)) = line.split_once(':') else {
+        return line.to_owned();
+    };
+    let key_plain = without_marks(key);
+    // only a top level key or an indented `description` is read by key; text of a block is not
+    if key_plain.starts_with(char::is_whitespace) && key_plain.trim() != "description" {
+        return line.to_owned();
+    }
+    // a hit that runs on from the key into the value keeps its mark in the value
+    let open = key.matches(MATCH_START).count() > key.matches(MATCH_END).count();
+    let reopen = if open {
+        MATCH_START.to_string()
+    } else {
+        String::new()
+    };
+    format!("{key_plain}:{reopen}{value}")
+}
+
+fn without_marks(text: &str) -> String {
+    text.chars()
+        .filter(|letter| *letter != MATCH_START && *letter != MATCH_END)
+        .collect()
+}
+
+/// The byte offset in marked text where the text without marks has used `plain` bytes.
+fn marked_offset(marked: &str, plain: usize) -> usize {
+    let mut used = 0;
+    for (at, letter) in marked.char_indices() {
+        let mark = letter == MATCH_START || letter == MATCH_END;
+        if used == plain && letter != MATCH_END {
+            return at;
+        }
+        if !mark {
+            used += letter.len_utf8();
+        }
+    }
+    marked.len()
+}
+
+/// A cut of marked text around its first hit, `SNIPPET_CHARS` letters wide at least.
+fn window(text: &str) -> String {
+    let letters: Vec<char> = text.chars().collect();
+    let visible = |letters: &[char]| {
+        letters
+            .iter()
+            .filter(|letter| **letter != MATCH_START && **letter != MATCH_END)
+            .count()
+    };
+    let Some(start) = letters.iter().position(|letter| *letter == MATCH_START) else {
+        return text.to_owned();
+    };
+    let end = letters[start..]
+        .iter()
+        .position(|letter| *letter == MATCH_END)
+        .map_or(letters.len(), |at| start + at);
+    let hit = visible(&letters[start..end]);
+    let spare = SNIPPET_CHARS.saturating_sub(hit);
+    // the first mark opens the first hit, so every letter before it is plain text
+    let after = visible(&letters[end..]).min(spare - start.min(spare / 2));
+    let before = start.min(spare - after);
+    let limit = before + hit + after;
+    let mut out = String::new();
+    if before < start {
+        out.push_str("...");
+    }
+    let mut open = false;
+    let mut shown = 0;
+    for &letter in &letters[start - before..] {
+        if shown == limit && letter != MATCH_END {
+            if open {
+                out.push(MATCH_END);
+            }
+            out.push_str("...");
+            return out;
+        }
+        match letter {
+            MATCH_START => open = true,
+            MATCH_END => open = false,
+            _ => shown += 1,
+        }
+        out.push(letter);
+    }
+    out
 }
 
 /// The stored columns of an entry, in the order the writes bind them.

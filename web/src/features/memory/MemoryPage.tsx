@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react';
 import { COUNT_CAP, formatCount } from '../../app/layout/navCounts';
 import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
@@ -9,7 +9,14 @@ import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { projectsQuery } from '../projects/queries';
 import { CreateMemoryDialog } from './CreateMemoryDialog';
 import type { MemoryDraft } from './draft';
-import { NO_FILTER, STATES, STATE_LABELS, sameKey, type MemoryFilter } from './filter';
+import {
+  NO_FILTER,
+  STATES,
+  STATE_LABELS,
+  sameKey,
+  searchesAllAreas,
+  type MemoryFilter,
+} from './filter';
 import { MemoryAreas } from './MemoryAreas';
 import { MemoryDetail } from './MemoryDetail';
 import { MemoryFilters } from './MemoryFilters';
@@ -27,7 +34,7 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
 const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
 
 // A field that takes typed text: Escape there is not meant for the page.
-function isTextEntry(target: EventTarget): boolean {
+function isTextEntry(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
@@ -82,12 +89,30 @@ export function MemoryPage() {
     openEntry(null);
   }
 
-  // Escape closes the open entry; a text field, the edit form, a dialog or a menu keeps its own.
-  function onLayoutKeyDown(event: KeyboardEvent<HTMLElement>) {
+  // Down in the search box goes to the first row
+  function enterList(): boolean {
+    const first = list.current?.querySelector<HTMLElement>('[data-memory-id]');
+    first?.focus();
+    return first !== null && first !== undefined;
+  }
+
+  // Escape closes the open entry from anywhere; text fields, the edit form, dialogs keep it
+  const closeOnEscape = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.key !== 'Escape' || entryId === null || event.defaultPrevented) return;
     if (isTextEntry(event.target)) return;
     closeEntry(entryId);
-  }
+  });
+  const entryOpen = entryId !== null;
+  useEffect(() => {
+    if (!entryOpen) return undefined;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      closeOnEscape(event);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [entryOpen]);
 
   // a new entry starts in the scope of the area the person is in
   const initial: Partial<MemoryDraft> =
@@ -113,7 +138,8 @@ export function MemoryPage() {
   }));
   // another area closes the entry of the one before
   function chooseArea(key: string) {
-    const next: MemoryFilter = { ...filter, project: key, board: '' };
+    // an area is a place of its own: choosing one leaves the search over every area
+    const next: MemoryFilter = { ...filter, project: key, board: '', all: false };
     openEntry(null, next);
   }
   return (
@@ -135,17 +161,18 @@ export function MemoryPage() {
         />
       </div>
       <div className="mem-body">
-        <MemoryAreas project={filter.project} state={filter.state} onChoose={chooseArea} />
+        <MemoryAreas
+          project={searchesAllAreas(filter) ? null : filter.project}
+          state={filter.state}
+          onChoose={chooseArea}
+        />
         <div className="mem-main">
           {view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />
           ) : (
             <>
-              <MemoryFilters filter={filter} onChange={setFilter} />
-              <div
-                className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}
-                onKeyDown={onLayoutKeyDown}
-              >
+              <MemoryFilters filter={filter} onChange={setFilter} onEnterList={enterList} />
+              <div className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}>
                 <section
                   ref={list}
                   tabIndex={-1}

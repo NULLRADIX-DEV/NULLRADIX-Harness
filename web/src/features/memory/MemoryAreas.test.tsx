@@ -294,6 +294,76 @@ describe('MemoryPage search in all areas', () => {
     expect(screen.queryByText('General', { selector: '.mem-row-area' })).not.toBeInTheDocument();
   });
 
+  it('shows no area as current and disables the board while it searches every area', async () => {
+    memoryServer({ [`GET ${LIST}`]: hits });
+    renderApp(`/memory?project=ARC&board=${BOARD_ID}&q=hit&all=1`);
+
+    await screen.findByRole('button', { name: /Global hit/ });
+    const areas = within(screen.getByRole('navigation', { name: 'Memory areas' }));
+    for (const area of areas.getAllByRole('button')) {
+      expect(area).not.toHaveAttribute('aria-current');
+      expect(area).not.toHaveClass('on');
+    }
+    expect(screen.getByRole('combobox', { name: 'Board' })).toBeDisabled();
+  });
+
+  it('shows the area and the board again without a search or without the toggle', async () => {
+    memoryServer({ [`GET ${LIST}`]: hits });
+    const user = userEvent.setup();
+    renderApp('/memory?project=ARC&q=hit&all=1');
+
+    await screen.findByRole('button', { name: /Global hit/ });
+    const areas = within(screen.getByRole('navigation', { name: 'Memory areas' }));
+    expect(areas.getByRole('button', { name: /ARC/ })).not.toHaveAttribute('aria-current');
+    await user.click(screen.getByRole('checkbox', { name: 'All areas' }));
+    expect(areas.getByRole('button', { name: /ARC/ })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('combobox', { name: 'Board' })).toBeEnabled();
+  });
+
+  it('leaves the search of every area when an area is chosen, and keeps the words', async () => {
+    const api = memoryServer({ [`GET ${LIST}`]: hits });
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory?q=hit&all=1');
+
+    await screen.findByRole('button', { name: /Global hit/ });
+    const areas = within(screen.getByRole('navigation', { name: 'Memory areas' }));
+    await user.click(await areas.findByRole('button', { name: /ARC/ }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?q=hit&project=ARC');
+    });
+    expect(screen.getByRole('checkbox', { name: 'All areas' })).not.toBeChecked();
+    expect(areas.getByRole('button', { name: /ARC/ })).toHaveAttribute('aria-current', 'page');
+    await waitFor(() => {
+      const sent = params(listRequests(api).at(-1));
+      expect(sent.get('project')).toBe('ARC');
+      expect(sent.get('q')).toBe('hit');
+    });
+  });
+
+  it('keeps the list when the toggle or a blank changes nothing the daemon is asked', async () => {
+    const api = memoryServer();
+    const user = userEvent.setup();
+    const { router, queryClient } = renderApp('/memory');
+
+    await screen.findByRole('button', { name: /Use pnpm/ });
+    const asked = listRequests(api).length;
+    // no words: the toggle changes nothing
+    await user.click(screen.getByRole('checkbox', { name: 'All areas' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('all=1');
+    });
+    expect(screen.getByRole('button', { name: /Use pnpm/ })).toBeInTheDocument();
+    // a blank is no search either
+    await user.type(screen.getByRole('searchbox', { name: 'Search memory' }), ' ');
+    await waitFor(() => {
+      expect(router.state.location.search).toMatch(/q=(\+|%20)/);
+    });
+    expect(screen.getByRole('button', { name: /Use pnpm/ })).toBeInTheDocument();
+    expect(listRequests(api)).toHaveLength(asked);
+    expect(queryClient.getQueryCache().findAll({ queryKey: memoryKeys.lists() })).toHaveLength(1);
+  });
+
   it('keeps the toggle in the address and clears it with the filters', async () => {
     memoryServer({ [`GET ${LIST}`]: hits });
     const user = userEvent.setup();

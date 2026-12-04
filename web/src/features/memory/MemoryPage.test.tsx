@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { json, problem } from '../../test/fakeApi';
@@ -15,6 +15,7 @@ import {
 } from '../../test/memoryServer';
 import { renderApp } from '../../test/renderApp';
 import { choose } from '../../test/select';
+import { memoryKeys } from './queries';
 
 // the list requests, not the count of proposals the page asks for as well
 function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
@@ -186,6 +187,66 @@ describe('MemoryPage list', () => {
     // an entry on both pages is listed once
     expect(screen.getAllByRole('button', { name: /Use pnpm/ })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a live change that arrives while the further pages still load', async () => {
+    let title = 'Old title';
+    let slow = true;
+    let holding = false;
+    let release: (() => void) | null = null;
+    const api = memoryServer({
+      [`GET ${LIST}`]: (request) => {
+        const before = params(request).get('before');
+        if (before === 'c2') {
+          // the first request for the last page stays open, as a slow page does
+          if (slow) {
+            slow = false;
+            return new Promise<Response>(() => undefined);
+          }
+          return page([summary({ id: 'p3', title: 'Third page' })]);
+        }
+        if (before === 'c1') return page([summary({ id: 'p2', title: 'Second page' })], 'c2');
+        const first = page([summary({ id: 'p1', title })], 'c1');
+        // the refetch of the first page answers when the test lets it
+        return holding
+          ? new Promise<Response>((resolve) => {
+              release = () => {
+                resolve(first);
+              };
+            })
+          : first;
+      },
+    });
+    const { queryClient } = renderApp('/memory');
+
+    await screen.findByRole('button', { name: /Old title/ });
+    await waitFor(() => {
+      expect(
+        listRequests(api).filter((request) => params(request).get('before') === 'c2'),
+      ).toHaveLength(1);
+    });
+    title = 'New title';
+    holding = true;
+    await act(async () => {
+      void queryClient.invalidateQueries({ queryKey: memoryKeys.all });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(release).not.toBeNull();
+    });
+    // the page is idle and has more to load while the refetch runs: it must not start another
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    holding = false;
+    await act(async () => {
+      release?.();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByRole('button', { name: /New title/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Third page/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Old title/ })).not.toBeInTheDocument();
   });
 
   it('says why the list failed and tries again', async () => {
@@ -442,16 +503,89 @@ describe('MemoryPage entry', () => {
     expect(rule).toHaveFocus();
   });
 
-  it('leaves the search alone: keys typed there do not move between rows', async () => {
-    memoryServer();
+  it('goes from the search box to the first row with Down, and letters stay in the box', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([summary(), summary({ id: OTHER_ID, title: 'Keep PRs small', kind: 'experience' })]),
+    });
     const user = userEvent.setup();
     renderApp('/memory');
 
-    const row = await screen.findByRole('button', { name: /Use pnpm/ });
+    const first = await screen.findByRole('button', { name: /Use pnpm/ });
     const search = screen.getByRole('searchbox', { name: 'Search memory' });
-    await user.type(search, 'f{ArrowDown}');
+    await user.type(search, 'fo');
     expect(search).toHaveFocus();
-    expect(row).not.toHaveFocus();
+    expect(search).toHaveValue('fo');
+    expect(first).not.toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(first).toHaveFocus();
+    expect(search).toHaveValue('fo');
+    // from there the arrow keys walk the rows as before
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Keep PRs small/ })).toHaveFocus();
+  });
+
+  it('keeps Down in the search box when the list has no row', async () => {
+    memoryServer({ [`GET ${LIST}`]: () => page([]) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    await screen.findByText('No active entries.');
+    const search = screen.getByRole('searchbox', { name: 'Search memory' });
+    await user.type(search, 'a');
+    // with no row to go to the key is left unhandled, for the box to do what it does
+    expect(fireEvent.keyDown(search, { key: 'ArrowDown' })).toBe(true);
+    expect(search).toHaveFocus();
+  });
+
+  it('has one tab stop in the list: the open row, else the first', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ id: 'k1', title: 'Fact one', kind: 'knowledge' }),
+          summary({ id: 'k2', title: 'Fact two', kind: 'knowledge' }),
+          summary({ id: 'r1', title: 'A rule', kind: 'rule' }),
+        ]),
+      ['GET /api/v1/memory/k2']: () => json(200, entry({ id: 'k2', title: 'Fact two' })),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    const rows = async () => {
+      await screen.findByRole('button', { name: /Fact one/ });
+      return screen.getAllByRole('button', { name: /Fact|A rule/ });
+    };
+    // the first row in display order: the rules come first
+    expect((await rows()).map((row) => row.getAttribute('tabindex'))).toEqual(['0', '-1', '-1']);
+    expect(screen.getByRole('button', { name: /A rule/ })).toHaveAttribute('tabindex', '0');
+
+    // Tab and Shift+Tab pass the list on one row
+    const stops = new Set<string>();
+    const note = () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.dataset['memoryId'] !== undefined) {
+        stops.add(active.dataset['memoryId']);
+      }
+    };
+    screen.getByRole('searchbox', { name: 'Search memory' }).focus();
+    for (let step = 0; step < 30; step += 1) {
+      await user.tab();
+      note();
+    }
+    for (let step = 0; step < 30; step += 1) {
+      await user.tab({ shift: true });
+      note();
+    }
+    expect([...stops]).toEqual(['r1']);
+
+    // the open entry is the stop, wherever it stands
+    await user.click(screen.getByRole('button', { name: /Fact two/ }));
+    await screen.findByRole('article', { name: /Fact two/ });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Fact two/ })).toHaveAttribute('tabindex', '0');
+    });
+    expect(screen.getByRole('button', { name: /Fact one/ })).toHaveAttribute('tabindex', '-1');
+    expect(screen.getByRole('button', { name: /A rule/ })).toHaveAttribute('tabindex', '-1');
   });
 
   it('closes the entry on Escape and returns the focus to its row', async () => {
@@ -469,6 +603,60 @@ describe('MemoryPage entry', () => {
     });
     expect(router.state.location.search).not.toContain('entry=');
     expect(screen.getByRole('button', { name: /Use pnpm/ })).toHaveFocus();
+  });
+
+  it('closes the entry on Escape when the focus is on the page after a click on the text', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    const detail = within(await screen.findByRole('article', { name: /Use pnpm/ }));
+    // text that takes no focus: the click moves the focus to the body
+    await user.click(await detail.findByText('install before anything else.', { exact: false }));
+    expect(document.body).toHaveFocus();
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('entry=');
+    });
+    expect(screen.queryByRole('article', { name: /Use pnpm/ })).not.toBeInTheDocument();
+  });
+
+  it('closes the entry once on Escape', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: /Use pnpm/ }));
+    await screen.findByRole('article', { name: /Use pnpm/ });
+    const navigations: string[] = [];
+    const stop = router.subscribe((state) => {
+      navigations.push(state.location.search);
+    });
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('entry=');
+    });
+    stop();
+    // a second handler for the same key would close it twice
+    expect(navigations.filter((search) => !search.includes('entry='))).toHaveLength(1);
+  });
+
+  it('keeps the entry open when Escape is pressed in the search box', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await screen.findByRole('article', { name: /Use pnpm/ });
+    const search = screen.getByRole('searchbox', { name: 'Search memory' });
+    await user.click(search);
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('article', { name: /Use pnpm/ })).toBeInTheDocument();
+    // with a word typed the key clears it first, still without closing the entry
+    await user.type(search, 'abc');
+    await user.keyboard('{Escape}');
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('article', { name: /Use pnpm/ })).toBeInTheDocument();
   });
 
   it('opens an entry with its Markdown body and goes to it from the address', async () => {

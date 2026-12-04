@@ -8,11 +8,14 @@ import { Snippet, snippetParts } from './snippet';
 export function MemoryRow({
   entry,
   selected,
+  tabStop,
   showArea,
   onOpen,
 }: {
   entry: MemorySummary;
   selected: boolean;
+  // the one row of the list Tab stops on; the arrow keys reach the others
+  tabStop: boolean;
   // names the area of the entry, for a list that spans several
   showArea: boolean;
   onOpen: (id: string) => void;
@@ -34,6 +37,7 @@ export function MemoryRow({
       <button
         type="button"
         data-memory-id={entry.id}
+        tabIndex={tabStop ? 0 : -1}
         className={['mem-row-button', selected ? 'on' : '', entry.always ? 'always' : '']
           .filter(Boolean)
           .join(' ')}

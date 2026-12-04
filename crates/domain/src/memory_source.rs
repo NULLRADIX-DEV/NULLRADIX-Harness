@@ -331,10 +331,10 @@ impl<'a> SourceFrontMatter<'a> {
         (Self::default(), text)
     }
 
-    /// The first unquoted or quoted value of `key`; blank values count as none.
+    /// The unquoted or quoted value of `key`, or a block scalar's lines as one; blank is none.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<String> {
-        self.lines.iter().find_map(|line| {
+        self.lines.iter().enumerate().find_map(|(at, line)| {
             if is_nested_or_skipped(line) {
                 return None;
             }
@@ -342,7 +342,7 @@ impl<'a> SourceFrontMatter<'a> {
             if name.trim() != key {
                 return None;
             }
-            clean_value(value)
+            self.value_at(at, value, 0)
         })
     }
 
@@ -351,7 +351,7 @@ impl<'a> SourceFrontMatter<'a> {
     pub fn get_under(&self, parent: &str, key: &str) -> Option<String> {
         let mut inside = false;
         let mut indent: Option<usize> = None;
-        for line in &self.lines {
+        for (at, line) in self.lines.iter().enumerate() {
             if line.trim_start().is_empty() || line.trim_start().starts_with('#') {
                 continue;
             }
@@ -366,23 +366,59 @@ impl<'a> SourceFrontMatter<'a> {
             if !inside {
                 continue;
             }
-            let width = line.len() - line.trim_start().len();
+            let width = indent_of(line);
             if *indent.get_or_insert(width) != width {
                 continue;
             }
             if let Some((name, value)) = line.trim_start().split_once(':')
                 && name.trim() == key
             {
-                return clean_value(value);
+                return self.value_at(at, value, width);
             }
         }
         None
+    }
+
+    /// The `description`, at the top level or under `metadata`.
+    #[must_use]
+    pub fn description(&self) -> Option<String> {
+        self.get("description")
+            .or_else(|| self.get_under("metadata", "description"))
+    }
+
+    /// The value after the colon of line `at`, or the block it opens.
+    fn value_at(&self, at: usize, value: &str, indent: usize) -> Option<String> {
+        if is_block_indicator(value.trim()) {
+            return block_text(&self.lines[at + 1..], indent);
+        }
+        clean_value(value)
     }
 }
 
 /// Whether a front matter line is indented, a comment or a list item.
 fn is_nested_or_skipped(line: &str) -> bool {
     line.starts_with(|letter: char| letter.is_whitespace() || letter == '#' || letter == '-')
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Whether a value opens a block scalar: `|` or `>` with an optional chomping or indent mark.
+fn is_block_indicator(value: &str) -> bool {
+    let mut letters = value.chars();
+    matches!(letters.next(), Some('|' | '>'))
+        && letters.all(|letter| matches!(letter, '+' | '-' | '0'..='9'))
+}
+
+/// The lines below a block scalar key, indented deeper than it, as one line of text.
+fn block_text(following: &[&str], indent: usize) -> Option<String> {
+    let words: Vec<&str> = following
+        .iter()
+        .take_while(|line| line.trim().is_empty() || indent_of(line) > indent)
+        .flat_map(|line| line.split_whitespace())
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 /// The value without surrounding quotes; none when it is blank.
@@ -785,6 +821,17 @@ mod tests {
         assert_eq!(front.get("description").as_deref(), Some("Quoted: text"));
         assert_eq!(front.get("item"), None);
         assert_eq!(front.get("missing"), None);
+    }
+
+    #[test]
+    fn a_block_scalar_value_is_its_indented_lines_as_one_line() {
+        let text = "---\nname: |\n  Two\n\n   words\ndescription: >-\n  Folded\ntype: x\nempty: |\nlast: y\n---\n";
+        let (front, _) = SourceFrontMatter::split(text);
+        assert_eq!(front.get("name").as_deref(), Some("Two words"));
+        assert_eq!(front.get("description").as_deref(), Some("Folded"));
+        assert_eq!(front.get("type").as_deref(), Some("x"));
+        assert_eq!(front.get("empty"), None);
+        assert_eq!(front.get("last").as_deref(), Some("y"));
     }
 
     #[test]
