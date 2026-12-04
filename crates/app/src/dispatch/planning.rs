@@ -148,18 +148,19 @@ impl PlanningRuns {
     pub async fn start_manual(&self, key: &str) -> Result<Run, AppError> {
         self.parts
             .pass
-            .exclusive(|| async {
-                let config = self.parts.config.get().await?.config;
-                let now = self.parts.clock.now();
-                let state = self.parts.state.get().await?;
-                if state.paused_until(now).is_some() {
-                    return Err(paused(String::from(
-                        "the dispatcher is paused - resume it or wait for the pause to end",
-                    )));
-                }
-                self.start(key, PlanTrigger::Manual, &config).await
-            })
+            .exclusive(|| self.start_manual_locked(key))
             .await
+    }
+
+    /// [`Self::start_manual`] for a caller already holding the exclusive section of the pass.
+    pub(crate) async fn start_manual_locked(&self, key: &str) -> Result<Run, AppError> {
+        let config = self.parts.config.get().await?.config;
+        let now = self.parts.clock.now();
+        let state = self.parts.state.get().await?;
+        if state.paused_until(now).is_some() {
+            return Err(super::control::dispatcher_paused());
+        }
+        self.start(key, PlanTrigger::Manual, &config).await
     }
 
     /// Plan runs under way or waiting for their evaluation.

@@ -14384,6 +14384,103 @@
           }
         }
       }
+    },
+    "/api/v1/tickets/{ticketKey}/work-runs": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "start_work_run",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The work run, or none while the worktree setup runs; progress arrives as events",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the run; sent only when the run exists"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkStartDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: tokens and agents may not start work by hand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`work-not-ready`: the ticket is not planned or lacks a plan, handbook or acceptance, or its board has no repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`work-start-failed`: the runner could not start it or the daemon shuts down",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -26333,6 +26430,30 @@
           },
           "state": {
             "type": "string"
+          }
+        }
+      },
+      "WorkStartDto": {
+        "type": "object",
+        "description": "How the work of a ticket began; a setup that runs first leaves no run yet.",
+        "required": [
+          "settingUp"
+        ],
+        "properties": {
+          "run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunDto",
+                "description": "The work run; none while the setup of the worktree runs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settingUp": {
+            "type": "boolean",
+            "description": "The setup commands run first, and the run starts when they succeed."
           }
         }
       },

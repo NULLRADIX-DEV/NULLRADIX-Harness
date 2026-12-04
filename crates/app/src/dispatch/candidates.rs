@@ -90,6 +90,16 @@ impl Candidates {
         config: &DispatcherConfig,
         only: Option<Id<Board>>,
     ) -> Result<Vec<Candidate>, AppError> {
+        self.scan_as(config, only, ReadinessMode::Dispatcher).await
+    }
+
+    /// Like [`Self::scan`], with readiness judged for whoever starts the run.
+    pub async fn scan_as(
+        &self,
+        config: &DispatcherConfig,
+        only: Option<Id<Board>>,
+        mode: ReadinessMode,
+    ) -> Result<Vec<Candidate>, AppError> {
         let boards = self.boards.list(None).await?;
         let views = self.tickets.list(&TicketFilter::default()).await?;
         let merged: HashMap<&TicketKey, bool> = views
@@ -148,7 +158,7 @@ impl Candidates {
                     repository: fact.clone(),
                 };
                 found.push(Candidate {
-                    not_ready: not_ready(config, &facts, ReadinessMode::Dispatcher),
+                    not_ready: not_ready(config, &facts, mode),
                     view: view.clone(),
                     board: board.id(),
                     root: root.clone(),
@@ -163,9 +173,10 @@ impl Candidates {
         &self,
         config: &DispatcherConfig,
         key: &TicketKey,
+        mode: ReadinessMode,
     ) -> Result<Option<Candidate>, AppError> {
         Ok(self
-            .scan(config, None)
+            .scan_as(config, None, mode)
             .await?
             .into_iter()
             .find(|candidate| candidate.key() == key))
