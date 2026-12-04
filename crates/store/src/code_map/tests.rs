@@ -648,6 +648,10 @@ async fn the_lookups_the_tools_make_use_their_indexes() {
             "sqlite_autoindex_code_files_1",
         ),
         (
+            "SELECT id FROM code_files WHERE index_id = 1 AND path >= 'src/' AND path < 'src0'",
+            "sqlite_autoindex_code_files_1",
+        ),
+        (
             "UPDATE code_edges SET to_symbol = j.symbol, resolution = j.resolution
              FROM (SELECT json_extract(value, '$[0]') AS edge, json_extract(value, '$[1]') AS symbol,
                           json_extract(value, '$[2]') AS resolution FROM json_each('[]')) AS j
@@ -810,4 +814,696 @@ async fn both_directions_at_depth_two_keep_what_leaves_apart_from_what_arrives()
             "2 app::c::leaf>top",
         ]
     );
+}
+
+fn placed(
+    kind: SymbolKind,
+    name: &str,
+    qualified: &str,
+    parent: Option<usize>,
+    lines: (u32, u32),
+) -> ParsedSymbol {
+    ParsedSymbol {
+        start_line: lines.0,
+        end_line: lines.1,
+        signature: format!("{} {name}", kind.as_str()),
+        ..symbol(kind, name, qualified, parent)
+    }
+}
+
+fn with_language(mut file: IndexedFile, language: CodeLanguage) -> IndexedFile {
+    file.language = language;
+    file
+}
+
+/// A small repository: `src/api`, `src/app`, `src/app/store`, the neighbours `src-extra`, `src0`.
+fn tree() -> Vec<IndexedFile> {
+    let mut all = tree_callers();
+    all.extend(tree_services());
+    all
+}
+
+/// The file at the root and the two that call the service.
+fn tree_callers() -> Vec<IndexedFile> {
+    vec![
+        file(
+            "main.rs",
+            vec![placed(
+                SymbolKind::Module,
+                "main",
+                "app::main",
+                None,
+                (1, 9),
+            )],
+            Vec::new(),
+        ),
+        file(
+            "src/api/routes.rs",
+            vec![
+                placed(
+                    SymbolKind::Module,
+                    "routes",
+                    "app::api::routes",
+                    None,
+                    (1, 40),
+                ),
+                placed(
+                    SymbolKind::Function,
+                    "handle",
+                    "app::api::routes::handle",
+                    Some(0),
+                    (5, 20),
+                ),
+            ],
+            vec![
+                call(1, "run", Some("app::app::service::Service::run"), 7),
+                // a call on a receiver of unknown type: only its bare name is known
+                call(1, "run", None, 9),
+                call(1, "tokio::spawn", None, 11),
+                call(1, "nowhere", Some("nowhere::gone"), 12),
+            ],
+        ),
+        file(
+            "src/api/auth.rs",
+            vec![
+                placed(SymbolKind::Module, "auth", "app::api::auth", None, (1, 30)),
+                placed(
+                    SymbolKind::Function,
+                    "check",
+                    "app::api::auth::check",
+                    Some(0),
+                    (3, 12),
+                ),
+            ],
+            vec![call(1, "run", Some("app::app::service::Service::run"), 6)],
+        ),
+    ]
+}
+
+/// The service and its store, and the folders next to `src`.
+fn tree_services() -> Vec<IndexedFile> {
+    vec![
+        file(
+            "src/app/service.rs",
+            vec![
+                placed(
+                    SymbolKind::Module,
+                    "service",
+                    "app::app::service",
+                    None,
+                    (1, 60),
+                ),
+                placed(
+                    SymbolKind::Struct,
+                    "Service",
+                    "app::app::service::Service",
+                    Some(0),
+                    (3, 50),
+                ),
+                placed(
+                    SymbolKind::Method,
+                    "run",
+                    "app::app::service::Service::run",
+                    Some(1),
+                    (10, 30),
+                ),
+            ],
+            vec![
+                call(2, "get", Some("app::app::store::db::get"), 14),
+                call(2, "push", None, 16),
+            ],
+        ),
+        file(
+            "src/app/store/db.rs",
+            vec![
+                placed(
+                    SymbolKind::Module,
+                    "db",
+                    "app::app::store::db",
+                    None,
+                    (1, 20),
+                ),
+                placed(
+                    SymbolKind::Function,
+                    "get",
+                    "app::app::store::db::get",
+                    Some(0),
+                    (4, 8),
+                ),
+            ],
+            Vec::new(),
+        ),
+        file(
+            "src-extra/lib.rs",
+            vec![placed(
+                SymbolKind::Module,
+                "lib",
+                "app::extra",
+                None,
+                (1, 2),
+            )],
+            Vec::new(),
+        ),
+        with_language(
+            file(
+                "src0/x.py",
+                vec![placed(SymbolKind::Module, "x", "app.x", None, (1, 2))],
+                Vec::new(),
+            ),
+            CodeLanguage::Python,
+        ),
+    ]
+}
+
+async fn mapped() -> (Store, CodeIndexId) {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let index = index(&store, repository).await.id();
+    store.replace_files(index, &[], &tree()).await.unwrap();
+    resolve(&store, index).await;
+    (store, index)
+}
+
+mod views {
+    use nullradix_app::code_query::CodeViewRepository;
+    use nullradix_domain::{EdgeEnd, EntryKind, ModuleLink, SymbolLookup};
+
+    use super::*;
+
+    fn named(text: &str) -> SymbolLookup {
+        SymbolLookup::Named(text.to_owned())
+    }
+
+    async fn qualified(
+        store: &Store,
+        index: CodeIndexId,
+        lookup: &SymbolLookup,
+        limit: u32,
+    ) -> Vec<String> {
+        store
+            .lookup(index, lookup, limit)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|symbol| symbol.site.qualified_name)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_lookup_names_exact_names_qualified_names_and_places_only() {
+        let (store, index) = mapped().await;
+        // a name, of three characters or more through the trigram index and below it by scan
+        assert_eq!(
+            qualified(&store, index, &named("get"), 10).await,
+            vec!["app::app::store::db::get"]
+        );
+        assert_eq!(
+            qualified(&store, index, &named("db"), 10).await,
+            vec!["app::app::store::db"]
+        );
+        // a part of a name is no name
+        assert!(qualified(&store, index, &named("ge"), 10).await.is_empty());
+        assert!(
+            qualified(&store, index, &named("rout"), 10)
+                .await
+                .is_empty()
+        );
+        assert_eq!(
+            qualified(&store, index, &named("app::api::auth::check"), 10).await,
+            vec!["app::api::auth::check"]
+        );
+        // text with a meaning in the search syntax is text
+        assert!(
+            qualified(&store, index, &named("run\" OR get"), 10)
+                .await
+                .is_empty()
+        );
+        let at = |path: &str, line: u32| SymbolLookup::At {
+            path: path.to_owned(),
+            line,
+        };
+        assert_eq!(
+            qualified(&store, index, &at("src/app/service.rs", 10), 10).await,
+            vec!["app::app::service::Service::run"]
+        );
+        assert!(
+            qualified(&store, index, &at("src/app/service.rs", 11), 10)
+                .await
+                .is_empty()
+        );
+        assert!(
+            qualified(&store, index, &at("nothing.rs", 1), 10)
+                .await
+                .is_empty()
+        );
+        let found = store.lookup(index, &named("run"), 10).await.unwrap();
+        assert_eq!((found[0].site.line, found[0].end_line), (10, 30));
+        assert_eq!(found[0].signature, "method run");
+    }
+
+    #[tokio::test]
+    async fn a_lookup_is_bounded_and_puts_the_qualified_match_first() {
+        let (store, index) = mapped().await;
+        let twin = |path: &str, qualified: &str| {
+            file(
+                path,
+                vec![placed(SymbolKind::Function, "dup", qualified, None, (1, 2))],
+                Vec::new(),
+            )
+        };
+        store
+            .replace_files(
+                index,
+                &[],
+                &[twin("a.rs", "app::a::dup"), twin("b.rs", "dup")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            qualified(&store, index, &named("dup"), 10).await,
+            vec!["dup", "app::a::dup"]
+        );
+        assert_eq!(
+            qualified(&store, index, &named("dup"), 1).await,
+            vec!["dup"]
+        );
+    }
+
+    #[tokio::test]
+    async fn name_only_callers_are_kept_apart_from_exact_ones() {
+        let (store, index) = mapped().await;
+        let run = symbol_id(&store, index, "app::app::service::Service::run").await;
+        let exact = store
+            .dependencies(
+                index,
+                &DepsQuery::parse(run, Direction::In, vec![EdgeKind::Calls], None, None).unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut callers: Vec<_> = exact
+            .iter()
+            .map(|dependency| (dependency.from.qualified_name.as_str(), dependency.end))
+            .collect();
+        callers.sort_unstable_by_key(|(name, _)| *name);
+        assert_eq!(
+            callers,
+            vec![
+                ("app::api::auth::check", EdgeEnd::Symbol),
+                ("app::api::routes::handle", EdgeEnd::Symbol)
+            ]
+        );
+        // the call on an unknown receiver is a caller of nobody and is read on its own
+        assert!(exact.iter().all(|dependency| dependency.line != 9));
+        let name_only = store.name_only_callers(index, "run", 10).await.unwrap();
+        assert_eq!(name_only.len(), 1);
+        let caller = &name_only[0];
+        assert_eq!(caller.from.qualified_name, "app::api::routes::handle");
+        assert_eq!(
+            (caller.from.path.as_str(), caller.line),
+            ("src/api/routes.rs", 9)
+        );
+        assert_eq!(caller.end, EdgeEnd::NameOnly);
+        assert!(caller.to.is_none() && caller.resolution.is_none());
+        assert_eq!(caller.kind, EdgeKind::Calls);
+        assert!(
+            store
+                .name_only_callers(index, "nothing", 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // an outside path is no method call of that name
+        assert!(
+            store
+                .name_only_callers(index, "tokio::spawn", 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn name_only_callers_are_bounded() {
+        let (store, index) = mapped().await;
+        let many: Vec<_> = (0..5).map(|at| call(1, "run", None, 20 + at)).collect();
+        let user = file(
+            "src/api/many.rs",
+            vec![
+                placed(SymbolKind::Module, "many", "app::api::many", None, (1, 40)),
+                placed(
+                    SymbolKind::Function,
+                    "go",
+                    "app::api::many::go",
+                    Some(0),
+                    (2, 30),
+                ),
+            ],
+            many,
+        );
+        store.replace_files(index, &[], &[user]).await.unwrap();
+        assert_eq!(
+            store
+                .name_only_callers(index, "run", 3)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            store
+                .name_only_callers(index, "run", 10)
+                .await
+                .unwrap()
+                .len(),
+            6
+        );
+    }
+
+    #[tokio::test]
+    async fn what_a_symbol_refers_to_says_where_each_reference_ends() {
+        let (store, index) = mapped().await;
+        let handle = symbol_id(&store, index, "app::api::routes::handle").await;
+        let out = store
+            .dependencies(
+                index,
+                &DepsQuery::parse(handle, Direction::Out, Vec::new(), None, None).unwrap(),
+            )
+            .await
+            .unwrap();
+        let ends: Vec<(&str, EdgeEnd, Option<Resolution>)> = out
+            .iter()
+            .map(|dependency| {
+                (
+                    dependency.target_name.as_str(),
+                    dependency.end,
+                    dependency.resolution,
+                )
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            vec![
+                ("run", EdgeEnd::Symbol, Some(Resolution::Exact)),
+                ("run", EdgeEnd::NameOnly, None),
+                ("tokio::spawn", EdgeEnd::External, None),
+                ("nowhere", EdgeEnd::Unmatched, None),
+            ]
+        );
+        assert!(out[0].to.is_some());
+        assert!(out[1..].iter().all(|dependency| dependency.to.is_none()));
+    }
+
+    #[tokio::test]
+    async fn a_reference_found_by_name_is_marked_so() {
+        let store = Store::in_memory().await.unwrap();
+        let repository = repository(&store, 1).await;
+        let index = index(&store, repository).await.id();
+        let user = file(
+            "u.rs",
+            vec![
+                symbol(SymbolKind::Module, "u", "app::u", None),
+                symbol(SymbolKind::Function, "run", "app::u::run", Some(0)),
+            ],
+            vec![call(1, "helper", Some("app::u::helper"), 2)],
+        );
+        let helper = file(
+            "h.rs",
+            vec![
+                symbol(SymbolKind::Module, "h", "app::h", None),
+                symbol(SymbolKind::Function, "helper", "app::h::helper", Some(0)),
+            ],
+            Vec::new(),
+        );
+        store
+            .replace_files(index, &[], &[user, helper])
+            .await
+            .unwrap();
+        resolve(&store, index).await;
+        let run = symbol_id(&store, index, "app::u::run").await;
+        let out = store
+            .dependencies(
+                index,
+                &DepsQuery::parse(run, Direction::Out, Vec::new(), None, None).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out[0].resolution, Some(Resolution::ByName));
+        assert_eq!(out[0].end, EdgeEnd::Symbol);
+    }
+
+    #[tokio::test]
+    async fn modules_are_the_folders_with_their_files_and_symbols_in_name_order() {
+        let (store, index) = mapped().await;
+        let all = store.modules(index, None, 50).await.unwrap();
+        let rows: Vec<(&str, u64, u64)> = all
+            .iter()
+            .map(|module| (module.folder.as_str(), module.files, module.symbols))
+            .collect();
+        // src holds no file of its own, so it is no module
+        assert_eq!(
+            rows,
+            vec![
+                (".", 1, 1),
+                ("src-extra", 1, 1),
+                ("src/api", 2, 4),
+                ("src/app", 1, 3),
+                ("src/app/store", 1, 2),
+                ("src0", 1, 1),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn modules_come_in_pages_after_a_folder() {
+        let (store, index) = mapped().await;
+        let first = store.modules(index, None, 2).await.unwrap();
+        assert_eq!(first.len(), 2);
+        let after = first.last().unwrap().folder.clone();
+        let rest = store.modules(index, Some(&after), 50).await.unwrap();
+        assert_eq!(first.len() + rest.len(), 6);
+        assert!(rest.iter().all(|module| module.folder > after));
+        assert!(
+            store
+                .modules(index, Some("zzz"), 50)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    fn link(from: &str, to: &str, edges: u64) -> ModuleLink {
+        ModuleLink {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            edges,
+        }
+    }
+
+    #[tokio::test]
+    async fn modules_link_by_exact_references_between_folders_only() {
+        let (store, index) = mapped().await;
+        let folders = vec![
+            "src/api".to_owned(),
+            "src/app".to_owned(),
+            "src0".to_owned(),
+        ];
+        let links = store.module_links(index, &folders, 8).await.unwrap();
+        // calls from src/api into src/app and from src/app into its store; the rest lead nowhere
+        assert_eq!(
+            links,
+            vec![
+                link("src/api", "src/app", 2),
+                link("src/app", "src/app/store", 1)
+            ]
+        );
+        assert!(store.module_links(index, &[], 8).await.unwrap().is_empty());
+        assert!(
+            store
+                .module_links(index, &["src/app/store".to_owned()], 8)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reference_found_only_by_name_makes_no_link_between_folders() {
+        let (store, index) = mapped().await;
+        // the module named in the path exists, the item does not: only its name finds the target
+        let guess = file(
+            "src/api/guess.rs",
+            vec![
+                placed(SymbolKind::Module, "guess", "app::api::guess", None, (1, 9)),
+                placed(
+                    SymbolKind::Function,
+                    "try_it",
+                    "app::api::guess::try_it",
+                    Some(0),
+                    (2, 8),
+                ),
+            ],
+            vec![call(1, "get", Some("app::api::auth::get"), 5)],
+        );
+        store.replace_files(index, &[], &[guess]).await.unwrap();
+        resolve(&store, index).await;
+        let try_it = symbol_id(&store, index, "app::api::guess::try_it").await;
+        let out = store
+            .dependencies(
+                index,
+                &DepsQuery::parse(try_it, Direction::Out, Vec::new(), None, None).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out[0].resolution, Some(Resolution::ByName));
+        assert_eq!(
+            out[0].to.as_ref().unwrap().qualified_name,
+            "app::app::store::db::get"
+        );
+        let links = store
+            .module_links(index, &["src/api".to_owned()], 8)
+            .await
+            .unwrap();
+        assert_eq!(links, vec![link("src/api", "src/app", 2)]);
+    }
+
+    #[tokio::test]
+    async fn module_links_keep_the_most_referred_to_folders_within_the_limit() {
+        let (store, index) = mapped().await;
+        let reach = file(
+            "src/api/more.rs",
+            vec![
+                placed(SymbolKind::Module, "more", "app::api::more", None, (1, 9)),
+                placed(
+                    SymbolKind::Function,
+                    "go",
+                    "app::api::more::go",
+                    Some(0),
+                    (2, 8),
+                ),
+            ],
+            vec![call(1, "get", Some("app::app::store::db::get"), 5)],
+        );
+        store.replace_files(index, &[], &[reach]).await.unwrap();
+        resolve(&store, index).await;
+        let folders = vec!["src/api".to_owned()];
+        let both = store.module_links(index, &folders, 8).await.unwrap();
+        assert_eq!(
+            both,
+            vec![
+                link("src/api", "src/app", 2),
+                link("src/api", "src/app/store", 1)
+            ]
+        );
+        let top = store.module_links(index, &folders, 1).await.unwrap();
+        assert_eq!(top, vec![link("src/api", "src/app", 2)]);
+    }
+
+    #[tokio::test]
+    async fn the_symbols_of_a_file_come_by_position_with_their_parents() {
+        let (store, index) = mapped().await;
+        let symbols = store
+            .file_symbols(index, "src/app/service.rs", 100)
+            .await
+            .unwrap()
+            .unwrap();
+        let names: Vec<(&str, u32)> = symbols
+            .iter()
+            .map(|symbol| (symbol.name.as_str(), symbol.start_line))
+            .collect();
+        assert_eq!(names, vec![("service", 1), ("Service", 3), ("run", 10)]);
+        assert_eq!(symbols[0].parent, None);
+        assert_eq!(symbols[1].parent, Some(symbols[0].id));
+        assert_eq!(symbols[2].parent, Some(symbols[1].id));
+        assert_eq!(symbols[2].end_line, 30);
+        assert_eq!(symbols[2].kind, SymbolKind::Method);
+        assert_eq!(symbols[2].signature, "method run");
+        let cut = store
+            .file_symbols(index, "src/app/service.rs", 2)
+            .await
+            .unwrap();
+        assert_eq!(cut.unwrap().len(), 2);
+        // a file the map does not hold is told from a file without symbols
+        assert_eq!(
+            store.file_symbols(index, "src/app", 100).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            store.file_symbols(index, "nothing.rs", 100).await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_folder_lists_its_files_and_the_folders_below_it() {
+        let (store, index) = mapped().await;
+        let src = store.folder_entries(index, "src", None, 50).await.unwrap();
+        let rows: Vec<(&str, bool, u64, u64)> = src
+            .iter()
+            .map(|entry| {
+                (
+                    entry.name.as_str(),
+                    entry.kind == EntryKind::Folder,
+                    entry.files,
+                    entry.symbols,
+                )
+            })
+            .collect();
+        // src-extra and src0 are other folders, not parts of src
+        assert_eq!(rows, vec![("api", true, 2, 4), ("app", true, 2, 5)]);
+        let api = store
+            .folder_entries(index, "src/api", None, 50)
+            .await
+            .unwrap();
+        let names: Vec<_> = api.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["auth.rs", "routes.rs"]);
+        assert_eq!(api[0].kind, EntryKind::File(CodeLanguage::Rust));
+        assert_eq!((api[0].files, api[0].symbols), (1, 2));
+        let root = store.folder_entries(index, ".", None, 50).await.unwrap();
+        let names: Vec<_> = root.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["main.rs", "src", "src-extra", "src0"]);
+        // a folder holding one file is still a folder
+        assert_eq!(root[3].kind, EntryKind::Folder);
+        assert!(
+            store
+                .folder_entries(index, "nothing", None, 50)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .folder_entries(index, "src/api/auth.rs", None, 50)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_language_is_told_for_files_only() {
+        let (store, index) = mapped().await;
+        let python = store.folder_entries(index, "src0", None, 50).await.unwrap();
+        assert_eq!(python[0].kind, EntryKind::File(CodeLanguage::Python));
+    }
+
+    #[tokio::test]
+    async fn the_entries_of_a_folder_come_in_pages_after_a_name() {
+        let (store, index) = mapped().await;
+        let first = store.folder_entries(index, ".", None, 2).await.unwrap();
+        assert_eq!(first.len(), 2);
+        let after = first.last().unwrap().name.clone();
+        let rest = store
+            .folder_entries(index, ".", Some(&after), 50)
+            .await
+            .unwrap();
+        let names: Vec<_> = rest.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["src-extra", "src0"]);
+        assert!(
+            store
+                .folder_entries(index, ".", Some("zzz"), 50)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

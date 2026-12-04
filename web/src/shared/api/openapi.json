@@ -5757,6 +5757,503 @@
         }
       }
     },
+    "/api/v1/projects/{id}/code-map": {
+      "get": {
+        "tags": [
+          "code-map"
+        ],
+        "operationId": "get_code_map",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The map of each repository the project's boards point to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeMapDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`code-repository-missing`: no board of the project points to a repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`code-project-unknown`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/code-map/dependencies": {
+      "get": {
+        "tags": [
+          "code-map"
+        ],
+        "operationId": "code_dependencies",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "symbol",
+            "in": "query",
+            "description": "A name, a qualified name or `path:line`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "`in` for what refers to it, `out` for what it refers to, `both` when left out.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CodeDirectionDto"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "description": "Only references of these kinds, separated by commas.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "description": "1 to 3, 1 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "References to return, 1 to 200, 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per repository what refers to the symbol and what it refers to; name-only callers are listed apart",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeDepsList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` or `code-project-unknown`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/code-map/index": {
+      "post": {
+        "tags": [
+          "code-map"
+        ],
+        "operationId": "index_code_map",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The repositories were queued; the map changes when the worker is done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeIndexRequestedDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`code-index-needs-person`: tokens and requests of agents cannot ask",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`code-repository-missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`code-project-unknown`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/code-map/modules": {
+      "get": {
+        "tags": [
+          "code-map"
+        ],
+        "operationId": "list_code_modules",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 200, 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per repository the folders by name with the files directly in them and the folders they refer to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeModuleList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`code-repository-missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit-invalid`, `code-project-unknown` or a bad `after`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/code-map/outline": {
+      "get": {
+        "tags": [
+          "code-map"
+        ],
+        "operationId": "code_outline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A file or folder of the repository (`.` is the root), or the qualified name of a symbol.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page of entries before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Entries of a folder, 1 to 200, 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per repository the outline of the file, folder or symbol",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeOutlineList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`code-repository-missing`, or `code-path-unknown` when no map holds the path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`path-empty`, `limit-invalid` or `code-project-unknown`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/code-map/symbols": {
+      "get": {
+        "tags": [
+          "code-map"
+        ],
+        "operationId": "find_code_symbols",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of a name or qualified name, 3 or more characters match anywhere, at most 200.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only symbols of these kinds, separated by commas.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 200, 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per repository the symbols whose name or qualified name contains the text, exact names first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSymbolList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`code-repository-missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`query-empty`, `limit-invalid`, `code-kind-invalid` or `code-project-unknown`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}": {
       "get": {
         "tags": [
@@ -15491,6 +15988,624 @@
           }
         }
       },
+      "CodeDependencyDto": {
+        "type": "object",
+        "description": "One reference between two symbols, `depth` steps from the symbol asked about.",
+        "required": [
+          "depth",
+          "kind",
+          "from",
+          "targetName",
+          "line",
+          "end"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "end": {
+            "$ref": "#/components/schemas/CodeEdgeEndDto"
+          },
+          "from": {
+            "$ref": "#/components/schemas/CodeSiteDto"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CodeEdgeKindDto"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Line of the reference in the file of `from`.",
+            "minimum": 0
+          },
+          "resolution": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CodeResolutionDto",
+                "description": "How the target was found; set exactly when `to` is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetName": {
+            "type": "string",
+            "description": "The name the code uses for the target."
+          },
+          "to": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CodeSiteDto",
+                "description": "The symbol referred to; none for external, name-only and unmatched references."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CodeDepsDto": {
+        "type": "object",
+        "required": [
+          "outcome",
+          "candidates",
+          "dependencies",
+          "more",
+          "nameOnly",
+          "nameOnlyMore"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeSymbolDto"
+            }
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeDependencyDto"
+            },
+            "description": "References that reach a symbol or leave the repository; by-name matches are marked."
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "nameOnly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeDependencyDto"
+            },
+            "description": "Calls to a method of that name on a receiver of unknown type; they never count as callers."
+          },
+          "nameOnlyMore": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/CodeDepsOutcome"
+          },
+          "symbol": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CodeSymbolDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CodeDepsList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryDepsDto"
+            }
+          }
+        }
+      },
+      "CodeDepsOutcome": {
+        "type": "string",
+        "enum": [
+          "found",
+          "unknown",
+          "ambiguous"
+        ]
+      },
+      "CodeDirectionDto": {
+        "type": "string",
+        "enum": [
+          "in",
+          "out",
+          "both"
+        ]
+      },
+      "CodeEdgeEndDto": {
+        "type": "string",
+        "description": "Where a reference ends.",
+        "enum": [
+          "symbol",
+          "external",
+          "name-only",
+          "unmatched"
+        ]
+      },
+      "CodeEdgeKindDto": {
+        "type": "string",
+        "enum": [
+          "imports",
+          "calls",
+          "extends",
+          "implements",
+          "uses-type"
+        ]
+      },
+      "CodeEntryDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "folder",
+          "files",
+          "symbols"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files below a folder, 1 for a file.",
+            "minimum": 0
+          },
+          "folder": {
+            "type": "boolean"
+          },
+          "language": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CodeLanguageDto",
+                "description": "The language of a file; none for a folder."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "symbols": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CodeIndexDto": {
+        "type": "object",
+        "description": "The map of one repository; timestamps are Unix milliseconds.",
+        "required": [
+          "state",
+          "files",
+          "symbols",
+          "edges",
+          "skipped"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit the map was last built at."
+          },
+          "edges": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "indexedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last indexing failed."
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files left out: too big, generated or beyond the file limit.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/CodeMapStateKind"
+          },
+          "symbols": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CodeIndexRequestedDto": {
+        "type": "object",
+        "description": "Repositories asked to be indexed again.",
+        "required": [
+          "repositories"
+        ],
+        "properties": {
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeRepositoryDto"
+            }
+          }
+        }
+      },
+      "CodeLanguageDto": {
+        "type": "string",
+        "enum": [
+          "rust",
+          "typescript",
+          "tsx",
+          "javascript",
+          "csharp",
+          "python"
+        ]
+      },
+      "CodeMapDto": {
+        "type": "object",
+        "description": "The maps of the repositories a project's boards point to.",
+        "required": [
+          "project",
+          "repositories",
+          "omitted"
+        ],
+        "properties": {
+          "omitted": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Repositories of the project left out beyond the first 8 by name.",
+            "minimum": 0
+          },
+          "project": {
+            "type": "string",
+            "description": "Key of the project."
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryMapDto"
+            }
+          }
+        }
+      },
+      "CodeMapStateKind": {
+        "type": "string",
+        "description": "How far the map of a repository is.",
+        "enum": [
+          "missing",
+          "idle",
+          "indexing",
+          "failed"
+        ]
+      },
+      "CodeModuleDto": {
+        "type": "object",
+        "description": "A folder, which the map treats as a module.",
+        "required": [
+          "folder",
+          "files",
+          "symbols",
+          "dependsOn"
+        ],
+        "properties": {
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleDependencyDto"
+            },
+            "description": "The folders its files refer to by exact matches, the most referred to first, at most 8."
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files directly in the folder.",
+            "minimum": 0
+          },
+          "folder": {
+            "type": "string",
+            "description": "Relative to the repository root; `.` is the root."
+          },
+          "symbols": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CodeModuleList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryModulesDto"
+            }
+          }
+        }
+      },
+      "CodeOutlineDto": {
+        "type": "object",
+        "required": [
+          "kind",
+          "path",
+          "symbols",
+          "entries",
+          "others",
+          "more"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeEntryDto"
+            },
+            "description": "The files and folders in a folder by name."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CodeOutlineKind"
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether more symbols or entries exist than are listed."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `after` for the next page of entries; none on the last page."
+          },
+          "others": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Further symbols of the same qualified name in other files.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
+          },
+          "symbol": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CodeSymbolDto",
+                "description": "The symbol a symbol outline is of."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeOutlineSymbolDto"
+            },
+            "description": "The symbols of a file or symbol by position; parents come before their children."
+          }
+        }
+      },
+      "CodeOutlineKind": {
+        "type": "string",
+        "enum": [
+          "unknown",
+          "file",
+          "folder",
+          "symbol"
+        ]
+      },
+      "CodeOutlineList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryOutlineDto"
+            }
+          }
+        }
+      },
+      "CodeOutlineSymbolDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "startLine",
+          "endLine",
+          "signature"
+        ],
+        "properties": {
+          "endLine": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CodeSymbolKindDto"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Id of the symbol it lies in; none at the top of the file."
+          },
+          "signature": {
+            "type": "string"
+          },
+          "startLine": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "CodeRepositoryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CodeResolutionDto": {
+        "type": "string",
+        "enum": [
+          "exact",
+          "by-name"
+        ]
+      },
+      "CodeSiteDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "qualifiedName",
+          "path",
+          "line"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Id of the symbol; ids are never handed out again."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CodeSymbolKindDto"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "First line of the symbol.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative to the repository root with forward slashes."
+          },
+          "qualifiedName": {
+            "type": "string"
+          }
+        }
+      },
+      "CodeSymbolDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CodeSiteDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "endLine",
+              "signature",
+              "doc"
+            ],
+            "properties": {
+              "doc": {
+                "type": "string",
+                "description": "The first line of its documentation."
+              },
+              "endLine": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CodeSymbolKindDto": {
+        "type": "string",
+        "enum": [
+          "module",
+          "namespace",
+          "class",
+          "struct",
+          "enum",
+          "trait",
+          "interface",
+          "function",
+          "method",
+          "type",
+          "const",
+          "impl"
+        ]
+      },
+      "CodeSymbolList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositorySymbolsDto"
+            }
+          }
+        }
+      },
       "ColorSchemeDto": {
         "type": "string",
         "enum": [
@@ -18961,6 +20076,24 @@
           }
         }
       },
+      "ModuleDependencyDto": {
+        "type": "object",
+        "required": [
+          "folder",
+          "edges"
+        ],
+        "properties": {
+          "edges": {
+            "type": "integer",
+            "format": "int64",
+            "description": "References from the module's files into that folder.",
+            "minimum": 0
+          },
+          "folder": {
+            "type": "string"
+          }
+        }
+      },
       "MoveStep": {
         "type": "object",
         "description": "A move of one step to another number.",
@@ -20664,6 +21797,32 @@
         },
         "additionalProperties": false
       },
+      "RepositoryDepsDto": {
+        "type": "object",
+        "required": [
+          "repository",
+          "map"
+        ],
+        "properties": {
+          "map": {
+            "$ref": "#/components/schemas/CodeIndexDto"
+          },
+          "repository": {
+            "$ref": "#/components/schemas/CodeRepositoryDto"
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CodeDepsDto",
+                "description": "None while the repository has no map."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "RepositoryDto": {
         "type": "object",
         "required": [
@@ -20697,6 +21856,108 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RepositoryDto"
+            }
+          }
+        }
+      },
+      "RepositoryMapDto": {
+        "type": "object",
+        "required": [
+          "repository",
+          "map"
+        ],
+        "properties": {
+          "map": {
+            "$ref": "#/components/schemas/CodeIndexDto"
+          },
+          "repository": {
+            "$ref": "#/components/schemas/CodeRepositoryDto"
+          }
+        }
+      },
+      "RepositoryModulesDto": {
+        "type": "object",
+        "required": [
+          "repository",
+          "map",
+          "modules",
+          "more"
+        ],
+        "properties": {
+          "map": {
+            "$ref": "#/components/schemas/CodeIndexDto"
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeModuleDto"
+            },
+            "description": "By folder name."
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `after` for the next page; none on the last page."
+          },
+          "repository": {
+            "$ref": "#/components/schemas/CodeRepositoryDto"
+          }
+        }
+      },
+      "RepositoryOutlineDto": {
+        "type": "object",
+        "required": [
+          "repository",
+          "map"
+        ],
+        "properties": {
+          "map": {
+            "$ref": "#/components/schemas/CodeIndexDto"
+          },
+          "outline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CodeOutlineDto",
+                "description": "None while the repository has no map."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repository": {
+            "$ref": "#/components/schemas/CodeRepositoryDto"
+          }
+        }
+      },
+      "RepositorySymbolsDto": {
+        "type": "object",
+        "required": [
+          "repository",
+          "map",
+          "symbols",
+          "more"
+        ],
+        "properties": {
+          "map": {
+            "$ref": "#/components/schemas/CodeIndexDto"
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether more symbols match than the limit lets through."
+          },
+          "repository": {
+            "$ref": "#/components/schemas/CodeRepositoryDto"
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeSymbolDto"
             }
           }
         }

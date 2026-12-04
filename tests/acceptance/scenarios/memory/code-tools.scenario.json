@@ -1,0 +1,285 @@
+{
+  "title": "Agents ask the code map of a project through MCP and the person through the API",
+  "env": { "FAKE_CLAUDE_MODE": "sleep" },
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "board": "json.id" }
+    },
+    {
+      "name": "the local runner",
+      "wait": { "path": "/api/v1/runners", "field": "items.0.local", "equals": true },
+      "save": { "runner": "json.items.0.id" }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git init",
+          "program": "git",
+          "args": ["init", "-q", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": { "init": "json.id" }
+    },
+    {
+      "name": "initialized",
+      "wait": { "path": "/api/v1/runs/{{init}}", "field": "status", "equals": "succeeded" }
+    },
+    {
+      "name": "the entry of the crate",
+      "file": {
+        "path": "{{WORK}}/arches/src/lib.rs",
+        "text": "pub mod store;\n\npub fn handle(request: &str) -> usize {\n    let found = store::Store::new();\n    found.lookup(request)\n}\n"
+      }
+    },
+    {
+      "name": "the store",
+      "file": {
+        "path": "{{WORK}}/arches/src/store.rs",
+        "text": "pub struct Store {\n    entries: Vec<String>,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Self { entries: Vec::new() }\n    }\n\n    pub fn lookup(&self, key: &str) -> usize {\n        self.entries.iter().filter(|entry| entry.as_str() == key).count()\n    }\n}\n"
+      }
+    },
+    {
+      "name": "no repository, no map",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/code-map" }
+    },
+    {
+      "name": "the board points to the repository",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/repository",
+        "body": { "runnerId": "{{runner}}", "path": "{{WORK}}/arches", "version": 1 },
+        "keep": ["repositoryName"]
+      }
+    },
+    {
+      "name": "the daemon maps the repository",
+      "wait": {
+        "path": "/api/v1/projects/{{project}}/code-map",
+        "field": "repositories.0.map.indexedAt",
+        "notNull": true
+      }
+    },
+    {
+      "name": "the state of the map",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/code-map",
+        "keep": [
+          "project",
+          "omitted",
+          "repositories.0.repository.name",
+          "repositories.0.map.state",
+          "repositories.0.map.lastError",
+          "repositories.0.map.files",
+          "repositories.0.map.symbols",
+          "repositories.0.map.skipped"
+        ]
+      }
+    },
+    {
+      "name": "the folders",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/code-map/modules" }
+    },
+    {
+      "name": "a search",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/code-map/symbols?q=lookup" }
+    },
+    {
+      "name": "the outline of a file",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/code-map/outline?path=src/store.rs"
+      }
+    },
+    {
+      "name": "the outline of a folder",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/code-map/outline?path=src" }
+    },
+    {
+      "name": "who refers to a method",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/code-map/dependencies?symbol=lookup&direction=in"
+      }
+    },
+    {
+      "name": "a limit out of range",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/code-map/symbols?q=lookup&limit=201"
+      }
+    },
+    {
+      "name": "a symbol the map lacks",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/code-map/dependencies?symbol=nothing"
+      }
+    },
+    {
+      "name": "the tools",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": { "jsonrpc": "2.0", "id": 1, "method": "tools/list" },
+        "keep": ["result.tools.4", "result.tools.5", "result.tools.6"]
+      }
+    },
+    {
+      "name": "code_overview",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/call",
+          "params": { "name": "code_overview", "arguments": { "project": "ARC" } }
+        }
+      }
+    },
+    {
+      "name": "code_find",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "tools/call",
+          "params": { "name": "code_find", "arguments": { "project": "ARC", "query": "lookup" } }
+        }
+      }
+    },
+    {
+      "name": "code_outline",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "tools/call",
+          "params": {
+            "name": "code_outline",
+            "arguments": { "project": "ARC", "path": "src/store.rs" }
+          }
+        }
+      }
+    },
+    {
+      "name": "code_deps keeps what is proven apart from what is a name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "tools/call",
+          "params": {
+            "name": "code_deps",
+            "arguments": { "project": "ARC", "symbol": "lookup", "direction": "in" }
+          }
+        }
+      }
+    },
+    {
+      "name": "what handle refers to",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 6,
+          "method": "tools/call",
+          "params": {
+            "name": "code_deps",
+            "arguments": { "project": "ARC", "symbol": "handle", "direction": "out" }
+          }
+        }
+      }
+    },
+    {
+      "name": "a call that names no project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "method": "tools/call",
+          "params": { "name": "code_find", "arguments": { "query": "lookup" } }
+        }
+      }
+    },
+    {
+      "name": "a session starting in the repository is told about the tools",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/hooks/session-start",
+        "body": {
+          "id": "0190a0b0-0000-7000-8000-0000000000c1",
+          "sessionId": "code-session-1",
+          "cwd": "{{WORK}}/arches",
+          "occurredAt": 1764000000000
+        },
+        "keep": ["additionalContext"]
+      }
+    },
+    {
+      "name": "a session starting elsewhere is told nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/hooks/session-start",
+        "body": {
+          "id": "0190a0b0-0000-7000-8000-0000000000c2",
+          "sessionId": "code-session-2",
+          "cwd": "{{WORK}}",
+          "occurredAt": 1764000000001
+        },
+        "keep": ["additionalContext"]
+      }
+    },
+    {
+      "name": "a token holder cannot ask for an indexing",
+      "http": { "method": "POST", "path": "/api/v1/projects/{{project}}/code-map/index" }
+    },
+    {
+      "name": "the person asks for an indexing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/code-map/index",
+        "auth": "session",
+        "keep": ["repositories.0.name"]
+      }
+    },
+    {
+      "name": "the map is still there",
+      "wait": {
+        "path": "/api/v1/projects/{{project}}/code-map",
+        "field": "repositories.0.map.state",
+        "equals": "idle"
+      }
+    }
+  ]
+}

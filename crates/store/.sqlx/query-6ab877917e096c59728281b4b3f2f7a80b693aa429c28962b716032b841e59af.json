@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT e.kind, e.line, e.resolution, e.target_name,\n                  fs.id AS \"from_id!: i64\", fs.kind AS from_kind,\n                  fs.qualified_name AS from_qualified, ff.path AS from_path,\n                  fs.start_line AS from_line,\n                  ts.id AS to_id, ts.kind AS to_kind, ts.qualified_name AS to_qualified,\n                  tf.path AS to_path, ts.start_line AS to_line\n           FROM code_edges e\n           JOIN code_symbols fs ON fs.id = e.from_symbol\n           JOIN code_files ff ON ff.id = fs.file_id\n           LEFT JOIN code_symbols ts ON ts.id = e.to_symbol\n           LEFT JOIN code_files tf ON tf.id = ts.file_id\n           WHERE e.index_id = ?1\n             AND e.from_symbol IN (SELECT value FROM json_each(?2))\n             AND (?3 = '[]' OR e.kind IN (SELECT value FROM json_each(?3)))\n           ORDER BY e.id LIMIT ?4",
+  "query": "SELECT e.kind, e.line, e.resolution, e.match_mode, e.target_name,\n                  fs.id AS \"from_id!: i64\", fs.kind AS from_kind,\n                  fs.qualified_name AS from_qualified, ff.path AS from_path,\n                  fs.start_line AS from_line,\n                  ts.id AS to_id, ts.kind AS to_kind, ts.qualified_name AS to_qualified,\n                  tf.path AS to_path, ts.start_line AS to_line\n           FROM code_edges e\n           JOIN code_symbols fs ON fs.id = e.from_symbol\n           JOIN code_files ff ON ff.id = fs.file_id\n           LEFT JOIN code_symbols ts ON ts.id = e.to_symbol\n           LEFT JOIN code_files tf ON tf.id = ts.file_id\n           WHERE e.index_id = ?1\n             AND e.from_symbol IN (SELECT value FROM json_each(?2))\n             AND (?3 = '[]' OR e.kind IN (SELECT value FROM json_each(?3)))\n           ORDER BY e.id LIMIT ?4",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,19 @@
         }
       },
       {
-        "name": "target_name",
+        "name": "match_mode",
         "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "code_edges",
+            "name": "match_mode"
+          }
+        }
+      },
+      {
+        "name": "target_name",
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "from_id!: i64",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "from_kind",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "from_qualified",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "from_path",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "from_line",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "to_id",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "to_kind",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +137,7 @@
       },
       {
         "name": "to_qualified",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +148,7 @@
       },
       {
         "name": "to_path",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +159,7 @@
       },
       {
         "name": "to_line",
-        "ordinal": 13,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -172,11 +183,12 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       true,
       true
     ]
   },
-  "hash": "674c2f7c74c470c78db15c1f796c9f9af8e823f9b27a76174a32f682c78969c3"
+  "hash": "6ab877917e096c59728281b4b3f2f7a80b693aa429c28962b716032b841e59af"
 }

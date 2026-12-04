@@ -17,7 +17,8 @@ use nullradix_domain::{MemoryKind, MemoryQuery, MemoryState, memory_tags};
 use serde_json::{Map, Value, json};
 use strum::VariantArray as _;
 
-use crate::auth::require_token;
+use crate::auth::{RUN_HEADER, SESSION_HEADER, require_token};
+use crate::mcp_code::{self, Origin};
 use crate::memory::agent;
 use crate::{ApiError, ApiState, Problem};
 
@@ -36,7 +37,7 @@ const INVALID_PARAMS: i64 = -32602;
 
 const INSTRUCTIONS: &str = "Memory of NULLRADIX: rules, constraints, decisions, knowledge, docs \
     and experiences the person keeps. Search before you decide something the person may have \
-    settled and read hits with memory_get.";
+    settled and read hits with memory_get. The code of the project is mapped: code_overview, \n    code_find, code_outline and code_deps tell where things are defined and who uses them, so ask \n    them before you search or read many files.";
 const PROPOSE_INSTRUCTIONS: &str = " Propose what you learn with memory_propose. Rules, \
     constraints, decisions, knowledge and docs wait for the person; a plain experience counts \
     at once.";
@@ -53,7 +54,7 @@ fn result(id: &Value, result: Value) -> Value {
     ]))
 }
 
-fn string_schema(description: &str) -> Value {
+pub(crate) fn string_schema(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 
@@ -135,6 +136,9 @@ fn tools(actor: &MemoryActor) -> Value {
     {
         list.retain(|tool| tool["name"] != "memory_propose");
     }
+    if let (Some(list), Value::Array(code)) = (tools.as_array_mut(), mcp_code::tools()) {
+        list.extend(code);
+    }
     tools
 }
 
@@ -171,11 +175,14 @@ impl Outcome {
     }
 }
 
-fn arguments_problem(message: &str) -> AppError {
+pub(crate) fn arguments_problem(message: &str) -> AppError {
     AppError::invalid("mcp-arguments-invalid", message.to_owned())
 }
 
-fn text_argument(arguments: &Map<String, Value>, name: &str) -> Result<Option<String>, AppError> {
+pub(crate) fn text_argument(
+    arguments: &Map<String, Value>,
+    name: &str,
+) -> Result<Option<String>, AppError> {
     match arguments.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
@@ -183,7 +190,10 @@ fn text_argument(arguments: &Map<String, Value>, name: &str) -> Result<Option<St
     }
 }
 
-fn number_argument(arguments: &Map<String, Value>, name: &str) -> Result<Option<i64>, AppError> {
+pub(crate) fn number_argument(
+    arguments: &Map<String, Value>,
+    name: &str,
+) -> Result<Option<i64>, AppError> {
     match arguments.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
@@ -403,7 +413,13 @@ async fn propose(
     })
 }
 
-async fn call(state: &ApiState, actor: &MemoryActor, id: &Value, params: &Value) -> Value {
+async fn call(
+    state: &ApiState,
+    actor: &MemoryActor,
+    origin: &Origin<'_>,
+    id: &Value,
+    params: &Value,
+) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return error(id, INVALID_PARAMS, "tools/call needs a tool name");
     };
@@ -417,6 +433,13 @@ async fn call(state: &ApiState, actor: &MemoryActor, id: &Value, params: &Value)
         "memory_search" => search(state, actor, arguments).await,
         "memory_get" => get(state, actor, arguments).await,
         "memory_propose" => propose(state, actor, arguments).await,
+        code if mcp_code::is_code_tool(code) => mcp_code::call(state, origin, code, arguments)
+            .await
+            .map(|answer| Outcome {
+                text: answer.text,
+                data: answer.data,
+                failed: false,
+            }),
         other => return error(id, INVALID_PARAMS, &format!("there is no tool {other}")),
     };
     let outcome = outcome.unwrap_or_else(|problem| Outcome::refused(&problem));
@@ -445,7 +468,12 @@ fn initialize(actor: &MemoryActor, id: &Value, params: &Value) -> Value {
 }
 
 /// The answer to one message; none for notifications and for responses.
-async fn answer(state: &ApiState, actor: &MemoryActor, message: &Value) -> Option<Value> {
+async fn answer(
+    state: &ApiState,
+    actor: &MemoryActor,
+    origin: &Origin<'_>,
+    message: &Value,
+) -> Option<Value> {
     let Some(object) = message.as_object() else {
         return Some(error(
             &Value::Null,
@@ -476,9 +504,17 @@ async fn answer(state: &ApiState, actor: &MemoryActor, message: &Value) -> Optio
         "initialize" => initialize(actor, id, params),
         "ping" => result(id, json!({})),
         "tools/list" => result(id, json!({ "tools": tools(actor) })),
-        "tools/call" => call(state, actor, id, params).await,
+        "tools/call" => call(state, actor, origin, id, params).await,
         other => error(id, METHOD_NOT_FOUND, &format!("there is no method {other}")),
     })
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
 }
 
 #[utoipa::path(
@@ -515,7 +551,11 @@ pub(crate) async fn mcp(
     };
     // every caller of the memory tools is an agent, headers or not
     let actor = agent(&state, &headers).await?;
-    Ok(match answer(&state, &actor, &message).await {
+    let origin = Origin {
+        run: header_text(&headers, RUN_HEADER),
+        session: header_text(&headers, SESSION_HEADER),
+    };
+    Ok(match answer(&state, &actor, &origin, &message).await {
         Some(answer) => Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     })
@@ -530,6 +570,16 @@ mod tests {
     use super::MCP_MESSAGE_MAX;
     use crate::RUN_HEADER;
     use crate::tests::{TestApi, as_person, bearer, open_session, send, test_api};
+
+    /// What a caller who cannot propose is offered.
+    const MEMORY_AND_CODE: [&str; 6] = [
+        "memory_search",
+        "memory_get",
+        "code_overview",
+        "code_find",
+        "code_outline",
+        "code_deps",
+    ];
 
     /// A test daemon with a work run whose agent may propose.
     struct McpApi {
@@ -684,7 +734,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_three_tools_are_listed_and_none_decides() {
+    async fn the_memory_and_code_tools_are_listed_and_none_decides() {
         let api = mcp_api().await;
         let tools = rpc(&api, "tools/list", Value::Null).await["result"]["tools"].clone();
         let names: Vec<&str> = tools
@@ -693,7 +743,18 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["memory_search", "memory_get", "memory_propose"]);
+        assert_eq!(
+            names,
+            [
+                "memory_search",
+                "memory_get",
+                "memory_propose",
+                "code_overview",
+                "code_find",
+                "code_outline",
+                "code_deps"
+            ]
+        );
         for tool in tools.as_array().unwrap() {
             assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
         }
@@ -715,7 +776,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["memory_search", "memory_get"]);
+        assert_eq!(names, MEMORY_AND_CODE);
         let start = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize",
             "params": { "protocolVersion": "2025-06-18", "capabilities": {} } });
         let (_, answer) = post(&api, start.to_string(), false).await;
@@ -744,7 +805,7 @@ mod tests {
                 .iter()
                 .map(|tool| tool["name"].as_str().unwrap())
                 .collect();
-            assert_eq!(names, ["memory_search", "memory_get"], "{run:?}");
+            assert_eq!(names, MEMORY_AND_CODE, "{run:?}");
             let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
                 "name": "memory_propose",
                 "arguments": { "kind": "experience", "title": "T", "body": "x" }
@@ -758,7 +819,7 @@ mod tests {
         let work = Some(api.run.as_str());
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let (_, answer) = post_as(&api, list.to_string(), work).await;
-        assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 7);
     }
 
     #[tokio::test]

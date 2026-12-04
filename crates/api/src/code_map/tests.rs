@@ -1,0 +1,893 @@
+use axum::body::{Body, to_bytes};
+use axum::http::Request;
+use nullradix_app::code_map::CodeIndexRepository;
+use nullradix_domain::{IndexState, SymbolKind};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+
+use super::fixture::{self, Mapped, call, mapped, mapped_with, rust_file, sym};
+use crate::tests::{TestApi, as_person, bearer, in_run, open_session, send};
+
+/// A GET with the token; the answer may be larger than the helper of the other tests reads.
+async fn get(api: &TestApi, path: &str) -> (u16, Value) {
+    let request = bearer(Request::get(path), &api.token)
+        .body(Body::empty())
+        .unwrap();
+    let response = api.router.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+fn url(m: &Mapped, tail: &str) -> String {
+    format!("/api/v1/projects/{}/code-map{tail}", m.project)
+}
+
+/// The names of what a list of objects holds under `key`.
+fn names<'a>(items: &'a Value, key: &str) -> Vec<&'a str> {
+    items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item[key].as_str().unwrap())
+        .collect()
+}
+
+/// `count` functions in one file, named so a search finds them all.
+fn bulk(count: usize) -> Vec<nullradix_domain::IndexedFile> {
+    fixture::bulk_files(count)
+}
+
+#[tokio::test]
+async fn the_state_of_a_project_lists_the_map_of_each_repository() {
+    let m = mapped().await;
+    for project in [m.project.as_str(), "ARC", "arc"] {
+        let (status, map) = get(&m, &format!("/api/v1/projects/{project}/code-map")).await;
+        assert_eq!(status, 200, "{map}");
+        assert_eq!(map["project"], "ARC");
+        assert_eq!(map["omitted"], 0);
+        let repositories = map["repositories"].as_array().unwrap();
+        assert_eq!(repositories.len(), 1);
+        assert_eq!(repositories[0]["repository"]["name"], "Arches");
+        assert_eq!(
+            repositories[0]["repository"]["id"],
+            m.repository.as_uuid().to_string()
+        );
+        let state = &repositories[0]["map"];
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["commit"], fixture::COMMIT);
+        assert_eq!(state["indexedAt"], fixture::now().as_millis());
+        assert_eq!(state["lastError"], Value::Null);
+        assert_eq!(
+            (
+                state["files"].as_u64(),
+                state["symbols"].as_u64(),
+                state["edges"].as_u64()
+            ),
+            (Some(6), Some(13), Some(8))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_map_being_built_or_failed_or_missing_says_so() {
+    let m = mapped().await;
+    m.put_state(IndexState::Failed).await;
+    let (_, map) = get(&m, &url(&m, "")).await;
+    let state = &map["repositories"][0]["map"];
+    assert_eq!(state["state"], "failed");
+    assert_eq!(state["lastError"], "the walk of the checkout failed");
+    // what the map held stays, so the answers still come
+    assert_eq!(state["symbols"], 13);
+    let (status, found) = get(&m, &url(&m, "/symbols?q=helper")).await;
+    assert_eq!(status, 200);
+    assert_eq!(found["items"][0]["map"]["state"], "failed");
+    assert_eq!(found["items"][0]["symbols"].as_array().unwrap().len(), 1);
+
+    m.put_state(IndexState::Idle).await;
+    m.put_state(IndexState::Indexing).await;
+    let (_, found) = get(&m, &url(&m, "/symbols?q=helper")).await;
+    assert_eq!(found["items"][0]["map"]["state"], "indexing");
+    assert_eq!(found["items"][0]["symbols"].as_array().unwrap().len(), 1);
+
+    // a repository the worker has not reached has no map and answers nothing
+    let dir = tempfile::tempdir().unwrap();
+    let (other, _, _) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
+    for tail in [
+        "/symbols?q=helper",
+        "/modules",
+        "/outline?path=src",
+        "/dependencies?symbol=helper",
+    ] {
+        let (status, found) = get(&m, &format!("/api/v1/projects/{other}/code-map{tail}")).await;
+        assert_eq!(status, 200, "{tail}: {found}");
+        assert_eq!(found["items"][0]["map"]["state"], "missing", "{tail}");
+    }
+    let (_, map) = get(&m, &format!("/api/v1/projects/{other}/code-map")).await;
+    assert_eq!(map["repositories"][0]["map"]["state"], "missing");
+    assert_eq!(map["repositories"][0]["map"]["files"], 0);
+}
+
+#[tokio::test]
+async fn an_unknown_project_or_one_without_a_repository_is_refused() {
+    let m = mapped().await;
+    for tail in [
+        "",
+        "/modules",
+        "/symbols?q=x",
+        "/outline?path=a",
+        "/dependencies?symbol=a",
+    ] {
+        let (status, problem) = get(&m, &format!("/api/v1/projects/NOPE/code-map{tail}")).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("code-project-unknown")),
+            "{tail}"
+        );
+        assert_eq!(problem["errors"][0]["field"], "project");
+        let unknown = format!("/api/v1/projects/{}/code-map{tail}", uuid::Uuid::now_v7());
+        let (status, problem) = get(&m, &unknown).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("code-project-unknown")),
+            "{tail}"
+        );
+    }
+    let bare = m.projects.create("BARE", "Bare").await.unwrap();
+    let (status, problem) = get(
+        &m,
+        &format!("/api/v1/projects/{}/code-map", bare.id().as_uuid()),
+    )
+    .await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (404, Some("code-repository-missing"))
+    );
+}
+
+#[tokio::test]
+async fn modules_are_folders_with_their_files_and_what_they_depend_on() {
+    let m = mapped().await;
+    let (status, found) = get(&m, &url(&m, "/modules")).await;
+    assert_eq!(status, 200, "{found}");
+    let page = &found["items"][0];
+    assert_eq!(page["repository"]["name"], "Arches");
+    assert_eq!(page["more"], false);
+    assert_eq!(page["next"], Value::Null);
+    let modules = page["modules"].as_array().unwrap();
+    let rows: Vec<(&str, u64, u64)> = modules
+        .iter()
+        .map(|module| {
+            (
+                module["folder"].as_str().unwrap(),
+                module["files"].as_u64().unwrap(),
+                module["symbols"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("src/api", 2, 4),
+            ("src/app", 3, 7),
+            ("src/app/store", 1, 2)
+        ]
+    );
+    // exact calls only: the call found by name and the ones leaving the repository do not count
+    assert_eq!(
+        modules[0]["dependsOn"],
+        json!([{ "folder": "src/app", "edges": 2 }])
+    );
+    assert_eq!(
+        modules[1]["dependsOn"],
+        json!([{ "folder": "src/app/store", "edges": 1 }])
+    );
+    assert_eq!(modules[2]["dependsOn"], json!([]));
+}
+
+#[tokio::test]
+async fn modules_come_in_pages_with_a_server_flag_and_a_cursor() {
+    let m = mapped().await;
+    let (_, first) = get(&m, &url(&m, "/modules?limit=2")).await;
+    let page = &first["items"][0];
+    assert_eq!(names(&page["modules"], "folder"), ["src/api", "src/app"]);
+    assert_eq!(page["more"], true);
+    assert_eq!(page["next"], "src/app");
+    let (_, rest) = get(&m, &url(&m, "/modules?limit=2&after=src/app")).await;
+    let page = &rest["items"][0];
+    assert_eq!(names(&page["modules"], "folder"), ["src/app/store"]);
+    assert_eq!(page["more"], false);
+    assert_eq!(page["next"], Value::Null);
+    // exactly as many as the limit is not more
+    let (_, exact) = get(&m, &url(&m, "/modules?limit=3")).await;
+    assert_eq!(exact["items"][0]["more"], false);
+}
+
+#[tokio::test]
+async fn the_limit_of_a_list_is_bounded_and_refused_beyond_its_range() {
+    let m = mapped_with(bulk(260)).await;
+    for tail in [
+        "/modules?limit=0",
+        "/modules?limit=201",
+        "/symbols?q=bulk&limit=0",
+        "/symbols?q=bulk&limit=201",
+        "/outline?path=src&limit=201",
+        "/dependencies?symbol=handle&limit=0",
+        "/dependencies?symbol=handle&limit=201",
+    ] {
+        let (status, problem) = get(&m, &url(&m, tail)).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("limit-invalid")),
+            "{tail}"
+        );
+        assert_eq!(problem["errors"][0]["field"], "limit", "{tail}");
+    }
+    // the largest limit is taken and still a bound: 260 match, 200 come back
+    let (status, found) = get(&m, &url(&m, "/symbols?q=bulk_item&limit=200")).await;
+    assert_eq!(status, 200);
+    assert_eq!(found["items"][0]["symbols"].as_array().unwrap().len(), 200);
+    assert_eq!(found["items"][0]["more"], true);
+    // left out, the limit is 50
+    let (_, found) = get(&m, &url(&m, "/symbols?q=bulk_item")).await;
+    assert_eq!(found["items"][0]["symbols"].as_array().unwrap().len(), 50);
+    assert_eq!(found["items"][0]["more"], true);
+}
+
+#[tokio::test]
+async fn symbols_are_found_by_name_with_the_exact_name_first() {
+    let m = mapped().await;
+    let (status, found) = get(&m, &url(&m, "/symbols?q=run")).await;
+    assert_eq!(status, 200, "{found}");
+    let symbols = found["items"][0]["symbols"].as_array().unwrap();
+    assert_eq!(symbols.len(), 1);
+    let run = &symbols[0];
+    assert_eq!(run["name"], "run");
+    assert_eq!(run["kind"], "method");
+    assert_eq!(run["qualifiedName"], "app::app::service::Service::run");
+    assert_eq!(
+        (
+            run["path"].as_str(),
+            run["line"].as_u64(),
+            run["endLine"].as_u64()
+        ),
+        (Some("src/app/service.rs"), Some(10), Some(30))
+    );
+    assert_eq!(run["signature"], "method run()");
+    assert!(run["id"].as_i64().unwrap() > 0);
+
+    let (_, several) = get(&m, &url(&m, "/symbols?q=serv")).await;
+    assert_eq!(
+        names(&several["items"][0]["symbols"], "name"),
+        ["service", "Service", "run"]
+    );
+    let (_, only) = get(&m, &url(&m, "/symbols?q=serv&kind=struct,function")).await;
+    assert_eq!(names(&only["items"][0]["symbols"], "name"), ["Service"]);
+    let (_, none) = get(&m, &url(&m, "/symbols?q=absent")).await;
+    assert_eq!(none["items"][0]["symbols"], json!([]));
+    assert_eq!(none["items"][0]["more"], false);
+}
+
+#[tokio::test]
+async fn a_bad_search_names_the_field_that_is_wrong() {
+    let m = mapped().await;
+    for (tail, code, field) in [
+        ("/symbols?q=%20", "query-empty", "query"),
+        ("/symbols?q=x&kind=field", "code-kind-invalid", "kind"),
+        ("/dependencies?symbol=%20", "query-empty", "query"),
+        (
+            "/dependencies?symbol=run&direction=up",
+            "code-direction-invalid",
+            "direction",
+        ),
+        (
+            "/dependencies?symbol=run&kinds=reads",
+            "code-edge-kind-invalid",
+            "kinds",
+        ),
+        ("/dependencies?symbol=run&depth=0", "depth-invalid", "depth"),
+        ("/dependencies?symbol=run&depth=4", "depth-invalid", "depth"),
+        ("/outline?path=%20", "path-empty", "path"),
+        ("/modules?after=%20", "path-empty", "path"),
+    ] {
+        let (status, problem) = get(&m, &url(&m, tail)).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some(code)),
+            "{tail}"
+        );
+        assert_eq!(problem["errors"][0]["field"], field, "{tail}");
+    }
+    let long = "q".repeat(201);
+    let (status, problem) = get(&m, &url(&m, &format!("/symbols?q={long}"))).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (422, Some("value-too-long"))
+    );
+    let long = "p".repeat(1001);
+    let (status, problem) = get(&m, &url(&m, &format!("/outline?path={long}"))).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (422, Some("value-too-long"))
+    );
+}
+
+#[tokio::test]
+async fn the_outline_of_a_file_is_its_symbols_by_position() {
+    let m = mapped().await;
+    let (status, found) = get(&m, &url(&m, "/outline?path=src/app/service.rs")).await;
+    assert_eq!(status, 200, "{found}");
+    let outline = &found["items"][0]["outline"];
+    assert_eq!(outline["kind"], "file");
+    assert_eq!(outline["path"], "src/app/service.rs");
+    let symbols = outline["symbols"].as_array().unwrap();
+    assert_eq!(
+        names(&outline["symbols"], "name"),
+        ["service", "Service", "run"]
+    );
+    assert_eq!(symbols[0]["parent"], Value::Null);
+    assert_eq!(symbols[1]["parent"], symbols[0]["id"]);
+    assert_eq!(symbols[2]["parent"], symbols[1]["id"]);
+    assert_eq!(
+        (
+            symbols[2]["startLine"].as_u64(),
+            symbols[2]["endLine"].as_u64()
+        ),
+        (Some(10), Some(30))
+    );
+    assert_eq!(symbols[2]["signature"], "method run()");
+    assert_eq!(outline["more"], false);
+    // a path as a Windows editor writes it is the same file
+    let (_, again) = get(&m, &url(&m, "/outline?path=.%5Csrc%5Capp%5Cservice.rs")).await;
+    assert_eq!(again["items"][0]["outline"]["path"], "src/app/service.rs");
+}
+
+#[tokio::test]
+async fn the_outline_of_a_big_file_stops_at_its_bound() {
+    let m = mapped_with(bulk(520)).await;
+    let (_, found) = get(&m, &url(&m, "/outline?path=src/bulk.rs")).await;
+    let outline = &found["items"][0]["outline"];
+    assert_eq!(outline["symbols"].as_array().unwrap().len(), 500);
+    assert_eq!(outline["more"], true);
+}
+
+#[tokio::test]
+async fn the_outline_of_a_folder_lists_its_entries_in_pages() {
+    let m = mapped().await;
+    let (_, found) = get(&m, &url(&m, "/outline?path=src/app")).await;
+    let outline = &found["items"][0]["outline"];
+    assert_eq!(outline["kind"], "folder");
+    let entries = outline["entries"].as_array().unwrap();
+    let rows: Vec<(&str, bool, u64)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap(),
+                entry["folder"].as_bool().unwrap(),
+                entry["files"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("lookup.rs", false, 1),
+            ("service.rs", false, 1),
+            ("store", true, 1),
+            ("util.rs", false, 1)
+        ]
+    );
+    assert_eq!(entries[0]["language"], "rust");
+    assert_eq!(entries[2]["language"], Value::Null);
+    assert_eq!(outline["more"], false);
+
+    let (_, first) = get(&m, &url(&m, "/outline?path=src/app/&limit=2")).await;
+    let outline = &first["items"][0]["outline"];
+    assert_eq!(
+        names(&outline["entries"], "name"),
+        ["lookup.rs", "service.rs"]
+    );
+    assert_eq!(
+        (outline["more"].as_bool(), outline["next"].as_str()),
+        (Some(true), Some("service.rs"))
+    );
+    let (_, rest) = get(
+        &m,
+        &url(&m, "/outline?path=src/app&limit=2&after=service.rs"),
+    )
+    .await;
+    let outline = &rest["items"][0]["outline"];
+    assert_eq!(names(&outline["entries"], "name"), ["store", "util.rs"]);
+    assert_eq!(outline["more"], false);
+    // the root is a folder of its own
+    let (_, root) = get(&m, &url(&m, "/outline?path=.")).await;
+    assert_eq!(
+        names(&root["items"][0]["outline"]["entries"], "name"),
+        ["src"]
+    );
+}
+
+#[tokio::test]
+async fn the_outline_of_a_symbol_named_by_its_qualified_name_is_what_lies_below_it() {
+    let m = mapped().await;
+    let (status, found) = get(&m, &url(&m, "/outline?path=app::app::service::Service")).await;
+    assert_eq!(status, 200, "{found}");
+    let outline = &found["items"][0]["outline"];
+    assert_eq!(outline["kind"], "symbol");
+    assert_eq!(
+        outline["symbol"]["qualifiedName"],
+        "app::app::service::Service"
+    );
+    assert_eq!(names(&outline["symbols"], "name"), ["run"]);
+    let (_, module) = get(&m, &url(&m, "/outline?path=app::api::routes")).await;
+    assert_eq!(
+        names(&module["items"][0]["outline"]["symbols"], "name"),
+        ["handle"]
+    );
+}
+
+#[tokio::test]
+async fn an_outline_of_nothing_the_map_holds_is_not_found() {
+    let m = mapped().await;
+    let (status, problem) = get(&m, &url(&m, "/outline?path=src/nothing.rs")).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (404, Some("code-path-unknown"))
+    );
+    // a name that is no qualified name is none either
+    let (status, problem) = get(&m, &url(&m, "/outline?path=handle")).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (404, Some("code-path-unknown"))
+    );
+}
+
+fn dependencies<'a>(result: &'a Value, key: &str) -> Vec<(&'a str, u64, &'a str)> {
+    result[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dependency| {
+            (
+                dependency["from"]["qualifiedName"].as_str().unwrap(),
+                dependency["line"].as_u64().unwrap(),
+                dependency["end"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn callers_are_exact_and_the_name_only_ones_are_listed_apart() {
+    let m = mapped().await;
+    let (status, found) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::service::Service::run&direction=in",
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{found}");
+    let result = &found["items"][0]["result"];
+    assert_eq!(result["outcome"], "found");
+    assert_eq!(result["symbol"]["name"], "run");
+    let mut callers = dependencies(result, "dependencies");
+    callers.sort_unstable();
+    assert_eq!(
+        callers,
+        vec![
+            ("app::api::auth::check", 6, "symbol"),
+            ("app::api::routes::handle", 7, "symbol"),
+        ]
+    );
+    for dependency in result["dependencies"].as_array().unwrap() {
+        assert_eq!(dependency["resolution"], "exact");
+        assert_eq!(
+            dependency["to"]["qualifiedName"],
+            "app::app::service::Service::run"
+        );
+        assert_eq!(dependency["kind"], "calls");
+        assert_eq!(dependency["depth"], 1);
+    }
+    // the call on a receiver of unknown type is no caller of it, and says so
+    assert_eq!(
+        dependencies(result, "nameOnly"),
+        vec![("app::api::routes::handle", 9, "name-only")]
+    );
+    let name_only = &result["nameOnly"][0];
+    assert_eq!(name_only["to"], Value::Null);
+    assert_eq!(name_only["resolution"], Value::Null);
+    assert_eq!(name_only["from"]["path"], "src/api/routes.rs");
+    assert_eq!(result["more"], false);
+    assert_eq!(result["nameOnly"].as_array().unwrap().len(), 1);
+    assert_eq!(result["nameOnlyMore"], false);
+}
+
+#[tokio::test]
+async fn name_only_callers_are_offered_for_methods_and_for_calls_alone() {
+    let m = mapped().await;
+    // a function has no receiver to be unknown
+    let (_, function) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::store::db::get&direction=in",
+        ),
+    )
+    .await;
+    assert_eq!(function["items"][0]["result"]["nameOnly"], json!([]));
+    // a list of kinds without calls leaves them out, and so does looking outward
+    let (_, imports) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::service::Service::run&direction=in&kinds=imports",
+        ),
+    )
+    .await;
+    assert_eq!(imports["items"][0]["result"]["nameOnly"], json!([]));
+    let (_, out) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::service::Service::run&direction=out",
+        ),
+    )
+    .await;
+    assert_eq!(out["items"][0]["result"]["nameOnly"], json!([]));
+}
+
+#[tokio::test]
+async fn what_a_symbol_refers_to_marks_external_name_only_unmatched_and_by_name() {
+    let m = mapped().await;
+    let (_, found) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::api::routes::handle&direction=out",
+        ),
+    )
+    .await;
+    let result = &found["items"][0]["result"];
+    assert_eq!(
+        dependencies(result, "dependencies"),
+        vec![
+            ("app::api::routes::handle", 7, "symbol"),
+            ("app::api::routes::handle", 9, "name-only"),
+            ("app::api::routes::handle", 11, "external"),
+            ("app::api::routes::handle", 12, "unmatched"),
+        ]
+    );
+    let all = result["dependencies"].as_array().unwrap();
+    assert_eq!(all[0]["resolution"], "exact");
+    assert_eq!(all[0]["to"]["path"], "src/app/service.rs");
+    assert_eq!(all[1]["targetName"], "run");
+    assert_eq!(all[2]["targetName"], "tokio::spawn");
+    assert!(all[1..].iter().all(|dependency| dependency["to"].is_null()));
+    // out never offers callers
+    assert_eq!(result["nameOnly"], json!([]));
+
+    let (_, by_name) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::lookup::find&direction=out",
+        ),
+    )
+    .await;
+    let dependency = &by_name["items"][0]["result"]["dependencies"][0];
+    assert_eq!(dependency["resolution"], "by-name");
+    assert_eq!(dependency["end"], "symbol");
+    assert_eq!(dependency["to"]["qualifiedName"], "app::app::util::helper");
+}
+
+#[tokio::test]
+async fn dependencies_follow_up_to_three_steps_and_ask_both_ways_by_default() {
+    let m = mapped().await;
+    let (_, one) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::store::db::get&direction=in",
+        ),
+    )
+    .await;
+    assert_eq!(
+        dependencies(&one["items"][0]["result"], "dependencies"),
+        vec![("app::app::service::Service::run", 14, "symbol")]
+    );
+    let (_, two) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::store::db::get&direction=in&depth=2",
+        ),
+    )
+    .await;
+    let steps: Vec<(u64, &str)> = two["items"][0]["result"]["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dependency| {
+            (
+                dependency["depth"].as_u64().unwrap(),
+                dependency["from"]["qualifiedName"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        vec![
+            (1, "app::app::service::Service::run"),
+            (2, "app::api::routes::handle"),
+            (2, "app::api::auth::check"),
+        ]
+    );
+    let (_, both) = get(
+        &m,
+        &url(&m, "/dependencies?symbol=app::app::service::Service::run"),
+    )
+    .await;
+    let result = &both["items"][0]["result"];
+    assert_eq!(result["dependencies"].as_array().unwrap().len(), 4);
+    let (_, kinds) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::service::Service::run&kinds=imports,uses-type",
+        ),
+    )
+    .await;
+    assert_eq!(kinds["items"][0]["result"]["dependencies"], json!([]));
+}
+
+#[tokio::test]
+async fn references_are_bounded_and_say_when_more_exist() {
+    let callers: Vec<_> = (0..260)
+        .map(|at| call(1, "run", Some("app::app::service::Service::run"), 2 + at))
+        .collect();
+    let many = rust_file(
+        "src/api/many.rs",
+        vec![
+            sym(SymbolKind::Module, "many", "app::api::many", None, (1, 400)),
+            sym(
+                SymbolKind::Function,
+                "go",
+                "app::api::many::go",
+                Some(0),
+                (2, 300),
+            ),
+        ],
+        callers,
+    );
+    let m = mapped_with(vec![many]).await;
+    let ask = "/dependencies?symbol=app::app::service::Service::run&direction=in";
+    let (_, found) = get(&m, &url(&m, &format!("{ask}&limit=200"))).await;
+    let result = &found["items"][0]["result"];
+    assert_eq!(result["dependencies"].as_array().unwrap().len(), 200);
+    assert_eq!(result["more"], true);
+    let (_, found) = get(&m, &url(&m, ask)).await;
+    let result = &found["items"][0]["result"];
+    assert_eq!(result["dependencies"].as_array().unwrap().len(), 50);
+    assert_eq!(result["more"], true);
+    // as many as the limit allows and no more is not more
+    let (_, found) = get(&m, &url(&m, &format!("{ask}&limit=3&kinds=imports"))).await;
+    assert_eq!(found["items"][0]["result"]["more"], false);
+}
+
+#[tokio::test]
+async fn name_only_callers_are_bounded_too() {
+    let many = rust_file(
+        "src/api/many.rs",
+        vec![
+            sym(SymbolKind::Module, "many", "app::api::many", None, (1, 400)),
+            sym(
+                SymbolKind::Function,
+                "go",
+                "app::api::many::go",
+                Some(0),
+                (2, 300),
+            ),
+        ],
+        (0..10).map(|at| call(1, "run", None, 2 + at)).collect(),
+    );
+    let m = mapped_with(vec![many]).await;
+    let (_, found) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::service::Service::run&direction=in&limit=4",
+        ),
+    )
+    .await;
+    let result = &found["items"][0]["result"];
+    assert_eq!(result["nameOnly"].as_array().unwrap().len(), 4);
+    assert_eq!(result["nameOnlyMore"], true);
+}
+
+#[tokio::test]
+async fn a_name_that_fits_several_symbols_is_not_guessed() {
+    let twin = rust_file(
+        "src/app/other.rs",
+        vec![
+            sym(
+                SymbolKind::Module,
+                "other",
+                "app::app::other",
+                None,
+                (1, 20),
+            ),
+            sym(
+                SymbolKind::Function,
+                "run",
+                "app::app::other::run",
+                Some(0),
+                (3, 9),
+            ),
+        ],
+        Vec::new(),
+    );
+    let m = mapped_with(vec![twin]).await;
+    let (status, found) = get(&m, &url(&m, "/dependencies?symbol=run")).await;
+    assert_eq!(status, 200, "{found}");
+    let result = &found["items"][0]["result"];
+    assert_eq!(result["outcome"], "ambiguous");
+    assert_eq!(result["symbol"], Value::Null);
+    assert_eq!(result["dependencies"], json!([]));
+    let mut candidates = names(&result["candidates"], "qualifiedName");
+    candidates.sort_unstable();
+    assert_eq!(
+        candidates,
+        ["app::app::other::run", "app::app::service::Service::run"]
+    );
+    // the qualified name picks one, and so does the place of its definition
+    let (_, picked) = get(&m, &url(&m, "/dependencies?symbol=app::app::other::run")).await;
+    assert_eq!(picked["items"][0]["result"]["outcome"], "found");
+    let (_, placed) = get(&m, &url(&m, "/dependencies?symbol=src/app/other.rs:3")).await;
+    assert_eq!(
+        placed["items"][0]["result"]["symbol"]["qualifiedName"],
+        "app::app::other::run"
+    );
+}
+
+#[tokio::test]
+async fn a_symbol_the_map_lacks_is_not_found() {
+    let m = mapped().await;
+    for symbol in ["nothing", "src/app/other.rs:3", "src/app/service.rs:11"] {
+        let (status, problem) = get(&m, &url(&m, &format!("/dependencies?symbol={symbol}"))).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (404, Some("code-symbol-unknown")),
+            "{symbol}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn reading_never_writes() {
+    let m = mapped().await;
+    let before = m.store.find(m.repository).await.unwrap().unwrap();
+    let feed = m.changes.head().await.unwrap();
+    for tail in [
+        "",
+        "/modules",
+        "/symbols?q=run",
+        "/outline?path=src",
+        "/outline?path=src/app/service.rs",
+        "/dependencies?symbol=app::app::service::Service::run",
+    ] {
+        assert_eq!(get(&m, &url(&m, tail)).await.0, 200, "{tail}");
+    }
+    assert_eq!(m.store.find(m.repository).await.unwrap().unwrap(), before);
+    assert_eq!(m.changes.head().await.unwrap(), feed);
+    assert_eq!(m.index_requests.taken(), Vec::new());
+}
+
+async fn post_index(m: &Mapped, request: axum::http::request::Builder) -> (u16, Value) {
+    let request = request.body(Body::empty()).unwrap();
+    let (status, _, json) = send(&m.router, request).await;
+    (status.as_u16(), json)
+}
+
+#[tokio::test]
+async fn only_the_person_asks_for_an_indexing() {
+    let m = mapped().await;
+    let path = url(&m, "/index");
+    let cookie = open_session(&m).await;
+    let (status, queued) = post_index(&m, as_person(Request::post(path.as_str()), &cookie)).await;
+    assert_eq!(status, 202, "{queued}");
+    assert_eq!(queued["repositories"][0]["name"], "Arches");
+    assert_eq!(m.index_requests.taken(), vec![m.repository]);
+    // a token holder, a run and a session of an agent are refused and queue nothing
+    let token = bearer(Request::post(path.as_str()), &m.token);
+    let in_session = crate::tests::in_session(as_person(Request::post(path.as_str()), &cookie));
+    let in_a_run = in_run(as_person(Request::post(path.as_str()), &cookie));
+    for request in [token, in_session, in_a_run] {
+        let (status, problem) = post_index(&m, request).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (403, Some("code-index-needs-person"))
+        );
+    }
+    assert_eq!(m.index_requests.taken(), Vec::new());
+    let bad = url(&m, "/index").replace(&m.project, "NOPE");
+    let (status, problem) = post_index(&m, as_person(Request::post(bad.as_str()), &cookie)).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (422, Some("code-project-unknown"))
+    );
+}
+
+async fn hook(m: &Mapped, event: &str, cwd: &str, id: uuid::Uuid) -> Value {
+    let body = json!({ "id": id.to_string(), "sessionId": "s-1", "cwd": cwd, "occurredAt": 1 });
+    let request = bearer(Request::post(format!("/api/v1/hooks/{event}")), &m.token)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let (status, _, reply) = send(&m.router, request).await;
+    assert_eq!(status.as_u16(), 200, "{reply}");
+    reply["additionalContext"].clone()
+}
+
+#[tokio::test]
+async fn a_session_starting_in_a_mapped_repository_is_told_about_the_tools() {
+    let m = mapped().await;
+    let id = uuid::Uuid::now_v7();
+    let told = hook(&m, "session-start", &m.root, id).await;
+    let told = told.as_str().unwrap();
+    assert!(
+        told.contains("the code of Arches is mapped (6 files, 13 symbols)"),
+        "{told}"
+    );
+    for tool in ["code_overview", "code_find", "code_outline", "code_deps"] {
+        assert!(told.contains(tool), "{tool}: {told}");
+    }
+    // a resend of the same start is told the same, and no other event is told anything
+    assert_eq!(
+        hook(&m, "session-start", &m.root, id).await.as_str(),
+        Some(told)
+    );
+    let prompt = hook(&m, "user-prompt", &m.root, uuid::Uuid::now_v7()).await;
+    assert_eq!(prompt, Value::Null);
+    // a folder inside the repository belongs to it
+    let inside = std::path::Path::new(&m.root).join("sub");
+    std::fs::create_dir_all(&inside).unwrap();
+    let inside = inside.to_string_lossy().replace('\\', "/");
+    let told_inside = hook(&m, "session-start", &inside, uuid::Uuid::now_v7()).await;
+    assert_eq!(told_inside.as_str(), Some(told));
+
+    m.put_state(IndexState::Indexing).await;
+    let building = hook(&m, "session-start", &m.root, uuid::Uuid::now_v7()).await;
+    assert!(
+        building.as_str().unwrap().contains("is being refreshed"),
+        "{building}"
+    );
+    m.put_state(IndexState::Idle).await;
+    m.put_state(IndexState::Failed).await;
+    assert_eq!(
+        hook(&m, "session-start", &m.root, uuid::Uuid::now_v7()).await,
+        Value::Null
+    );
+}
+
+#[tokio::test]
+async fn a_session_is_told_nothing_where_there_is_no_map_to_ask() {
+    let m = mapped().await;
+    // outside every repository
+    let outside = tempfile::tempdir().unwrap();
+    let outside = outside.path().to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        hook(&m, "session-start", &outside, uuid::Uuid::now_v7()).await,
+        Value::Null
+    );
+    // a repository the worker has not reached
+    let dir = tempfile::tempdir().unwrap();
+    let (_, _, root) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
+    assert_eq!(
+        hook(&m, "session-start", &root, uuid::Uuid::now_v7()).await,
+        Value::Null
+    );
+}

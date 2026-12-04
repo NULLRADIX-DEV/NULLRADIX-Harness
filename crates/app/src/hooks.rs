@@ -20,6 +20,13 @@ pub trait HookRepository: Send + Sync {
     async fn prune_before(&self, before: Timestamp) -> Result<u64, AppError>;
 }
 
+/// Words a starting session is told about what the daemon can do for the folder it works in.
+#[async_trait]
+pub trait SessionHints: Send + Sync {
+    /// The text for a session starting in `cwd`; none when there is nothing to tell.
+    async fn hint(&self, cwd: &str) -> Option<String>;
+}
+
 /// What the hook hands back to Claude Code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HookReply {
@@ -48,6 +55,7 @@ pub struct HookService {
     repository: Arc<dyn HookRepository>,
     clock: Arc<dyn Clock>,
     sessions: Option<Arc<SessionService>>,
+    hints: Option<Arc<dyn SessionHints>>,
 }
 
 impl std::fmt::Debug for HookService {
@@ -63,7 +71,15 @@ impl HookService {
             repository,
             clock,
             sessions: None,
+            hints: None,
         }
+    }
+
+    /// Also tells each starting session what `hints` has for its folder.
+    #[must_use]
+    pub fn with_hints(mut self, hints: Arc<dyn SessionHints>) -> Self {
+        self.hints = Some(hints);
+        self
     }
 
     /// Also keeps the session of each event, in the write recording it.
@@ -95,6 +111,9 @@ impl HookService {
         };
         if event.kind() == HookKind::SessionStart {
             reply.env = self.session_env(event).await;
+            if let Some(hints) = &self.hints {
+                reply.additional_context = hints.hint(event.cwd()).await;
+            }
         }
         Ok(reply)
     }
@@ -146,5 +165,71 @@ mod tests {
             "hook-session-invalid"
         );
         assert_eq!(invalid(&HookError::InvalidCwd).code(), "hook-cwd-invalid");
+    }
+
+    struct Events;
+
+    #[async_trait]
+    impl HookRepository for Events {
+        async fn record(&self, _: &HookEvent, _: Timestamp) -> Result<bool, AppError> {
+            Ok(true)
+        }
+
+        async fn recent(&self, _: u32) -> Result<Vec<HookEvent>, AppError> {
+            Ok(Vec::new())
+        }
+
+        async fn prune_before(&self, _: Timestamp) -> Result<u64, AppError> {
+            Ok(0)
+        }
+    }
+
+    /// Tells every folder the same, and keeps the folders it was asked about.
+    struct Told(std::sync::Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl SessionHints for Told {
+        async fn hint(&self, cwd: &str) -> Option<String> {
+            self.0.lock().unwrap().push(cwd.to_owned());
+            Some(String::from("the code is mapped"))
+        }
+    }
+
+    fn event(kind: HookKind) -> HookEvent {
+        let cwd = if cfg!(windows) { "C:/repo" } else { "/repo" };
+        HookEvent::new(
+            nullradix_domain::Id::from_uuid(uuid::Uuid::from_u128(1)),
+            kind,
+            nullradix_domain::SessionRef::parse("s-1").unwrap(),
+            cwd,
+            Timestamp::from_millis(1),
+            nullradix_domain::HookDetails::default(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_starting_session_is_told_what_the_hints_have_for_its_folder_and_no_other_event() {
+        let told = Arc::new(Told(std::sync::Mutex::new(Vec::new())));
+        let hooks = HookService::new(Arc::new(Events), Arc::new(crate::SystemClock))
+            .with_hints(told.clone());
+        let start = hooks.receive(&event(HookKind::SessionStart)).await.unwrap();
+        assert_eq!(
+            start.additional_context.as_deref(),
+            Some("the code is mapped")
+        );
+        assert_eq!(told.0.lock().unwrap().len(), 1);
+        for kind in [HookKind::UserPrompt, HookKind::Stop, HookKind::SessionEnd] {
+            let reply = hooks.receive(&event(kind)).await.unwrap();
+            assert_eq!(reply.additional_context, None, "{kind:?}");
+        }
+        assert_eq!(told.0.lock().unwrap().len(), 1, "only a start asks");
+    }
+
+    #[tokio::test]
+    async fn a_session_start_without_hints_carries_no_context() {
+        let hooks = HookService::new(Arc::new(Events), Arc::new(crate::SystemClock));
+        let start = hooks.receive(&event(HookKind::SessionStart)).await.unwrap();
+        assert_eq!(start.additional_context, None);
     }
 }
