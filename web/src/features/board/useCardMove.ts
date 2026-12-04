@@ -9,6 +9,7 @@ import {
 } from '../tickets/queries';
 import { cardCache } from './cardCache';
 import { canDrop, movedToast, statusOf } from './dragRules';
+import { notUndone, undoBlock } from './lateUndo';
 import { ticketProblem } from './messages';
 
 // Moves a card to a column with the panel's rules, optimistically, with the same Undo toast.
@@ -43,13 +44,20 @@ export function useCardMove(boardId: string, onOpen: (key: string) => void) {
             action: {
               label: 'Undo',
               onAction: () => {
-                void apply(key, card.status, true);
+                void undoMove(key, card.status);
               },
             },
           }
         : {}),
     });
     return true;
+  }
+
+  // Undo checks again: a run may have taken the ticket during the toast.
+  async function undoMove(key: string, to: TicketStatus) {
+    const block = await undoBlock(queryClient, key);
+    if (block !== null) toast({ message: notUndone(key, block) });
+    else await apply(key, to, true);
   }
 
   // Done needs acceptance, so the panel opens for it instead of guessing.

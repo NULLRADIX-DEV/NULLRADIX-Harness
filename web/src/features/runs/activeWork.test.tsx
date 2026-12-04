@@ -79,6 +79,35 @@ describe('activeWorkOf', () => {
 });
 
 describe('useActiveWork', () => {
+  it('shows the newest run of a ticket, not the first listed, and a run before a newer session', async () => {
+    const older = dispatchRun({
+      id: 'old',
+      status: 'running',
+      startedAt: 10_000,
+      finishedAt: null,
+    });
+    const newer = dispatchRun({
+      id: 'new',
+      status: 'running',
+      startedAt: 20_000,
+      finishedAt: null,
+    });
+    fakeApi({
+      'GET /api/v1/runs': () => json(200, { items: [older, newer] }),
+      'GET /api/v1/sessions': () => json(200, { items: [activeSession({ startedAt: 30_000 })] }),
+    });
+    const client = createQueryClient({ retry: false });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useActiveWork(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.pending).toBe(false);
+    });
+    expect(result.current.byTicket.get('ARC-0001')?.source).toBe('session');
+    expect(result.current.shown.get('ARC-0001')).toMatchObject({ source: 'run', id: 'new' });
+  });
+
   it('reads runs and sessions once and maps them by ticket', async () => {
     const api = fakeApi({
       'GET /api/v1/runs': () => json(200, { items: [ACTIVE] }),

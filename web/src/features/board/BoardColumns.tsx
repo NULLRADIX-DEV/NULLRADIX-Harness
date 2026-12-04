@@ -536,9 +536,7 @@ export function BoardColumns({
       action: { label: 'Show', onAction: onClearFilter },
     });
   }
-  const { byTicket, runByTicket } = useActiveWork();
-  // a run that holds a card is the work it shows, whatever session is newer
-  const shownWork = useMemo(() => new Map([...byTicket, ...runByTicket]), [byTicket, runByTicket]);
+  const { shown: shownWork } = useActiveWork();
   const [foldedColumns, toggleFold] = useFoldedColumns(board.id);
   useClearSelectionOn(`${board.id}:${JSON.stringify(filter)}`);
   useEffect(() => {

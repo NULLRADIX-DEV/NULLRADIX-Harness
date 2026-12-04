@@ -13,8 +13,10 @@ import {
 } from '../tickets/queries';
 import { movable, partialMessage, tickets, type Tally } from './bulkRules';
 import { cardCache } from './cardCache';
-import { startsRun, statusOf } from './dragRules';
-import { holdReason } from './hold';
+import { runOf, startsRun, undoable } from '../tickets/runColumns';
+import { statusOf } from './dragRules';
+import { holdOf, holdReason } from './hold';
+import { undoBlock } from './lateUndo';
 import { ticketProblem } from './messages';
 import { selection } from './selectionStore';
 
@@ -82,7 +84,7 @@ export function useBulk(boardId: string) {
   const toast = useToast();
   const { listKey, cardOf, put } = cardCache(queryClient, boardId);
   // the runs that hold a card, as of the last render
-  const { runByTicket } = useActiveWork();
+  const { shown } = useActiveWork();
 
   const moveOp = (status: NonNullable<ReturnType<typeof statusOf>>, column: Column): Op => ({
     explain: startsRun(status),
@@ -130,17 +132,27 @@ export function useBulk(boardId: string) {
     return { key, kind: 'ok', previous: card };
   }
 
-  function undoer(verb: string, restore: (previous: TicketCard) => Op) {
+  // `guard` says why a ticket is left as it is now, read afresh when the Undo runs.
+  function undoer(
+    verb: string,
+    restore: (previous: TicketCard) => Op,
+    guard?: (key: string) => Promise<string | null>,
+  ) {
     return (done: readonly Outcome[]) => async () => {
-      const outcomes = await runLimited(done, CONCURRENCY, (outcome) => {
-        if (outcome.kind !== 'ok') return Promise.resolve(outcome);
+      const outcomes = await runLimited(done, CONCURRENCY, async (outcome): Promise<Outcome> => {
+        if (outcome.kind !== 'ok') return outcome;
+        const block = guard === undefined ? null : await guard(outcome.key);
+        if (block !== null) return { key: outcome.key, kind: 'skipped', note: block };
         return apply(outcome.key, restore(outcome.previous));
       });
       const tally = tallyOf(outcomes);
-      if (tally.failed.length === 0) {
+      if (tally.failed.length === 0 && tally.skipped.length === 0) {
         toast({ message: `Restored ${tickets(tally.ok)}` });
       } else {
-        toast({ message: partialMessage(verb, tally), tone: 'danger' });
+        toast({
+          message: partialMessage(verb, tally),
+          ...(tally.failed.length > 0 ? { tone: 'danger' as const } : {}),
+        });
       }
     };
   }
@@ -150,6 +162,7 @@ export function useBulk(boardId: string) {
     partial: string,
     outcomes: readonly Outcome[],
     undo?: () => Promise<void>,
+    moved = '',
   ) {
     const tally = tallyOf(outcomes);
     const clean = tally.failed.length === 0 && tally.skipped.length === 0;
@@ -163,7 +176,7 @@ export function useBulk(boardId: string) {
           }
         : undefined;
     toast({
-      message: clean ? done : partialMessage(partial, tally),
+      message: clean ? done : partialMessage(partial, tally, moved),
       ...(tally.failed.length > 0 ? { tone: 'danger' as const } : {}),
       ...(action ? { action } : {}),
     });
@@ -188,7 +201,12 @@ export function useBulk(boardId: string) {
     return detail !== null && detail.ticket.acceptance.trim() !== '';
   }
 
-  const undoMove = undoer('Restored', (previous) => moveOp(previous.status, previous.column));
+  // a run may have taken a ticket since the move
+  const undoMove = undoer(
+    'Restored',
+    (previous) => moveOp(previous.status, previous.column),
+    (key) => undoBlock(queryClient, key),
+  );
   const undoPriority = undoer('Restored', (previous) => priorityOp(previous.priority));
   const undoLabels = undoer('Restored', (previous) => labelsOp(() => previous.labels));
 
@@ -200,25 +218,26 @@ export function useBulk(boardId: string) {
         const card = cardOf(key);
         if (card === undefined || !movable(card, column)) return null;
         // a run holds the ticket: it stays where it is
-        const hold = runByTicket.get(key);
+        const hold = holdOf(shown.get(key));
         if (hold !== undefined) return { skip: holdReason(hold) };
         // Done needs acceptance; the ticket is skipped, not guessed
         if (status === 'done' && !(await hasAcceptance(key))) return null;
         return moveOp(status, column);
       });
-      // an Undo would leave the runs that started going, or start runs again
-      const undoable =
-        !startsRun(status) &&
-        !outcomes.some((outcome) => outcome.kind === 'ok' && startsRun(outcome.previous.status));
-      const started = status === 'in-progress' ? 'work' : status === 'in-planning' ? 'plan' : null;
-      const runs = outcomes.length === 1 ? 'run' : 'runs';
+      const moved = outcomes.filter((outcome) => outcome.kind === 'ok');
+      const kind = runOf(status);
+      // what the part that moved did: it started a run each
+      const started =
+        kind === null || moved.length === 0
+          ? ''
+          : `; the ${kind} ${moved.length === 1 ? 'run' : 'runs'} started`;
+      const previous = moved.map((outcome) => outcome.previous.status);
       report(
-        `Moved ${tickets(outcomes.length)} to ${COLUMN_LABELS[column]}${
-          started === null ? '' : `; the ${started} ${runs} started`
-        }`,
+        `Moved ${tickets(outcomes.length)} to ${COLUMN_LABELS[column]}${started}`,
         'Moved',
         outcomes,
-        undoable ? undoMove(outcomes) : undefined,
+        undoable(status, previous) ? undoMove(outcomes) : undefined,
+        started,
       );
     },
 

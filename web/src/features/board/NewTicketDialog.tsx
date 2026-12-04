@@ -23,7 +23,7 @@ import { Select } from '../../shared/ui/Select';
 import { useTicketLabelChoices } from '../knownValues/queries';
 import { autoAfterTyping, withAuto, type AutoLabels } from '../tickets/autoLabel';
 import { AutoSwitch } from './AutoSwitch';
-import { startsRun } from './dragRules';
+import { startsRun } from '../tickets/runColumns';
 import { LABELS_UNREADABLE, useAutoLabelsState, useReadAutoLabels } from './useAutoLabels';
 
 const SHOWN_FIELDS = ['title', 'description', 'labels', 'acceptance'];

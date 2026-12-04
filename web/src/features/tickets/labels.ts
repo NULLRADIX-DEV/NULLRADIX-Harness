@@ -22,9 +22,6 @@ export const STATUSES: readonly TicketStatus[] = [
   'not-needed',
 ];
 
-// A person's move into one of these columns starts its run.
-export const RUN_COLUMNS: readonly TicketStatus[] = ['in-planning', 'in-progress'];
-
 export const PRIORITIES: readonly Priority[] = ['urgent', 'high', 'normal', 'low'];
 
 export const COLUMN_LABELS: Readonly<Record<Column, string>> = {

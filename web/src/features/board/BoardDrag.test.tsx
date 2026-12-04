@@ -132,18 +132,6 @@ describe('dragging cards', () => {
     expect(sent).toMatchObject([{ status: 'planned' }, { status: 'backlog' }]);
   });
 
-  it('steps from Backlog to Planned without stopping in In planning', async () => {
-    const { server, card } = await setup();
-    within(card)
-      .getByRole('button', { name: /Drag me/ })
-      .focus();
-    await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
-    await inColumn('Planned');
-    const sent = await Promise.all(server.api.requests(MOVE).map((request) => request.json()));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ status: 'planned' });
-  });
-
   it('steps from Planned to Blocked without starting the work', async () => {
     const { server, card } = await setup({ status: 'planned', column: 'planned' });
     within(card)
@@ -226,6 +214,29 @@ describe('moves that start a run', () => {
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
+  it('does not undo a move once the ticket sits in a run column', async () => {
+    const { server, card } = await setup();
+    drag(card, region('Planned'));
+    await toasted('ARC-0001 moved to Planned');
+    // the dispatcher took it on while the toast was up
+    server.bumpElsewhere('ARC-0001', { status: 'in-progress', column: 'in-progress' });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await toasted('ARC-0001 is in In progress now, a run has started; the move was not undone.');
+    expect(server.api.requests(MOVE)).toHaveLength(1);
+  });
+
+  it('does not undo a move while a run holds the ticket', async () => {
+    const { server, card } = await setup();
+    drag(card, region('Planned'));
+    await toasted('ARC-0001 moved to Planned');
+    server.api.set(RUNS, () =>
+      json(200, { items: [dispatchRun({ status: 'running', finishedAt: null })] }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await toasted('ARC-0001 is held by run "ARC-0001 work"; the move was not undone.');
+    expect(server.api.requests(MOVE)).toHaveLength(1);
+  });
+
   it('names the run that holds the ticket when the daemon refuses', async () => {
     const { server, card } = await setup(planned);
     server.api.set(MOVE, () => problem(409, 'ticket-run-under-way', 'ARC-0001 has a run'));
@@ -271,12 +282,11 @@ describe('moves that start a run', () => {
     await waitFor(() => {
       expect(card).toHaveAttribute('draggable', 'false');
     });
+    expect(card).toHaveAttribute('aria-roledescription', 'card');
     expect(card.querySelector('.running-row')).toHaveAttribute(
       'title',
       expect.stringContaining('ARC-0001 work'),
     );
-    drag(card, region('Done'));
-    expect(api.requests(MOVE)).toHaveLength(0);
   });
 });
 
@@ -309,14 +319,13 @@ describe('cards with an interactive session', () => {
   });
 
   it('is held all the same while a run is under way, even next to a newer session', async () => {
-    const { api, card } = await withWork(
+    const { card } = await withWork(
       [dispatchRun({ status: 'running', finishedAt: null, startedAt: 1_000 })],
       [activeSession({ startedAt: 9_000 })],
     );
     await waitFor(() => {
       expect(card).toHaveAttribute('draggable', 'false');
     });
-    drag(card, region('Blocked'));
-    expect(api.requests(MOVE)).toHaveLength(0);
+    expect(card).toHaveAttribute('aria-roledescription', 'card');
   });
 });

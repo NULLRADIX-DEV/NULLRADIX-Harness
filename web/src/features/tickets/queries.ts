@@ -6,7 +6,7 @@ import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
 import { boardKeys } from '../boards/queries';
 import { runKeys } from '../runs/queries';
-import { RUN_COLUMNS } from './labels';
+import { startsRun } from './runColumns';
 
 export type Ticket = components['schemas']['TicketDto'];
 export type TicketCard = components['schemas']['CardDto'];
@@ -165,7 +165,7 @@ export function useMoveTicket() {
         ),
       );
       // not awaited: the callers do not wait for the runs to load
-      if (RUN_COLUMNS.includes(status)) void runs();
+      if (startsRun(status)) void runs();
     },
     onSettled: changed,
   });

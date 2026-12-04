@@ -299,10 +299,89 @@ describe('bulk moves into a run column', () => {
     select('Card 1', 'Card 2', 'Card 3');
     await chooseMove('In progress');
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Moved 1 of 3 - 2 failed: ARC-0002, ARC-0003');
+    expect(alert).toHaveTextContent(
+      'Moved 1 of 3; the work run started - 2 failed: ARC-0002, ARC-0003',
+    );
     expect(alert).toHaveTextContent('ARC-0002: The work cannot start: no plan');
     expect(alert).toHaveTextContent(
       'ARC-0003: The run could not start: git could not add the folder',
     );
+  });
+  it('caps the reasons of a long failure like the keys', async () => {
+    const server = await setup({ 1: planned, 2: planned, 3: planned, 4: planned, 5: planned }, 5);
+    for (const number of [2, 3, 4, 5]) {
+      server.api.set(`POST /api/v1/tickets/${key(number)}/move`, () =>
+        problem(422, 'work-not-ready', `no plan ${String(number)}`),
+      );
+    }
+    select('Card 1', 'Card 2', 'Card 3', 'Card 4', 'Card 5');
+    await chooseMove('In progress');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'Moved 1 of 5; the work run started - 4 failed: ARC-0002, ARC-0003, ARC-0004 +1 more.',
+    );
+    expect(alert).toHaveTextContent(
+      'ARC-0002: The work cannot start: no plan 2; ARC-0003: The work cannot start: no plan 3; ' +
+        'ARC-0004: The work cannot start: no plan 4 +1 more',
+    );
+    expect(alert).not.toHaveTextContent('ARC-0005: ');
+  });
+
+  it('says nothing of runs when none of the moves went through', async () => {
+    const server = await setup({ 1: planned });
+    server.api.set(`POST /api/v1/tickets/${key(1)}/move`, () =>
+      problem(422, 'work-not-ready', 'no plan'),
+    );
+    select('Card 1');
+    await chooseMove('In progress');
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('started');
+  });
+});
+
+describe('bulk Undo and run columns', () => {
+  it('offers no Undo when the tickets leave a run column', async () => {
+    await setup({
+      1: { status: 'in-progress', column: 'in-progress' },
+      2: { status: 'in-progress', column: 'in-progress' },
+    });
+    select('Card 1', 'Card 2');
+    await chooseMove('Planned');
+    expect((await screen.findAllByText('Moved 2 tickets to Planned')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('does not undo a ticket a run has taken since, and restores the others', async () => {
+    const server = await setup();
+    select('Card 1', 'Card 2');
+    await chooseMove('Planned');
+    expect((await screen.findAllByText('Moved 2 tickets to Planned')).length).toBeGreaterThan(0);
+
+    server.bumpElsewhere(key(2), { status: 'in-progress', column: 'in-progress' });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(
+      await screen.findByText(
+        'Restored 1 of 2 - 1 skipped: ARC-0002. ARC-0002: in In progress now, a run has started',
+      ),
+    ).toBeInTheDocument();
+    expect(server.entries.get(key(1))?.ticket.status).toBe('backlog');
+    expect(server.entries.get(key(2))?.ticket.status).toBe('in-progress');
+    expect(server.api.requests(`POST /api/v1/tickets/${key(2)}/move`)).toHaveLength(1);
+  });
+
+  it('does not undo a ticket a run holds', async () => {
+    const server = await setup();
+    select('Card 1', 'Card 2');
+    await chooseMove('Planned');
+    expect((await screen.findAllByText('Moved 2 tickets to Planned')).length).toBeGreaterThan(0);
+
+    server.api.set('GET /api/v1/runs', () => json(200, { items: [runOn(1)] }));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(
+      await screen.findByText(
+        'Restored 1 of 2 - 1 skipped: ARC-0001. ARC-0001: held by run "ARC-0001 work"',
+      ),
+    ).toBeInTheDocument();
+    expect(server.entries.get(key(1))?.ticket.status).toBe('planned');
+    expect(server.entries.get(key(2))?.ticket.status).toBe('backlog');
   });
 });

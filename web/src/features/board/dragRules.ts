@@ -1,4 +1,5 @@
-import { COLUMN_LABELS, COLUMNS, RUN_COLUMNS } from '../tickets/labels';
+import { COLUMN_LABELS, COLUMNS } from '../tickets/labels';
+import { runOf, startsRun, undoable } from '../tickets/runColumns';
 import type { Column, TicketStatus } from '../tickets/queries';
 
 interface Dragged {
@@ -23,16 +24,12 @@ export function allowedTargets(card: Dragged): Column[] {
   return COLUMNS.filter((column) => canDrop(card, column));
 }
 
-export function startsRun(status: TicketStatus): boolean {
-  return RUN_COLUMNS.includes(status);
-}
-
 // The next column in a direction that takes the card; it never stops in a run column.
 export function stepTarget(card: Dragged, direction: 1 | -1): Column | null {
   const from = COLUMNS.indexOf(card.column);
   for (let at = from + direction; at >= 0 && at < COLUMNS.length; at += direction) {
     const column = COLUMNS[at];
-    if (column === undefined || (RUN_COLUMNS as readonly Column[]).includes(column)) continue;
+    if (column === undefined || startsRun(column)) continue;
     if (canDrop(card, column)) return column;
   }
   return null;
@@ -44,10 +41,10 @@ export function movedToast(
   status: TicketStatus,
   previous: TicketStatus,
 ): { message: string; undo: boolean } {
-  const run = status === 'in-progress' ? 'work' : status === 'in-planning' ? 'plan' : null;
+  const run = runOf(status);
   const message =
     run === null
       ? `${key} moved to ${COLUMN_LABELS[status]}`
       : `${key} moved to ${COLUMN_LABELS[status]}; the ${run} run started`;
-  return { message, undo: !startsRun(status) && !startsRun(previous) };
+  return { message, undo: undoable(status, [previous]) };
 }
