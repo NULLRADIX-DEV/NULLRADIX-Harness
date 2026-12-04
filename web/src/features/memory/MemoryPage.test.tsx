@@ -106,6 +106,30 @@ describe('MemoryPage list', () => {
     expect(params(listRequests(api)[0]).get('q')).toBe('pnpm');
   });
 
+  it('renders the hits of a search on a slug-titled row, with the slug in the tooltip', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            title: 'zumble-mute-404',
+            summary: 'Voice mute',
+            snippet: 'Players are muted when the bot joins',
+          }),
+        ]),
+    });
+    const { container } = renderApp('/memory?q=muted');
+
+    const row = await screen.findByRole('button', { name: /Voice mute/ });
+    expect(Array.from(container.querySelectorAll('mark')).map((mark) => mark.textContent)).toEqual([
+      'muted',
+    ]);
+    expect(within(row).getByText('Voice mute')).toHaveClass('mem-row-main');
+    expect(row.querySelector('.mem-row-text')).toHaveAttribute(
+      'title',
+      'Voice mute Players are muted when the bot joins zumble-mute-404',
+    );
+  });
+
   it('keeps the filters in the address and sends them to the daemon', async () => {
     const api = memoryServer();
     const user = userEvent.setup();

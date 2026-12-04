@@ -2,7 +2,7 @@ import { Badge } from '../../shared/ui/Badge';
 import { KIND_LABELS } from './filter';
 import type { MemorySummary } from './queries';
 import { rowText, sourceLabel } from './row';
-import { Snippet } from './snippet';
+import { Snippet, snippetParts } from './snippet';
 
 // One line per entry: title and muted summary, then kind, always and where it comes from.
 export function MemoryRow({
@@ -15,8 +15,17 @@ export function MemoryRow({
   onOpen: (id: string) => void;
 }) {
   const { main, muted } = rowText(entry);
-  // the hits of a search stand where the summary would; a slug title keeps its place
-  const hits = entry.snippet != null && main === entry.title ? entry.snippet : null;
+  // the hits of a search stand where the muted text would; a slug they replace goes in the tooltip
+  const hits = entry.snippet ?? null;
+  const shown =
+    hits === null
+      ? muted
+      : snippetParts(hits)
+          .map((part) => part.text)
+          .join('');
+  const tooltip = [main, shown, ...(hits !== null && main !== entry.title ? [entry.title] : [])]
+    .filter((part) => part !== '')
+    .join(' ');
   return (
     <li>
       <button
@@ -30,7 +39,7 @@ export function MemoryRow({
           onOpen(entry.id);
         }}
       >
-        <span className="mem-row-text" title={muted === '' ? main : `${main} ${muted}`}>
+        <span className="mem-row-text" title={tooltip}>
           <span className="mem-row-main">{main}</span>
           {(hits !== null || muted !== '') && (
             <>
