@@ -18,7 +18,7 @@ import { choose } from '../../test/select';
 
 // the list requests, not the count of proposals the page asks for as well
 function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
-  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '50');
+  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '500');
 }
 
 function params(request: Request | undefined): URLSearchParams {
@@ -26,26 +26,17 @@ function params(request: Request | undefined): URLSearchParams {
 }
 
 describe('MemoryPage list', () => {
-  it('shows kind, scope, tags, always, source and the excerpt of each entry', async () => {
+  it('shows one line per entry with the summary, kind, always and source', async () => {
     const api = memoryServer({
       [`GET ${LIST}`]: () =>
         page([
-          summary({
-            scope: 'project',
-            projectKey: 'ARC',
-            tags: ['tooling', 'js'],
-            always: true,
-          }),
+          summary({ tags: ['tooling', 'js'], always: true }),
           summary({
             id: OTHER_ID,
             title: 'Keep PRs small',
             kind: 'experience',
-            scope: 'board',
-            projectKey: 'ARC',
-            boardId: BOARD_ID,
             origin: 'agent',
             proposedBy: 'run:abc',
-            excerpt: 'Small PRs merge faster.',
             summary: 'Small PRs merge faster.',
           }),
         ]),
@@ -53,20 +44,52 @@ describe('MemoryPage list', () => {
     renderApp('/memory');
 
     const first = within(await screen.findByRole('button', { name: /Use pnpm/ }));
+    expect(first.getByText('Use pnpm')).toBeInTheDocument();
+    expect(first.getByText('Run pnpm install before anything else.')).toBeInTheDocument();
     expect(first.getByText('Rule')).toBeInTheDocument();
     expect(first.getByText('Always')).toBeInTheDocument();
-    expect(first.getByText('ARC')).toBeInTheDocument();
     expect(first.getByText('Person')).toBeInTheDocument();
-    expect(first.getByText('tooling')).toBeInTheDocument();
-    expect(first.getByText('Run pnpm install before anything else.')).toBeInTheDocument();
+    // tags show in the detail only
+    expect(first.queryByText('tooling')).not.toBeInTheDocument();
+    const row = screen.getByRole('button', { name: /Use pnpm/ });
+    expect(row.textContent).not.toContain('---');
     const second = within(screen.getByRole('button', { name: /Keep PRs small/ }));
+    expect(second.getByText('Small PRs merge faster.')).toBeInTheDocument();
     expect(second.getByText('Agent (run:abc)')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(second.getByText('ARC / Main')).toBeInTheDocument();
-    });
     const sent = params(listRequests(api)[0]);
     expect(sent.get('state')).toBe('active');
     expect(sent.get('scope')).toBe('global');
+  });
+
+  it('shows the summary first for a slug title', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([summary({ title: 'zumble-mute-404', summary: 'Voice mute', kind: 'knowledge' })]),
+    });
+    renderApp('/memory');
+
+    const row = await screen.findByRole('button', { name: /Voice mute/ });
+    const main = within(row).getByText('Voice mute');
+    const muted = within(row).getByText('zumble-mute-404');
+    expect(main.compareDocumentPosition(muted) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(main).toHaveClass('mem-row-main');
+    expect(muted).toHaveClass('mem-row-muted');
+  });
+
+  it('keeps a title with spaces first and shows a row without a summary', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ summary: '' }),
+          summary({ id: OTHER_ID, title: 'slug-only', summary: '' }),
+        ]),
+    });
+    renderApp('/memory');
+
+    const first = await screen.findByRole('button', { name: /Use pnpm/ });
+    expect(within(first).getByText('Use pnpm')).toHaveClass('mem-row-main');
+    const second = screen.getByRole('button', { name: /slug-only/ });
+    expect(within(second).getByText('slug-only')).toHaveClass('mem-row-main');
   });
 
   it('renders the hits of a search as marks and the rest as plain text', async () => {
@@ -124,18 +147,14 @@ describe('MemoryPage list', () => {
     expect(screen.getByRole('tab', { name: /Proposed/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('pages on with the cursor of the daemon, not by counting entries', async () => {
+  it('loads every page of the area without a button', async () => {
     const api = memoryServer({
       [`GET ${LIST}`]: (request) =>
         params(request).get('before') === 'cursor-1'
           ? page([summary(), summary({ id: OTHER_ID, title: 'Keep PRs small' })])
           : page([summary()], 'cursor-1'),
     });
-    const user = userEvent.setup();
     renderApp('/memory');
-
-    await screen.findByRole('button', { name: /Use pnpm/ });
-    await user.click(await screen.findByRole('button', { name: 'Load more' }));
 
     expect(await screen.findByRole('button', { name: /Keep PRs small/ })).toBeInTheDocument();
     const sent = listRequests(api).map((request) => params(request).get('before'));

@@ -18,7 +18,8 @@ export type MemoryScope = components['schemas']['MemoryScopeDto'];
 export type CreateMemoryInput = components['schemas']['CreateMemory'];
 export type UpdateMemoryInput = Omit<components['schemas']['UpdateMemory'], 'version'>;
 
-export const PAGE_SIZE = 50;
+// The most the daemon sends in one page; the list takes every page of the area.
+export const PAGE_SIZE = 500;
 // Enough to tell the nav count from "99+"
 const COUNT_LIMIT = 100;
 
@@ -38,9 +39,6 @@ export const memoryLive: ChangeRegistry = {
   board: [memoryKeys.all],
   project: [memoryKeys.all],
 };
-
-// The most the daemon sends in one page.
-export const RULES_PAGE = 500;
 
 // The list filter as the daemon takes it: General is the global scope, a board narrows a project.
 function listQuery(filter: MemoryFilter, limit: number) {

@@ -21,7 +21,7 @@ function params(request: Request | undefined): URLSearchParams {
 
 // the list requests, not the count of proposals the page asks for as well
 function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
-  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '50');
+  return api.requests(`GET ${LIST}`).filter((request) => params(request).get('limit') === '500');
 }
 
 describe('MemoryPage areas', () => {

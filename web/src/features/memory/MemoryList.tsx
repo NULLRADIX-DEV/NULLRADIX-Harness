@@ -1,20 +1,14 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Alert } from '../../shared/ui/Alert';
-import { Button } from '../../shared/ui/Button';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { isFiltering, type MemoryFilter } from './filter';
 import { sectionsOf } from './group';
 import { MemoryRow } from './MemoryRow';
-import { RULE_KINDS, useRules } from './useRules';
 import { memoryProblem } from './messages';
 import { memoryListQuery, type MemorySummary } from './queries';
-import { useBoardName, useScopeLabel } from './useScopeLabel';
-
-function isRuleKind(kind: string): boolean {
-  return RULE_KINDS.some((known) => known === kind);
-}
+import { useBoardName } from './useScopeLabel';
 
 const EMPTY_HINTS = {
   active: 'Add one with New entry.',
@@ -23,7 +17,7 @@ const EMPTY_HINTS = {
   rejected: 'Rejected proposals are kept here.',
 } as const;
 
-// Entries of a filter by page, the cursor says if more follow; rules load whole, shown first.
+// Every entry of a filter: the pages follow the cursor of the daemon until it has no more.
 export function MemoryList({
   filter,
   selectedId,
@@ -34,44 +28,45 @@ export function MemoryList({
   onOpen: (id: string) => void;
 }) {
   const list = useInfiniteQuery(memoryListQuery(filter));
-  const separate = filter.q.trim() === '' && filter.kind === '';
-  const rules = useRules(filter, separate);
-  const scopeLabel = useScopeLabel();
   const boardName = useBoardName();
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  // the page count is a dependency: a page that arrives at once leaves no idle render between
+  const pages = list.data?.pages.length ?? 0;
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, pages, fetchNextPage]);
   // an entry edited between two pages can come again; the first one counts
   const items = useMemo(() => {
     const seen = new Set<string>();
     const found: MemorySummary[] = [];
-    const paged = (list.data?.pages ?? []).flatMap((page) => page.items);
-    const left = separate ? paged.filter((item) => !isRuleKind(item.kind)) : paged;
-    for (const item of [...(separate ? rules.items : []), ...left]) {
+    for (const item of (list.data?.pages ?? []).flatMap((page) => page.items)) {
       if (seen.has(item.id)) continue;
       seen.add(item.id);
       found.push(item);
     }
     return found;
-  }, [list.data, rules.items, separate]);
+  }, [list.data]);
 
   const moreFailed = list.isFetchNextPageError;
-  const loadProblem = memoryProblem(list.error ?? rules.error, 'Could not load the memory.');
+  const loadProblem = memoryProblem(list.error, 'Could not load the memory.');
   const moreProblem = memoryProblem(list.error, 'Could not load more entries.');
-  if (list.status === 'pending' || rules.pending) {
+  if (list.status === 'pending') {
     return (
       <SkeletonGroup label="memory entries" className="skeleton-stack">
-        <Skeleton variant="block" height="72px" />
-        <Skeleton variant="block" height="72px" />
-        <Skeleton variant="block" height="72px" />
+        <Skeleton variant="block" height="36px" />
+        <Skeleton variant="block" height="36px" />
+        <Skeleton variant="block" height="36px" />
       </SkeletonGroup>
     );
   }
-  if (list.status === 'error' || rules.failed) {
+  // a failed further page keeps the rows it has and says so below them
+  if (list.status === 'error' && !moreFailed) {
     return (
       <Alert
         tone="danger"
         title={loadProblem ?? 'Could not load.'}
         onRetry={() => {
           void list.refetch();
-          if (rules.failed) void rules.refetch();
         }}
       />
     );
@@ -107,7 +102,6 @@ export function MemoryList({
                   <MemoryRow
                     key={entry.id}
                     entry={entry}
-                    scope={scopeLabel(entry)}
                     selected={entry.id === selectedId}
                     onOpen={onOpen}
                   />
@@ -117,18 +111,14 @@ export function MemoryList({
           ))}
         </section>
       ))}
-      {moreFailed && <Alert tone="danger" title={moreProblem ?? 'Could not load more entries.'} />}
-      {list.hasNextPage && (
-        <Button
-          type="button"
-          className="mem-more"
-          disabled={list.isFetchingNextPage}
-          onClick={() => {
+      {moreFailed && (
+        <Alert
+          tone="danger"
+          title={moreProblem ?? 'Could not load more entries.'}
+          onRetry={() => {
             void list.fetchNextPage();
           }}
-        >
-          {list.isFetchingNextPage ? 'Loading...' : 'Load more'}
-        </Button>
+        />
       )}
     </>
   );
