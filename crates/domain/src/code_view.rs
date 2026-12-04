@@ -29,6 +29,15 @@ pub struct ModuleLink {
     pub edges: u64,
 }
 
+/// The links a read returned and how many exist beyond them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModuleLinks {
+    /// By referring folder, the most referred to first.
+    pub links: Vec<ModuleLink>,
+    /// Links of the asked folders left out beyond the limit per folder.
+    pub left_out: u64,
+}
+
 /// A module with the modules it depends on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {

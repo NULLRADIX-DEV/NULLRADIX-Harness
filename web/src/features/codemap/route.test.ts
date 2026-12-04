@@ -15,9 +15,12 @@ describe('readCodeRoute', () => {
     });
   });
 
-  it('falls back to the folders for a missing or unknown tab', () => {
-    expect(readCodeRoute(new URLSearchParams()).tab).toBe('modules');
-    expect(readCodeRoute(new URLSearchParams('ct=nope')).tab).toBe('modules');
+  it('falls back to the map for a missing or unknown tab and keeps the others', () => {
+    expect(readCodeRoute(new URLSearchParams()).tab).toBe('map');
+    expect(readCodeRoute(new URLSearchParams('ct=nope')).tab).toBe('map');
+    for (const tab of ['modules', 'search', 'outline', 'map']) {
+      expect(readCodeRoute(new URLSearchParams(`ct=${tab}`)).tab).toBe(tab);
+    }
   });
 });
 
@@ -33,9 +36,13 @@ describe('writeCodeRoute', () => {
   it('drops an empty field and the first tab', () => {
     const next = writeCodeRoute(new URLSearchParams('cq=run&ct=search'), {
       query: '',
-      tab: 'modules',
+      tab: 'map',
     });
     expect(next.has('cq')).toBe(false);
     expect(next.has('ct')).toBe(false);
+  });
+
+  it('writes the folders as a tab of its own now that the map comes first', () => {
+    expect(writeCodeRoute(new URLSearchParams(), { tab: 'modules' }).get('ct')).toBe('modules');
   });
 });

@@ -5,7 +5,7 @@ use nullradix_app::AppError;
 use nullradix_app::code_query::CodeViewRepository;
 use nullradix_domain::{
     CodeIndexId, CodeLanguage, Dependency, EntryKind, FolderEntry, FoundSymbol, ModuleCount,
-    ModuleLink, OutlineSymbol, SymbolId, SymbolKind, SymbolLookup, SymbolSite,
+    ModuleLink, ModuleLinks, OutlineSymbol, SymbolId, SymbolKind, SymbolLookup, SymbolSite,
 };
 
 use crate::Store;
@@ -200,25 +200,46 @@ impl CodeViewRepository for Store {
             .map_err(AppError::from)
     }
 
+    async fn folder_total(&self, index: CodeIndexId) -> Result<u64, AppError> {
+        let index = index.value();
+        let total = sqlx::query_scalar!(
+            r#"SELECT count(DISTINCT CASE WHEN instr(f.path, '/') = 0 THEN '.'
+                                          ELSE rtrim(rtrim(f.path, replace(f.path, '/', '')), '/')
+                                     END) AS "total!: i64"
+               FROM code_files f WHERE f.index_id = ?1"#,
+            index,
+        )
+        .fetch_one(&self.reader)
+        .await
+        .map_err(database)?;
+        count(total, "folder count").map_err(AppError::from)
+    }
+
     async fn module_links(
         &self,
         index: CodeIndexId,
-        folders: &[String],
+        from: &[String],
+        to: Option<&[String]>,
         per_folder: u32,
-    ) -> Result<Vec<ModuleLink>, AppError> {
-        if folders.is_empty() {
-            return Ok(Vec::new());
+    ) -> Result<ModuleLinks, AppError> {
+        if from.is_empty() {
+            return Ok(ModuleLinks::default());
         }
         let index = index.value();
-        let folders = serde_json::to_string(folders).map_err(AppError::internal)?;
-        let per_folder = i64::from(per_folder);
-        // the edges are read from the files of the page's folders, so a page costs what they hold
+        let from = serde_json::to_string(from).map_err(AppError::internal)?;
+        let to = to
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(AppError::internal)?;
+        let limit = i64::from(per_folder);
+        // the edges are read from the files of the asked folders, so a read costs what they hold
         let rows = sqlx::query!(
             r#"SELECT from_folder AS "from_folder!: String", to_folder AS "to_folder!: String",
-                      edges AS "edges!: i64"
+                      edges AS "edges!: i64", place AS "place!: i64", total AS "total!: i64"
                FROM (SELECT from_folder, to_folder, edges,
                             row_number() OVER (PARTITION BY from_folder
-                                               ORDER BY edges DESC, to_folder) AS place
+                                               ORDER BY edges DESC, to_folder) AS place,
+                            count(*) OVER (PARTITION BY from_folder) AS total
                      FROM (SELECT src.folder AS from_folder,
                                   CASE WHEN instr(tf.path, '/') = 0 THEN '.'
                                        ELSE rtrim(rtrim(tf.path, replace(tf.path, '/', '')), '/')
@@ -235,26 +256,32 @@ impl CodeViewRepository for Store {
                            JOIN code_files tf ON tf.id = ts.file_id
                            WHERE src.folder IN (SELECT value FROM json_each(?2))
                            GROUP BY src.folder, to_folder)
-                     WHERE from_folder <> to_folder)
+                     WHERE from_folder <> to_folder
+                       AND (?4 IS NULL OR to_folder IN (SELECT value FROM json_each(?4))))
                WHERE place <= ?3
                ORDER BY from_folder, place"#,
             index,
-            folders,
-            per_folder,
+            from,
+            limit,
+            to,
         )
         .fetch_all(&self.reader)
         .await
         .map_err(database)?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(ModuleLink {
-                    from: row.from_folder,
-                    to: row.to_folder,
-                    edges: count(row.edges, "edge count")?,
-                })
-            })
-            .collect::<Result<_, StoreError>>()
-            .map_err(AppError::from)
+        let mut left_out = 0_u64;
+        let mut links = Vec::with_capacity(rows.len());
+        for row in rows {
+            if row.place == 1 {
+                let total = count(row.total, "link count")?;
+                left_out = left_out.saturating_add(total.saturating_sub(u64::from(per_folder)));
+            }
+            links.push(ModuleLink {
+                from: row.from_folder,
+                to: row.to_folder,
+                edges: count(row.edges, "edge count")?,
+            });
+        }
+        Ok(ModuleLinks { links, left_out })
     }
 
     async fn file_symbols(

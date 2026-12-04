@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 
-export type CodeTab = 'modules' | 'search' | 'outline';
-export const CODE_TABS: readonly CodeTab[] = ['modules', 'search', 'outline'];
+export type CodeTab = 'map' | 'modules' | 'search' | 'outline';
+export const CODE_TABS: readonly CodeTab[] = ['map', 'modules', 'search', 'outline'];
 
 // Where the code view stands; all of it lives in the address.
 export interface CodeRoute {
@@ -29,7 +29,7 @@ export function readCodeRoute(params: URLSearchParams): CodeRoute {
   const tab = params.get('ct');
   return {
     repository: params.get('repo') ?? '',
-    tab: isTab(tab) ? tab : 'modules',
+    tab: isTab(tab) ? tab : 'map',
     query: params.get('cq') ?? '',
     path: params.get('cp') ?? '',
     symbol: params.get('cs') ?? '',
@@ -52,7 +52,7 @@ export function writeCodeRoute(
   for (const [field, value] of Object.entries(change)) {
     const name = NAMES[field as keyof CodeRoute];
     // the first tab is the one an address without a tab shows
-    if (value === '' || (field === 'tab' && value === 'modules')) next.delete(name);
+    if (value === '' || (field === 'tab' && value === 'map')) next.delete(name);
     else next.set(name, value);
   }
   return next;

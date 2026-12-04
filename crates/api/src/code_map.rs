@@ -9,9 +9,9 @@ use nullradix_app::code_query::{
     SymbolsFound, direction_of, edge_kinds_of, index_needs_person, symbol_kinds_of,
 };
 use nullradix_domain::{
-    CodeIndex, CodeLanguage, Dependency, EdgeEnd, EdgeKind, EntryKind, FolderEntry, FoundSymbol,
-    IndexState, Module, ModulesQuery, OutlineSymbol, Resolution, SymbolId, SymbolKind, SymbolQuery,
-    SymbolSite, Timestamp,
+    CodeIndex, CodeLanguage, Dependency, EdgeEnd, EdgeKind, EntryKind, FolderEdge, FolderEntry,
+    FolderGraph, FoundSymbol, IndexState, Module, ModuleCount, ModulesQuery, OutlineSymbol,
+    Resolution, SymbolId, SymbolKind, SymbolQuery, SymbolSite, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -386,6 +386,82 @@ pub struct CodeModuleList {
     pub items: Vec<RepositoryModulesDto>,
 }
 
+/// A folder of the graph with the files directly in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeGraphNodeDto {
+    /// Relative to the repository root; `.` is the root.
+    pub folder: String,
+    pub files: u64,
+    pub symbols: u64,
+}
+
+impl From<&ModuleCount> for CodeGraphNodeDto {
+    fn from(count: &ModuleCount) -> Self {
+        Self {
+            folder: count.folder.clone(),
+            files: count.files,
+            symbols: count.symbols,
+        }
+    }
+}
+
+/// The folder `to` refers to the folder `from`, so `to` depends on `from`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeGraphEdgeDto {
+    /// The folder referred to.
+    pub from: String,
+    /// The folder whose files refer to it.
+    pub to: String,
+    /// Exact references from the files of `to` into `from`.
+    pub references: u64,
+}
+
+impl From<&FolderEdge> for CodeGraphEdgeDto {
+    fn from(edge: &FolderEdge) -> Self {
+        Self {
+            from: edge.from.clone(),
+            to: edge.to.clone(),
+            references: edge.references,
+        }
+    }
+}
+
+/// The folders of one repository and how they refer to each other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeGraphDto {
+    pub repository: CodeRepositoryDto,
+    pub map: CodeIndexDto,
+    /// By folder name, the first 2000 at most.
+    pub nodes: Vec<CodeGraphNodeDto>,
+    /// Free of cycles, by the folder referring and then the one referred to.
+    pub edges: Vec<CodeGraphEdgeDto>,
+    /// References closing a cycle, so two folders refer to each other; missing in `edges`.
+    pub cycle_edges: Vec<CodeGraphEdgeDto>,
+    /// Folders left out beyond the first 2000.
+    pub folders_left_out: u64,
+    /// References between shown folders left out beyond the 16 most referred to per folder.
+    pub edges_left_out: u64,
+}
+
+impl CodeGraphDto {
+    fn of(answer: &Mapped<FolderGraph>) -> Self {
+        let found = answer.found.as_ref();
+        Self {
+            repository: (&answer.repository).into(),
+            map: answer.index.as_ref().into(),
+            nodes: found.map_or_default(|graph| graph.nodes.iter().map(Into::into).collect()),
+            edges: found.map_or_default(|graph| graph.edges.iter().map(Into::into).collect()),
+            cycle_edges: found
+                .map_or_default(|graph| graph.cycle_edges.iter().map(Into::into).collect()),
+            folders_left_out: found.map_or(0, |graph| graph.folders_left_out),
+            edges_left_out: found.map_or(0, |graph| graph.edges_left_out),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeOutlineSymbolDto {
@@ -670,6 +746,14 @@ pub(crate) struct ModulesParams {
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
+pub(crate) struct GraphParams {
+    /// Name or id of the repository to draw; needed when the project has several.
+    repository: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
 pub(crate) struct SymbolsParams {
     /// Part of a name or qualified name, 3 or more characters match anywhere, at most 200.
     q: String,
@@ -812,6 +896,30 @@ fn modules_dto(answer: &Mapped<ModulesFound>) -> RepositoryModulesDto {
         more: found.is_some_and(|found| found.more),
         next: found.and_then(next_folder),
     }
+}
+
+#[utoipa::path(
+    get,
+    path = "/projects/{id}/code-map/graph",
+    tag = "code-map",
+    params(CodeProjectPath, GraphParams),
+    responses(
+        (status = 200, description = "The folders of one repository and the exact references between them, cycles split off", body = CodeGraphDto),
+        (status = 401, body = Problem),
+        (status = 404, description = "`project-not-found` or `code-repository-missing`", body = Problem),
+        (status = 422, description = "`code-repository-unknown` or `code-graph-needs-repository`", body = Problem),
+    )
+)]
+pub(crate) async fn code_graph(
+    State(state): State<ApiState>,
+    ApiPath(path): ApiPath<CodeProjectPath>,
+    ApiQuery(params): ApiQuery<GraphParams>,
+) -> Result<Json<CodeGraphDto>, ApiError> {
+    let scope = scope_of(&state, &path.id)
+        .await?
+        .only(params.repository.as_deref())?;
+    let answer = state.code_query.graph(&scope).await?;
+    Ok(Json(CodeGraphDto::of(&answer)))
 }
 
 #[utoipa::path(
