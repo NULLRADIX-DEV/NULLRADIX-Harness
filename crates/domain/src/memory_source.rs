@@ -331,9 +331,7 @@ impl<'a> SourceFrontMatter<'a> {
         (Self::default(), text)
     }
 
-    /// The first unquoted or quoted value of `key`; blank values count as none.
-    ///
-    /// A block scalar (`|` or `>`) gives its indented lines as one line of text.
+    /// The unquoted or quoted value of `key`, or a block scalar's lines as one; blank is none.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<String> {
         self.lines.iter().enumerate().find_map(|(at, line)| {

@@ -241,10 +241,7 @@ async fn summaries(
     .await?)
 }
 
-/// The text around the hits of `expression` in the entries of the page.
-///
-/// The title comes first, then the body, then the tags. A hit in the body reads from the marked
-/// body, so no front matter line ever shows.
+/// The text around the hits of `expression`: title first, then body, then tags; no front matter.
 async fn snippets(
     connection: &mut SqliteConnection,
     expression: &str,
@@ -285,9 +282,7 @@ fn marked(text: String) -> Option<String> {
     text.contains(MATCH_START).then_some(text)
 }
 
-/// The text around the first hit of a marked body, cut from the description when the hit is
-/// there and from the text after the front matter when it is there; a hit in any other line of
-/// the front matter gives none.
+/// A body hit read from the description or the text after front matter; else none.
 fn body_snippet(body: &str) -> Option<String> {
     let first = body.find(MATCH_START)?;
     // the marks must not hide a fence or a key from the front matter reader

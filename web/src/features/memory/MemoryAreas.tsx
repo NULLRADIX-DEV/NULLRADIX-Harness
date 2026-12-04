@@ -15,8 +15,7 @@ export function MemoryAreas({
   state,
   onChoose,
 }: {
-  // key of the open project, empty for General; null while no area is open, as in a search
-  // over every area
+  // key of the open project, empty for General; null when no area is open (search of all areas)
   project: string | null;
   state: MemoryState;
   onChoose: (project: string) => void;

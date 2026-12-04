@@ -96,8 +96,7 @@ export function MemoryPage() {
     return first !== null && first !== undefined;
   }
 
-  // Escape closes the open entry wherever the focus is, even on the page after a click on text;
-  // a text field, the edit form, a dialog or a menu keeps its own and stops the key.
+  // Escape closes the open entry from anywhere; text fields, the edit form, dialogs keep it
   const closeOnEscape = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.key !== 'Escape' || entryId === null || event.defaultPrevented) return;
     if (isTextEntry(event.target)) return;
