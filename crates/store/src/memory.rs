@@ -241,7 +241,7 @@ async fn summaries(
     .await?)
 }
 
-/// The text around the hits of `expression`: title first, then body, then tags; no front matter.
+/// The text around the hits of `expression`: body first, then title, then tags; no front matter.
 async fn snippets(
     connection: &mut SqliteConnection,
     expression: &str,
@@ -269,8 +269,8 @@ async fn snippets(
     Ok(rows
         .into_iter()
         .filter_map(|row| {
-            let snippet = marked(row.title)
-                .or_else(|| body_snippet(&row.body))
+            let snippet = body_snippet(&row.body)
+                .or_else(|| marked(row.title))
                 .or_else(|| marked(row.tags))?;
             Some((row.seq, snippet))
         })
