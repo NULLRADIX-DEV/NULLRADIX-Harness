@@ -95,7 +95,8 @@ export function useDeleteAccount() {
 
 // The token is sent once and never kept: the account only says one is set.
 export function useSetRunToken() {
-  const invalidate = useInvalidate(accountKeys.all);
+  const invalidateAccounts = useInvalidate(accountKeys.all);
+  const invalidateStatus = useInvalidate(secretKeys.status);
   return useMutation({
     mutationFn: async ({ id, token, version }: { id: string; token: string; version: number }) =>
       unwrap(
@@ -104,7 +105,10 @@ export function useSetRunToken() {
           body: { token, version },
         }),
       ),
-    onSettled: invalidate,
+    // A write loads or creates the vault key, so the status is asked again after every outcome.
+    onSettled: async () => {
+      await Promise.all([invalidateAccounts(), invalidateStatus()]);
+    },
   });
 }
 
