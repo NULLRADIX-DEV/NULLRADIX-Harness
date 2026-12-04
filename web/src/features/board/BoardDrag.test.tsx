@@ -5,9 +5,11 @@ import { boardServer, entry, ticket } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
+import { dispatchRun } from '../../test/runFixtures';
 import type { Ticket } from '../tickets/queries';
 
 const MOVE = 'POST /api/v1/tickets/ARC-0001/move';
+const RUNS = 'GET /api/v1/runs';
 
 function transfer() {
   return { dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } };
@@ -126,5 +128,97 @@ describe('dragging cards', () => {
     });
     await userEvent.keyboard('{Shift>}{ArrowLeft}{/Shift}');
     await inColumn('Backlog');
+  });
+});
+
+describe('moves that start a run', () => {
+  const planned = { status: 'planned', column: 'planned' } as const;
+
+  it('shows why a move could not start the work', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(MOVE, () => problem(422, 'work-not-ready', 'no plan'));
+    drag(card, region('In progress'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('no plan');
+    await inColumn('Planned');
+    expect(within(region('In progress')).queryByText('Drag me')).toBeNull();
+  });
+
+  it('shows the reason of a start that failed', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(MOVE, () => problem(503, 'work-start-failed', 'git could not add the folder'));
+    drag(card, region('In progress'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('git could not add the folder');
+    await inColumn('Planned');
+  });
+
+  it('words a pause and a missing account the way the planning does', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(409, 'dispatch-paused', 'no account is free'));
+    drag(card, region('In planning'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The dispatcher is paused or no Claude account is free. Try again later.',
+    );
+    await inColumn('Backlog');
+  });
+
+  it('words a refused planning like the Plan button does', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(422, 'plan-no-repo', 'ARC-0001 is not on a board'));
+    drag(card, region('In planning'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Set the repository of the board');
+    await inColumn('Backlog');
+  });
+
+  it('names the run that holds the ticket when the daemon refuses', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(MOVE, () => problem(409, 'ticket-run-under-way', 'ARC-0001 has a run'));
+    drag(card, region('In progress'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('ARC-0001 has a run');
+    await inColumn('Planned');
+  });
+
+  it('reads the runs again after a move into a run column', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(RUNS, () => json(200, { items: [] }));
+    const before = server.api.requests(RUNS).length;
+    drag(card, region('In progress'));
+    await toasted('ARC-0001 moved to In progress');
+    await waitFor(() => {
+      expect(server.api.requests(RUNS).length).toBeGreaterThan(before);
+    });
+  });
+
+  it('does not read the runs again after a move that starts none', async () => {
+    const { server, card } = await setup();
+    server.api.set(RUNS, () => json(200, { items: [] }));
+    const before = server.api.requests(RUNS).length;
+    drag(card, region('Planned'));
+    await toasted('ARC-0001 moved to Planned');
+    expect(server.api.requests(RUNS)).toHaveLength(before);
+  });
+
+  it('does not drag a card with a run under way and says which run holds it', async () => {
+    const { api } = boardServer({
+      entries: [
+        entry(
+          ticket({ number: 1, title: 'Drag me', status: 'in-progress', column: 'in-progress' }),
+        ),
+      ],
+    });
+    api.set(RUNS, () =>
+      json(200, { items: [dispatchRun({ status: 'running', finishedAt: null })] }),
+    );
+    renderApp('/board');
+    const card = (await screen.findByText('Drag me')).closest<HTMLElement>('article');
+    if (card === null) throw new Error('no card');
+    await waitFor(() => {
+      expect(card).toHaveAttribute('draggable', 'false');
+    });
+    expect(card.querySelector('.running-row')).toHaveAttribute(
+      'title',
+      expect.stringContaining('ARC-0001 work'),
+    );
+    drag(card, region('Done'));
+    expect(api.requests(MOVE)).toHaveLength(0);
   });
 });

@@ -8,9 +8,9 @@ export function Elapsed({ since }: { since: number }) {
   return <time className="running-elapsed">{formatElapsed(now - since)}</time>;
 }
 
-export function RunningRow({ work, id }: { work: ActiveWork; id?: string }) {
+export function RunningRow({ work, id, title }: { work: ActiveWork; id?: string; title?: string }) {
   return (
-    <span className="running-row" id={id}>
+    <span className="running-row" id={id} title={title}>
       <span className="running-dot" aria-hidden="true" />
       <span className="running-kind">{KIND_LABELS[work.kind]}</span>
       <Elapsed since={work.startedAt} />

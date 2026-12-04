@@ -94,6 +94,12 @@ function leadingStatus(ticket: Card) {
   return null;
 }
 
+// The tooltip of a card that a run or a session holds.
+function holdingRun(work: ActiveWork, key: string): string {
+  const what = work.source === 'run' ? 'Run' : 'Session';
+  return `${what} "${work.label}" holds ${key}; it cannot be moved until that has ended`;
+}
+
 const ATTACHMENTS = [
   { field: 'plan', label: 'Plan' },
   { field: 'handbook', label: 'Handbook' },
@@ -128,6 +134,8 @@ export function TicketCard({
   const openRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
   const status = leadingStatus(ticket);
+  // A run under way holds the ticket, so the board does not move it.
+  const move = work === undefined ? onMove : undefined;
   const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
   const hasFooter =
     ticket.priority !== 'normal' ||
@@ -173,11 +181,11 @@ export function TicketCard({
       cardEdit.start(ticket.key);
       return;
     }
-    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !onMove) return;
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !move) return;
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
     const target = stepTarget(ticket, event.key === 'ArrowRight' ? 1 : -1);
-    if (target !== null) onMove(ticket, target);
+    if (target !== null) move(ticket, target);
   }
   function onOpenClick(event: MouseEvent<HTMLElement>) {
     const mode = event.ctrlKey || event.metaKey ? 'toggle' : event.shiftKey ? 'range' : null;
@@ -234,16 +242,19 @@ export function TicketCard({
       )}
     </span>
   );
+  const running = work && (
+    <RunningRow work={work} id={`${id}-running`} title={holdingRun(work, ticket.key)} />
+  );
   return (
     <CardFrame
       {...host}
       as="article"
       data-selected={selected ? 'true' : undefined}
       aria-roledescription="draggable card"
-      draggable={onMove !== undefined && !editing}
-      onDragStart={onMove ? onDragStart : undefined}
-      onDragEnd={onMove ? onDragEnd : undefined}
-      onKeyDown={onMove || edit ? onKeyDown : undefined}
+      draggable={move !== undefined && !editing}
+      onDragStart={move ? onDragStart : undefined}
+      onDragEnd={move ? onDragEnd : undefined}
+      onKeyDown={move || edit ? onKeyDown : undefined}
       className={[
         'card db-card',
         ticket.waiting && 'is-waiting',
@@ -257,7 +268,7 @@ export function TicketCard({
       {editing ? (
         <div className="db-card-open">
           {heading}
-          {work && <RunningRow work={work} id={`${id}-running`} />}
+          {running}
         </div>
       ) : (
         <button
@@ -270,7 +281,7 @@ export function TicketCard({
           onClick={onOpenClick}
         >
           {heading}
-          {work && <RunningRow work={work} id={`${id}-running`} />}
+          {running}
         </button>
       )}
       {hasFooter && (

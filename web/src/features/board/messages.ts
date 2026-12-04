@@ -20,7 +20,27 @@ export class FieldConflict {
   }
 }
 
+// Refusals of a planning, by the Plan button and by a move into In planning.
+export const PLANNING_MESSAGES: ProblemMessages = {
+  'plan-not-possible':
+    'This ticket cannot be planned now: it is being worked on, done or not needed, or another run of it is under way.',
+  'plan-waiting-question': 'An open question holds this ticket back; decide it first.',
+  'plan-running': 'A planning of this ticket is running already.',
+  'plan-claimed': 'Another agent is planning this ticket right now.',
+  'plan-no-repo':
+    'Set the repository of the board of this ticket on this machine, then plan it again.',
+  'dispatch-paused': 'The dispatcher is paused or no Claude account is free. Try again later.',
+  'plan-worktree-busy':
+    'A folder of an earlier planning is in the way. Check the folder next to the repository by hand.',
+  'ticket-not-found': 'This ticket no longer exists.',
+};
+
+// A start the daemon could not carry out; its detail says why.
+const START_FAILED = new Set(['work-start-failed', 'runner-failed']);
+
+// Other refusals of a run start, such as work-not-ready, show the reason in their detail.
 const TICKET_MESSAGES: ProblemMessages = {
+  ...PLANNING_MESSAGES,
   'version-conflict': CONFLICT_MESSAGE,
   'step-changed': STEP_CONFLICT_MESSAGE,
   'ticket-not-found': GONE_MESSAGE,
@@ -47,6 +67,9 @@ export function ticketProblem(
 ): string | null {
   if (error instanceof FieldConflict) {
     return `${error.label} changed in the meantime. Your text is kept; save again to replace it.`;
+  }
+  if (error instanceof ApiProblemError && START_FAILED.has(error.code)) {
+    return `The run could not start: ${error.detail}`;
   }
   const open = ticket.dependsOpen;
   const messages =

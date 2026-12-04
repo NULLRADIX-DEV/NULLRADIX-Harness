@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { cardOf, ticket } from '../../test/boardServer';
 import type { ActiveWork } from '../runs/activeWork';
@@ -62,6 +62,23 @@ describe('TicketCard running marker', () => {
     expect(screen.getByText('Merging')).toBeInTheDocument();
     expect(screen.getByText(/^[45]m \d\ds$/)).toBeInTheDocument();
     expect(card.querySelector('.running-dot')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('is held in place by its run: no drag, no Shift+Arrow move, a tooltip names the run', () => {
+    const onMove = vi.fn();
+    render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} onMove={onMove} work={work} />);
+    expect(screen.getByRole('article')).toHaveAttribute('draggable', 'false');
+    fireEvent.keyDown(screen.getByRole('article'), { key: 'ArrowRight', shiftKey: true });
+    expect(onMove).not.toHaveBeenCalled();
+    expect(screen.getByText('Merging').closest('.running-row')).toHaveAttribute(
+      'title',
+      'Run "merge" holds ARC-0001; it cannot be moved until that has ended',
+    );
+  });
+
+  it('drags a card without active work', () => {
+    render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} onMove={vi.fn()} />);
+    expect(screen.getByRole('article')).toHaveAttribute('draggable', 'true');
   });
 
   it('shows nothing without active work', () => {
