@@ -22,8 +22,8 @@ use nullradix_os::{create_data_dir, spawn_detached, write_atomic};
 
 use crate::accounts::refuses_typed;
 use crate::protocol::{
-    EnvFile, RunFiles, SpecFile, read_checks, read_output, read_report, supervisor_alive,
-    write_checks,
+    EnvFile, OutputRead, RunFiles, SpecFile, read_checks, read_output, read_report,
+    supervisor_alive, write_checks,
 };
 use crate::transcript::{TranscriptRoots, Transcripts};
 
@@ -183,14 +183,15 @@ impl RunnerPort for LocalRunner {
         blocking(move || {
             // the report comes first: once it exists, all output is already written
             let report = read_report(&files)?;
-            let lines = if limit == 0 {
-                Vec::new()
+            let read = if limit == 0 {
+                OutputRead::default()
             } else {
                 read_output(&files, after, limit)?
             };
             let alive = supervisor_alive(&files)?;
             Ok(RunProgress {
-                lines,
+                lines: read.lines,
+                more: read.more,
                 report,
                 alive,
             })

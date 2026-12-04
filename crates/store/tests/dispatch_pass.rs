@@ -177,6 +177,7 @@ impl RunnerPort for Machine {
             .collect();
         Ok(RunProgress {
             lines,
+            more: false,
             report: None,
             alive: true,
         })

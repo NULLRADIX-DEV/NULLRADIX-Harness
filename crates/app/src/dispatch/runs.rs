@@ -23,7 +23,7 @@ use crate::runs::{OutputLine, OutputStream, RunArtifact, RunFilter, RunLink, Run
 use crate::tickets::{self, TicketRepository};
 
 /// Output lines read per transcript page at most.
-pub const MAX_TRANSCRIPT_LINES: u32 = 1000;
+pub const MAX_TRANSCRIPT_LINES: u32 = 50_000;
 
 /// Transcript pages formatted at once; each can hold a joined line of megabytes.
 const FORMAT_PERMITS: usize = 4;
@@ -316,8 +316,9 @@ impl DispatchRuns {
         let permit = FORMATTING.acquire().await.map_err(AppError::internal)?;
         let (run, progress) = self.runs.output(id, after, limit).await?;
         let mut lines = progress.lines;
-        let drained = read_whole_lines(&mut lines, limit, |from| async move {
-            Ok(self.runs.output(id, from, limit).await?.1.lines)
+        let drained = read_whole_lines(&mut lines, progress.more, limit, |from| async move {
+            let (_, next) = self.runs.output(id, from, limit).await?;
+            Ok((next.lines, next.more))
         })
         .await?;
         let root = run.dispatch().map(|dispatch| dispatch.cwd.clone());
@@ -374,24 +375,26 @@ fn has_line_end(lines: &[OutputLine]) -> bool {
 /// Reads on past the limit while the pieces hold no end of a line; true when the output is drained.
 async fn read_whole_lines<F, Fut>(
     lines: &mut Vec<OutputLine>,
+    more: bool,
     limit: u32,
     mut read: F,
 ) -> Result<bool, AppError>
 where
     F: FnMut(i64) -> Fut,
-    Fut: Future<Output = Result<Vec<OutputLine>, AppError>>,
+    Fut: Future<Output = Result<(Vec<OutputLine>, bool), AppError>>,
 {
-    let full = |read: usize| u32::try_from(read).is_ok_and(|read| read >= limit);
-    let mut drained = !full(lines.len());
+    let full =
+        |read: usize, more: bool| more || u32::try_from(read).is_ok_and(|read| read >= limit);
+    let mut drained = !full(lines.len(), more);
     let mut open = [0_usize; 2];
     for line in lines.iter() {
         count_open(&mut open, line);
     }
     while !drained && !has_line_end(lines) {
         let Some(last) = lines.last() else { break };
-        let mut more = read(last.seq).await?;
-        drained = !full(more.len());
-        for line in &mut more {
+        let (mut next, cut) = read(last.seq).await?;
+        drained = !full(next.len(), cut);
+        for line in &mut next {
             let pipe = usize::from(line.stream == OutputStream::Stderr);
             // past the cap the line is dropped anyway; its text need not be kept
             if open[pipe] > MAX_JOINED_BYTES {
@@ -399,7 +402,7 @@ where
             }
             count_open(&mut open, line);
         }
-        lines.extend(more);
+        lines.extend(next);
     }
     Ok(drained)
 }
@@ -578,14 +581,14 @@ mod tests {
         ];
         let source = all.clone();
         let mut lines = vec![all[0].clone()];
-        let drained = read_whole_lines(&mut lines, 1, |from| {
+        let drained = read_whole_lines(&mut lines, false, 1, |from| {
             let page: Vec<OutputLine> = source
                 .iter()
                 .filter(|line| line.seq > from)
                 .take(1)
                 .cloned()
                 .collect();
-            async move { Ok(page) }
+            async move { Ok((page, false)) }
         })
         .await
         .unwrap();
@@ -620,14 +623,14 @@ mod tests {
         ];
         let source = all.clone();
         let mut lines = vec![all[0].clone()];
-        read_whole_lines(&mut lines, 1, |from| {
+        read_whole_lines(&mut lines, false, 1, |from| {
             let page: Vec<OutputLine> = source
                 .iter()
                 .filter(|line| line.seq > from)
                 .take(1)
                 .cloned()
                 .collect();
-            async move { Ok(page) }
+            async move { Ok((page, false)) }
         })
         .await
         .unwrap();

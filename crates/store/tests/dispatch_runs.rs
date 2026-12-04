@@ -102,6 +102,7 @@ impl RunnerPort for ScriptedRunner {
             .collect();
         Ok(RunProgress {
             lines,
+            more: false,
             report: script.report.clone(),
             alive: script.alive,
         })

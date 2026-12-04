@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::require_token;
 use crate::dispatch_runs::{DispatchDto, RunDetailDto, RunKindDto, RunResultDto};
+use crate::run_log::drained;
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 const DEFAULT_LIST: u32 = 50;
@@ -116,14 +117,20 @@ pub struct OutputLineDto {
     pub text: String,
 }
 
+impl From<OutputStream> for OutputStreamDto {
+    fn from(stream: OutputStream) -> Self {
+        match stream {
+            OutputStream::Stdout => Self::Stdout,
+            OutputStream::Stderr => Self::Stderr,
+        }
+    }
+}
+
 impl From<OutputLine> for OutputLineDto {
     fn from(line: OutputLine) -> Self {
         Self {
             seq: line.seq,
-            stream: match line.stream {
-                OutputStream::Stdout => OutputStreamDto::Stdout,
-                OutputStream::Stderr => OutputStreamDto::Stderr,
-            },
+            stream: line.stream.into(),
             text: line.text,
         }
     }
@@ -316,7 +323,7 @@ pub(crate) async fn run_output(
         .await?;
     // a lost run has no report but will not write more either
     let ended = progress.report.is_some() || !run.status().is_active();
-    let finished = ended && u32::try_from(progress.lines.len()).is_ok_and(|n| n < limit);
+    let finished = ended && drained(&progress, limit);
     Ok(Json(RunOutput {
         lines: progress
             .lines

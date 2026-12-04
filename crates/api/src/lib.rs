@@ -39,6 +39,7 @@ mod projects;
 mod questions;
 mod repositories;
 mod review;
+mod run_log;
 mod runs;
 mod server;
 mod session_detail;
@@ -209,6 +210,7 @@ pub use review::{
     AcceptReview, ReturnReview, ReviewDto, ReviewFileContentDto, ReviewFileDto, ReviewPatchDto,
     ReviewStateDto, TestRunDto,
 };
+pub use run_log::{RunLogLineDto, RunLogPage};
 pub use runs::{
     OutputLineDto, OutputStreamDto, RunDto, RunList, RunOutput, RunStatusDto, StartRun,
 };
@@ -455,6 +457,7 @@ fn run_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(runs::get_run))
         .routes(routes!(runs::cancel_run))
         .routes(routes!(runs::run_output))
+        .routes(routes!(run_log::run_log))
         .routes(routes!(dispatch_runs::run_transcript))
         .routes(routes!(dispatch_runs::list_screenshots))
         .routes(routes!(dispatch_runs::screenshot))
@@ -700,12 +703,19 @@ fn compression() -> CompressionLayer<impl Predicate> {
         .compress_when(SizeAbove::new(COMPRESS_ABOVE).and(Compressible))
 }
 
+/// Marks a response that goes out unpacked: packing megabytes costs more than sending them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Uncompressed;
+
 /// Only types that shrink: JSON, text, scripts and SVG; never the event stream, which must flow.
 #[derive(Clone, Copy)]
 struct Compressible;
 
 impl Predicate for Compressible {
     fn should_compress<B: axum::body::HttpBody>(&self, response: &Response<B>) -> bool {
+        if response.extensions().get::<Uncompressed>().is_some() {
+            return false;
+        }
         let Some(kind) = response
             .headers()
             .get(header::CONTENT_TYPE)

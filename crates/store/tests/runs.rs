@@ -98,6 +98,7 @@ impl RunnerPort for ScriptedRunner {
             .unwrap_or((None, false));
         Ok(RunProgress {
             lines: Vec::new(),
+            more: false,
             report,
             alive,
         })

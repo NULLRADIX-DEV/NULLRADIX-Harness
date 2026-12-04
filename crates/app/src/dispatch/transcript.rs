@@ -181,8 +181,7 @@ impl TranscriptFormatter {
             .get("message")
             .and_then(|message| message.get("content"))
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
         match string(event, "type") {
             "system" if string(event, "subtype") == "init" => {
                 let model = event
@@ -346,8 +345,7 @@ fn todo_line(input: &Value) -> TranscriptLine {
     let todos = input
         .get("todos")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map_or(&[][..], Vec::as_slice);
     let done = todos
         .iter()
         .filter(|todo| status(todo) == "completed")

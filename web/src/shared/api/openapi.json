@@ -8572,6 +8572,85 @@
         }
       }
     },
+    "/api/v1/runs/{id}/log": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "operationId": "run_log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Run id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return lines after this sequence number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many lines, up to 50000; a read also ends after a few megabytes.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunLogPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{id}/output": {
       "get": {
         "tags": [
@@ -8822,7 +8901,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "At most this many output lines, up to 1000.",
+            "description": "At most this many output lines, up to 50000; a read also ends after a few megabytes.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -21382,6 +21461,63 @@
             "items": {
               "$ref": "#/components/schemas/RunDto"
             }
+          }
+        }
+      },
+      "RunLogLineDto": {
+        "type": "object",
+        "description": "One line of the run log: the text, or the event when the line is a JSON object.",
+        "required": [
+          "seq",
+          "stream"
+        ],
+        "properties": {
+          "event": {
+            "description": "The line itself when it is a JSON object, such as a stream-json event of Claude."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/OutputStreamDto"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The line as written; absent when `event` holds it."
+          }
+        }
+      },
+      "RunLogPage": {
+        "type": "object",
+        "required": [
+          "lines",
+          "lastSeq",
+          "finished",
+          "more"
+        ],
+        "properties": {
+          "finished": {
+            "type": "boolean",
+            "description": "The run ended and no output is left."
+          },
+          "lastSeq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last line read; ask for lines after it."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunLogLineDto"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "The read stopped at its limit; ask again at once."
           }
         }
       },
