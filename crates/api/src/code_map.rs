@@ -5,9 +5,8 @@ use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use nullradix_app::auth::Principal;
 use nullradix_app::code_query::{
-    CodeScope, DepsFound, DepsRequest, MapState, Mapped, ModulesFound, Outline, ScopeRequest,
-    ScopedRepository, SymbolsFound, direction_of, edge_kinds_of, index_needs_person,
-    symbol_kinds_of,
+    CodeScope, DepsFound, DepsRequest, MapState, Mapped, ModulesFound, Outline, ScopedRepository,
+    SymbolsFound, direction_of, edge_kinds_of, index_needs_person, symbol_kinds_of,
 };
 use nullradix_domain::{
     CodeIndex, CodeLanguage, Dependency, EdgeEnd, EdgeKind, EntryKind, FolderEntry, FoundSymbol,
@@ -657,6 +656,8 @@ pub(crate) struct CodeProjectPath {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ModulesParams {
+    /// Name or id of the repository the cursor belongs to; needed with `after` for several.
+    repository: Option<String>,
     /// The `next` of the page before.
     after: Option<String>,
     /// 1 to 200, 50 when left out.
@@ -679,6 +680,8 @@ pub(crate) struct SymbolsParams {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub(crate) struct OutlineParams {
+    /// Name or id of the repository the cursor belongs to; needed with `after` for several.
+    repository: Option<String>,
     /// A file or folder of the repository (`.` is the root), or the qualified name of a symbol.
     path: String,
     /// The `next` of the page of entries before.
@@ -705,13 +708,7 @@ pub(crate) struct DepsParams {
 }
 
 async fn scope_of(state: &ApiState, project: &str) -> Result<CodeScope, ApiError> {
-    Ok(state
-        .code_query
-        .scope(&ScopeRequest {
-            project: Some(project),
-            ..ScopeRequest::default()
-        })
-        .await?)
+    Ok(state.code_query.scope_of_path(project).await?)
 }
 
 /// The next page's `after`: the last folder, when the page was cut.
@@ -730,8 +727,7 @@ fn next_folder(found: &ModulesFound) -> Option<String> {
     responses(
         (status = 200, description = "The map of each repository the project's boards point to", body = CodeMapDto),
         (status = 401, body = Problem),
-        (status = 404, description = "`code-repository-missing`: no board of the project points to a repository", body = Problem),
-        (status = 422, description = "`code-project-unknown`", body = Problem),
+        (status = 404, description = "`project-not-found` or `code-repository-missing`: no board of the project points to a repository", body = Problem),
     )
 )]
 pub(crate) async fn get_code_map(
@@ -756,8 +752,7 @@ pub(crate) async fn get_code_map(
         (status = 202, description = "The repositories were queued; the map changes when the worker is done", body = CodeIndexRequestedDto),
         (status = 401, body = Problem),
         (status = 403, description = "`code-index-needs-person`: tokens and requests of agents cannot ask", body = Problem),
-        (status = 404, description = "`code-repository-missing`", body = Problem),
-        (status = 422, description = "`code-project-unknown`", body = Problem),
+        (status = 404, description = "`project-not-found` or `code-repository-missing`", body = Problem),
     )
 )]
 pub(crate) async fn index_code_map(
@@ -785,8 +780,8 @@ pub(crate) async fn index_code_map(
     responses(
         (status = 200, description = "Per repository the folders by name with the files directly in them and the folders they refer to", body = CodeModuleList),
         (status = 401, body = Problem),
-        (status = 404, description = "`code-repository-missing`", body = Problem),
-        (status = 422, description = "`limit-invalid`, `code-project-unknown` or a bad `after`", body = Problem),
+        (status = 404, description = "`project-not-found` or `code-repository-missing`", body = Problem),
+        (status = 422, description = "`limit-invalid`, `code-repository-unknown`, `code-after-needs-repository` or a bad `after`", body = Problem),
     )
 )]
 pub(crate) async fn list_code_modules(
@@ -794,7 +789,9 @@ pub(crate) async fn list_code_modules(
     ApiPath(path): ApiPath<CodeProjectPath>,
     ApiQuery(params): ApiQuery<ModulesParams>,
 ) -> Result<Json<CodeModuleList>, ApiError> {
-    let scope = scope_of(&state, &path.id).await?;
+    let scope = scope_of(&state, &path.id)
+        .await?
+        .only(params.repository.as_deref())?;
     let query = ModulesQuery::parse(params.after.as_deref(), params.limit)
         .map_err(|error| nullradix_app::code_map::invalid_query(&error))?;
     let answers = state.code_query.overview(&scope, &query).await?;
@@ -822,8 +819,8 @@ fn modules_dto(answer: &Mapped<ModulesFound>) -> RepositoryModulesDto {
     responses(
         (status = 200, description = "Per repository the symbols whose name or qualified name contains the text, exact names first", body = CodeSymbolList),
         (status = 401, body = Problem),
-        (status = 404, description = "`code-repository-missing`", body = Problem),
-        (status = 422, description = "`query-empty`, `limit-invalid`, `code-kind-invalid` or `code-project-unknown`", body = Problem),
+        (status = 404, description = "`project-not-found` or `code-repository-missing`", body = Problem),
+        (status = 422, description = "`query-empty`, `limit-invalid`, `code-kind-invalid`", body = Problem),
     )
 )]
 pub(crate) async fn find_code_symbols(
@@ -859,8 +856,8 @@ fn symbols_dto(answer: &Mapped<SymbolsFound>) -> RepositorySymbolsDto {
     responses(
         (status = 200, description = "Per repository the outline of the file, folder or symbol", body = CodeOutlineList),
         (status = 401, body = Problem),
-        (status = 404, description = "`code-repository-missing`, or `code-path-unknown` when no map holds the path", body = Problem),
-        (status = 422, description = "`path-empty`, `limit-invalid` or `code-project-unknown`", body = Problem),
+        (status = 404, description = "`project-not-found` or `code-repository-missing`, or `code-path-unknown` when no map holds the path", body = Problem),
+        (status = 422, description = "`path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`", body = Problem),
     )
 )]
 pub(crate) async fn code_outline(
@@ -868,7 +865,9 @@ pub(crate) async fn code_outline(
     ApiPath(path): ApiPath<CodeProjectPath>,
     ApiQuery(params): ApiQuery<OutlineParams>,
 ) -> Result<Json<CodeOutlineList>, ApiError> {
-    let scope = scope_of(&state, &path.id).await?;
+    let scope = scope_of(&state, &path.id)
+        .await?
+        .only(params.repository.as_deref())?;
     let answers = state
         .code_query
         .outline(&scope, &params.path, params.after.as_deref(), params.limit)
@@ -896,8 +895,8 @@ pub(crate) async fn code_outline(
     responses(
         (status = 200, description = "Per repository what refers to the symbol and what it refers to; name-only callers are listed apart", body = CodeDepsList),
         (status = 401, body = Problem),
-        (status = 404, description = "`code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol", body = Problem),
-        (status = 422, description = "`query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` or `code-project-unknown`", body = Problem),
+        (status = 404, description = "`project-not-found` or `code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol", body = Problem),
+        (status = 422, description = "`query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid`", body = Problem),
     )
 )]
 pub(crate) async fn code_dependencies(

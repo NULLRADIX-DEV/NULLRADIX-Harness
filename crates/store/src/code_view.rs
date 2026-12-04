@@ -134,7 +134,7 @@ impl CodeViewRepository for Store {
     ) -> Result<Vec<Dependency>, AppError> {
         let index = index.value();
         let limit = i64::from(limit);
-        // no index serves match mode 2 by name, so the references of the index are read in order
+        // the partial index on match mode 2 serves the name; its rowid order is the edge order
         let rows = sqlx::query_as!(
             EdgeRow,
             r#"SELECT e.kind, e.line, e.resolution, e.match_mode, e.target_name,

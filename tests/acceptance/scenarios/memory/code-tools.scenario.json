@@ -233,7 +233,7 @@
       }
     },
     {
-      "name": "a session starting in the repository is told about the tools",
+      "name": "the first session of a folder is placed behind its start and told nothing yet",
       "http": {
         "method": "POST",
         "path": "/api/v1/hooks/session-start",
@@ -242,6 +242,28 @@
           "sessionId": "code-session-1",
           "cwd": "{{WORK}}/arches",
           "occurredAt": 1764000000000
+        },
+        "keep": ["additionalContext"]
+      }
+    },
+    {
+      "name": "the daemon places the session in its repository",
+      "wait": {
+        "path": "/api/v1/sessions/code-session-1",
+        "field": "repositoryId",
+        "notNull": true
+      }
+    },
+    {
+      "name": "the next session in the folder is told about the tools",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/hooks/session-start",
+        "body": {
+          "id": "0190a0b0-0000-7000-8000-0000000000c3",
+          "sessionId": "code-session-3",
+          "cwd": "{{WORK}}/arches",
+          "occurredAt": 1764000000002
         },
         "keep": ["additionalContext"]
       }

@@ -27,7 +27,7 @@ pub const OUTLINE_SYMBOLS_MAX: u32 = 500;
 /// Symbols listed when a name fits several.
 pub const CANDIDATES_MAX: u32 = 10;
 /// How long the hint to a starting session may take before it is left out.
-const HINT_WAIT: Duration = Duration::from_secs(1);
+const HINT_WAIT: Duration = Duration::from_millis(150);
 
 /// What the views of the map read; none of it writes.
 #[async_trait]
@@ -109,6 +109,26 @@ pub struct CodeScope {
     pub repositories: Vec<ScopedRepository>,
     /// Repositories of the project left out beyond [`SCOPE_REPOSITORIES_MAX`].
     pub omitted: usize,
+}
+
+impl CodeScope {
+    /// The scope cut to one repository by its name or id; the scope itself when none is named.
+    pub fn only(self, repository: Option<&str>) -> Result<Self, AppError> {
+        let Some(name) = repository.map(str::trim).filter(|name| !name.is_empty()) else {
+            return Ok(self);
+        };
+        let found = self.repositories.iter().find(|candidate| {
+            candidate.name.eq_ignore_ascii_case(name) || candidate.id.to_string() == name
+        });
+        match found {
+            Some(found) => Ok(Self {
+                project: self.project.clone(),
+                repositories: vec![found.clone()],
+                omitted: 0,
+            }),
+            None => Err(repository_unknown(name, &self.repositories)),
+        }
+    }
 }
 
 /// The map of one repository, if it has one.
@@ -211,6 +231,37 @@ fn project_unknown(text: &str) -> AppError {
     AppError::invalid("code-project-unknown", message.clone()).with_fields(vec![FieldProblem {
         field: "project".to_owned(),
         message,
+    }])
+}
+
+/// The refusal of a project in a URL, as the other routes of a project refuse it.
+#[must_use]
+pub fn project_not_found(text: &str) -> AppError {
+    AppError::not_found("project-not-found", format!("there is no project {text}"))
+}
+
+#[must_use]
+pub fn repository_unknown(name: &str, known: &[ScopedRepository]) -> AppError {
+    let names: Vec<&str> = known
+        .iter()
+        .map(|repository| repository.name.as_str())
+        .collect();
+    let message = format!(
+        "there is no repository {name} in the scope; it has {}",
+        names.join(", ")
+    );
+    AppError::invalid("code-repository-unknown", message.clone()).with_fields(vec![FieldProblem {
+        field: "repository".to_owned(),
+        message,
+    }])
+}
+
+#[must_use]
+pub fn after_needs_repository() -> AppError {
+    let message = "the project has several repositories: name the one the cursor belongs to";
+    AppError::invalid("code-after-needs-repository", message).with_fields(vec![FieldProblem {
+        field: "repository".to_owned(),
+        message: message.to_owned(),
     }])
 }
 
@@ -384,7 +435,7 @@ impl CodeQueryService {
             .map(str::trim)
             .filter(|text| !text.is_empty())
         {
-            return self.project_scope(text).await;
+            return self.project_scope(text, project_unknown).await;
         }
         if let Some(repository) = self.run_repository(request.run).await? {
             return self.single(repository).await;
@@ -395,11 +446,15 @@ impl CodeQueryService {
         Err(scope_missing())
     }
 
-    async fn project(&self, text: &str) -> Result<Project, AppError> {
+    async fn project(
+        &self,
+        text: &str,
+        missing: fn(&str) -> AppError,
+    ) -> Result<Project, AppError> {
         if let Ok(id) = text.parse::<Id<Project>>() {
             return match self.projects.get(id).await {
                 Ok(project) => Ok(project),
-                Err(error) if error.kind() == ErrorKind::NotFound => Err(project_unknown(text)),
+                Err(error) if error.kind() == ErrorKind::NotFound => Err(missing(text)),
                 Err(error) => Err(error),
             };
         }
@@ -408,11 +463,20 @@ impl CodeQueryService {
             .await?
             .into_iter()
             .find(|project| project.key().as_str().eq_ignore_ascii_case(text))
-            .ok_or_else(|| project_unknown(text))
+            .ok_or_else(|| missing(text))
     }
 
-    async fn project_scope(&self, text: &str) -> Result<CodeScope, AppError> {
-        let project = self.project(text).await?;
+    /// The repositories of the project a URL names, by id or key.
+    pub async fn scope_of_path(&self, text: &str) -> Result<CodeScope, AppError> {
+        self.project_scope(text.trim(), project_not_found).await
+    }
+
+    async fn project_scope(
+        &self,
+        text: &str,
+        missing: fn(&str) -> AppError,
+    ) -> Result<CodeScope, AppError> {
+        let project = self.project(text, missing).await?;
         let key = project.key().as_str().to_owned();
         let boards = self.boards.list(Some(project.id())).await?;
         let mut named: BTreeSet<(String, Id<Repository>)> = BTreeSet::new();
@@ -522,6 +586,9 @@ impl CodeQueryService {
         scope: &CodeScope,
         query: &ModulesQuery,
     ) -> Result<Vec<Mapped<ModulesFound>>, AppError> {
+        if query.after.is_some() && scope.repositories.len() > 1 {
+            return Err(after_needs_repository());
+        }
         let mut answers = Vec::with_capacity(scope.repositories.len());
         for MapState { repository, index } in self.maps(scope).await? {
             let found = match &index {
@@ -612,6 +679,9 @@ impl CodeQueryService {
         after: Option<&str>,
         limit: Option<u32>,
     ) -> Result<Vec<Mapped<Outline>>, AppError> {
+        if after.is_some() && scope.repositories.len() > 1 {
+            return Err(after_needs_repository());
+        }
         let path = normalize_path(target).map_err(|error| invalid_query(&error))?;
         let page = ModulesQuery::parse(after, limit).map_err(|error| invalid_query(&error))?;
         let mut answers = Vec::with_capacity(scope.repositories.len());
@@ -801,37 +871,33 @@ impl CodeQueryService {
         }
     }
 
-    /// A line for a session starting in `cwd` when its repository has a map to ask.
-    pub async fn hint(&self, cwd: &str) -> Option<String> {
+    /// A line for a session in `repository` when its map has something to ask; no git, no walk.
+    pub async fn hint(&self, repository: Id<Repository>) -> Option<String> {
         let lookup = async {
-            let repository = self.repository_of_folder(cwd).await?;
-            let Some(repository) = repository else {
+            let index = self.indexes.find(repository).await?;
+            let Some(index) = index else {
                 return Ok(None);
             };
-            let index = self.indexes.find(repository).await?;
-            Ok::<_, AppError>(index.map(|index| (repository, index)))
+            let name = self
+                .runners
+                .repositories()
+                .await?
+                .into_iter()
+                .find(|summary| summary.repository.id() == repository)
+                .map(|summary| summary.repository.name().as_str().to_owned());
+            Ok::<_, AppError>(name.and_then(|name| hint_text(&name, &index)))
         };
-        let found = match tokio::time::timeout(HINT_WAIT, lookup).await {
-            Ok(Ok(found)) => found,
+        match tokio::time::timeout(HINT_WAIT, lookup).await {
+            Ok(Ok(hint)) => hint,
             Ok(Err(error)) => {
-                tracing::debug!(%error, cwd, "no code map hint");
+                tracing::debug!(%error, %repository, "no code map hint");
                 None
             }
             Err(_) => {
-                tracing::debug!(cwd, "the code map hint took too long");
+                tracing::debug!(%repository, "the code map hint took too long");
                 None
             }
-        };
-        let (repository, index) = found?;
-        let name = self
-            .runners
-            .repositories()
-            .await
-            .ok()?
-            .into_iter()
-            .find(|summary| summary.repository.id() == repository)
-            .map(|summary| summary.repository.name().as_str().to_owned())?;
-        hint_text(&name, &index)
+        }
     }
 }
 
@@ -883,8 +949,8 @@ pub fn below(all: &[OutlineSymbol], root: SymbolId) -> Vec<OutlineSymbol> {
 
 #[async_trait]
 impl crate::hooks::SessionHints for CodeQueryService {
-    async fn hint(&self, cwd: &str) -> Option<String> {
-        CodeQueryService::hint(self, cwd).await
+    async fn hint(&self, repository: Id<Repository>) -> Option<String> {
+        CodeQueryService::hint(self, repository).await
     }
 }
 

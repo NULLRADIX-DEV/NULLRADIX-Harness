@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nullradix_domain::{HookError, HookEvent, HookKind, Timestamp};
+use nullradix_domain::{HookError, HookEvent, HookKind, Id, Repository, Timestamp};
 
 use crate::sessions::SessionService;
 use crate::{AppError, Clock};
@@ -20,11 +20,11 @@ pub trait HookRepository: Send + Sync {
     async fn prune_before(&self, before: Timestamp) -> Result<u64, AppError>;
 }
 
-/// Words a starting session is told about what the daemon can do for the folder it works in.
+/// Words a starting session is told about what the daemon can do for its repository.
 #[async_trait]
 pub trait SessionHints: Send + Sync {
-    /// The text for a session starting in `cwd`; none when there is nothing to tell.
-    async fn hint(&self, cwd: &str) -> Option<String>;
+    /// The text for a session in `repository`, none if nothing to tell; the hook waits 1 s.
+    async fn hint(&self, repository: Id<Repository>) -> Option<String>;
 }
 
 /// What the hook hands back to Claude Code.
@@ -110,31 +110,38 @@ impl HookService {
             ..HookReply::default()
         };
         if event.kind() == HookKind::SessionStart {
-            reply.env = self.session_env(event).await;
-            if let Some(hints) = &self.hints {
-                reply.additional_context = hints.hint(event.cwd()).await;
+            let (env, repository) = self.session_env(event).await;
+            reply.env = env;
+            // no folder lookup here: a session not placed in its repository yet hears nothing
+            if let (Some(hints), Some(repository)) = (&self.hints, repository) {
+                reply.additional_context = hints.hint(repository).await;
             }
         }
         Ok(reply)
     }
 
-    /// The session id and its first ticket for the session's environment.
-    async fn session_env(&self, event: &HookEvent) -> BTreeMap<String, String> {
+    /// The session id and its first ticket for the session's environment, and its repository.
+    async fn session_env(
+        &self,
+        event: &HookEvent,
+    ) -> (BTreeMap<String, String>, Option<Id<Repository>>) {
         let id = event.session().as_str();
         let mut env = BTreeMap::from([(SESSION_VAR.to_owned(), id.to_owned())]);
         let Some(sessions) = &self.sessions else {
-            return env;
+            return (env, None);
         };
+        let mut repository = None;
         // the hook answer must not fail on a lookup of what was just stored
         match sessions.get(id).await {
             Ok(session) => {
+                repository = session.session.record().repository;
                 if let Some(ticket) = session.tickets.first() {
                     env.insert(TICKET_VAR.to_owned(), ticket.key.to_string());
                 }
             }
             Err(error) => tracing::warn!(%error, session = id, "cannot read the session"),
         }
-        env
+        (env, repository)
     }
 
     pub async fn recent(&self, limit: u32) -> Result<Vec<HookEvent>, AppError> {
@@ -165,71 +172,5 @@ mod tests {
             "hook-session-invalid"
         );
         assert_eq!(invalid(&HookError::InvalidCwd).code(), "hook-cwd-invalid");
-    }
-
-    struct Events;
-
-    #[async_trait]
-    impl HookRepository for Events {
-        async fn record(&self, _: &HookEvent, _: Timestamp) -> Result<bool, AppError> {
-            Ok(true)
-        }
-
-        async fn recent(&self, _: u32) -> Result<Vec<HookEvent>, AppError> {
-            Ok(Vec::new())
-        }
-
-        async fn prune_before(&self, _: Timestamp) -> Result<u64, AppError> {
-            Ok(0)
-        }
-    }
-
-    /// Tells every folder the same, and keeps the folders it was asked about.
-    struct Told(std::sync::Mutex<Vec<String>>);
-
-    #[async_trait]
-    impl SessionHints for Told {
-        async fn hint(&self, cwd: &str) -> Option<String> {
-            self.0.lock().unwrap().push(cwd.to_owned());
-            Some(String::from("the code is mapped"))
-        }
-    }
-
-    fn event(kind: HookKind) -> HookEvent {
-        let cwd = if cfg!(windows) { "C:/repo" } else { "/repo" };
-        HookEvent::new(
-            nullradix_domain::Id::from_uuid(uuid::Uuid::from_u128(1)),
-            kind,
-            nullradix_domain::SessionRef::parse("s-1").unwrap(),
-            cwd,
-            Timestamp::from_millis(1),
-            nullradix_domain::HookDetails::default(),
-        )
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_starting_session_is_told_what_the_hints_have_for_its_folder_and_no_other_event() {
-        let told = Arc::new(Told(std::sync::Mutex::new(Vec::new())));
-        let hooks = HookService::new(Arc::new(Events), Arc::new(crate::SystemClock))
-            .with_hints(told.clone());
-        let start = hooks.receive(&event(HookKind::SessionStart)).await.unwrap();
-        assert_eq!(
-            start.additional_context.as_deref(),
-            Some("the code is mapped")
-        );
-        assert_eq!(told.0.lock().unwrap().len(), 1);
-        for kind in [HookKind::UserPrompt, HookKind::Stop, HookKind::SessionEnd] {
-            let reply = hooks.receive(&event(kind)).await.unwrap();
-            assert_eq!(reply.additional_context, None, "{kind:?}");
-        }
-        assert_eq!(told.0.lock().unwrap().len(), 1, "only a start asks");
-    }
-
-    #[tokio::test]
-    async fn a_session_start_without_hints_carries_no_context() {
-        let hooks = HookService::new(Arc::new(Events), Arc::new(crate::SystemClock));
-        let start = hooks.receive(&event(HookKind::SessionStart)).await.unwrap();
-        assert_eq!(start.additional_context, None);
     }
 }

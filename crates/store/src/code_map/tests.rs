@@ -644,6 +644,10 @@ async fn the_lookups_the_tools_make_use_their_indexes() {
             "ix_code_edges_by_name",
         ),
         (
+            "SELECT id FROM code_edges WHERE index_id = 1 AND match_mode = 2 AND to_symbol IS NULL AND kind = 'calls' AND target_name = 'x' ORDER BY id LIMIT 10",
+            "ix_code_edges_name_only",
+        ),
+        (
             "SELECT id FROM code_files WHERE index_id = 1 AND path = 'a.rs'",
             "sqlite_autoindex_code_files_1",
         ),
@@ -663,6 +667,13 @@ async fn the_lookups_the_tools_make_use_their_indexes() {
         let used = plan(&store, sql).await;
         assert!(used.contains(index), "{sql}: {used}");
     }
+    // the index lists the references of one name in edge order, so no sort follows
+    let sorted = plan(
+        &store,
+        "SELECT id FROM code_edges WHERE index_id = 1 AND match_mode = 2 AND target_name = 'x' ORDER BY id",
+    )
+    .await;
+    assert!(!sorted.contains("TEMP B-TREE"), "{sorted}");
 }
 
 #[tokio::test]

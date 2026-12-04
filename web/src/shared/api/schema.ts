@@ -10872,17 +10872,8 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `code-repository-missing`: no board of the project points to a repository */
+            /** @description `project-not-found` or `code-repository-missing`: no board of the project points to a repository */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `code-project-unknown` */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10932,7 +10923,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol */
+            /** @description `project-not-found` or `code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -10941,7 +10932,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` or `code-project-unknown` */
+            /** @description `query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10990,17 +10981,8 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `code-repository-missing` */
+            /** @description `project-not-found` or `code-repository-missing` */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `code-project-unknown` */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11013,6 +10995,8 @@ export interface operations {
     list_code_modules: {
         parameters: {
             query?: {
+                /** @description Name or id of the repository the cursor belongs to; needed with `after` for several. */
+                repository?: string;
                 /** @description The `next` of the page before. */
                 after?: string;
                 /** @description 1 to 200, 50 when left out. */
@@ -11044,7 +11028,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `code-repository-missing` */
+            /** @description `project-not-found` or `code-repository-missing` */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -11053,7 +11037,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `limit-invalid`, `code-project-unknown` or a bad `after` */
+            /** @description `limit-invalid`, `code-repository-unknown`, `code-after-needs-repository` or a bad `after` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11067,6 +11051,8 @@ export interface operations {
     code_outline: {
         parameters: {
             query: {
+                /** @description Name or id of the repository the cursor belongs to; needed with `after` for several. */
+                repository?: string;
                 /** @description A file or folder of the repository (`.` is the root), or the qualified name of a symbol. */
                 path: string;
                 /** @description The `next` of the page of entries before. */
@@ -11100,7 +11086,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `code-repository-missing`, or `code-path-unknown` when no map holds the path */
+            /** @description `project-not-found` or `code-repository-missing`, or `code-path-unknown` when no map holds the path */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -11109,7 +11095,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `path-empty`, `limit-invalid` or `code-project-unknown` */
+            /** @description `path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11156,7 +11142,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `code-repository-missing` */
+            /** @description `project-not-found` or `code-repository-missing` */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -11165,7 +11151,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `query-empty`, `limit-invalid`, `code-kind-invalid` or `code-project-unknown` */
+            /** @description `query-empty`, `limit-invalid`, `code-kind-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -123,15 +123,14 @@ async fn an_unknown_project_or_one_without_a_repository_is_refused() {
         let (status, problem) = get(&m, &format!("/api/v1/projects/NOPE/code-map{tail}")).await;
         assert_eq!(
             (status, problem["code"].as_str()),
-            (422, Some("code-project-unknown")),
+            (404, Some("project-not-found")),
             "{tail}"
         );
-        assert_eq!(problem["errors"][0]["field"], "project");
         let unknown = format!("/api/v1/projects/{}/code-map{tail}", uuid::Uuid::now_v7());
         let (status, problem) = get(&m, &unknown).await;
         assert_eq!(
             (status, problem["code"].as_str()),
-            (422, Some("code-project-unknown")),
+            (404, Some("project-not-found")),
             "{tail}"
         );
     }
@@ -817,27 +816,39 @@ async fn only_the_person_asks_for_an_indexing() {
     let (status, problem) = post_index(&m, as_person(Request::post(bad.as_str()), &cookie)).await;
     assert_eq!(
         (status, problem["code"].as_str()),
-        (422, Some("code-project-unknown"))
+        (404, Some("project-not-found"))
     );
 }
 
-async fn hook(m: &Mapped, event: &str, cwd: &str, id: uuid::Uuid) -> Value {
-    let body = json!({ "id": id.to_string(), "sessionId": "s-1", "cwd": cwd, "occurredAt": 1 });
+async fn hook(m: &Mapped, event: &str, session: &str, cwd: &str) -> Value {
+    let body = json!({
+        "id": uuid::Uuid::now_v7().to_string(), "sessionId": session, "cwd": cwd, "occurredAt": 1
+    });
     let request = bearer(Request::post(format!("/api/v1/hooks/{event}")), &m.token)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
     let (status, _, reply) = send(&m.router, request).await;
     assert_eq!(status.as_u16(), 200, "{reply}");
-    reply["additionalContext"].clone()
+    reply
+}
+
+/// Starts a session in `cwd` and waits until the daemon placed it in its repository.
+async fn placed_session(m: &Mapped, session: &str, cwd: &str) {
+    hook(m, "session-start", session, cwd).await;
+    m.sessions.settled().await;
 }
 
 #[tokio::test]
-async fn a_session_starting_in_a_mapped_repository_is_told_about_the_tools() {
+async fn a_session_starting_in_a_placed_repository_is_told_about_the_tools() {
     let m = mapped().await;
-    let id = uuid::Uuid::now_v7();
-    let told = hook(&m, "session-start", &m.root, id).await;
-    let told = told.as_str().unwrap();
+    // the first session of a folder is placed behind its start, and hears nothing yet
+    let first = hook(&m, "session-start", "s-1", &m.root).await;
+    assert_eq!(first["additionalContext"], Value::Null);
+    assert_eq!(first["env"]["NULLRADIX_SESSION"], "s-1");
+    m.sessions.settled().await;
+    let reply = hook(&m, "session-start", "s-2", &m.root).await;
+    let told = reply["additionalContext"].as_str().unwrap();
     assert!(
         told.contains("the code of Arches is mapped (6 files, 13 symbols)"),
         "{told}"
@@ -845,32 +856,33 @@ async fn a_session_starting_in_a_mapped_repository_is_told_about_the_tools() {
     for tool in ["code_overview", "code_find", "code_outline", "code_deps"] {
         assert!(told.contains(tool), "{tool}: {told}");
     }
-    // a resend of the same start is told the same, and no other event is told anything
-    assert_eq!(
-        hook(&m, "session-start", &m.root, id).await.as_str(),
-        Some(told)
-    );
-    let prompt = hook(&m, "user-prompt", &m.root, uuid::Uuid::now_v7()).await;
-    assert_eq!(prompt, Value::Null);
-    // a folder inside the repository belongs to it
+    assert_eq!(reply["env"]["NULLRADIX_SESSION"], "s-2");
+    // the same session starting again, and a folder inside the repository, hear the same
+    let again = hook(&m, "session-start", "s-2", &m.root).await;
+    assert_eq!(again["additionalContext"].as_str(), Some(told));
     let inside = std::path::Path::new(&m.root).join("sub");
     std::fs::create_dir_all(&inside).unwrap();
     let inside = inside.to_string_lossy().replace('\\', "/");
-    let told_inside = hook(&m, "session-start", &inside, uuid::Uuid::now_v7()).await;
-    assert_eq!(told_inside.as_str(), Some(told));
+    placed_session(&m, "s-3", &inside).await;
+    let reply = hook(&m, "session-start", "s-4", &inside).await;
+    assert_eq!(reply["additionalContext"].as_str(), Some(told));
+    // no other event is told anything
+    let prompt = hook(&m, "user-prompt", "s-2", &m.root).await;
+    assert_eq!(prompt["additionalContext"], Value::Null);
 
     m.put_state(IndexState::Indexing).await;
-    let building = hook(&m, "session-start", &m.root, uuid::Uuid::now_v7()).await;
+    let building = hook(&m, "session-start", "s-5", &m.root).await;
     assert!(
-        building.as_str().unwrap().contains("is being refreshed"),
+        building["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("is being refreshed"),
         "{building}"
     );
     m.put_state(IndexState::Idle).await;
     m.put_state(IndexState::Failed).await;
-    assert_eq!(
-        hook(&m, "session-start", &m.root, uuid::Uuid::now_v7()).await,
-        Value::Null
-    );
+    let failed = hook(&m, "session-start", "s-6", &m.root).await;
+    assert_eq!(failed["additionalContext"], Value::Null);
 }
 
 #[tokio::test]
@@ -879,15 +891,107 @@ async fn a_session_is_told_nothing_where_there_is_no_map_to_ask() {
     // outside every repository
     let outside = tempfile::tempdir().unwrap();
     let outside = outside.path().to_string_lossy().replace('\\', "/");
+    placed_session(&m, "o-1", &outside).await;
     assert_eq!(
-        hook(&m, "session-start", &outside, uuid::Uuid::now_v7()).await,
+        hook(&m, "session-start", "o-2", &outside).await["additionalContext"],
         Value::Null
     );
     // a repository the worker has not reached
     let dir = tempfile::tempdir().unwrap();
     let (_, _, root) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
+    placed_session(&m, "f-1", &root).await;
     assert_eq!(
-        hook(&m, "session-start", &root, uuid::Uuid::now_v7()).await,
+        hook(&m, "session-start", "f-2", &root).await["additionalContext"],
         Value::Null
+    );
+}
+
+/// Two repositories for the project of the fixture, the second with a map of its own.
+async fn two_repositories() -> Mapped {
+    let m = mapped().await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = m
+        .project
+        .parse::<nullradix_domain::Id<nullradix_domain::Project>>()
+        .unwrap();
+    let (second, root) = fixture::bind_board(&m, project, "Second", dir.path()).await;
+    fixture::build_map(
+        &m,
+        second,
+        &root,
+        &[
+            rust_file(
+                "lib/a.rs",
+                vec![sym(SymbolKind::Module, "a", "lib::a", None, (1, 2))],
+                Vec::new(),
+            ),
+            rust_file(
+                "app/b.rs",
+                vec![sym(SymbolKind::Module, "b", "lib::b", None, (1, 2))],
+                Vec::new(),
+            ),
+        ],
+    )
+    .await;
+    m
+}
+
+#[tokio::test]
+async fn a_cursor_belongs_to_one_repository_of_the_project() {
+    let m = two_repositories().await;
+    // a cursor without its repository would skip one and list another again
+    for tail in ["/modules?after=src", "/outline?path=.&after=src"] {
+        let (status, problem) = get(&m, &url(&m, tail)).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("code-after-needs-repository")),
+            "{tail}"
+        );
+        assert_eq!(problem["errors"][0]["field"], "repository");
+    }
+    let (status, problem) = get(&m, &url(&m, "/modules?repository=Nope")).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (422, Some("code-repository-unknown"))
+    );
+    // every repository answers its own first page, and each cursor is taken with its repository
+    let (_, first) = get(&m, &url(&m, "/modules?limit=1")).await;
+    let items = first["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["repository"]["name"], "Arches");
+    assert_eq!(
+        (items[0]["more"].as_bool(), items[0]["next"].as_str()),
+        (Some(true), Some("src/api"))
+    );
+    assert_eq!(items[1]["repository"]["name"], "Second");
+    assert_eq!(
+        (items[1]["more"].as_bool(), items[1]["next"].as_str()),
+        (Some(true), Some("app"))
+    );
+    let (status, rest) = get(&m, &url(&m, "/modules?limit=5&repository=second&after=app")).await;
+    assert_eq!(status, 200, "{rest}");
+    assert_eq!(rest["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rest["items"][0]["repository"]["name"], "Second");
+    assert_eq!(names(&rest["items"][0]["modules"], "folder"), ["lib"]);
+    let id = m.repository.as_uuid().to_string();
+    let (_, by_id) = get(
+        &m,
+        &url(&m, &format!("/modules?repository={id}&after=src/api")),
+    )
+    .await;
+    assert_eq!(
+        names(&by_id["items"][0]["modules"], "folder"),
+        ["src/app", "src/app/store"]
+    );
+}
+
+#[tokio::test]
+async fn a_path_in_a_url_keeps_the_spaces_of_its_names() {
+    let m = mapped().await;
+    // a folder named with a space is not the folder without it
+    let (status, problem) = get(&m, &url(&m, "/outline?path=src%20")).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (404, Some("code-path-unknown"))
     );
 }

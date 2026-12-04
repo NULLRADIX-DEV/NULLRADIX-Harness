@@ -2,7 +2,8 @@
 
 use crate::code_map::checked_limit;
 use crate::{
-    CODE_PATH_MAX, CODE_QUERY_MAX, CodeLanguage, CodeMapError, SymbolId, SymbolKind, required_text,
+    CODE_PATH_MAX, CODE_QUERY_MAX, CodeLanguage, CodeMapError, SymbolId, SymbolKind, TextError,
+    required_text,
 };
 
 /// Modules a module's dependency list names at most, the most referred to first.
@@ -96,7 +97,13 @@ pub struct FolderEntry {
 
 /// A folder or file as a request writes it: forward slashes, no leading `./` or trailing `/`.
 pub fn normalize_path(text: &str) -> Result<String, CodeMapError> {
-    let text = required_text(text, CODE_PATH_MAX).map_err(CodeMapError::Path)?;
+    // the spaces of a name are part of it, so the text is only checked, never trimmed
+    if text.trim().is_empty() {
+        return Err(CodeMapError::Path(TextError::Empty));
+    }
+    if text.encode_utf16().count() > CODE_PATH_MAX {
+        return Err(CodeMapError::Path(TextError::TooLong(CODE_PATH_MAX)));
+    }
     let slashed = text.replace('\\', "/");
     let mut path = slashed.as_str();
     while let Some(rest) = path.strip_prefix("./").or_else(|| path.strip_prefix('/')) {
@@ -144,7 +151,10 @@ mod tests {
     #[test]
     fn paths_are_written_with_forward_slashes_and_no_frame() {
         assert_eq!(normalize_path("src\\a\\b.rs").unwrap(), "src/a/b.rs");
-        assert_eq!(normalize_path(" ./src/a/ ").unwrap(), "src/a");
+        assert_eq!(normalize_path("./src/a/").unwrap(), "src/a");
+        // spaces inside a name and around it are the name
+        assert_eq!(normalize_path("my dir/ a.rs ").unwrap(), "my dir/ a.rs ");
+        assert_eq!(normalize_path(" lead").unwrap(), " lead");
         assert_eq!(normalize_path(".//src").unwrap(), "src");
         assert_eq!(normalize_path(".").unwrap(), ".");
         assert_eq!(normalize_path("./").unwrap(), ".");
@@ -202,7 +212,7 @@ mod tests {
     fn a_page_of_modules_is_bounded() {
         let query = ModulesQuery::parse(None, None).unwrap();
         assert_eq!((query.after, query.limit), (None, CODE_LIMIT_DEFAULT));
-        let query = ModulesQuery::parse(Some(" src\\a/ "), Some(CODE_LIMIT_MAX)).unwrap();
+        let query = ModulesQuery::parse(Some("src\\a/"), Some(CODE_LIMIT_MAX)).unwrap();
         assert_eq!(query.after.as_deref(), Some("src/a"));
         assert_eq!(ModulesQuery::parse(None, Some(0)), Err(CodeMapError::Limit));
         assert_eq!(

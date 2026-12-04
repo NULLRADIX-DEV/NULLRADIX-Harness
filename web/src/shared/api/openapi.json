@@ -5795,17 +5795,7 @@
             }
           },
           "404": {
-            "description": "`code-repository-missing`: no board of the project points to a repository",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "`code-project-unknown`",
+            "description": "`project-not-found` or `code-repository-missing`: no board of the project points to a repository",
             "content": {
               "application/json": {
                 "schema": {
@@ -5904,7 +5894,7 @@
             }
           },
           "404": {
-            "description": "`code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol",
+            "description": "`project-not-found` or `code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol",
             "content": {
               "application/json": {
                 "schema": {
@@ -5914,7 +5904,7 @@
             }
           },
           "422": {
-            "description": "`query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` or `code-project-unknown`",
+            "description": "`query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5974,17 +5964,7 @@
             }
           },
           "404": {
-            "description": "`code-repository-missing`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "`code-project-unknown`",
+            "description": "`project-not-found` or `code-repository-missing`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6008,6 +5988,15 @@
             "in": "path",
             "description": "Id of the project.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "description": "Name or id of the repository the cursor belongs to; needed with `after` for several.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6054,7 +6043,7 @@
             }
           },
           "404": {
-            "description": "`code-repository-missing`",
+            "description": "`project-not-found` or `code-repository-missing`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6064,7 +6053,7 @@
             }
           },
           "422": {
-            "description": "`limit-invalid`, `code-project-unknown` or a bad `after`",
+            "description": "`limit-invalid`, `code-repository-unknown`, `code-after-needs-repository` or a bad `after`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6088,6 +6077,15 @@
             "in": "path",
             "description": "Id of the project.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "description": "Name or id of the repository the cursor belongs to; needed with `after` for several.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6143,7 +6141,7 @@
             }
           },
           "404": {
-            "description": "`code-repository-missing`, or `code-path-unknown` when no map holds the path",
+            "description": "`project-not-found` or `code-repository-missing`, or `code-path-unknown` when no map holds the path",
             "content": {
               "application/json": {
                 "schema": {
@@ -6153,7 +6151,7 @@
             }
           },
           "422": {
-            "description": "`path-empty`, `limit-invalid` or `code-project-unknown`",
+            "description": "`path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6232,7 +6230,7 @@
             }
           },
           "404": {
-            "description": "`code-repository-missing`",
+            "description": "`project-not-found` or `code-repository-missing`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6242,7 +6240,7 @@
             }
           },
           "422": {
-            "description": "`query-empty`, `limit-invalid`, `code-kind-invalid` or `code-project-unknown`",
+            "description": "`query-empty`, `limit-invalid`, `code-kind-invalid`",
             "content": {
               "application/json": {
                 "schema": {

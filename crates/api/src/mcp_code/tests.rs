@@ -4,7 +4,7 @@ use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_domain::{Id, IndexState, IndexedFile, Project, SymbolKind};
 use serde_json::{Value, json};
 
-use super::{HINT_ROOM, Page, TEXT_MAX};
+use super::{HINT_ROOM, HINT_TOO_LONG, Page, TEXT_MAX};
 use crate::code_map::fixture::{
     Mapped, bind_board, build_map, bulk_files, call, mapped, mapped_with, rust_file, sym,
 };
@@ -138,6 +138,7 @@ async fn the_code_tools_are_listed_for_every_caller_and_only_read() {
     .await;
     let instructions = start["result"]["instructions"].as_str().unwrap();
     assert!(instructions.contains("code_find"), "{instructions}");
+    assert!(!instructions.contains('\n'), "{instructions}");
 }
 
 #[tokio::test]
@@ -478,7 +479,7 @@ async fn an_answer_never_passes_8_kib_and_says_how_to_go_on() {
     .await;
     assert_within_the_cap(&deps);
     assert!(
-        text(&deps).contains("More references exist"),
+        text(&deps).contains("capped at 8 KiB") && !text(&deps).contains("raise limit"),
         "{}",
         text(&deps)
     );
@@ -582,7 +583,7 @@ async fn overview_and_folder_outline_continue_after_the_last_entry_shown() {
             text(&page)
                 .lines()
                 .skip(1)
-                .filter(|line| !line.starts_with("More entries"))
+                .filter(|line| !line.starts_with("More follows"))
                 .map(|line| line.split("  ").next().unwrap().to_owned()),
         );
         pages += 1;
@@ -887,9 +888,264 @@ fn a_page_keeps_room_for_the_hint_and_never_passes_the_cap() {
     assert!(!page.line("y"));
     let text = page.finish(Some("z".repeat(HINT_ROOM * 2)));
     assert!(text.len() <= TEXT_MAX, "{}", text.len());
-    assert!(text.ends_with("zz\n"));
+    // a hint that does not fit gives way to a short one; it is never cut
+    assert!(text.ends_with(&format!("{HINT_TOO_LONG}\n")));
+    assert!(!text.contains("zz"));
+    // the room is counted in bytes: 300 characters of two bytes do not fit
+    let mut wide = Page::new();
+    assert!(wide.line("one"));
+    let text = wide.finish(Some("\u{e9}".repeat(300)));
+    assert!(text.ends_with(&format!("{HINT_TOO_LONG}\n")), "{text}");
+    // a hint that fits is kept whole
+    let mut fits = Page::new();
+    assert!(fits.line("one"));
+    let hint = "h".repeat(HINT_ROOM - 1);
+    assert_eq!(fits.finish(Some(hint.clone())), format!("one\n{hint}\n"));
     // without a hint nothing is added
     let mut short = Page::new();
     assert!(short.line("one"));
     assert_eq!(short.finish(None), "one\n");
+}
+
+/// The repository and cursor of each way a hint says to go on.
+fn asks_of(result: &Value, tool: &str) -> Vec<(String, Option<String>)> {
+    let text = text(result);
+    let Some(start) = text.find(&format!("call {tool} again with ")) else {
+        return Vec::new();
+    };
+    let rest = &text[start + format!("call {tool} again with ").len()..];
+    let rest = rest.split([';', '\n']).next().unwrap();
+    let rest = rest.split(", with the same path").next().unwrap();
+    rest.split(" or ")
+        .map(|ask| {
+            let quoted = |key: &str| -> Option<String> {
+                let from = ask.find(&format!("{key}=\""))? + key.len() + 2;
+                let to = ask[from..].find('"')? + from;
+                Some(ask[from..to].to_owned())
+            };
+            (quoted("repository").unwrap(), quoted("after"))
+        })
+        .collect()
+}
+
+/// `count` folders of one file each, with names long enough for the cap to cut a page.
+fn many_folders(prefix: &str, count: usize) -> Vec<IndexedFile> {
+    (0..count)
+        .map(|at| {
+            rust_file(
+                &format!("{prefix}{}{at:02}/m.rs", "d".repeat(160)),
+                vec![sym(SymbolKind::Module, "m", "app::m", None, (1, 2))],
+                Vec::new(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_cursor_belongs_to_one_repository_and_following_the_hints_visits_every_folder_once() {
+    let m = mapped_with(many_folders("a", 60)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = m.project.parse::<Id<Project>>().unwrap();
+    let (second, root) = bind_board(&m, project, "Second", dir.path()).await;
+    build_map(&m, second, &root, &many_folders("b", 60)).await;
+
+    let mut seen: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    let mut queue: Vec<(Option<String>, Option<String>)> = vec![(None, None)];
+    let mut calls = 0;
+    while let Some((repository, after)) = queue.pop() {
+        calls += 1;
+        assert!(calls < 60, "the pages never end");
+        let mut arguments = json!({});
+        if let Some(repository) = &repository {
+            arguments["repository"] = json!(repository);
+        }
+        if let Some(after) = &after {
+            arguments["after"] = json!(after);
+        }
+        let page = tool(&m, "code_overview", arguments).await;
+        assert_eq!(page["isError"], false, "{page}");
+        assert_within_the_cap(&page);
+        let mut current = repository.clone();
+        for line in text(&page).lines() {
+            if let Some(name) = line
+                .strip_prefix("== ")
+                .and_then(|line| line.strip_suffix(" =="))
+            {
+                current = Some(name.to_owned());
+            } else if line.starts_with("More folders") {
+                break;
+            } else {
+                let folder = line.split("  ").next().unwrap().to_owned();
+                seen.entry(current.clone().unwrap())
+                    .or_default()
+                    .push(folder);
+            }
+        }
+        for (name, after) in asks_of(&page, "code_overview") {
+            queue.push((Some(name), after));
+        }
+    }
+    let expected = |prefix: &str, extra: &[&str]| -> Vec<String> {
+        let mut folders: Vec<String> = (0..60)
+            .map(|at| format!("{prefix}{}{at:02}", "d".repeat(160)))
+            .collect();
+        folders.extend(extra.iter().map(|folder| (*folder).to_owned()));
+        folders.sort();
+        folders
+    };
+    let mut arches = seen.remove("Arches").unwrap();
+    arches.sort();
+    assert_eq!(
+        arches,
+        expected("a", &["src/api", "src/app", "src/app/store"])
+    );
+    let mut other = seen.remove("Second").unwrap();
+    other.sort();
+    assert_eq!(other, expected("b", &[]));
+    assert!(calls >= 4, "the cap cut the pages short: {calls}");
+}
+
+#[tokio::test]
+async fn an_answer_that_leaves_a_repository_out_names_it() {
+    let m = mapped_with(many_folders("a", 60)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = m.project.parse::<Id<Project>>().unwrap();
+    let (second, root) = bind_board(&m, project, "Second", dir.path()).await;
+    build_map(&m, second, &root, &many_folders("b", 3)).await;
+    let page = tool(&m, "code_overview", json!({})).await;
+    assert_eq!(page["structuredContent"]["cut"], true, "{}", text(&page));
+    assert!(
+        text(&page).contains("(no room for Second)"),
+        "{}",
+        text(&page)
+    );
+    assert!(!text(&page).contains("== Second =="));
+    let asks = asks_of(&page, "code_overview");
+    assert_eq!(asks[0].0, "Arches");
+    assert!(asks[0].1.is_some());
+    assert_eq!(asks[1], (String::from("Second"), None));
+    assert_eq!(page["structuredContent"]["repositories"][1]["shown"], false);
+    // a search that has no room for the second repository says so too
+    let bulk = mapped_with(bulk_files(260)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = bulk.project.parse::<Id<Project>>().unwrap();
+    let (other, root) = bind_board(&bulk, project, "Second", dir.path()).await;
+    build_map(&bulk, other, &root, &bulk_files(3)).await;
+    let found = tool(
+        &bulk,
+        "code_find",
+        json!({ "query": "bulk_item", "limit": 200 }),
+    )
+    .await;
+    assert!(
+        text(&found).contains("Not shown for lack of room: Second;"),
+        "{}",
+        text(&found)
+    );
+    assert!(text(&found).contains("call code_find again with repository=\"Second\""));
+}
+
+#[tokio::test]
+async fn a_cursor_needs_its_repository_when_the_project_has_several() {
+    let m = mapped().await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = m.project.parse::<Id<Project>>().unwrap();
+    let (second, root) = bind_board(&m, project, "Second", dir.path()).await;
+    build_map(&m, second, &root, &many_folders("b", 2)).await;
+    for (name, arguments) in [
+        ("code_overview", json!({ "after": "src" })),
+        ("code_outline", json!({ "path": ".", "after": "src" })),
+    ] {
+        let result = tool(&m, name, arguments).await;
+        assert_eq!(code_of(&result), "code-after-needs-repository", "{name}");
+    }
+    let result = tool(&m, "code_overview", json!({ "repository": "Nope" })).await;
+    assert_eq!(code_of(&result), "code-repository-unknown");
+    assert!(
+        text(&result).contains("Arches, Second"),
+        "{}",
+        text(&result)
+    );
+    // one repository by name, in any case, answers alone and takes its cursor
+    let one = tool(&m, "code_overview", json!({ "repository": "second" })).await;
+    assert!(!text(&one).contains("== "), "{}", text(&one));
+    assert!(text(&one).starts_with('b'), "{}", text(&one));
+    let after = tool(
+        &m,
+        "code_overview",
+        json!({ "repository": "Arches", "after": "src/api" }),
+    )
+    .await;
+    assert_eq!(
+        text(&after),
+        "src/app  3 files, 7 symbols  -> src/app/store (1)\nsrc/app/store  1 files, 2 symbols\n"
+    );
+    let outline = tool(
+        &m,
+        "code_outline",
+        json!({ "repository": "Arches", "path": "src/app", "after": "service.rs" }),
+    )
+    .await;
+    assert!(
+        text(&outline).starts_with("src/app/\nstore/"),
+        "{}",
+        text(&outline)
+    );
+}
+
+#[tokio::test]
+async fn a_caller_found_by_name_is_marked_on_incoming_lines_too() {
+    let m = mapped().await;
+    let callers = tool(
+        &m,
+        "code_deps",
+        json!({ "symbol": "app::app::util::helper", "direction": "in" }),
+    )
+    .await;
+    assert_eq!(
+        text(&callers),
+        "function app::app::util::helper src/app/util.rs:2  direction in, depth 1\n\
+         References (exact unless marked):\n\
+         src/app/lookup.rs:4 calls <- app::app::lookup::find [by name, not proven]\n"
+    );
+    // an exact caller carries no mark
+    let exact = tool(
+        &m,
+        "code_deps",
+        json!({ "symbol": "app::app::store::db::get", "direction": "in" }),
+    )
+    .await;
+    assert!(!text(&exact).contains("by name"), "{}", text(&exact));
+}
+
+#[tokio::test]
+async fn a_cut_of_the_limit_alone_says_to_raise_it() {
+    let callers: Vec<_> = (0..20)
+        .map(|at| call(1, "run", Some("app::app::service::Service::run"), 2 + at))
+        .collect();
+    let many = rust_file(
+        "src/api/many.rs",
+        vec![
+            sym(SymbolKind::Module, "many", "app::api::many", None, (1, 400)),
+            sym(
+                SymbolKind::Function,
+                "go",
+                "app::api::many::go",
+                Some(0),
+                (2, 300),
+            ),
+        ],
+        callers,
+    );
+    let m = mapped_with(vec![many]).await;
+    let deps = tool(
+        &m,
+        "code_deps",
+        json!({ "symbol": "app::app::service::Service::run", "direction": "in", "limit": 3 }),
+    )
+    .await;
+    assert_eq!(deps["structuredContent"]["cut"], false);
+    assert!(text(&deps).contains("raise limit"), "{}", text(&deps));
+    assert!(!text(&deps).contains("capped"));
 }

@@ -37,7 +37,9 @@ const INVALID_PARAMS: i64 = -32602;
 
 const INSTRUCTIONS: &str = "Memory of NULLRADIX: rules, constraints, decisions, knowledge, docs \
     and experiences the person keeps. Search before you decide something the person may have \
-    settled and read hits with memory_get. The code of the project is mapped: code_overview, \n    code_find, code_outline and code_deps tell where things are defined and who uses them, so ask \n    them before you search or read many files.";
+    settled and read hits with memory_get. The code of the project is mapped: code_overview, \
+    code_find, code_outline and code_deps tell where things are defined and who uses them, so \
+    ask them before you search or read many files.";
 const PROPOSE_INSTRUCTIONS: &str = " Propose what you learn with memory_propose. Rules, \
     constraints, decisions, knowledge and docs wait for the person; a plain experience counts \
     at once.";

@@ -538,6 +538,10 @@
                   "project": {
                     "description": "Project key such as ARC, or project id; the project of the run or session when left out",
                     "type": "string"
+                  },
+                  "repository": {
+                    "description": "Name of one repository of the project; needed to continue after a cursor when the project has several",
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -594,6 +598,10 @@
                     "description": "Project key such as ARC, or project id; the project of the run or session when left out",
                     "type": "string"
                   },
+                  "repository": {
+                    "description": "Name of one repository of the project; needed to continue after a cursor when the project has several",
+                    "type": "string"
+                  },
                   "symbol": {
                     "description": "A name, a qualified name or path:line of the symbol",
                     "type": "string"
@@ -648,7 +656,8 @@
               {
                 "map": "idle",
                 "more": false,
-                "repository": "arches"
+                "repository": "arches",
+                "shown": true
               }
             ]
           }
@@ -693,7 +702,8 @@
               {
                 "map": "idle",
                 "more": false,
-                "repository": "arches"
+                "repository": "arches",
+                "shown": true
               }
             ]
           }
@@ -738,7 +748,8 @@
               {
                 "map": "idle",
                 "more": false,
-                "repository": "arches"
+                "repository": "arches",
+                "shown": true
               }
             ]
           }
@@ -784,7 +795,8 @@
               {
                 "map": "idle",
                 "more": false,
-                "repository": "arches"
+                "repository": "arches",
+                "shown": true
               }
             ]
           }
@@ -830,7 +842,8 @@
               {
                 "map": "idle",
                 "more": false,
-                "repository": "arches"
+                "repository": "arches",
+                "shown": true
               }
             ]
           }
@@ -877,13 +890,38 @@
     }
   },
   {
-    "name": "a session starting in the repository is told about the tools",
+    "name": "the first session of a folder is placed behind its start and told nothing yet",
     "request": {
       "body": {
         "cwd": "<WORK>/arches",
         "id": "<ID-7>",
         "occurredAt": "<TIME>",
         "sessionId": "code-session-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/hooks/session-start"
+    },
+    "response": {
+      "json": {
+        "additionalContext": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "field": "repositoryId",
+    "name": "the daemon places the session in its repository",
+    "reached": null,
+    "wait": "/api/v1/sessions/code-session-1"
+  },
+  {
+    "name": "the next session in the folder is told about the tools",
+    "request": {
+      "body": {
+        "cwd": "<WORK>/arches",
+        "id": "<ID-8>",
+        "occurredAt": "<TIME>",
+        "sessionId": "code-session-3"
       },
       "method": "POST",
       "path": "/api/v1/hooks/session-start"
@@ -900,7 +938,7 @@
     "request": {
       "body": {
         "cwd": "<WORK>",
-        "id": "<ID-8>",
+        "id": "<ID-9>",
         "occurredAt": "<TIME>",
         "sessionId": "code-session-2"
       },

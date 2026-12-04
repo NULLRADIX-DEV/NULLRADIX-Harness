@@ -47,6 +47,12 @@ pub(crate) fn is_code_tool(name: &str) -> bool {
     )
 }
 
+fn repository_schema() -> Value {
+    string_schema(
+        "Name of one repository of the project; needed to continue after a cursor when the project has several",
+    )
+}
+
 fn project_schema() -> Value {
     string_schema(
         "Project key such as ARC, or project id; the project of the run or session when left out",
@@ -67,6 +73,7 @@ pub(crate) fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "project": project_schema(),
+                    "repository": repository_schema(),
                     "after": string_schema("The folder to continue after, from the hint of the answer before")
                 },
                 "additionalProperties": false
@@ -86,7 +93,8 @@ pub(crate) fn tools() -> Value {
                     "kind": string_schema("Only symbols of this kind: module, namespace, class, struct, enum, trait, interface, function, method, type, const or impl"),
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200,
                         "description": "Symbols to return, 50 when left out" },
-                    "project": project_schema()
+                    "project": project_schema(),
+                    "repository": repository_schema()
                 },
                 "required": ["query"],
                 "additionalProperties": false
@@ -105,7 +113,8 @@ pub(crate) fn tools() -> Value {
                     "path": string_schema("A file or folder relative to the repository root (. is the root), or the qualified name of a module, namespace or type"),
                     "module": string_schema("The same as path, for a module or namespace"),
                     "after": string_schema("The entry of a folder to continue after, from the hint of the answer before"),
-                    "project": project_schema()
+                    "project": project_schema(),
+                    "repository": repository_schema()
                 },
                 "additionalProperties": false
             },
@@ -131,7 +140,8 @@ pub(crate) fn tools() -> Value {
                         "description": "Steps to follow, 1 when left out" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200,
                         "description": "References to return, 50 when left out" },
-                    "project": project_schema()
+                    "project": project_schema(),
+                    "repository": repository_schema()
                 },
                 "required": ["symbol"],
                 "additionalProperties": false
@@ -141,17 +151,33 @@ pub(crate) fn tools() -> Value {
     ])
 }
 
+/// Where an answer goes on for one repository: the entry to continue after, none to start over.
+struct Resume {
+    repository: String,
+    after: Option<String>,
+}
+
 /// Lines added to a text while they fit; what does not fit is left out and noted.
 struct Page {
     text: String,
     cut: bool,
+    /// Repositories whose section found no room.
+    dropped: Vec<String>,
+    /// Repositories with more to show than this answer holds.
+    resume: Vec<Resume>,
 }
+
+/// What a hint says when its cursors do not fit the room it has; no cursor is ever cut.
+const HINT_TOO_LONG: &str =
+    "More follows, but the cursors are too long to show; ask with repository and a narrower path.";
 
 impl Page {
     fn new() -> Self {
         Self {
             text: String::new(),
             cut: false,
+            dropped: Vec::new(),
+            resume: Vec::new(),
         }
     }
 
@@ -166,15 +192,56 @@ impl Page {
         true
     }
 
-    /// The text with the hint, when something is left out or the hint says more exists.
+    /// Notes that a repository has more to show, from `after` on.
+    fn go_on(&mut self, repository: &str, after: Option<String>) {
+        self.resume.push(Resume {
+            repository: repository.to_owned(),
+            after,
+        });
+    }
+
+    /// How to ask for what this answer leaves out of the repositories; none when nothing is.
+    fn follow_up(&self, tool: &str) -> Option<String> {
+        let quoted =
+            |text: &str| serde_json::to_string(text).unwrap_or_else(|_| String::from("\"\""));
+        let mut asks: Vec<String> = Vec::new();
+        for resume in &self.resume {
+            let mut ask = format!("repository={}", quoted(&resume.repository));
+            if let Some(after) = &resume.after {
+                ask.push_str(" after=");
+                ask.push_str(&quoted(after));
+            }
+            asks.push(ask);
+        }
+        asks.extend(
+            self.dropped
+                .iter()
+                .map(|name| format!("repository={}", quoted(name))),
+        );
+        (!asks.is_empty()).then(|| format!("call {tool} again with {}", asks.join(" or ")))
+    }
+
+    /// The text with the hint; a hint that does not fit is replaced, never cut.
     fn finish(mut self, hint: Option<String>) -> String {
         if let Some(hint) = hint {
-            let room = HINT_ROOM.saturating_sub(1);
-            let hint: String = hint.chars().take(room).collect();
+            let hint = if hint.len() < HINT_ROOM {
+                hint
+            } else {
+                String::from(HINT_TOO_LONG)
+            };
             self.text.push_str(&hint);
             self.text.push('\n');
         }
         self.text
+    }
+}
+
+/// The words that name the repositories an answer had no room for.
+fn dropped_words(page: &Page) -> String {
+    if page.dropped.is_empty() {
+        String::new()
+    } else {
+        format!(" (no room for {})", page.dropped.join(", "))
     }
 }
 
@@ -235,12 +302,18 @@ fn state_word(index: Option<&CodeIndex>) -> &'static str {
     }
 }
 
-/// Opens the section of a repository; true when its answers follow.
+/// Opens the section of a repository; true when its answers follow, else it is dropped.
 fn section<T>(page: &mut Page, scope: &CodeScope, answer: &Mapped<T>) -> bool {
-    if scope.repositories.len() > 1 {
-        page.line(&format!("== {} ==", answer.repository.name));
+    let name = &answer.repository.name;
+    if page.cut {
+        page.dropped.push(name.clone());
+        return false;
     }
-    if let Some(note) = map_note(&answer.repository.name, answer.index.as_ref()) {
+    if scope.repositories.len() > 1 && !page.line(&format!("== {name} ==")) {
+        page.dropped.push(name.clone());
+        return false;
+    }
+    if let Some(note) = map_note(name, answer.index.as_ref()) {
         page.line(&note);
     }
     answer.found.is_some() && has_map(answer.index.as_ref())
@@ -256,7 +329,7 @@ fn omitted_note(page: &mut Page, scope: &CodeScope) {
     }
 }
 
-fn summary<T>(answers: &[Mapped<T>], more: impl Fn(&T) -> bool, cut: bool) -> Value {
+fn summary<T>(answers: &[Mapped<T>], more: impl Fn(&T) -> bool, page: &Page) -> Value {
     let repositories: Vec<Value> = answers
         .iter()
         .map(|answer| {
@@ -264,10 +337,11 @@ fn summary<T>(answers: &[Mapped<T>], more: impl Fn(&T) -> bool, cut: bool) -> Va
                 "repository": answer.repository.name,
                 "map": state_word(answer.index.as_ref()),
                 "more": answer.found.as_ref().is_some_and(&more),
+                "shown": !page.dropped.contains(&answer.repository.name),
             })
         })
         .collect();
-    json!({ "repositories": repositories, "cut": cut })
+    json!({ "repositories": repositories, "cut": page.cut })
 }
 
 pub(crate) fn render_overview(
@@ -276,7 +350,6 @@ pub(crate) fn render_overview(
     after: Option<&str>,
 ) -> Answer {
     let mut page = Page::new();
-    let mut continue_after: Option<String> = None;
     for answer in answers {
         if !section(&mut page, scope, answer) {
             continue;
@@ -291,6 +364,8 @@ pub(crate) fn render_overview(
             });
             continue;
         }
+        let mut last = None;
+        let mut all_shown = true;
         for module in &found.modules {
             let mut line = format!(
                 "{}  {} files, {} symbols",
@@ -305,26 +380,28 @@ pub(crate) fn render_overview(
                 let _ = write!(line, "  -> {}", links.join(", "));
             }
             if !page.line(&line) {
+                all_shown = false;
                 break;
             }
-            continue_after = Some(module.folder.clone());
+            last = Some(module.folder.clone());
         }
-        if found.more && !page.cut {
-            continue_after = found.modules.last().map(|module| module.folder.clone());
-            page.cut = true;
+        if !all_shown || found.more {
+            page.go_on(
+                &answer.repository.name,
+                last.or_else(|| after.map(str::to_owned)),
+            );
         }
     }
     omitted_note(&mut page, scope);
-    let cut = page.cut;
-    let hint = cut.then(|| match &continue_after {
-        Some(folder) => format!(
-            "More folders follow: call code_overview again with after=\"{folder}\"; code_outline lists the files of one folder."
-        ),
-        None => String::from("More folders follow; code_outline lists the files of one folder."),
+    let hint = page.follow_up("code_overview").map(|ask| {
+        format!(
+            "More folders follow{}: {ask}; code_outline lists the files of one folder.",
+            dropped_words(&page)
+        )
     });
     Answer {
+        data: summary(answers, |found| found.more, &page),
         text: page.finish(hint),
-        data: summary(answers, |found| found.more, cut),
     }
 }
 
@@ -366,15 +443,21 @@ pub(crate) fn render_find(
         }
     }
     omitted_note(&mut page, scope);
-    let cut = page.cut;
-    let hint = (cut || more).then(|| {
+    let mut hint = (page.cut || more).then(|| {
         String::from(
             "More symbols match; narrow the query, pass kind, or lower limit and ask again.",
         )
     });
+    if let Some(ask) = page.follow_up("code_find") {
+        let lead = hint.take().unwrap_or_default();
+        let names = page.dropped.join(", ");
+        hint = Some(format!(
+            "{lead} Not shown for lack of room: {names}; {ask}."
+        ));
+    }
     Answer {
+        data: summary(answers, |found| found.more, &page),
         text: page.finish(hint),
-        data: summary(answers, |found| found.more, cut),
     }
 }
 
@@ -412,13 +495,8 @@ fn outline_lines(page: &mut Page, symbols: &[OutlineSymbol]) {
     }
 }
 
-/// The entries of a folder; the entry to continue after when some are left out.
-fn folder_lines(
-    page: &mut Page,
-    path: &str,
-    entries: &[FolderEntry],
-    more: bool,
-) -> Option<String> {
+/// The entries of a folder; the last one shown, and whether all of them were.
+fn folder_lines(page: &mut Page, path: &str, entries: &[FolderEntry]) -> (Option<String>, bool) {
     page.line(&format!("{path}/"));
     let mut last = None;
     for entry in entries {
@@ -435,25 +513,21 @@ fn folder_lines(
             ),
         };
         if !page.line(&line) {
-            break;
+            return (last, false);
         }
         last = Some(entry.name.clone());
     }
-    if more && !page.cut {
-        last = entries.last().map(|entry| entry.name.clone());
-        page.cut = true;
-    }
-    last
+    (last, true)
 }
 
 pub(crate) fn render_outline(
     scope: &CodeScope,
     target: &str,
+    after: Option<&str>,
     answers: &[Mapped<Outline>],
 ) -> Answer {
     let mut page = Page::new();
-    let mut continue_after: Option<String> = None;
-    let mut more = false;
+    let mut narrow = false;
     for answer in answers {
         if !section(&mut page, scope, answer) {
             continue;
@@ -470,9 +544,9 @@ pub(crate) fn render_outline(
                 symbols,
                 more: cut,
             }) => {
-                more |= *cut;
                 page.line(&format!("{path}  {} symbols", symbols.len()));
                 outline_lines(&mut page, symbols);
+                narrow |= *cut || page.cut;
             }
             Some(Outline::Symbol {
                 symbol,
@@ -480,7 +554,6 @@ pub(crate) fn render_outline(
                 more: cut,
                 others,
             }) => {
-                more |= *cut;
                 page.line(&format!(
                     "{} {} {}:{}",
                     symbol.site.kind.as_str(),
@@ -497,28 +570,38 @@ pub(crate) fn render_outline(
                     page.line("Nothing is defined below it.");
                 }
                 outline_lines(&mut page, symbols);
+                narrow |= *cut || page.cut;
             }
             Some(Outline::Folder {
                 path,
                 entries,
                 more: cut,
             }) => {
-                continue_after = folder_lines(&mut page, path, entries, *cut).or(continue_after);
+                let (last, all_shown) = folder_lines(&mut page, path, entries);
+                if !all_shown || *cut {
+                    page.go_on(
+                        &answer.repository.name,
+                        last.or_else(|| after.map(str::to_owned)),
+                    );
+                }
             }
         }
     }
     omitted_note(&mut page, scope);
-    let cut = page.cut;
-    let hint = (cut || more).then(|| match &continue_after {
-        Some(entry) => format!(
-            "More entries follow: call code_outline again with path={target:?} and after=\"{entry}\"."
-        ),
-        None => String::from(
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(ask) = page.follow_up("code_outline") {
+        parts.push(format!(
+            "More follows{}: {ask}, with the same path.",
+            dropped_words(&page)
+        ));
+    }
+    if narrow {
+        parts.push(String::from(
             "The outline is cut; outline a module or type inside the file by its qualified name, or use code_find.",
-        ),
-    });
+        ));
+    }
+    let hint = (!parts.is_empty()).then(|| parts.join(" "));
     Answer {
-        text: page.finish(hint),
         data: summary(
             answers,
             |found| match found {
@@ -527,28 +610,39 @@ pub(crate) fn render_outline(
                 | Outline::Symbol { more, .. } => *more,
                 Outline::Unknown => false,
             },
-            cut,
+            &page,
         ),
+        text: page.finish(hint),
+    }
+}
+
+/// The mark of a reference found by its name alone.
+fn by_name_mark(dependency: &Dependency) -> &'static str {
+    if dependency.resolution == Some(Resolution::ByName) {
+        " [by name, not proven]"
+    } else {
+        ""
     }
 }
 
 /// What a reference leads to, as a line writes it.
 fn target_text(dependency: &Dependency) -> String {
-    match (&dependency.to, dependency.end, dependency.resolution) {
-        (Some(to), _, resolution) => {
-            let mark = if resolution == Some(Resolution::ByName) {
-                " [by name, not proven]"
-            } else {
-                ""
-            };
-            format!("{} ({}:{}){mark}", to.qualified_name, to.path, to.line)
+    match (&dependency.to, dependency.end) {
+        (Some(to), _) => {
+            format!(
+                "{} ({}:{}){}",
+                to.qualified_name,
+                to.path,
+                to.line,
+                by_name_mark(dependency)
+            )
         }
-        (None, EdgeEnd::External, _) => format!("{} [external]", dependency.target_name),
-        (None, EdgeEnd::NameOnly, _) => format!(
+        (None, EdgeEnd::External) => format!("{} [external]", dependency.target_name),
+        (None, EdgeEnd::NameOnly) => format!(
             ".{} [name-only, receiver type unknown]",
             dependency.target_name
         ),
-        (None, _, _) => format!("{} [unresolved]", dependency.target_name),
+        (None, _) => format!("{} [unresolved]", dependency.target_name),
     }
 }
 
@@ -564,7 +658,11 @@ fn dependency_line(dependency: &Dependency, root: SymbolId) -> String {
     let body = if dependency.from.id == root {
         target_text(dependency)
     } else if toward_root && dependency.depth == 1 {
-        format!("<- {}", dependency.from.qualified_name)
+        format!(
+            "<- {}{}",
+            dependency.from.qualified_name,
+            by_name_mark(dependency)
+        )
     } else {
         format!(
             "{} -> {}",
@@ -686,19 +784,31 @@ pub(crate) fn render_deps(
         }
     }
     omitted_note(&mut page, scope);
-    let cut = page.cut;
-    let hint = (cut || more).then(|| {
-        String::from(
-            "More references exist; lower depth, pass kinds, or raise limit (at most 200) and ask again.",
-        )
-    });
+    let mut hint = if page.cut {
+        Some(String::from(
+            "The answer is capped at 8 KiB; narrow it with kinds, direction in or out, depth 1, or a repository.",
+        ))
+    } else {
+        more.then(|| {
+            String::from(
+                "More references exist; raise limit (at most 200), lower depth or pass kinds and ask again.",
+            )
+        })
+    };
+    if let Some(ask) = page.follow_up("code_deps") {
+        let lead = hint.take().unwrap_or_default();
+        let names = page.dropped.join(", ");
+        hint = Some(format!(
+            "{lead} Not shown for lack of room: {names}; {ask}."
+        ));
+    }
     Answer {
-        text: page.finish(hint),
         data: summary(
             answers,
             |found| matches!(found, DepsFound::Found(found) if found.more || found.name_only_more),
-            cut,
+            &page,
         ),
+        text: page.finish(hint),
     }
 }
 
@@ -718,6 +828,7 @@ async fn scope_of(
     arguments: &Map<String, Value>,
 ) -> Result<CodeScope, AppError> {
     let project = text_argument(arguments, "project")?;
+    let repository = text_argument(arguments, "repository")?;
     state
         .code_query
         .scope(&ScopeRequest {
@@ -725,7 +836,8 @@ async fn scope_of(
             run: origin.run,
             session: origin.session,
         })
-        .await
+        .await?
+        .only(repository.as_deref())
 }
 
 /// A limit or depth as the domain checks it: a number out of range is passed on to be refused.
@@ -786,7 +898,7 @@ pub(crate) async fn call(
                 .code_query
                 .outline(&scope, &target, after.as_deref(), None)
                 .await?;
-            Ok(render_outline(&scope, &target, &answers))
+            Ok(render_outline(&scope, &target, after.as_deref(), &answers))
         }
         "code_deps" => {
             let symbol = text_argument(arguments, "symbol")?
