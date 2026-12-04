@@ -32,6 +32,8 @@ import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
+import { STEP_UP_HOW, StepUpPanel } from '../stepUp/StepUpPanel';
+import { askedForConfirmation, useConfirmation } from '../stepUp/useConfirmation';
 
 export const NAME_MAX_LENGTH = 60;
 export const CONFLICT_MESSAGE = 'This account changed in the meantime. The list is up to date now.';
@@ -44,6 +46,17 @@ const MESSAGES = {
   'run-token-invalid':
     'This does not look like a token of `claude setup-token`. It starts with sk-ant-oat.',
   'secret-store-failed': 'The system secret store did not answer. Try again in a moment.',
+  'command-change-needs-person': 'Only the person in the app can change a run token.',
+};
+
+const REMOVE_MESSAGES = {
+  ...MESSAGES,
+  'command-change-needs-person': 'Only the person in the app can remove an account.',
+};
+
+const CLEAR_MESSAGES = {
+  ...MESSAGES,
+  'step-up-required': `Removing the run token needs a confirmation. ${STEP_UP_HOW}`,
 };
 
 export const REASONS = {
@@ -517,6 +530,8 @@ function EditAccountDialog({
 function RunTokenDialog({ account, onClose }: { account: Account; onClose: () => void }) {
   const [token, setToken] = useState('');
   const set = useSetRunToken();
+  const { confirmed, needsConfirmation } = useConfirmation();
+  const refused = askedForConfirmation(set.error);
   return (
     <FormDialog
       title={`Run token of ${account.name}`}
@@ -527,7 +542,7 @@ function RunTokenDialog({ account, onClose }: { account: Account; onClose: () =>
         </>
       }
       submitLabel="Save token"
-      ready={token.trim() !== ''}
+      ready={token.trim() !== '' && !needsConfirmation}
       pending={set.isPending}
       dirty={token !== ''}
       onSubmit={() => {
@@ -551,7 +566,19 @@ function RunTokenDialog({ account, onClose }: { account: Account; onClose: () =>
           }}
         />
       </label>
-      <FormError message={problemMessage(set.error, MESSAGES, 'Could not store the run token.')} />
+      {(needsConfirmation || refused) && (
+        <>
+          <p className="setting-hint">Saving a run token needs a confirmed session.</p>
+          <StepUpPanel />
+        </>
+      )}
+      {refused && confirmed && <p role="status">Confirmed - save the token now.</p>}
+      <FormError
+        message={
+          // the confirmation panel says it
+          refused ? null : problemMessage(set.error, MESSAGES, 'Could not store the run token.')
+        }
+      />
     </FormDialog>
   );
 }
@@ -567,6 +594,8 @@ function RemoveDialog({
 }) {
   const [deleteDir, setDeleteDir] = useState(false);
   const remove = useDeleteAccount();
+  const { confirmed, needsConfirmation } = useConfirmation();
+  const refused = askedForConfirmation(remove.error);
   const own = account.configDir?.startsWith(accountsDir) === true;
 
   return (
@@ -579,7 +608,7 @@ function RemoveDialog({
       }
       submitLabel="Remove"
       danger
-      ready
+      ready={!needsConfirmation}
       pending={remove.isPending}
       onSubmit={() => {
         remove.mutate(
@@ -601,8 +630,20 @@ function RemoveDialog({
           <span>Also delete its Claude folder with the login</span>
         </label>
       )}
+      {(needsConfirmation || refused) && (
+        <>
+          <p className="setting-hint">Removing an account needs a confirmed session.</p>
+          <StepUpPanel />
+        </>
+      )}
+      {refused && confirmed && <p role="status">Confirmed - remove the account now.</p>}
       <FormError
-        message={problemMessage(remove.error, MESSAGES, 'Could not remove the account.')}
+        message={
+          // the confirmation panel says it
+          refused
+            ? null
+            : problemMessage(remove.error, REMOVE_MESSAGES, 'Could not remove the account.')
+        }
       />
     </FormDialog>
   );
@@ -637,7 +678,7 @@ function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void 
         </>
       )}
       <FormError
-        message={problemMessage(clear.error, MESSAGES, 'Could not remove the run token.')}
+        message={problemMessage(clear.error, CLEAR_MESSAGES, 'Could not remove the run token.')}
       />
     </div>
   );

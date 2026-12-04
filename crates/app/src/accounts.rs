@@ -399,14 +399,16 @@ impl AccountService {
         Ok(next)
     }
 
-    /// Removes an account and its token; `delete_dir` also deletes its own folder.
+    /// Removes an account and its token (`delete_dir`: its folder too); `commands` refuses first.
     pub async fn remove(
         &self,
         id: Id<Account>,
         expected: Version,
         delete_dir: bool,
+        commands: Option<CommandRefusal>,
     ) -> Result<(), AppError> {
-        self.remove_with(id, expected, delete_dir, &NoHook).await
+        self.remove_with(id, expected, delete_dir, commands, &NoHook)
+            .await
     }
 
     /// Like [`remove`](Self::remove); `hook` runs after all refusals, before anything is deleted.
@@ -415,8 +417,12 @@ impl AccountService {
         id: Id<Account>,
         expected: Version,
         delete_dir: bool,
+        commands: Option<CommandRefusal>,
         hook: &dyn RemovalHook,
     ) -> Result<(), AppError> {
+        if let Some(refusal) = commands {
+            return Err(refusal.error(&["account"]));
+        }
         let _guard = self.lock(id).await;
         let current = self.current(id, expected).await?;
         if current.is_default() {
@@ -450,24 +456,26 @@ impl AccountService {
         Ok(())
     }
 
-    /// Stores the long-lived token of `claude setup-token` for runs of this account.
+    /// Stores the token of `claude setup-token`; `commands` refuses a writer that may not.
     pub async fn set_token(
         &self,
         id: Id<Account>,
         token: &str,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
-        self.set_secret(id, SecretPurpose::RunToken, token, expected)
+        self.set_secret(id, SecretPurpose::RunToken, token, expected, commands)
             .await
     }
 
-    /// Forgets the token; runs use the login in the account's folder again.
+    /// Forgets the token, as `set_token` guards; runs use the login in the folder again.
     pub async fn clear_token(
         &self,
         id: Id<Account>,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
-        self.clear_secret(id, SecretPurpose::RunToken, expected)
+        self.clear_secret(id, SecretPurpose::RunToken, expected, commands)
             .await
     }
 
@@ -478,7 +486,11 @@ impl AccountService {
         purpose: SecretPurpose,
         value: &str,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
+        if let Some(refusal) = commands {
+            return Err(refusal.error(&["token"]));
+        }
         let plaintext = Zeroizing::new(match purpose {
             SecretPurpose::RunToken => RunToken::parse(value)
                 .map_err(|error| invalid(&error))?
@@ -520,7 +532,11 @@ impl AccountService {
         id: Id<Account>,
         purpose: SecretPurpose,
         expected: Version,
+        commands: Option<CommandRefusal>,
     ) -> Result<Account, AppError> {
+        if let Some(refusal) = commands {
+            return Err(refusal.error(&["token"]));
+        }
         if purpose != SecretPurpose::RunToken {
             return Err(purpose_unsupported(purpose));
         }

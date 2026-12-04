@@ -494,7 +494,7 @@ async fn removing_an_account_whose_login_process_exited_does_not_wait() {
     let removal = tokio::time::timeout(
         Duration::from_millis(1500),
         f.accounts
-            .remove_with(account.id(), account.version(), false, &*f.logins),
+            .remove_with(account.id(), account.version(), false, None, &*f.logins),
     );
     let release = async {
         for _ in 0..10 {

@@ -284,21 +284,9 @@
       "set",
       "max-private"
     ],
-    "exitCode": 0,
-    "name": "set a token from standard input",
-    "stderr": "",
-    "stdout": "token stored for max-private\n"
-  },
-  {
-    "cli": [
-      "account",
-      "token",
-      "set",
-      "work"
-    ],
     "exitCode": 1,
-    "name": "refuse a token of the wrong shape",
-    "stderr": "error: cannot store the token of work: the daemon refused the request: a run token starts with sk-ant-oat and has no spaces (run-token-invalid)\n",
+    "name": "a token may not set a run token",
+    "stderr": "error: cannot store the token of max-private: only the person in the app can set a run token: run `nullradix confirm`, then set it in Settings > Accounts\n",
     "stdout": ""
   },
   {
@@ -320,7 +308,7 @@
     }
   },
   {
-    "name": "list shows the token as set",
+    "name": "list shows no token",
     "request": {
       "method": "GET",
       "path": "/api/v1/accounts"
@@ -351,7 +339,7 @@
             "createdAt": "<TIME>",
             "enabled": false,
             "fallback": true,
-            "hasRunToken": true,
+            "hasRunToken": false,
             "id": "<ID-1>",
             "kind": "claude",
             "limitFiveHour": 50,
@@ -361,7 +349,7 @@
             "pausedUntil": null,
             "slug": "max-private",
             "updatedAt": "<TIME>",
-            "version": 7
+            "version": 6
           },
           {
             "configDir": "<HOME>/data/accounts/work",
@@ -392,10 +380,10 @@
       "clear",
       "max-private"
     ],
-    "exitCode": 0,
-    "name": "clear the token",
-    "stderr": "",
-    "stdout": "token cleared for max-private\n"
+    "exitCode": 1,
+    "name": "a token may not clear a run token",
+    "stderr": "error: cannot clear the token of max-private: only the person in the app can remove a run token: run `nullradix confirm`, then remove it in Settings > Accounts\n",
+    "stdout": ""
   },
   {
     "cli": [
@@ -430,7 +418,7 @@
         "pausedUntil": null,
         "slug": "max-private",
         "updatedAt": "<TIME>",
-        "version": 8
+        "version": 6
       },
       "status": 200
     }
@@ -470,8 +458,8 @@
       "default"
     ],
     "exitCode": 1,
-    "name": "remove the default account",
-    "stderr": "error: cannot remove default: the daemon refused the request: the default account can only be disabled, not removed (account-invalid)\n",
+    "name": "a token may not remove the default account",
+    "stderr": "error: cannot remove default: only the person in the app can remove an account: run `nullradix confirm`, then remove it in Settings > Accounts\n",
     "stdout": ""
   },
   {
@@ -492,14 +480,183 @@
       "max-private",
       "--delete-dir"
     ],
-    "exitCode": 0,
-    "name": "remove with its folder",
-    "stderr": "",
-    "stdout": "removed max-private\n"
+    "exitCode": 1,
+    "name": "a token may not remove an account with its folder",
+    "stderr": "error: cannot remove max-private: only the person in the app can remove an account: run `nullradix confirm`, then remove it in Settings > Accounts\n",
+    "stdout": ""
+  },
+  {
+    "name": "a token may not remove an account over HTTP",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/accounts/<ID-1>?version=6"
+    },
+    "response": {
+      "json": {
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "account",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an unconfirmed session may not remove an account",
+    "request": {
+      "auth": "session",
+      "method": "DELETE",
+      "path": "/api/v1/accounts/<ID-1>?version=6&deleteDir=true"
+    },
+    "response": {
+      "json": {
+        "code": "step-up-required",
+        "detail": "changing fields that run commands needs a confirmation: run `nullradix confirm` in a terminal and open the link, or choose Confirm changes in the tray menu, then save again",
+        "errors": [
+          {
+            "field": "account",
+            "message": "needs a confirmation first"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:step-up-required"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "list shows the account is still there",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/accounts"
+    },
+    "response": {
+      "json": {
+        "accountsDir": "<HOME>/data/accounts",
+        "items": [
+          {
+            "configDir": null,
+            "createdAt": "<TIME>",
+            "enabled": true,
+            "fallback": false,
+            "hasRunToken": false,
+            "id": "<ID-2>",
+            "kind": "claude",
+            "limitFiveHour": null,
+            "limitWeek": null,
+            "name": "Default",
+            "pauseReason": null,
+            "pausedUntil": null,
+            "slug": "default",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "configDir": "<HOME>/data/accounts/max-private",
+            "createdAt": "<TIME>",
+            "enabled": false,
+            "fallback": true,
+            "hasRunToken": false,
+            "id": "<ID-1>",
+            "kind": "claude",
+            "limitFiveHour": 50,
+            "limitWeek": null,
+            "name": "Max (private)",
+            "pauseReason": null,
+            "pausedUntil": null,
+            "slug": "max-private",
+            "updatedAt": "<TIME>",
+            "version": 6
+          },
+          {
+            "configDir": "<HOME>/data/accounts/work",
+            "createdAt": "<TIME>",
+            "enabled": true,
+            "fallback": false,
+            "hasRunToken": false,
+            "id": "<ID-3>",
+            "kind": "claude",
+            "limitFiveHour": null,
+            "limitWeek": null,
+            "name": "Work",
+            "pauseReason": null,
+            "pausedUntil": null,
+            "slug": "work",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a code to confirm the session",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/auth/step-up-codes"
+    },
+    "response": {
+      "json": {},
+      "status": 201
+    }
+  },
+  {
+    "name": "the person confirms the session",
+    "request": {
+      "auth": "session",
+      "body": {
+        "code": "<SECRET>"
+      },
+      "method": "POST",
+      "path": "/api/v1/auth/step-up"
+    },
+    "response": {
+      "json": {},
+      "status": 200
+    }
+  },
+  {
+    "name": "a confirmed session may not remove the default account",
+    "request": {
+      "auth": "session",
+      "method": "DELETE",
+      "path": "/api/v1/accounts/<ID-2>?version=1"
+    },
+    "response": {
+      "json": {
+        "code": "account-invalid",
+        "detail": "the default account can only be disabled, not removed",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:account-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a confirmed session removes an account with its folder",
+    "request": {
+      "auth": "session",
+      "method": "DELETE",
+      "path": "/api/v1/accounts/<ID-1>?version=6&deleteDir=true"
+    },
+    "response": {
+      "status": 204
+    }
   },
   {
     "name": "delete again over HTTP",
     "request": {
+      "auth": "session",
       "method": "DELETE",
       "path": "/api/v1/accounts/<ID-1>?version=1"
     },

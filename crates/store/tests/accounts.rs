@@ -405,7 +405,7 @@ async fn the_default_account_can_be_disabled_but_not_removed() {
     assert!(!disabled.enabled());
     let refused = f
         .accounts
-        .remove(default.id(), disabled.version(), false)
+        .remove(default.id(), disabled.version(), false, None)
         .await
         .unwrap_err();
     assert_eq!(code(&refused), (ErrorKind::Invalid, "account-invalid"));
@@ -418,7 +418,7 @@ async fn removing_deletes_the_row_the_token_and_on_request_the_folder() {
     let max = f.add("Max").await;
     let with_token = f
         .accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     assert!(
@@ -429,14 +429,14 @@ async fn removing_deletes_the_row_the_token_and_on_request_the_folder() {
     );
     let stale = f
         .accounts
-        .remove(max.id(), max.version(), true)
+        .remove(max.id(), max.version(), true, None)
         .await
         .unwrap_err();
     assert_eq!(code(&stale), (ErrorKind::Conflict, "version-conflict"));
     assert!(f.folders.removed.lock().unwrap().is_empty());
 
     f.accounts
-        .remove(max.id(), with_token.version(), true)
+        .remove(max.id(), with_token.version(), true, None)
         .await
         .unwrap();
     assert!(!f.store.has_any_secret().await.unwrap());
@@ -454,6 +454,43 @@ async fn removing_deletes_the_row_the_token_and_on_request_the_folder() {
 }
 
 #[tokio::test]
+async fn a_refused_removal_leaves_the_account_its_token_and_its_folder() {
+    let f = fixture().await;
+    let max = f.add("Max").await;
+    let with_token = f
+        .accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    for (refusal, expected) in [
+        (CommandRefusal::NeedsPerson, "command-change-needs-person"),
+        (CommandRefusal::NeedsStepUp, "step-up-required"),
+    ] {
+        let refused = f
+            .accounts
+            .remove(max.id(), with_token.version(), true, Some(refusal))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&refused), (ErrorKind::Forbidden, expected));
+        // the refusal comes before the lookup, so a stale version says the same
+        let stale = f
+            .accounts
+            .remove(max.id(), max.version(), true, Some(refusal))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&stale), (ErrorKind::Forbidden, expected));
+    }
+    assert!(f.accounts.get(max.id()).await.is_ok());
+    assert!(
+        f.store
+            .has_secret(max.id(), SecretPurpose::RunToken)
+            .await
+            .unwrap()
+    );
+    assert!(f.folders.removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn folders_outside_the_accounts_folder_are_never_deleted() {
     let f = fixture().await;
     f.folders
@@ -468,13 +505,13 @@ async fn folders_outside_the_accounts_folder_are_never_deleted() {
         .unwrap();
     let refused = f
         .accounts
-        .remove(work.id(), work.version(), true)
+        .remove(work.id(), work.version(), true, None)
         .await
         .unwrap_err();
     assert_eq!(code(&refused), (ErrorKind::Invalid, "account-invalid"));
     assert!(f.accounts.get(work.id()).await.is_ok());
     f.accounts
-        .remove(work.id(), work.version(), false)
+        .remove(work.id(), work.version(), false, None)
         .await
         .unwrap();
     assert!(f.folders.removed.lock().unwrap().is_empty());
@@ -487,7 +524,7 @@ async fn tokens_of_the_wrong_shape_are_refused_before_anything_is_stored() {
     for bad in ["", "sk-ant-api03-key", "sk-ant-oat01 abc", "sk-ant-oat"] {
         let refused = f
             .accounts
-            .set_token(max.id(), bad, max.version())
+            .set_token(max.id(), bad, max.version(), None)
             .await
             .unwrap_err();
         assert_eq!(code(&refused), (ErrorKind::Invalid, "run-token-invalid"));
@@ -495,7 +532,7 @@ async fn tokens_of_the_wrong_shape_are_refused_before_anything_is_stored() {
     }
     let stale = f
         .accounts
-        .set_token(max.id(), TOKEN, Version::from_stored(5))
+        .set_token(max.id(), TOKEN, Version::from_stored(5), None)
         .await
         .unwrap_err();
     assert_eq!(code(&stale), (ErrorKind::Conflict, "version-conflict"));
@@ -544,7 +581,7 @@ async fn changes_name_the_account_entity_and_never_carry_secrets() {
     let f = fixture().await;
     let max = f.add("Max").await;
     f.accounts
-        .set_token(max.id(), TOKEN, max.version())
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     let changes = f.store.changes_since(0, 100).await.unwrap();
@@ -602,14 +639,14 @@ async fn a_folder_that_cannot_be_deleted_keeps_the_account() {
     f.folders
         .fail_remove
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    let refused = f.accounts.remove(max.id(), max.version(), true).await;
+    let refused = f.accounts.remove(max.id(), max.version(), true, None).await;
     assert!(refused.is_err());
     assert_eq!(f.accounts.get(max.id()).await.unwrap(), max);
     f.folders
         .fail_remove
         .store(false, std::sync::atomic::Ordering::SeqCst);
     f.accounts
-        .remove(max.id(), max.version(), true)
+        .remove(max.id(), max.version(), true, None)
         .await
         .unwrap();
     assert_eq!(*f.folders.removed.lock().unwrap(), ["/accounts/max"]);
@@ -623,7 +660,7 @@ async fn a_folder_that_gains_a_file_during_removal_goes_on_the_second_try() {
         .fail_once
         .store(true, std::sync::atomic::Ordering::SeqCst);
     f.accounts
-        .remove(max.id(), max.version(), true)
+        .remove(max.id(), max.version(), true, None)
         .await
         .unwrap();
     assert_eq!(*f.folders.removed.lock().unwrap(), ["/accounts/max"]);
@@ -675,7 +712,7 @@ async fn a_removal_holds_the_login_renewal_of_the_folder_until_it_is_done() {
         .fail_once
         .store(true, std::sync::atomic::Ordering::SeqCst);
     accounts
-        .remove(max.id(), max.version(), true)
+        .remove(max.id(), max.version(), true, None)
         .await
         .unwrap();
     assert_eq!(*f.folders.removed.lock().unwrap(), ["/accounts/max"]);
@@ -772,7 +809,7 @@ mod dispatch_accounts {
                 .unwrap();
         }
         f.accounts
-            .remove(pro.id(), pro.version(), false)
+            .remove(pro.id(), pro.version(), false, None)
             .await
             .unwrap();
         assert_eq!(store.all().await.unwrap().len(), 1);

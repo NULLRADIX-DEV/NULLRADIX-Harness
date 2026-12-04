@@ -1,5 +1,5 @@
 {
-  "title": "Accounts are added, limited, disabled, given a token that never shows, and removed",
+  "title": "Accounts are added, limited, disabled, kept from token changes and removal by a token, and removed by a confirmed session",
   "steps": [
     { "name": "list in the CLI", "cli": { "args": ["account", "list"] } },
     {
@@ -29,7 +29,11 @@
         "body": { "name": "Odd", "configDir": "relative/folder" }
       }
     },
-    { "name": "list over HTTP", "http": { "method": "GET", "path": "/api/v1/accounts" } },
+    {
+      "name": "list over HTTP",
+      "http": { "method": "GET", "path": "/api/v1/accounts" },
+      "save": { "default": "json.items.0.id" }
+    },
     {
       "name": "set limits in the CLI",
       "cli": {
@@ -71,17 +75,10 @@
       "cli": { "args": ["account", "disable", "max-private"] }
     },
     {
-      "name": "set a token from standard input",
+      "name": "a token may not set a run token",
       "cli": {
         "args": ["account", "token", "set", "max-private"],
         "stdin": "sk-ant-oat01-acceptance-fake-token\n"
-      }
-    },
-    {
-      "name": "refuse a token of the wrong shape",
-      "cli": {
-        "args": ["account", "token", "set", "work"],
-        "stdin": "not-a-run-token\n"
       }
     },
     {
@@ -89,10 +86,14 @@
       "http": { "method": "PUT", "path": "/api/v1/accounts/{{max}}/run-token", "body": {} }
     },
     {
-      "name": "list shows the token as set",
-      "http": { "method": "GET", "path": "/api/v1/accounts" }
+      "name": "list shows no token",
+      "http": { "method": "GET", "path": "/api/v1/accounts" },
+      "save": { "version": "json.items.1.version" }
     },
-    { "name": "clear the token", "cli": { "args": ["account", "token", "clear", "max-private"] } },
+    {
+      "name": "a token may not clear a run token",
+      "cli": { "args": ["account", "token", "clear", "max-private"] }
+    },
     { "name": "resume in the CLI", "cli": { "args": ["account", "resume", "max-private"] } },
     {
       "name": "resume over HTTP",
@@ -106,15 +107,69 @@
         "path": "/api/v1/accounts/0199ffff-ffff-7fff-8fff-ffffffffffff/resume"
       }
     },
-    { "name": "remove the default account", "cli": { "args": ["account", "remove", "default"] } },
+    {
+      "name": "a token may not remove the default account",
+      "cli": { "args": ["account", "remove", "default"] }
+    },
     { "name": "remove an unknown account", "cli": { "args": ["account", "remove", "nobody"] } },
     {
-      "name": "remove with its folder",
+      "name": "a token may not remove an account with its folder",
       "cli": { "args": ["account", "remove", "max-private", "--delete-dir"] }
     },
     {
+      "name": "a token may not remove an account over HTTP",
+      "http": { "method": "DELETE", "path": "/api/v1/accounts/{{max}}?version={{version}}" }
+    },
+    {
+      "name": "an unconfirmed session may not remove an account",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/accounts/{{max}}?version={{version}}&deleteDir=true",
+        "auth": "session"
+      }
+    },
+    {
+      "name": "list shows the account is still there",
+      "http": { "method": "GET", "path": "/api/v1/accounts" }
+    },
+    {
+      "name": "a code to confirm the session",
+      "http": { "method": "POST", "path": "/api/v1/auth/step-up-codes", "keep": ["none"] },
+      "save": { "code": "json.code" }
+    },
+    {
+      "name": "the person confirms the session",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/auth/step-up",
+        "body": { "code": "{{code}}" },
+        "auth": "session",
+        "keep": ["none"]
+      }
+    },
+    {
+      "name": "a confirmed session may not remove the default account",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/accounts/{{default}}?version=1",
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a confirmed session removes an account with its folder",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/accounts/{{max}}?version={{version}}&deleteDir=true",
+        "auth": "session"
+      }
+    },
+    {
       "name": "delete again over HTTP",
-      "http": { "method": "DELETE", "path": "/api/v1/accounts/{{max}}?version=1" }
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/accounts/{{max}}?version=1",
+        "auth": "session"
+      }
     },
     { "name": "list at the end", "http": { "method": "GET", "path": "/api/v1/accounts" } }
   ]

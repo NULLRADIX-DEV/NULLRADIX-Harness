@@ -7,9 +7,9 @@ use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use nullradix_api::{
     AccountDto, AccountStatusDto, CreateAccount, CreateAccountLogin, LoginCode, LoginDto,
-    LoginStateDto, SetRunToken, StartLogin, UpdateAccount, UsageReasonDto, UsageWindowDto,
+    LoginStateDto, StartLogin, UpdateAccount, UsageReasonDto, UsageWindowDto,
 };
-use nullradix_client::Client;
+use nullradix_client::{Client, ClientError};
 
 /// How often a running login is looked at.
 const LOGIN_POLL: Duration = Duration::from_secs(1);
@@ -185,27 +185,12 @@ pub(crate) fn run(command: AccountCommand, client: &Client) -> anyhow::Result<Ex
             let found = find(client, &account)?;
             client
                 .delete_account(found.id, found.version, delete_dir)
+                .map_err(|error| person_only(error, "remove an account", "remove it"))
                 .with_context(|| format!("cannot remove {account}"))?;
             println!("removed {account}");
         }
-        AccountCommand::Token(TokenCommand::Set { account }) => {
-            let found = find(client, &account)?;
-            let token = read_token(&mut io::stdin().lock(), io::stdin().is_terminal())?;
-            client
-                .set_run_token(
-                    found.id,
-                    &SetRunToken {
-                        token,
-                        version: found.version,
-                    },
-                )
-                .with_context(|| format!("cannot store the token of {account}"))?;
-            println!("token stored for {account}");
-        }
-        AccountCommand::Token(TokenCommand::Clear { account }) => {
-            let found = find(client, &account)?;
-            client.clear_run_token(found.id, found.version)?;
-            println!("token cleared for {account}");
+        AccountCommand::Token(token) => {
+            return refuse_token_change(token, &mut io::stdin().lock());
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -435,20 +420,42 @@ fn find(client: &Client, slug: &str) -> anyhow::Result<AccountDto> {
     }
 }
 
-/// The token on one line of standard input; people get a prompt, pipes do not.
-fn read_token(input: &mut impl BufRead, terminal: bool) -> anyhow::Result<String> {
-    if terminal {
-        eprintln!("Paste the token of `claude setup-token` and press Enter:");
+/// A token never sets, clears or removes these; says where the person does it.
+fn person_only(error: ClientError, what: &str, verb: &str) -> anyhow::Error {
+    match error {
+        ClientError::Refused { code, .. } if code == "command-change-needs-person" => {
+            person_hint(what, verb)
+        }
+        other => other.into(),
     }
-    let mut line = String::new();
-    input
-        .read_line(&mut line)
-        .context("cannot read the token from standard input")?;
-    let token = line.trim();
-    if token.is_empty() {
-        bail!("no token on standard input, pipe it in or paste it when asked");
-    }
-    Ok(token.to_owned())
+}
+
+fn person_hint(what: &str, verb: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "only the person in the app can {what}: run `nullradix confirm`, then {verb} in Settings > Accounts"
+    )
+}
+
+/// The CLI always acts with a token, so a run token change fails here without reading `input`.
+fn refuse_token_change(
+    command: TokenCommand,
+    _input: &mut impl BufRead,
+) -> anyhow::Result<ExitCode> {
+    let (account, what, verb, done) = match command {
+        TokenCommand::Set { account } => (
+            account,
+            "set a run token",
+            "set it",
+            "cannot store the token of",
+        ),
+        TokenCommand::Clear { account } => (
+            account,
+            "remove a run token",
+            "remove it",
+            "cannot clear the token of",
+        ),
+    };
+    Err(person_hint(what, verb).context(format!("{done} {account}")))
 }
 
 #[cfg(test)]
@@ -500,6 +507,70 @@ mod tests {
                 fetched_at: Some(1),
             },
         }
+    }
+
+    /// A reader that fails the test when anything reads from it.
+    struct NoRead;
+
+    impl io::Read for NoRead {
+        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+            panic!("standard input was read");
+        }
+    }
+
+    impl BufRead for NoRead {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            panic!("standard input was read");
+        }
+
+        fn consume(&mut self, _amount: usize) {}
+    }
+
+    #[test]
+    fn a_token_change_names_the_person_and_never_reads_standard_input() {
+        let set = refuse_token_change(
+            TokenCommand::Set {
+                account: String::from("max"),
+            },
+            &mut NoRead,
+        )
+        .unwrap_err();
+        let text = format!("{set:#}");
+        assert!(text.contains("cannot store the token of max"), "{text}");
+        assert!(text.contains("set a run token"), "{text}");
+        assert!(text.contains("nullradix confirm"), "{text}");
+        assert!(text.contains("Settings > Accounts"), "{text}");
+        let clear = refuse_token_change(
+            TokenCommand::Clear {
+                account: String::from("max"),
+            },
+            &mut NoRead,
+        )
+        .unwrap_err();
+        let text = format!("{clear:#}");
+        assert!(text.contains("cannot clear the token of max"), "{text}");
+        assert!(text.contains("remove a run token"), "{text}");
+    }
+
+    #[test]
+    fn a_refused_removal_names_the_place_of_the_person() {
+        let refused = ClientError::Refused {
+            status: 403,
+            code: String::from("command-change-needs-person"),
+            detail: String::from("only the person can"),
+        };
+        let text = person_only(refused, "remove an account", "remove it").to_string();
+        assert!(text.contains("remove an account"), "{text}");
+        assert!(text.contains("nullradix confirm"), "{text}");
+        assert!(text.contains("Settings > Accounts"), "{text}");
+        let other = ClientError::Refused {
+            status: 409,
+            code: String::from("version-conflict"),
+            detail: String::from("stale"),
+        };
+        let text = person_only(other, "remove an account", "remove it").to_string();
+        assert!(text.contains("version-conflict"), "{text}");
+        assert!(!text.contains("Settings"), "{text}");
     }
 
     #[test]
@@ -556,19 +627,5 @@ mod tests {
         off.paused_until = Some(1_800_000_000_000);
         off.pause_reason = Some(String::from("usage-limit"));
         assert!(describe(&off).ends_with("  paused until 2027-01-15T08:00:00.000Z (usage-limit)"));
-    }
-
-    #[test]
-    fn reads_the_token_from_the_first_line() {
-        let mut input = "  sk-ant-oat01-fake \nsecond line\n".as_bytes();
-        assert_eq!(read_token(&mut input, false).unwrap(), "sk-ant-oat01-fake");
-    }
-
-    #[test]
-    fn an_empty_input_is_no_token() {
-        for text in ["", "\n", "   \n"] {
-            let error = read_token(&mut text.as_bytes(), false).unwrap_err();
-            assert!(error.to_string().contains("no token"));
-        }
     }
 }
