@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../../app/queryClient';
@@ -530,6 +530,33 @@ describe('RunTimeline pages', () => {
     expect(document.querySelectorAll('.rt-raw')).toHaveLength(0);
   });
 
+  it('puts a line of stderr after the line of stdout that was open before it', async () => {
+    const text = JSON.stringify(assistantEvent([textBlock('whole thought')]));
+    const half = Math.floor(text.length / 2);
+    const pages = [
+      {
+        lines: [
+          { seq: 1, stream: 'stdout', text: text.slice(0, half), continues: true },
+          { seq: 2, stream: 'stderr', text: 'warn' },
+        ],
+        lastSeq: 2,
+        finished: false,
+        more: false,
+      },
+      logPage([{ seq: 3, stream: 'stdout', text: text.slice(half) }]),
+    ];
+    fakeApi({ [`GET /api/v1/runs/${RUN}/log`]: () => json(200, pages.shift() ?? logPage([])) });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <RunTimeline runId={RUN} active />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('whole thought', {}, { timeout: OUTPUT_POLL_MS * 3 });
+    const order = Array.from(document.querySelectorAll('.rt-row')).map((row) => row.className);
+    expect(order).toEqual(['rt-row rt-row-say', 'rt-row rt-row-raw']);
+    expect(screen.getByText('warn')).toBeInTheDocument();
+  });
+
   it('keeps the rows it drew when a later page adds steps', async () => {
     const pages = [
       { ...logPage([say(1, 'first step')]), finished: false },
@@ -648,6 +675,59 @@ describe('RunTimeline long runs', () => {
     await waitFor(() => {
       expect(document.querySelector(`[data-index="${String(TOTAL - 1)}"]`)).toHaveFocus();
     });
+  });
+
+  it('keeps the focused step drawn and focused while the reader scrolls away', async () => {
+    show(many);
+    const scroller = await screen.findByRole('region', { name: 'Timeline' });
+    await screen.findByText(`${String(TOTAL)} steps`);
+    const scrollTo = (top: number) => {
+      scroller.scrollTop = top;
+      fireEvent.scroll(scroller);
+    };
+    scrollTo(0);
+    const row = (await screen.findByText('step 1')).closest<HTMLElement>('[data-index]');
+    const head = row?.querySelector<HTMLElement>('.rt-head') ?? row;
+    if (!head) throw new Error('the first step has no row');
+    act(() => {
+      head.focus();
+    });
+    expect(head).toHaveFocus();
+    scrollTo(STEP_ESTIMATE * (TOTAL / 2));
+    expect(await screen.findByText(`step ${String(TOTAL / 2 + 1)}`)).toBeInTheDocument();
+    expect(head).toBeInTheDocument();
+    expect(head).toHaveFocus();
+    scrollTo(STEP_ESTIMATE * TOTAL - TIMELINE_VIEW_HEIGHT);
+    expect(await screen.findByText(`step ${String(TOTAL)}`)).toBeInTheDocument();
+    expect(head).toBeInTheDocument();
+    expect(head).toHaveFocus();
+  });
+
+  it('reaches the last step with End and the first with Home when steps are taller than the estimate', async () => {
+    layOutTimeline(STEP_ESTIMATE * 3);
+    show(many);
+    const scroller = await screen.findByRole('region', { name: 'Timeline' });
+    await screen.findByText(`${String(TOTAL)} steps`);
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    const first = (await screen.findByText('step 1')).closest<HTMLElement>('[data-index]');
+    const head = first?.querySelector<HTMLElement>('.rt-head') ?? first;
+    if (!head) throw new Error('the first step has no row');
+    act(() => {
+      head.focus();
+    });
+    fireEvent.keyDown(head, { key: 'End' });
+    await waitFor(() => {
+      expect(document.querySelector(`[data-index="${String(TOTAL - 1)}"]`)).toHaveFocus();
+    });
+    expect(document.activeElement).not.toBe(document.body);
+    const last = document.querySelector<HTMLElement>(`[data-index="${String(TOTAL - 1)}"]`);
+    if (!last) throw new Error('the last step is not drawn');
+    fireEvent.keyDown(last, { key: 'Home' });
+    await waitFor(() => {
+      expect(document.querySelector('[data-index="0"]')).toHaveFocus();
+    });
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it('follows the newest step of a run that goes on', async () => {

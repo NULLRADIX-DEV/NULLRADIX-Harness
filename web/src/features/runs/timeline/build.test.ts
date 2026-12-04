@@ -73,6 +73,23 @@ describe('joinPieces', () => {
     expect(lines[0]).toMatchObject({ seq: 9, text: null, tooLong: true });
   });
 
+  it('keeps a later line back while an earlier one is open, and gives all once over', () => {
+    const entries: LogEntry[] = [
+      { seq: 1, stream: 'stdout', text: 'out ', continues: true },
+      { seq: 2, stream: 'stderr', text: 'warn' },
+    ];
+    expect(joinPieces(entries, false)).toEqual([]);
+    expect(joinPieces(entries, true).map((line) => [line.seq, line.text])).toEqual([
+      [1, 'out '],
+      [2, 'warn'],
+    ]);
+    const closed = [...entries, { seq: 3, stream: 'stdout' as const, text: 'end' }];
+    expect(joinPieces(closed, false).map((line) => [line.seq, line.text])).toEqual([
+      [1, 'out end'],
+      [2, 'warn'],
+    ]);
+  });
+
   it('takes the event the daemon already parsed and leaves other lines as text', () => {
     const lines = joinPieces(
       [
@@ -429,6 +446,36 @@ describe('TimelineBuilder', () => {
     run.add({ seq: 1, stream: 'stdout', text: 'cut off', continues: true });
     expect(run.update(false).items).toEqual([]);
     expect(run.update(true).items).toMatchObject([{ kind: 'raw', text: 'cut off' }]);
+  });
+
+  it('equals a fresh build of the same prefix after every entry', () => {
+    const text = JSON.stringify(assistantEvent([textBlock('before')], 'm1'));
+    const half = Math.floor(text.length / 2);
+    const entries: LogEntry[] = [
+      { seq: 1, stream: 'stdout', text: text.slice(0, half), continues: true },
+      { seq: 2, stream: 'stderr', text: 'warn' },
+      { seq: 3, stream: 'stdout', text: text.slice(half) },
+      logEvent(4, assistantEvent([textBlock('after')], 'm4')),
+    ];
+    const run = log();
+    entries.forEach((entry, at) => {
+      run.add(entry);
+      const prefix = entries.slice(0, at + 1);
+      expect(run.update(false).items).toEqual(buildTimeline(prefix, false).items);
+    });
+    expect(run.update(true).items).toEqual(buildTimeline(entries, true).items);
+  });
+
+  it('shows a stderr row only after the line of stdout that was open before it', () => {
+    const run = log();
+    run.add({ seq: 1, stream: 'stdout', text: 'out ', continues: true });
+    run.add({ seq: 2, stream: 'stderr', text: 'warn' });
+    expect(run.update().items).toEqual([]);
+    run.add({ seq: 3, stream: 'stdout', text: 'end' });
+    expect(run.update().items.map((item) => [item.seq, item.kind === 'raw' && item.text])).toEqual([
+      [1, 'out end'],
+      [2, 'warn'],
+    ]);
   });
 
   it('starts over when it is given another log', () => {
