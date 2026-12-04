@@ -17,6 +17,7 @@ use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 use uuid::Uuid;
 
 use crate::boards::missed;
+use crate::dependency_graph;
 use crate::error::{database, missed_guard};
 use crate::{Store, StoreError, change_feed, comments, id_list, questions};
 
@@ -298,6 +299,32 @@ async fn dependencies(
     Ok(dependencies)
 }
 
+/// The dependency keys of the read tickets and the status of each dependency.
+async fn card_dependencies(
+    connection: &mut SqliteConnection,
+    rids: &str,
+) -> Result<(HashMap<Uuid, Vec<TicketKey>>, DependencyIndex), StoreError> {
+    let found = dependency_graph::dependencies(connection, rids).await?;
+    let mut dependencies: HashMap<Uuid, Vec<TicketKey>> = HashMap::with_capacity(found.len());
+    let mut statuses: HashMap<TicketKey, TicketStatus> = HashMap::new();
+    for (ticket, depends_on) in found {
+        let keys = depends_on
+            .into_iter()
+            .map(|(key, status)| {
+                statuses.insert(key.clone(), status);
+                key
+            })
+            .collect();
+        dependencies.insert(ticket, keys);
+    }
+    let index = DependencyIndex::new(
+        statuses
+            .into_iter()
+            .map(|(key, status)| (key, status, Vec::new())),
+    );
+    Ok((dependencies, index))
+}
+
 async fn progress(
     connection: &mut SqliteConnection,
     rids: &str,
@@ -346,9 +373,18 @@ async fn steps(connection: &mut SqliteConnection, ticket: Uuid) -> Result<Vec<St
 
 impl Lists {
     async fn read(connection: &mut SqliteConnection, rids: &str) -> Result<Self, StoreError> {
+        let depends_on = dependencies(&mut *connection, rids).await?;
+        Self::read_with(connection, rids, depends_on).await
+    }
+
+    async fn read_with(
+        connection: &mut SqliteConnection,
+        rids: &str,
+        depends_on: HashMap<Uuid, Vec<TicketKey>>,
+    ) -> Result<Self, StoreError> {
         Ok(Self {
             labels: labels(&mut *connection, rids).await?,
-            depends_on: dependencies(&mut *connection, rids).await?,
+            depends_on,
             progress: progress(&mut *connection, rids).await?,
             open_questions: questions::open_by_ticket(connection, rids).await?,
         })
@@ -603,13 +639,12 @@ impl TicketRepository for Store {
         if columns.is_empty() {
             missing_scope(&mut read, scope).await?;
         }
-        let mut lists = Lists::read(&mut read, &rids).await?;
+        let (depends_on, index) = card_dependencies(&mut read, &rids).await?;
+        let mut lists = Lists::read_with(&mut read, &rids, depends_on).await?;
         let cards = columns
             .into_iter()
             .map(|card| card.into_card(&mut lists))
             .collect::<Result<Vec<_>, StoreError>>()?;
-        let keys = key_list(cards.iter().map(|card| &card.key));
-        let index = dependency_index(&mut read, &keys, Reach::Direct).await?;
         read.commit().await.map_err(database)?;
         Ok(CardSnapshot { cards, index })
     }
