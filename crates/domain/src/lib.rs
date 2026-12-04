@@ -78,10 +78,10 @@ pub use code_map::{
     CODE_DEPTH_MAX, CODE_ERROR_MAX, CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CODE_LIMIT_DEFAULT,
     CODE_LIMIT_MAX, CODE_PATH_MAX, CODE_QUERY_MAX, CodeFamily, CodeIndex, CodeIndexId,
     CodeIndexRecord, CodeLanguage, CodeMapError, DOC_LINE_MAX, Dependency, DepsQuery, Direction,
-    EDGES_PER_FILE_MAX, EdgeEnd, EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexState,
-    IndexedFile, NewCodeIndex, ParsedEdge, ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX,
-    Resolution, SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolId, SymbolKind,
-    SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
+    EDGES_PER_FILE_MAX, EdgeEnd, EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexStamp,
+    IndexState, IndexedFile, NewCodeIndex, ParsedEdge, ParsedFile, ParsedSymbol,
+    QUALIFIED_NAME_MAX, Resolution, SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolId,
+    SymbolKind, SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
 };
 pub use code_paths::{
     CodePackage, CodeRename, CodeWorkspace, NpmPackage, RustModule, crate_ident, csharp_module,
