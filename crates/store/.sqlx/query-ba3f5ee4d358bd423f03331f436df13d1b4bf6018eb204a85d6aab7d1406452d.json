@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM secret_vault",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "ba3f5ee4d358bd423f03331f436df13d1b4bf6018eb204a85d6aab7d1406452d"
+}

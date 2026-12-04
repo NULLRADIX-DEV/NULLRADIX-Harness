@@ -17,8 +17,8 @@ use nullradix_api::{
     PromptKindDto, PromptListDto, PromptPreviewDto, QuestionCommentDto, QuestionDetailDto,
     QuestionList, RUN_HEADER, RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject,
     RepositoryList, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
-    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SeenNote, SessionChangesDto,
-    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
+    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote,
+    SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
     SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
     StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
     TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
@@ -303,6 +303,11 @@ impl Client {
 
     pub fn list_accounts(&self) -> Result<AccountList, ClientError> {
         self.get_json("/accounts")
+    }
+
+    /// Looks at the secret vault now; the daemon reads its database and key store for it.
+    pub fn secrets_status(&self) -> Result<SecretsHealth, ClientError> {
+        self.get_json("/secrets/status")
     }
 
     /// Login and limits of every account; `fresh` asks Anthropic again.
@@ -2650,6 +2655,19 @@ mod tests {
         let limited = agent.with_timeout(PATIENT);
         limited.list_themes().unwrap();
         assert!(heads.recv().unwrap().contains("x-nullradix-run: run-1"));
+    }
+
+    #[test]
+    fn looks_at_the_secret_vault_with_the_token_only() {
+        let daemon = spawn_daemon();
+        let client = Client::new(daemon.address, PATIENT, PATIENT);
+        assert!(client.secrets_status().is_err());
+        let secrets = client
+            .with_token(daemon.token.clone())
+            .secrets_status()
+            .unwrap();
+        assert_eq!(secrets.cause, None);
+        assert_eq!(secrets.backend, "memory");
     }
 
     #[test]

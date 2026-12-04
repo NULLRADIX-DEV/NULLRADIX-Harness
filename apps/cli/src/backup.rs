@@ -6,7 +6,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use clap::Subcommand;
-use nullradix_api::{BackupReasonDto, BackupsDto, RestoreBackup, RestoreOutcomeDto};
+use nullradix_api::{
+    BackupReasonDto, BackupsDto, LastRestoreDto, RestoreBackup, RestoreOutcomeDto,
+};
 use nullradix_app::backups::{LastRestore, RestoreOutcome};
 use nullradix_client::ClientError;
 use nullradix_domain::backup::BackupName;
@@ -139,9 +141,20 @@ fn table(backups: &BackupsDto) -> String {
             "last restore: {}",
             outcome_line(last.outcome, &last.source, &last.detail)
         ));
+        lines.extend(key_note(last).map(str::to_owned));
     }
     lines.join("\n") + "\n"
 }
+
+/// Says what to do when the restored database holds tokens whose data key is not on this machine.
+fn key_note(last: &LastRestoreDto) -> Option<&'static str> {
+    (last.vault_key_present == Some(false)).then_some(
+        "the data key of this database is not on this machine, so stored tokens cannot be read: run `nullradix confirm`, then reset the secrets in Settings > Accounts and enter the tokens again",
+    )
+}
+
+/// The data key never travels in a backup; said after a restore that cannot tell.
+const KEY_NOT_IN_BACKUPS: &str = "the data key is not part of a backup: if Settings > Accounts says the secrets are locked, run `nullradix confirm`, then reset the secrets there and enter the tokens again";
 
 fn outcome_line(outcome: RestoreOutcomeDto, source: &str, detail: &str) -> String {
     match outcome {
@@ -166,7 +179,10 @@ fn source(file: &str) -> anyhow::Result<(String, String)> {
 
 fn typed_confirmation(name: &str) -> anyhow::Result<String> {
     println!(
-        "This replaces the whole database with {name}: boards, tickets, settings, tokens and browser sessions go back to that moment, and what changed since then is gone."
+        "This replaces the whole database with {name}: boards, tickets, settings and browser sessions go back to that moment, and what changed since then is gone."
+    );
+    println!(
+        "Stored tokens come back encrypted; the data key is not part of a backup, and a backup from before tokens moved into the database holds none, so enter those again."
     );
     println!("Runs must have ended. A backup of the current database is taken first.");
     print!("Type {name} to restore: ");
@@ -231,8 +247,11 @@ fn restore(
             && last.at >= asked
         {
             println!("{}", outcome_line(last.outcome, &last.source, &last.detail));
-            if let Some(safety) = last.safety {
+            if let Some(safety) = &last.safety {
                 println!("the replaced database is kept as the backup {safety}");
+            }
+            if let Some(note) = key_note(&last) {
+                println!("{note}");
             }
             return Ok(exit_of(last.outcome));
         }
@@ -283,12 +302,15 @@ fn restore_offline(
     if let Some(safety) = outcome.safety {
         println!("the replaced database is kept as the backup {safety}");
     }
+    if dto == RestoreOutcomeDto::Restored {
+        println!("{KEY_NOT_IN_BACKUPS}");
+    }
     Ok(exit_of(dto))
 }
 
 #[cfg(test)]
 mod tests {
-    use nullradix_api::{BackupDto, BackupFailureDto, BackupSettingsDto, LastRestoreDto};
+    use nullradix_api::{BackupDto, BackupFailureDto, BackupSettingsDto};
 
     use std::path::Path;
 
@@ -371,6 +393,7 @@ mod tests {
             outcome: RestoreOutcomeDto::Refused,
             detail: String::from("1 run(s) started"),
             safety: None,
+            vault_key_present: None,
         });
         assert_eq!(
             table(&backups),
@@ -391,6 +414,30 @@ mod tests {
              folder not used: //nas/backups is on another machine\n\
              last scheduled backup failed: the disk is full\n"
         );
+    }
+
+    #[test]
+    fn a_restore_without_its_data_key_says_how_to_go_on() {
+        let mut last = LastRestoreDto {
+            at: 1,
+            source: String::from("old.db"),
+            outcome: RestoreOutcomeDto::Restored,
+            detail: String::from("done"),
+            safety: None,
+            vault_key_present: Some(true),
+        };
+        assert_eq!(key_note(&last), None);
+        last.vault_key_present = None;
+        assert_eq!(key_note(&last), None);
+        last.vault_key_present = Some(false);
+        let note = key_note(&last).unwrap();
+        assert!(note.contains("not on this machine"), "{note}");
+        assert!(note.contains("nullradix confirm"), "{note}");
+        assert!(
+            note.contains("reset the secrets in Settings > Accounts"),
+            "{note}"
+        );
+        assert!(KEY_NOT_IN_BACKUPS.contains("not part of a backup"));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::auth::CommandRefusal;
 use crate::repositories::refusal_on;
 use crate::secrets::repository::SecretWrite;
-use crate::secrets::service::SecretVault;
+use crate::secrets::service::{SecretVault, VaultStatus, vault_changed};
 use crate::secrets::vault::SecretPurpose;
 use crate::secrets::{SecretStore, SecretValue};
 use crate::usage::LoginRenewal;
@@ -523,6 +523,7 @@ impl AccountService {
                 Err(AppError::version_conflict("account", id))
             }
             SecretWrite::NoAccount => Err(not_found(id)),
+            SecretWrite::VaultChanged => Err(vault_changed()),
         }
     }
 
@@ -556,6 +557,7 @@ impl AccountService {
                     return Err(AppError::version_conflict("account", id));
                 }
                 SecretWrite::NoAccount => return Err(not_found(id)),
+                SecretWrite::VaultChanged => return Err(vault_changed()),
             }
         } else if current.token_ref().is_some() {
             let change = self.repository.update(&next, expected).await?;
@@ -566,6 +568,53 @@ impl AccountService {
         };
         self.drop_legacy_token(&current).await;
         Ok(account)
+    }
+
+    /// How far the vault is, found by reading the database and the key store; creates nothing.
+    pub async fn secrets_status(&self) -> VaultStatus {
+        self.vault.status().await
+    }
+
+    /// What the last use of the vault found; none before the first. Does no I/O.
+    #[must_use]
+    pub fn secrets_last_known(&self) -> Option<VaultStatus> {
+        self.vault.last_known()
+    }
+
+    /// Name of the place the data key is kept in.
+    #[must_use]
+    pub fn secrets_backend(&self) -> &'static str {
+        self.vault.backend()
+    }
+
+    /// Deletes every secret and starts a new vault with a new key; returns the holders moved.
+    pub async fn reset_secrets(&self, commands: Option<CommandRefusal>) -> Result<usize, AppError> {
+        if let Some(refusal) = commands {
+            return Err(refusal.error(&["secrets"]));
+        }
+        let now = self.clock.now();
+        let mut holders = Vec::new();
+        for id in self.vault.holders().await? {
+            match self.get(id).await {
+                Ok(account) => {
+                    let expected = account.version();
+                    let next = account.secret_changed(now).with_sealed_run_token(false);
+                    holders.push((next, expected));
+                }
+                Err(error) if error.kind() == crate::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let Some(changes) = self.vault.reset(&holders).await? else {
+            return Err(AppError::conflict(
+                "secret-reset-conflict",
+                "an account changed while the secrets were reset; try again",
+            ));
+        };
+        for change in &changes {
+            self.signal.notify(change);
+        }
+        Ok(holders.len())
     }
 
     /// The token runs start with, from the vault or else the platform store; none without one.

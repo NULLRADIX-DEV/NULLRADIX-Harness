@@ -11,7 +11,7 @@ use nullradix_domain::{Account, AccountKind, Id};
 use strum::IntoStaticStr;
 use zeroize::Zeroizing;
 
-use super::{SecretStore, SecretValue};
+use super::{SecretStore, SecretValue, UNKNOWN_BACKEND};
 use crate::AppError;
 
 /// Bytes of the data key.
@@ -295,6 +295,10 @@ pub trait DataKeyProvider: Send + Sync {
     async fn create(&self, vault_id: &VaultId, key: &DataKey) -> Result<(), KeyError>;
     /// Removes the key of `vault_id`; a missing one is no error.
     async fn delete(&self, vault_id: &VaultId) -> Result<(), KeyError>;
+    /// Name of the place the keys are kept in, for people to read.
+    fn backend(&self) -> &'static str {
+        UNKNOWN_BACKEND
+    }
 }
 
 /// Data keys in the platform secret store, one entry per vault.
@@ -353,6 +357,10 @@ impl DataKeyProvider for SecretStoreKeys {
             .delete(&Self::entry(vault_id))
             .await
             .map_err(KeyError::Store)
+    }
+
+    fn backend(&self) -> &'static str {
+        self.store.backend()
     }
 }
 

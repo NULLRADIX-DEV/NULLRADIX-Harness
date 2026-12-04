@@ -364,10 +364,10 @@ pub(crate) async fn delete_account(
         (status = 401, body = Problem),
         (status = 403, description = "Only the person in the app sets a token: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version", body = Problem),
+        (status = 409, description = "Stale version, or the secrets were reset meanwhile: `secret-vault-changed`", body = Problem),
         (status = 422, description = "The token does not look like one of `claude setup-token`",
             body = Problem),
-        (status = 503, description = "The secret store did not answer", body = Problem),
+        (status = 503, description = "The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing`", body = Problem),
     )
 )]
 pub(crate) async fn set_run_token(
@@ -455,10 +455,12 @@ pub(crate) async fn resume_account(
 mod tests {
     use axum::body::Body;
     use axum::http::Request;
+    use nullradix_app::secrets::repository::SecretRepository;
     use serde_json::json;
 
     use crate::tests::{
         TestApi, as_person, bearer, in_run, in_session, open_session, send, test_api,
+        test_api_beside, test_api_on_disk,
     };
 
     const TOKEN: &str = "sk-ant-oat01-fake-token";
@@ -1296,5 +1298,118 @@ mod tests {
         }
         let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
         assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    }
+
+    async fn reset(api: &TestApi, cookie: &str) -> (axum::http::StatusCode, serde_json::Value) {
+        person_call(api, cookie, Request::post("/api/v1/secrets/reset"), None).await
+    }
+
+    #[tokio::test]
+    async fn tokens_and_agents_may_not_reset_the_secrets() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let (status, _) = person_call(
+            &api,
+            &cookie,
+            Request::put(format!("/api/v1/accounts/{id}/run-token")),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200);
+
+        let (status, json) = call(&api, Request::post("/api/v1/secrets/reset"), None).await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        // a run or a Claude session is no person, even in the confirmed browser session
+        for mark in [in_run, in_session] {
+            let request = mark(as_person(Request::post("/api/v1/secrets/reset"), &cookie))
+                .body(Body::empty())
+                .unwrap();
+            let (status, _, json) = send(&api.router, request).await;
+            assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        }
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        let account = &list["items"][1];
+        assert_eq!(
+            (account["hasRunToken"].clone(), account["version"].clone()),
+            (json!(true), json!(2))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_without_a_confirmation_is_asked_for_one_before_a_reset() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let (status, _) = person_call(
+            &api,
+            &cookie,
+            Request::put(format!("/api/v1/accounts/{id}/run-token")),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200);
+
+        let plain = open_session(&api).await;
+        let (status, json) = reset(&api, &plain).await;
+        assert_eq!(problem(status, &json), (403, "step-up-required"));
+        assert!(api.store.has_any_secret().await.unwrap());
+        let (status, json) = reset(&api, &cookie).await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["accounts"], 1);
+        assert!(!api.store.has_any_secret().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_database_beside_an_empty_key_store_is_reset_by_a_confirmed_person() {
+        let api = test_api_on_disk().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let put = format!("/api/v1/accounts/{id}/run-token");
+        let (status, set) = person_call(
+            &api,
+            &cookie,
+            Request::put(&put),
+            Some(json!({ "token": TOKEN, "version": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200, "{set}");
+
+        let copied = test_api_beside(&api).await;
+        let cookie = confirmed(&copied).await;
+        let (status, json) = person_call(
+            &copied,
+            &cookie,
+            Request::put(&put),
+            Some(json!({ "token": TOKEN, "version": 2 })),
+        )
+        .await;
+        assert_eq!(problem(status, &json), (503, "secret-key-missing"));
+        let text = json["detail"].as_str().unwrap();
+        assert!(
+            text.contains("data key this machine does not have"),
+            "{text}"
+        );
+        assert!(text.contains("Settings > Accounts"), "{text}");
+
+        let (status, json) = reset(&copied, &cookie).await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["accounts"], 1);
+        let (_, list) = call(&copied, Request::get("/api/v1/accounts"), None).await;
+        let account = &list["items"][1];
+        assert_eq!(
+            (account["hasRunToken"].clone(), account["version"].clone()),
+            (json!(false), json!(3)),
+            "clients learn that the token is gone"
+        );
+        let (status, json) = person_call(
+            &copied,
+            &cookie,
+            Request::put(&put),
+            Some(json!({ "token": TOKEN, "version": 3 })),
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["hasRunToken"], true);
     }
 }

@@ -4,8 +4,16 @@ import { describe, expect, it } from 'vitest';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
-import { CONFLICT_MESSAGE, LIMIT_MESSAGE, REASONS } from './AccountsSection';
-import type { Account, AccountStatus } from './queries';
+import {
+  CONFLICT_MESSAGE,
+  LIMIT_MESSAGE,
+  LOCKED_CAUSE,
+  DATABASE_FAILED,
+  LOCKED_REMEDY,
+  REASONS,
+  STORE_UNREACHABLE,
+} from './AccountsSection';
+import type { Account, AccountStatus, SecretsHealth } from './queries';
 
 const DEFAULT_ID = '0190a0b0-0000-7000-8000-000000000001';
 const MAX_ID = '0190a0b0-0000-7000-8000-000000000002';
@@ -769,6 +777,165 @@ describe('AccountsSection login', () => {
     await userEvent.click(form.getByRole('button', { name: 'Add account' }));
     await waitFor(() => {
       expect(api.requests('POST /api/v1/accounts')).toHaveLength(1);
+    });
+  });
+
+  describe('locked secrets', () => {
+    const LOCKED: SecretsHealth = {
+      status: 'locked',
+      cause: 'key-missing',
+      backend: 'Credential Manager',
+    };
+    const READY: SecretsHealth = { status: 'ready', cause: null, backend: 'Credential Manager' };
+
+    // A daemon whose secrets stay locked until a reset went through.
+    function lockedServer(secrets: SecretsHealth, extra: Record<string, Handler> = {}) {
+      let current = secrets;
+      return accountsServer(undefined, {
+        ...CONFIRMED,
+        'GET /api/v1/secrets/status': () => json(200, current),
+        'POST /api/v1/secrets/reset': () => {
+          current = READY;
+          return json(200, { accounts: 1 });
+        },
+        ...extra,
+      });
+    }
+
+    async function resetDialog() {
+      await userEvent.click(await screen.findByRole('button', { name: 'Reset secrets' }));
+      return within(screen.getByRole('alertdialog', { name: 'Reset secrets' }));
+    }
+
+    it('names the cause and the remedy while the data key is missing', async () => {
+      lockedServer(LOCKED);
+      renderApp('/settings#accounts');
+      expect(await screen.findByText('The stored tokens are locked.')).toBeInTheDocument();
+      const text = screen.getByText(new RegExp(LOCKED_CAUSE['key-missing']));
+      expect(text).toHaveTextContent(LOCKED_REMEDY);
+      expect(text).toHaveTextContent('Credential Manager');
+      expect(screen.getByRole('button', { name: 'Reset secrets' })).toBeInTheDocument();
+    });
+
+    it('says a database that does not answer needs no reset', async () => {
+      lockedServer({ ...LOCKED, cause: 'database-failed' });
+      renderApp('/settings#accounts');
+      expect(await screen.findByText(DATABASE_FAILED)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reset secrets' })).not.toBeInTheDocument();
+    });
+
+    it('asks the daemon to look, not the health check', async () => {
+      const { api } = lockedServer(LOCKED);
+      renderApp('/settings#accounts');
+      expect(await screen.findByText('The stored tokens are locked.')).toBeInTheDocument();
+      expect(api.requests('GET /api/v1/secrets/status').length).toBeGreaterThan(0);
+    });
+
+    it('tells a token that lost to a reset to be entered again', async () => {
+      lockedServer(READY, {
+        [`PUT /api/v1/accounts/${MAX_ID}/run-token`]: () =>
+          problem(409, 'secret-vault-changed', 'reset meanwhile'),
+      });
+      renderApp('/settings#accounts');
+      await row('Max');
+      const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+      await userEvent.type(form.getByLabelText('Run token'), FAKE_TOKEN);
+      await userEvent.click(form.getByRole('button', { name: 'Save token' }));
+      expect(await form.findByRole('alert')).toHaveTextContent('reset in the meantime');
+    });
+
+    it('names the other causes with the same remedy', async () => {
+      lockedServer({ ...LOCKED, cause: 'key-wrong' });
+      renderApp('/settings#accounts');
+      expect(await screen.findByText(new RegExp(LOCKED_CAUSE['key-wrong']))).toBeInTheDocument();
+      expect(screen.getByText(new RegExp(LOCKED_REMEDY))).toBeInTheDocument();
+    });
+
+    it('shows nothing while the secrets are ready', async () => {
+      lockedServer(READY);
+      renderApp('/settings#accounts');
+      await row('Max');
+      expect(screen.queryByText('The stored tokens are locked.')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reset secrets' })).not.toBeInTheDocument();
+    });
+
+    it('offers no reset when only the secret store does not answer', async () => {
+      lockedServer({ ...LOCKED, cause: 'store-unreachable' });
+      renderApp('/settings#accounts');
+      expect(await screen.findByText(new RegExp(STORE_UNREACHABLE))).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reset secrets' })).not.toBeInTheDocument();
+    });
+
+    it('says every stored token is deleted, resets after the confirmation and unlocks', async () => {
+      const { api } = lockedServer(LOCKED);
+      renderApp('/settings#accounts');
+      await row('Max');
+      const dialog = await resetDialog();
+      expect(
+        dialog.getByText(/Every stored token of every account is deleted/),
+      ).toBeInTheDocument();
+      expect(api.requests('POST /api/v1/secrets/reset')).toHaveLength(0);
+      await userEvent.click(dialog.getByRole('button', { name: 'Reset secrets' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      });
+      expect(api.requests('POST /api/v1/secrets/reset')).toHaveLength(1);
+      await waitFor(() => {
+        expect(screen.queryByText('The stored tokens are locked.')).not.toBeInTheDocument();
+      });
+    });
+
+    it('keeps Reset off and shows the confirmation panel until the session is confirmed', async () => {
+      let elevatedUntil: number | null = null;
+      const { api } = lockedServer(LOCKED, {
+        'GET /api/v1/auth/me': () => json(200, { kind: 'session', elevatedUntil }),
+        'POST /api/v1/auth/step-up': () => {
+          elevatedUntil = Date.now() + 600_000;
+          return json(200, { elevatedUntil });
+        },
+      });
+      renderApp('/settings#accounts');
+      const dialog = await resetDialog();
+      expect(await dialog.findByLabelText('Confirmation code')).toBeInTheDocument();
+      expect(dialog.getByRole('button', { name: 'Reset secrets' })).toBeDisabled();
+      expect(api.requests('POST /api/v1/secrets/reset')).toHaveLength(0);
+      await userEvent.type(dialog.getByLabelText('Confirmation code'), 'ABC123');
+      await userEvent.click(dialog.getByRole('button', { name: 'Confirm' }));
+      await waitFor(() => {
+        expect(dialog.getByRole('button', { name: 'Reset secrets' })).toBeEnabled();
+      });
+      await userEvent.click(dialog.getByRole('button', { name: 'Reset secrets' }));
+      await waitFor(() => {
+        expect(api.requests('POST /api/v1/secrets/reset')).toHaveLength(1);
+      });
+    });
+
+    it('asks for a confirmation when the daemon refuses the reset', async () => {
+      const { api } = lockedServer(LOCKED, {
+        'POST /api/v1/secrets/reset': () =>
+          problem(403, 'step-up-required', 'needs a confirmation first'),
+      });
+      renderApp('/settings#accounts');
+      const dialog = await resetDialog();
+      await userEvent.click(dialog.getByRole('button', { name: 'Reset secrets' }));
+      await waitFor(() => {
+        expect(api.requests('POST /api/v1/secrets/reset')).toHaveLength(1);
+      });
+      expect(await dialog.findByText('Confirmed - reset the secrets now.')).toBeInTheDocument();
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('says only the person resets the secrets when the daemon refuses', async () => {
+      lockedServer(LOCKED, {
+        'POST /api/v1/secrets/reset': () =>
+          problem(403, 'command-change-needs-person', 'only the person can'),
+      });
+      renderApp('/settings#accounts');
+      const dialog = await resetDialog();
+      await userEvent.click(dialog.getByRole('button', { name: 'Reset secrets' }));
+      expect(await dialog.findByRole('alert')).toHaveTextContent(
+        'Only the person in the app can reset the secrets.',
+      );
     });
   });
 });

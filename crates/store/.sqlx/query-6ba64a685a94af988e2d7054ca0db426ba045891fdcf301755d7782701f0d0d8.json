@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT account_id AS \"account_id: Uuid\" FROM account_secrets",
+  "describe": {
+    "columns": [
+      {
+        "name": "account_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "account_secrets",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6ba64a685a94af988e2d7054ca0db426ba045891fdcf301755d7782701f0d0d8"
+}

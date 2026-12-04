@@ -252,8 +252,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description The backup list and settings. A backup holds the encrypted secrets but never the data key; it stays in this machine's key store. */
         get: operations["list_backups"];
         put?: never;
+        /** @description Takes a backup now. It holds stored tokens only as ciphertext and never the data key, which stays in this machine's key store; a backup made before tokens moved into the database holds none, so they must be entered again after a restore. */
         post: operations["create_backup"];
         delete?: never;
         options?: never;
@@ -270,6 +272,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Restores a backup. The data key is not part of a backup: on another machine or profile stored tokens cannot be read until the secrets are reset and the tokens entered again (see `vaultKeyPresent` of the last restore), and a backup made before tokens moved into the database holds none. */
         post: operations["restore_backup"];
         delete?: never;
         options?: never;
@@ -1758,6 +1761,40 @@ export interface paths {
             cookie?: never;
         };
         get: operations["run_transcript"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/secrets/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deletes every stored token and starts a new data key, for a database whose key is gone. */
+        post: operations["reset_secrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/secrets/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Looks at the vault now: reads the database and the key store, and changes nothing. */
+        get: operations["secrets_status"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3995,6 +4032,8 @@ export interface components {
         Health: {
             /** Format: int32 */
             apiVersion: number;
+            /** @description What the daemon last found about stored secrets, read from memory; it runs either way. */
+            secrets: components["schemas"]["SecretsHealth"];
             status: string;
             version: string;
         };
@@ -4193,6 +4232,8 @@ export interface components {
             /** @description The backup of the database the restore replaced. */
             safety?: string | null;
             source: string;
+            /** @description Whether this machine holds the data key; `null` unless restored or the store is silent. */
+            vaultKeyPresent?: boolean | null;
         };
         /**
          * @description What a log line is about.
@@ -5406,6 +5447,28 @@ export interface components {
         ScreenshotList: {
             items: components["schemas"]["ScreenshotDto"][];
         };
+        /**
+         * @description Why stored secrets cannot be read or written now.
+         * @enum {string}
+         */
+        SecretsCauseDto: "key-missing" | "key-wrong" | "vault-missing" | "store-unreachable" | "database-failed";
+        /** @description Whether secrets can be stored and read; health shows the last finding, ready until a check. */
+        SecretsHealth: {
+            /** @description Where the data key is kept, such as `Credential Manager` or `private file`. */
+            backend: string;
+            cause?: components["schemas"]["SecretsCauseDto"] | null;
+            status: components["schemas"]["SecretsStatusDto"];
+        };
+        /** @description What a reset did. */
+        SecretsReset: {
+            /**
+             * Format: int64
+             * @description Accounts that held a stored secret; their versions moved.
+             */
+            accounts: number;
+        };
+        /** @enum {string} */
+        SecretsStatusDto: "ready" | "locked";
         /** @description The finding stood out again. */
         SeenNote: {
             /** @description Key of the ticket it stood out at. */
@@ -6981,7 +7044,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version */
+            /** @description Stale version, or the secrets were reset meanwhile: `secret-vault-changed` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6999,7 +7062,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The secret store did not answer */
+            /** @description The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing` */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -13634,6 +13697,87 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reset_secrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretsReset"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the person in the app resets the secrets: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An account changed meanwhile, try again: `secret-reset-conflict` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The secret store did not answer: `secret-store-failed` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    secrets_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretsHealth"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

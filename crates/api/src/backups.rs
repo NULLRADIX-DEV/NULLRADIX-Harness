@@ -95,10 +95,13 @@ pub struct LastRestoreDto {
     pub detail: String,
     /// The backup of the database the restore replaced.
     pub safety: Option<String>,
+    /// Whether this machine holds the data key; `null` unless restored or the store is silent.
+    pub vault_key_present: Option<bool>,
 }
 
-impl From<LastRestore> for LastRestoreDto {
-    fn from(restore: LastRestore) -> Self {
+impl LastRestoreDto {
+    fn new(restore: LastRestore, vault_key_present: Option<bool>) -> Self {
+        let restored = restore.outcome == RestoreOutcome::Restored;
         Self {
             at: restore.at.as_millis(),
             source: restore.source,
@@ -109,6 +112,7 @@ impl From<LastRestore> for LastRestoreDto {
             },
             detail: restore.detail,
             safety: restore.safety,
+            vault_key_present: vault_key_present.filter(|_| restored),
         }
     }
 }
@@ -132,8 +136,8 @@ pub struct BackupsDto {
     pub restoring: bool,
 }
 
-impl From<BackupOverview> for BackupsDto {
-    fn from(overview: BackupOverview) -> Self {
+impl BackupsDto {
+    fn new(overview: BackupOverview, vault_key_present: Option<bool>) -> Self {
         Self {
             settings: BackupSettingsDto {
                 enabled: overview.settings.enabled(),
@@ -147,7 +151,9 @@ impl From<BackupOverview> for BackupsDto {
             folder_problem: overview.folder_problem,
             items: overview.backups.into_iter().map(BackupDto::from).collect(),
             next_due: overview.next_due.map(Timestamp::as_millis),
-            last_restore: overview.last_restore.map(LastRestoreDto::from),
+            last_restore: overview
+                .last_restore
+                .map(|restore| LastRestoreDto::new(restore, vault_key_present)),
             last_failure: overview.last_failure.map(|failure| BackupFailureDto {
                 at: failure.at.as_millis(),
                 detail: failure.detail,
@@ -196,6 +202,16 @@ pub struct RestoreStarted {
     pub schema: i64,
 }
 
+/// The overview as the API shows it; the data key is looked up only when a restore happened.
+async fn present(state: &ApiState, overview: BackupOverview) -> BackupsDto {
+    let vault_key_present = if overview.last_restore.is_some() {
+        state.accounts.secrets_status().await.key_present()
+    } else {
+        None
+    };
+    BackupsDto::new(overview, vault_key_present)
+}
+
 fn needs_person(action: &'static str) -> impl FnOnce() -> AppError {
     move || decision_needs_person(action)
 }
@@ -204,18 +220,20 @@ fn needs_person(action: &'static str) -> impl FnOnce() -> AppError {
     get,
     path = "/backups",
     tag = "backups",
+    description = "The backup list and settings. A backup holds the encrypted secrets but never the data key; it stays in this machine's key store.",
     responses((status = 200, body = BackupsDto), (status = 401, body = Problem))
 )]
 pub(crate) async fn list_backups(
     State(state): State<ApiState>,
 ) -> Result<Json<BackupsDto>, ApiError> {
-    Ok(Json(state.backups.overview().await?.into()))
+    Ok(Json(present(&state, state.backups.overview().await?).await))
 }
 
 #[utoipa::path(
     post,
     path = "/backups",
     tag = "backups",
+    description = "Takes a backup now. It holds stored tokens only as ciphertext and never the data key, which stays in this machine's key store; a backup made before tokens moved into the database holds none, so they must be entered again after a restore.",
     responses(
         (status = 201, body = BackupDto,
             headers(("Location" = String, description = "URL of the backup file"))),
@@ -343,15 +361,15 @@ pub(crate) async fn set_backup_settings(
     {
         return Err(refusal.error(&[change.field()]).into());
     }
-    Ok(Json(
-        state.backups.set_settings(settings, expected).await?.into(),
-    ))
+    let overview = state.backups.set_settings(settings, expected).await?;
+    Ok(Json(present(&state, overview).await))
 }
 
 #[utoipa::path(
     post,
     path = "/backups/restore",
     tag = "backups",
+    description = "Restores a backup. The data key is not part of a backup: on another machine or profile stored tokens cannot be read until the secrets are reset and the tokens entered again (see `vaultKeyPresent` of the last restore), and a backup made before tokens moved into the database holds none.",
     request_body = RestoreBackup,
     responses(
         (status = 202, description = "Checked and staged; the daemon stops, swaps the database and starts again, with the dispatcher off", body = RestoreStarted),

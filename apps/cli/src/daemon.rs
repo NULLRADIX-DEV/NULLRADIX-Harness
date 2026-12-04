@@ -798,6 +798,7 @@ async fn start_accounts(
         Arc::new(SecretStoreKeys::new(secret_store.clone())),
         Arc::new(SystemClock),
     ));
+    spawn_secret_check(vault.clone(), shutdown.clone());
     spawn_secret_migration(
         SecretMigration::new(
             Arc::new(store.clone()),
@@ -843,6 +844,16 @@ async fn start_accounts(
         usage,
         logins,
     })
+}
+
+/// Looks at the vault once after the start, so health can report it without reading anything.
+fn spawn_secret_check(vault: Arc<SecretVault>, shutdown: CancellationToken) {
+    tokio::spawn(async move {
+        tokio::select! {
+            () = shutdown.cancelled() => {}
+            status = vault.status() => tracing::debug!(?status, "the secret vault was checked"),
+        }
+    });
 }
 
 /// Moves old run tokens into the vault in the background; a pass cut short by a stop is safe.

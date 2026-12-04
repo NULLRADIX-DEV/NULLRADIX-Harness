@@ -5,18 +5,23 @@
 )]
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountRepository, AccountService};
-use nullradix_app::secrets::repository::SecretRepository;
-use nullradix_app::secrets::service::SecretVault;
+use nullradix_app::auth::CommandRefusal;
+use nullradix_app::secrets::repository::{
+    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
+};
+use nullradix_app::secrets::service::{SecretVault, VaultStatus};
 use nullradix_app::secrets::testing::FailingSecretStore;
-use nullradix_app::secrets::vault::{SecretPurpose, SecretStoreKeys};
+use nullradix_app::secrets::vault::{SecretPurpose, SecretStoreKeys, VaultId};
 use nullradix_app::secrets::{MemorySecretStore, SecretStore, SecretValue};
 use nullradix_app::{AppError, ChangeFeed, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{Account, AccountKind, AccountSlug, ConfigDir, Id, Timestamp, Version};
 use nullradix_store::Store;
+use tokio::sync::Notify;
 use tracing_subscriber::fmt::MakeWriter;
 
 const TOKEN: &str = "sk-ant-oat01-plain-secret-token";
@@ -724,4 +729,236 @@ async fn racing_token_writes_leave_the_token_of_the_one_that_won() {
     let expected = ["sk-ant-oat01-first", "sk-ant-oat01-second"][winners[0]];
     let stored = accounts.run_token(id).await.unwrap().unwrap();
     assert_eq!(stored.expose(), expected);
+}
+
+/// The store, but the next `put_secret` waits after the secret was sealed until it is released.
+struct HoldingPut {
+    inner: Arc<Store>,
+    reached: Arc<Notify>,
+    release: Arc<Notify>,
+    armed: AtomicBool,
+}
+
+#[async_trait]
+impl SecretRepository for HoldingPut {
+    async fn get_secret(
+        &self,
+        account: Id<Account>,
+        purpose: SecretPurpose,
+    ) -> Result<Option<StoredSecret>, AppError> {
+        self.inner.get_secret(account, purpose).await
+    }
+
+    async fn has_secret(
+        &self,
+        account: Id<Account>,
+        purpose: SecretPurpose,
+    ) -> Result<bool, AppError> {
+        self.inner.has_secret(account, purpose).await
+    }
+
+    async fn put_secret(
+        &self,
+        next: &Account,
+        purpose: SecretPurpose,
+        secret: &StoredSecret,
+        vault: &VaultId,
+        expected: Version,
+    ) -> Result<SecretWrite, AppError> {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.reached.notify_one();
+            self.release.notified().await;
+        }
+        self.inner
+            .put_secret(next, purpose, secret, vault, expected)
+            .await
+    }
+
+    async fn delete_secret(
+        &self,
+        next: &Account,
+        purpose: SecretPurpose,
+        expected: Version,
+    ) -> Result<SecretWrite, AppError> {
+        self.inner.delete_secret(next, purpose, expected).await
+    }
+
+    async fn vault(&self) -> Result<Option<VaultRecord>, AppError> {
+        self.inner.vault().await
+    }
+
+    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultInit, AppError> {
+        self.inner.init_vault(record).await
+    }
+
+    async fn has_any_secret(&self) -> Result<bool, AppError> {
+        self.inner.has_any_secret().await
+    }
+
+    async fn secret_holders(&self) -> Result<Vec<Id<Account>>, AppError> {
+        self.inner.secret_holders().await
+    }
+
+    async fn reset_vault(
+        &self,
+        record: &VaultRecord,
+        holders: &[(Account, Version)],
+    ) -> Result<VaultReset, AppError> {
+        self.inner.reset_vault(record, holders).await
+    }
+
+    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
+        self.inner.list_legacy().await
+    }
+}
+
+#[tokio::test]
+async fn a_database_next_to_an_empty_key_provider_refuses_set_and_open_and_says_what_to_do() {
+    let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    f.accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    let empty = Arc::new(MemorySecretStore::new());
+    let copied = service(&f.store, f.legacy.clone(), empty.clone());
+    let current = copied.get(max.id()).await.unwrap();
+
+    let set = copied
+        .set_token(max.id(), TOKEN, current.version(), None)
+        .await
+        .unwrap_err();
+    let open = copied.run_token(max.id()).await.unwrap_err();
+    for error in [set, open] {
+        assert_eq!(
+            (error.code(), error.kind()),
+            ("secret-key-missing", ErrorKind::Unavailable)
+        );
+        let text = error.message();
+        assert!(
+            text.contains("data key this machine does not have"),
+            "{text}"
+        );
+        assert!(
+            text.contains("reset the secrets in Settings > Accounts"),
+            "{text}"
+        );
+        assert!(text.contains("nullradix confirm"), "{text}");
+    }
+    assert_eq!(empty.keys(), Vec::<String>::new(), "no key was made");
+    assert_eq!(copied.secrets_status().await, VaultStatus::KeyMissing);
+    assert!(copied.get(max.id()).await.unwrap().has_run_token());
+}
+
+#[tokio::test]
+async fn a_reset_clears_the_secrets_moves_their_accounts_and_lets_set_work_again() {
+    let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    let idle = f.accounts.create("Idle", None, None).await.unwrap();
+    let set = f
+        .accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    let empty = Arc::new(MemorySecretStore::new());
+    let copied = service(&f.store, f.legacy.clone(), empty.clone());
+    let feed = f.store.changes_since(0, 1000).await.unwrap().len();
+
+    assert_eq!(copied.reset_secrets(None).await.unwrap(), 1);
+
+    assert!(!f.store.has_any_secret().await.unwrap());
+    let after = copied.get(max.id()).await.unwrap();
+    assert_eq!(after.version(), set.version().next());
+    assert!(!after.has_run_token());
+    assert_eq!(
+        copied.get(idle.id()).await.unwrap().version(),
+        idle.version(),
+        "an account without a secret does not move"
+    );
+    let changes = f.store.changes_since(0, 1000).await.unwrap().len();
+    assert_eq!(changes, feed + 1, "the clients learn of the account");
+    assert_eq!(copied.secrets_status().await, VaultStatus::Ready);
+    assert_eq!(empty.keys().len(), 1, "the new key is on this machine");
+
+    let again = copied
+        .set_token(max.id(), "sk-ant-oat01-new", after.version(), None)
+        .await
+        .unwrap();
+    assert!(again.has_run_token());
+    let opened = copied.run_token(max.id()).await.unwrap().unwrap();
+    assert_eq!(opened.expose(), "sk-ant-oat01-new");
+}
+
+#[tokio::test]
+async fn a_reset_by_anyone_but_a_confirmed_person_changes_nothing() {
+    let f = fixture().await;
+    let max = f.accounts.create("Max", None, None).await.unwrap();
+    f.accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    for (refusal, code) in [
+        (CommandRefusal::NeedsPerson, "command-change-needs-person"),
+        (CommandRefusal::NeedsStepUp, "step-up-required"),
+    ] {
+        let error = f.accounts.reset_secrets(Some(refusal)).await.unwrap_err();
+        assert_eq!((error.code(), error.kind()), (code, ErrorKind::Forbidden));
+    }
+    assert!(f.store.has_any_secret().await.unwrap());
+    let opened = f.accounts.run_token(max.id()).await.unwrap().unwrap();
+    assert_eq!(opened.expose(), TOKEN);
+}
+
+#[tokio::test]
+async fn a_set_that_sealed_before_a_reset_is_a_conflict_and_stores_nothing() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let holding = Arc::new(HoldingPut {
+        inner: store.clone(),
+        reached: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        armed: AtomicBool::new(false),
+    });
+    let rows: Arc<dyn SecretRepository> = holding.clone();
+    let vault = Arc::new(SecretVault::new(
+        rows,
+        Arc::new(SecretStoreKeys::new(Arc::new(MemorySecretStore::new()))),
+        Arc::new(SystemClock),
+    ));
+    let accounts = Arc::new(AccountService::new(
+        store.clone(),
+        Arc::new(MemorySecretStore::new()),
+        vault,
+        Arc::new(NoFolders),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    ));
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let first = accounts.create("First", None, None).await.unwrap();
+    accounts
+        .set_token(first.id(), TOKEN, first.version(), None)
+        .await
+        .unwrap();
+
+    holding.armed.store(true, Ordering::SeqCst);
+    let (id, version) = (max.id(), max.version());
+    let pending = tokio::spawn({
+        let accounts = accounts.clone();
+        async move {
+            accounts
+                .set_token(id, "sk-ant-oat01-late", version, None)
+                .await
+        }
+    });
+    holding.reached.notified().await;
+    accounts.reset_secrets(None).await.unwrap();
+    holding.release.notify_one();
+
+    let error = pending.await.unwrap().unwrap_err();
+    assert_eq!(
+        (error.code(), error.kind()),
+        ("secret-vault-changed", ErrorKind::Conflict)
+    );
+    assert!(!store.has_any_secret().await.unwrap());
+    assert!(!accounts.get(max.id()).await.unwrap().has_run_token());
 }

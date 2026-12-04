@@ -73,6 +73,10 @@ impl SecretStore for OsSecretStore {
         let key = key.to_owned();
         self.blocking(move |backend| backend.delete(&key)).await
     }
+
+    fn backend(&self) -> &'static str {
+        self.backend.name()
+    }
 }
 
 #[cfg(test)]

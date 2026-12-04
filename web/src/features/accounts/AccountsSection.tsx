@@ -11,8 +11,10 @@ import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
   accountsQuery,
+  secretsStatusQuery,
   usageQuery,
   useClearRunToken,
+  useResetSecrets,
   useResumeAccount,
   useCreateAccount,
   useDeleteAccount,
@@ -25,6 +27,7 @@ import {
   type Account,
   type AccountStatus,
   type LoginStatus,
+  type SecretsHealth,
 } from './queries';
 import './accounts.css';
 import { Button } from '../../shared/ui/Button';
@@ -46,6 +49,7 @@ const MESSAGES = {
   'run-token-invalid':
     'This does not look like a token of `claude setup-token`. It starts with sk-ant-oat.',
   'secret-store-failed': 'The system secret store did not answer. Try again in a moment.',
+  'secret-vault-changed': 'The secrets were reset in the meantime. Enter the token again.',
   'command-change-needs-person': 'Only the person in the app can change a run token.',
 };
 
@@ -58,6 +62,27 @@ const CLEAR_MESSAGES = {
   ...MESSAGES,
   'step-up-required': `Removing the run token needs a confirmation. ${STEP_UP_HOW}`,
 };
+
+const RESET_MESSAGES = {
+  'command-change-needs-person': 'Only the person in the app can reset the secrets.',
+  'secret-reset-conflict': 'An account changed in the meantime. Try again.',
+  'secret-store-failed': 'The system secret store did not answer. Try again in a moment.',
+};
+
+export const LOCKED_CAUSE = {
+  'key-missing': 'The data key that opens the stored tokens is not on this machine.',
+  'key-wrong': 'The data key on this machine does not open the stored tokens of this database.',
+  'vault-missing': 'The database holds stored tokens but no record of the vault that sealed them.',
+} as const;
+
+export const LOCKED_REMEDY =
+  'Reset the secrets, then enter the run tokens again. Backups never hold the data key.';
+
+export const STORE_UNREACHABLE =
+  'The system secret store did not answer, so the stored tokens cannot be read or changed now. Unlock it or start its service; nothing needs to be reset.';
+
+export const DATABASE_FAILED =
+  'The database did not answer, so the stored tokens cannot be checked now. Try again in a moment; nothing needs to be reset.';
 
 export const REASONS = {
   disabled: 'No limits are read while the account is disabled.',
@@ -649,6 +674,93 @@ function RemoveDialog({
   );
 }
 
+function ResetSecretsDialog({ onClose }: { onClose: () => void }) {
+  const reset = useResetSecrets();
+  const { confirmed, needsConfirmation } = useConfirmation();
+  const refused = askedForConfirmation(reset.error);
+  return (
+    <FormDialog
+      title="Reset secrets"
+      hint="Every stored token of every account is deleted and a new data key is made. This cannot be undone; the tokens must be entered again."
+      submitLabel="Reset secrets"
+      danger
+      ready={!needsConfirmation}
+      pending={reset.isPending}
+      onSubmit={() => {
+        reset.mutate(undefined, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      {(needsConfirmation || refused) && (
+        <>
+          <p className="setting-hint">Resetting the secrets needs a confirmed session.</p>
+          <StepUpPanel />
+        </>
+      )}
+      {refused && confirmed && <p role="status">Confirmed - reset the secrets now.</p>}
+      <FormError
+        message={
+          // the confirmation panel says it
+          refused
+            ? null
+            : problemMessage(reset.error, RESET_MESSAGES, 'Could not reset the secrets.')
+        }
+      />
+    </FormDialog>
+  );
+}
+
+// Shown while the stored tokens cannot be opened, with the way out.
+function LockedSecrets({ secrets }: { secrets: SecretsHealth }) {
+  const [resetting, setResetting] = useState(false);
+  const cause = secrets.cause ?? null;
+  if (cause === 'database-failed') {
+    return (
+      <Alert tone="warning" title="The stored tokens cannot be checked.">
+        {DATABASE_FAILED}
+      </Alert>
+    );
+  }
+  if (cause === null || cause === 'store-unreachable') {
+    return (
+      <Alert tone="warning" title="The stored tokens are locked.">
+        {STORE_UNREACHABLE} It is looked up in {secrets.backend}.
+      </Alert>
+    );
+  }
+  return (
+    <>
+      <Alert tone="warning" title="The stored tokens are locked.">
+        <p>
+          {LOCKED_CAUSE[cause]} The key is looked up in {secrets.backend}. {LOCKED_REMEDY}
+        </p>
+        <Button
+          type="button"
+          variant="secondary"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setResetting(true);
+          }}
+        >
+          Reset secrets
+        </Button>
+      </Alert>
+      {resetting && (
+        <ResetSecretsDialog
+          onClose={() => {
+            setResetting(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function SecretsNotice() {
+  const { data } = useQuery(secretsStatusQuery());
+  return data?.status === 'locked' ? <LockedSecrets secrets={data} /> : null;
+}
+
 function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void }) {
   const clear = useClearRunToken();
   return (
@@ -877,6 +989,7 @@ export function AccountsSection() {
   return (
     <Panel as="section" className="accounts-panel page-section" {...label}>
       {slot ? createPortal(addButton, slot) : <div className="account-actions">{addButton}</div>}
+      <SecretsNotice />
       <AccountList />
       <p className="account-notice" role="note">
         Using several subscriptions to get around the limits of one may break Anthropic&apos;s
