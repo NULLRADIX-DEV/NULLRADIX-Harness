@@ -34,7 +34,7 @@ use crate::dispatcher_config::DispatcherConfigService;
 use crate::dispatcher_prompts::DispatcherPromptService;
 use crate::repositories::RunnerService;
 use crate::runs::{RunFilter, RunService};
-use crate::tickets::{TicketDetail, TicketFilter, TicketScope, TicketService};
+use crate::tickets::{TicketDetail, TicketFilter, TicketScope, TicketService, WriteOptions};
 use crate::{AppError, Clock, ErrorKind};
 
 /// After an environment or repository fault the automation waits this long.
@@ -483,6 +483,33 @@ impl PlanningRuns {
         DispatchOutcome::StartFailed
     }
 
+    /// A planning that ended on open questions: logged, and the ticket leaves In Planning.
+    async fn asked(
+        &self,
+        detail: &TicketDetail,
+        run: &Run,
+        place: Option<TicketStatus>,
+    ) -> Result<(), AppError> {
+        let key = detail.view.ticket.record().key.to_string();
+        let keys: Vec<String> = detail
+            .view
+            .open_questions
+            .iter()
+            .map(|question| question.key.to_string())
+            .collect();
+        self.parts
+            .log
+            .write(
+                LogLevel::Info,
+                &format!("planning of {key} waits on question {}", keys.join(", ")),
+                Some(&key),
+                Some(run.id()),
+            )
+            .await;
+        let why = format!("planning asked question {}", keys.join(", "));
+        self.rest(detail, run, place, &why).await
+    }
+
     async fn outcome(
         &self,
         run: &Run,
@@ -510,25 +537,14 @@ impl PlanningRuns {
             return Ok(DispatchOutcome::Planned);
         }
         self.release(key, agent).await;
+        // a ticket a person moved into In Planning goes back once its run ends without a plan
+        let place = resting_place(record);
         if !detail.view.open_questions.is_empty() {
-            let keys: Vec<String> = detail
-                .view
-                .open_questions
-                .iter()
-                .map(|question| question.key.to_string())
-                .collect();
-            self.parts
-                .log
-                .write(
-                    LogLevel::Info,
-                    &format!("planning of {key} waits on question {}", keys.join(", ")),
-                    Some(key),
-                    Some(run.id()),
-                )
-                .await;
+            self.asked(&detail, run, place).await?;
             return Ok(DispatchOutcome::Question);
         }
         if never_spawned(run) {
+            self.rest(&detail, run, place, &why_empty(run)).await?;
             return Ok(self.log_never_spawned(run, key).await);
         }
         let kind = match run
@@ -546,13 +562,19 @@ impl PlanningRuns {
         };
         // a pass stopped after the comment is picked up where it was
         if commented(&detail, run) {
+            if let Some(place) = place {
+                self.move_out_of_planning(record, place).await?;
+            }
             return Ok(kind.map_or(DispatchOutcome::Other, outcome_of));
         }
         let actor = self.parts.starter.actor().await?;
+        let back = place.map_or_else(String::new, |place| {
+            format!("\n{}", goes_back(record, place))
+        });
         if let Some(kind) = kind
             && let Some(text) = pauses.paused_plan(run, record, kind, config).await?
         {
-            let body = format!("{text}\n\nRun: {}", run.id());
+            let body = format!("{text}{back}\n\nRun: {}", run.id());
             self.parts
                 .comments
                 .add_system(
@@ -563,11 +585,14 @@ impl PlanningRuns {
                     actor,
                 )
                 .await?;
+            if let Some(place) = place {
+                self.move_out_of_planning(record, place).await?;
+            }
             return Ok(outcome_of(kind));
         }
         let why = why_empty(run);
         let body = format!(
-            "[dispatch] plan-empty: {why}.\nNo automatic retry - \"Plan\" on the ticket starts a new one.\n\nRun: {}",
+            "[dispatch] plan-empty: {why}.\nNo automatic retry - \"Plan\" on the ticket starts a new one.{back}\n\nRun: {}",
             run.id()
         );
         self.parts
@@ -580,6 +605,9 @@ impl PlanningRuns {
                 actor,
             )
             .await?;
+        if let Some(place) = place {
+            self.move_out_of_planning(record, place).await?;
+        }
         self.parts
             .log
             .write(
@@ -590,6 +618,61 @@ impl PlanningRuns {
             )
             .await;
         Ok(DispatchOutcome::Other)
+    }
+
+    /// Takes a ticket out of In Planning after its plan run ended without a plan, with a comment.
+    ///
+    /// The comment goes first: a pass stopped in between finds it and only moves the ticket.
+    async fn rest(
+        &self,
+        detail: &TicketDetail,
+        run: &Run,
+        place: Option<TicketStatus>,
+        why: &str,
+    ) -> Result<(), AppError> {
+        let Some(place) = place else {
+            return Ok(());
+        };
+        let record = detail.view.ticket.record();
+        if !commented(detail, run) {
+            let body = format!(
+                "[dispatch] plan-empty: {why}.\n{}\n\nRun: {}",
+                goes_back(record, place),
+                run.id()
+            );
+            let actor = self.parts.starter.actor().await?;
+            self.parts
+                .comments
+                .add_system(
+                    &record.key,
+                    &body,
+                    Some(SystemMarker::PlanEmpty),
+                    Some(run.id()),
+                    actor,
+                )
+                .await?;
+        }
+        self.move_out_of_planning(record, place).await
+    }
+
+    async fn move_out_of_planning(
+        &self,
+        record: &TicketRecord,
+        place: TicketStatus,
+    ) -> Result<(), AppError> {
+        let actor = self.parts.starter.actor().await?;
+        self.parts
+            .tickets
+            .move_to(
+                &record.key.to_string(),
+                Some(place.as_str()),
+                None,
+                actor,
+                None,
+                WriteOptions::default(),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Removes plan worktrees no run belongs to any more.
@@ -844,6 +927,22 @@ fn commented(detail: &TicketDetail, run: &Run) -> bool {
         let record = line.comment.record();
         record.system_marker == Some(SystemMarker::PlanEmpty) && record.run == Some(run.id())
     })
+}
+
+/// Where a ticket a person moved into In Planning rests when its plan run ended without a plan:
+/// planned when it has a plan, else backlog. None for a ticket that sits elsewhere.
+fn resting_place(record: &TicketRecord) -> Option<TicketStatus> {
+    (record.status == TicketStatus::InPlanning).then(|| {
+        if record.plan.trim().is_empty() {
+            TicketStatus::Backlog
+        } else {
+            TicketStatus::Planned
+        }
+    })
+}
+
+fn goes_back(record: &TicketRecord, place: TicketStatus) -> String {
+    format!("{} goes back to {}.", record.key, place.as_str())
 }
 
 fn why_empty(run: &Run) -> String {

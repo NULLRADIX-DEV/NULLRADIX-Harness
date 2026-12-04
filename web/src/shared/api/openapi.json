@@ -12915,6 +12915,7 @@
         "tags": [
           "tickets"
         ],
+        "summary": "A move by the person in the app into In Planning or In Progress starts what the column stands\nfor; every other move, and every move by a token, an agent or the CLI, only moves the ticket.",
         "operationId": "move_ticket",
         "parameters": [
           {
@@ -12976,7 +12977,7 @@
             }
           },
           "409": {
-            "description": "Stale version",
+            "description": "Stale version, or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict`",
             "content": {
               "application/json": {
                 "schema": {
@@ -12986,6 +12987,17 @@
             }
           },
           "422": {
+            "description": "From a person moving into In Progress: `work-not-ready`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "From a person moving into In Progress: `work-start-failed`",
             "content": {
               "application/json": {
                 "schema": {

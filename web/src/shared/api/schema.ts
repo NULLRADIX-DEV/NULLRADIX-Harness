@@ -2351,6 +2351,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * A move by the person in the app into In Planning or In Progress starts what the column stands
+         *     for; every other move, and every move by a token, an agent or the CLI, only moves the ticket.
+         */
         post: operations["move_ticket"];
         delete?: never;
         options?: never;
@@ -16309,7 +16313,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version */
+            /** @description Stale version, or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused`, `work-folder-busy`, `dispatch-no-account` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16318,7 +16322,17 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description From a person moving into In Progress: `work-not-ready` */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description From a person moving into In Progress: `work-start-failed` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
