@@ -88,6 +88,8 @@ export function newestPerTicket(items: readonly ActiveWork[]): ReadonlyMap<strin
 export interface ActiveWorkState {
   items: readonly ActiveWork[];
   byTicket: ReadonlyMap<string, ActiveWork>;
+  // The newest run per ticket: the work that holds a card on the board.
+  runByTicket: ReadonlyMap<string, ActiveWork>;
   pending: boolean;
 }
 
@@ -109,5 +111,6 @@ export function useActiveWork(): ActiveWorkState {
     [runs.data, sessions.data],
   );
   const byTicket = useMemo(() => newestPerTicket(items), [items]);
-  return { items, byTicket, pending: runs.isPending || sessions.isPending };
+  const runByTicket = useMemo(() => newestPerTicket(runs.data ?? []), [runs.data]);
+  return { items, byTicket, runByTicket, pending: runs.isPending || sessions.isPending };
 }

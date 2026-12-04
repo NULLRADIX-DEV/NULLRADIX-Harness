@@ -5,7 +5,7 @@ import { boardServer, entry, ticket } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
-import { dispatchRun } from '../../test/runFixtures';
+import { activeSession, dispatchRun } from '../../test/runFixtures';
 import type { Ticket } from '../tickets/queries';
 
 const MOVE = 'POST /api/v1/tickets/ARC-0001/move';
@@ -276,6 +276,47 @@ describe('moves that start a run', () => {
       expect.stringContaining('ARC-0001 work'),
     );
     drag(card, region('Done'));
+    expect(api.requests(MOVE)).toHaveLength(0);
+  });
+});
+
+describe('cards with an interactive session', () => {
+  async function withWork(runs: unknown[], sessions: unknown[]) {
+    const { api } = boardServer({
+      entries: [
+        entry(
+          ticket({ number: 1, title: 'Drag me', status: 'in-progress', column: 'in-progress' }),
+        ),
+      ],
+    });
+    api.set(RUNS, () => json(200, { items: runs }));
+    api.set('GET /api/v1/sessions', () => json(200, { items: sessions }));
+    renderApp('/board');
+    const card = (await screen.findByText('Drag me')).closest<HTMLElement>('article');
+    if (card === null) throw new Error('no card');
+    return { api, card };
+  }
+
+  it('does not freeze a card: only a run holds it', async () => {
+    const { api, card } = await withWork([], [activeSession()]);
+    expect(await within(card).findByText('Working')).toBeInTheDocument();
+    expect(card).toHaveAttribute('draggable', 'true');
+    expect(card).toHaveAttribute('aria-roledescription', 'draggable card');
+    drag(card, region('Blocked'));
+    await vi.waitFor(() => {
+      expect(api.requests(MOVE)).toHaveLength(1);
+    });
+  });
+
+  it('is held all the same while a run is under way, even next to a newer session', async () => {
+    const { api, card } = await withWork(
+      [dispatchRun({ status: 'running', finishedAt: null, startedAt: 1_000 })],
+      [activeSession({ startedAt: 9_000 })],
+    );
+    await waitFor(() => {
+      expect(card).toHaveAttribute('draggable', 'false');
+    });
+    drag(card, region('Blocked'));
     expect(api.requests(MOVE)).toHaveLength(0);
   });
 });

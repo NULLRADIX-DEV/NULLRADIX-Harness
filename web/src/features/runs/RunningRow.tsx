@@ -8,7 +8,15 @@ export function Elapsed({ since }: { since: number }) {
   return <time className="running-elapsed">{formatElapsed(now - since)}</time>;
 }
 
-export function RunningRow({ work, id, title }: { work: ActiveWork; id?: string; title?: string }) {
+export function RunningRow({
+  work,
+  id,
+  title,
+}: {
+  work: ActiveWork;
+  id?: string;
+  title?: string | undefined;
+}) {
   return (
     <span className="running-row" id={id} title={title}>
       <span className="running-dot" aria-hidden="true" />

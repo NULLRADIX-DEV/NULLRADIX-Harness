@@ -536,7 +536,9 @@ export function BoardColumns({
       action: { label: 'Show', onAction: onClearFilter },
     });
   }
-  const { byTicket } = useActiveWork();
+  const { byTicket, runByTicket } = useActiveWork();
+  // a run that holds a card is the work it shows, whatever session is newer
+  const shownWork = useMemo(() => new Map([...byTicket, ...runByTicket]), [byTicket, runByTicket]);
   const [foldedColumns, toggleFold] = useFoldedColumns(board.id);
   useClearSelectionOn(`${board.id}:${JSON.stringify(filter)}`);
   useEffect(() => {
@@ -656,7 +658,7 @@ export function BoardColumns({
           }}
           openKey={openKey}
           onOpen={onOpen}
-          work={byTicket}
+          work={shownWork}
         />
       ))}
       <BulkBar boardId={board.id} cards={data} />

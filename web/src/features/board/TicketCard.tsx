@@ -18,6 +18,7 @@ import { isAuto, type AutoLabels } from '../tickets/autoLabel';
 import { PRIORITY_LABELS } from '../tickets/labels';
 import type { Column, Priority, TicketCard as Card } from '../tickets/queries';
 import { stepTarget } from './dragRules';
+import { holdOf, holdingRun } from './hold';
 import { dragStore } from './dragStore';
 import { AutoIcon, CheckIcon } from '../../shared/ui/icons';
 import { useDensity } from './density';
@@ -96,12 +97,6 @@ function leadingStatus(ticket: Card) {
   return null;
 }
 
-// What says that a run or a session holds the card: tooltip, description and key toast.
-function holdingRun(work: ActiveWork, key: string): string {
-  const what = work.source === 'run' ? 'Run' : 'Session';
-  return `${what} "${work.label}" holds ${key}; it cannot be dragged until that has ended`;
-}
-
 const AUTO_TITLE = 'Runs on its own';
 
 const ATTACHMENTS = [
@@ -143,8 +138,9 @@ export function TicketCard({
   const toast = useToast();
   const status = leadingStatus(ticket);
   const auto = autoLabels != null && isAuto(ticket.labels, autoLabels);
-  // A run under way holds the ticket, so the board does not move it.
-  const move = work === undefined ? onMove : undefined;
+  // A run under way holds the ticket, so the board does not move it; a session does not.
+  const held = holdOf(work);
+  const move = held === undefined ? onMove : undefined;
   const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
   const hasFooter =
     ticket.priority !== 'normal' ||
@@ -153,7 +149,8 @@ export function TicketCard({
     attachments.length > 0 ||
     ticket.stepsTotal > 0;
   const description = [
-    ...(work ? [`${id}-running`, `${id}-held`] : []),
+    ...(work ? [`${id}-running`] : []),
+    ...(held ? [`${id}-held`] : []),
     ...(auto ? [`${id}-auto`] : []),
     ...(status ? [`${id}-status`] : []),
     ...(hasFooter ? [`${id}-footer`] : []),
@@ -194,8 +191,8 @@ export function TicketCard({
     if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !onMove) return;
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
-    if (work) {
-      toast({ message: holdingRun(work, ticket.key) });
+    if (held) {
+      toast({ message: holdingRun(held, ticket.key) });
       return;
     }
     const target = stepTarget(ticket, event.key === 'ArrowRight' ? 1 : -1);
@@ -268,10 +265,16 @@ export function TicketCard({
   );
   const running = work && (
     <>
-      <RunningRow work={work} id={`${id}-running`} title={holdingRun(work, ticket.key)} />
-      <span className="visually-hidden" id={`${id}-held`}>
-        {holdingRun(work, ticket.key)}
-      </span>
+      <RunningRow
+        work={work}
+        id={`${id}-running`}
+        title={held ? holdingRun(held, ticket.key) : undefined}
+      />
+      {held && (
+        <span className="visually-hidden" id={`${id}-held`}>
+          {holdingRun(held, ticket.key)}
+        </span>
+      )}
     </>
   );
   return (
@@ -279,7 +282,7 @@ export function TicketCard({
       {...host}
       as="article"
       data-selected={selected ? 'true' : undefined}
-      aria-roledescription={work ? 'card' : 'draggable card'}
+      aria-roledescription={held ? 'card' : 'draggable card'}
       draggable={move !== undefined && !editing}
       onDragStart={move ? onDragStart : undefined}
       onDragEnd={move ? onDragEnd : undefined}

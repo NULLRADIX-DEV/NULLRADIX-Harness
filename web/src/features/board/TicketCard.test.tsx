@@ -95,6 +95,25 @@ describe('TicketCard running marker', () => {
     expect(await screen.findByText(HELD, { selector: '.toast-message' })).toBeInTheDocument();
   });
 
+  it('is not held by an interactive session: it shows the marker and still moves', () => {
+    const onMove = vi.fn();
+    const session: ActiveWork = { ...work, source: 'session', kind: 'work', label: 'Login' };
+    render(
+      <TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} onMove={onMove} work={session} />,
+    );
+    const card = screen.getByRole('article');
+    expect(card).toHaveClass('is-running');
+    expect(screen.getByText('Working')).toBeInTheDocument();
+    expect(card).toHaveAttribute('draggable', 'true');
+    expect(card).toHaveAttribute('aria-roledescription', 'draggable card');
+    expect(card.querySelector('.running-row')).not.toHaveAttribute('title');
+    expect(screen.getByRole('button', { name: /ARC-0001/ })).not.toHaveAccessibleDescription(
+      /cannot be dragged/,
+    );
+    fireEvent.keyDown(card, { key: 'ArrowRight', shiftKey: true });
+    expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ key: 'ARC-0001' }), 'planned');
+  });
+
   it('drags a card without active work', () => {
     render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} onMove={vi.fn()} />);
     expect(screen.getByRole('article')).toHaveAttribute('draggable', 'true');
