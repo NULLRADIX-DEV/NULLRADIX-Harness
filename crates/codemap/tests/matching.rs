@@ -290,7 +290,8 @@ class Two : One { }
         Some(("web/src/a|b::Thing".to_owned(), Resolution::Exact))
     );
     assert_eq!(
-        mapped.target("src/Billing/a|b::Two", EdgeKind::Extends, "One"),
-        Some(("src/Billing/a|b::One".to_owned(), Resolution::Exact))
+        mapped.target("src/Billing/a%7Cb::Two", EdgeKind::Extends, "One"),
+        Some(("src/Billing/a%7Cb::One".to_owned(), Resolution::Exact)),
+        "a name written with a code, as in C# and Python, never splits"
     );
 }

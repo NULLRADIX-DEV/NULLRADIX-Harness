@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use nullradix_domain::{
-    DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, PATH_ALTERNATIVES_SEPARATOR, ParsedEdge,
-    ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, SIGNATURE_MAX, SYMBOL_NAME_MAX,
-    SYMBOLS_PER_FILE_MAX, SymbolKind, clamp_chars,
+    DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, PATH_ALTERNATIVES_SEPARATOR, PATH_CHAIN_LINKS_MAX,
+    PATH_CHAIN_MARK, ParsedEdge, ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, SIGNATURE_MAX,
+    SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolKind, clamp_chars,
 };
 use tree_sitter::Node;
 
@@ -192,6 +192,25 @@ impl ImportTarget<'_> {
 /// Alternatives one reference may stand for.
 pub(crate) const ALTERNATIVES_MAX: usize = 12;
 
+/// A chain of `links` below `module` ending in `name`, or none if it is too long for a path.
+pub(crate) fn chain_path(module: &str, links: &[&str], name: &str) -> Option<String> {
+    if links.len() > PATH_CHAIN_LINKS_MAX {
+        return None;
+    }
+    let mut path = String::new();
+    if !links.is_empty() {
+        path.push(PATH_CHAIN_MARK);
+    }
+    path.push_str(module);
+    for link in links {
+        path.push_str("::");
+        path.push_str(link);
+    }
+    path.push_str("::");
+    path.push_str(name);
+    (path.chars().count() < QUALIFIED_NAME_MAX).then_some(path)
+}
+
 /// The paths as one, most likely first; as many as fit a path of an edge, each once.
 pub(crate) fn alternatives(paths: impl IntoIterator<Item = String>) -> Option<String> {
     let mut kept: Vec<String> = Vec::new();
@@ -218,7 +237,7 @@ pub(crate) fn alternatives(paths: impl IntoIterator<Item = String>) -> Option<St
     }
     match kept.len() {
         0 => None,
-        1 => kept.pop(),
+        1 if !kept[0].starts_with(PATH_CHAIN_MARK) => kept.pop(),
         _ => {
             let mut joined = String::from(PATH_ALTERNATIVES_SEPARATOR);
             joined.push_str(&kept.join(&PATH_ALTERNATIVES_SEPARATOR.to_string()));
