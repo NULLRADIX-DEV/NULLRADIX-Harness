@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO secret_vault (id, vault_id, key_version, canary_nonce, canary, created_at)\n         VALUES (1, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "87f39beed1fc93b93be5c571c92eeec1b152faff91750d2ae3707f0706a5a4c1"
+}

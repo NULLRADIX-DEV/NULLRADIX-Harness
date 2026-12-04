@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use nullradix_app::accounts::AccountRepository;
 use nullradix_app::secrets::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultRecord,
+    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::service::{SecretVault, VaultStatus};
 use nullradix_app::secrets::testing::{FailingSecretStore, ForgetfulStore};
@@ -24,7 +24,7 @@ use nullradix_domain::{
     Account, AccountKind, AccountName, AccountSlug, ConfigDir, Id, Timestamp, Version,
 };
 use nullradix_store::Store;
-use tokio::sync::Barrier;
+use tokio::sync::{Barrier, Notify};
 use uuid::Uuid;
 
 const TOKEN: &[u8] = b"sk-ant-oat01-plain-token";
@@ -53,6 +53,10 @@ async fn fresh() -> (Arc<Store>, Arc<MemorySecretStore>, Arc<SecretVault>) {
     let keys = Arc::new(MemorySecretStore::new());
     let vault = vault_over(store.clone(), keys.clone());
     (store, keys, vault)
+}
+
+async fn current_vault(store: &Store) -> VaultId {
+    store.vault().await.unwrap().unwrap().vault_id
 }
 
 async fn seal(vault: &SecretVault) -> Result<StoredSecret, AppError> {
@@ -85,6 +89,17 @@ struct Observed {
     keys_when_inserted: Mutex<Vec<Vec<String>>>,
     /// What `vault()` shows instead of the store's row, as a reset would leave it.
     shown: Mutex<Shown>,
+    /// Holds the next `put_secret` until it is released, after the secret was sealed.
+    put_gate: Mutex<Option<Gate>>,
+    /// The next `init_vault` finds secrets stored without a vault.
+    orphans: AtomicBool,
+}
+
+/// Lets a test act while a write waits: `reached` fires when it waits, `release` lets it go on.
+#[derive(Clone)]
+struct Gate {
+    reached: Arc<Notify>,
+    release: Arc<Notify>,
 }
 
 impl Observed {
@@ -95,7 +110,22 @@ impl Observed {
             fail_insert: AtomicBool::new(fail_insert),
             keys_when_inserted: Mutex::new(Vec::new()),
             shown: Mutex::new(Shown::TheStoresRow),
+            put_gate: Mutex::new(None),
+            orphans: AtomicBool::new(false),
         })
+    }
+
+    fn refuse_first_vault(&self) {
+        self.orphans.store(true, Ordering::SeqCst);
+    }
+
+    fn hold_next_put(&self) -> Gate {
+        let gate = Gate {
+            reached: Arc::new(Notify::new()),
+            release: Arc::new(Notify::new()),
+        };
+        *self.put_gate.lock().unwrap() = Some(gate.clone());
+        gate
     }
 
     fn show(&self, record: Option<VaultRecord>) {
@@ -126,9 +156,17 @@ impl SecretRepository for Observed {
         next: &Account,
         purpose: SecretPurpose,
         secret: &StoredSecret,
+        vault: &VaultId,
         expected: Version,
     ) -> Result<SecretWrite, AppError> {
-        self.inner.put_secret(next, purpose, secret, expected).await
+        let gate = self.put_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+        self.inner
+            .put_secret(next, purpose, secret, vault, expected)
+            .await
     }
 
     async fn delete_secret(
@@ -151,13 +189,28 @@ impl SecretRepository for Observed {
         self.inner.has_any_secret().await
     }
 
-    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultRecord, AppError> {
+    async fn secret_holders(&self) -> Result<Vec<Id<Account>>, AppError> {
+        self.inner.secret_holders().await
+    }
+
+    async fn reset_vault(
+        &self,
+        record: &VaultRecord,
+        holders: &[(Account, Version)],
+    ) -> Result<VaultReset, AppError> {
+        self.inner.reset_vault(record, holders).await
+    }
+
+    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultInit, AppError> {
         self.keys_when_inserted
             .lock()
             .unwrap()
             .push(self.keys.keys());
         if self.fail_insert.swap(false, Ordering::SeqCst) {
             return Err(AppError::unavailable("database-busy", "the insert failed"));
+        }
+        if self.orphans.swap(false, Ordering::SeqCst) {
+            return Ok(VaultInit::SecretsWithoutVault);
         }
         self.inner.init_vault(record).await
     }
@@ -256,7 +309,13 @@ async fn a_sealed_secret_survives_the_database_and_a_new_instance() {
     let sealed = seal(&vault).await.unwrap();
     let next = base.secret_changed(Timestamp::from_millis(6));
     let write = store
-        .put_secret(&next, RUN_TOKEN, &sealed, base.version())
+        .put_secret(
+            &next,
+            RUN_TOKEN,
+            &sealed,
+            &current_vault(&store).await,
+            base.version(),
+        )
         .await
         .unwrap();
     assert!(matches!(write, SecretWrite::Applied(_)));
@@ -530,7 +589,13 @@ async fn secrets_without_a_vault_row_refuse_a_new_vault() {
     let sealed = seal(&running).await.unwrap();
     let next = base.secret_changed(Timestamp::from_millis(6));
     store
-        .put_secret(&next, RUN_TOKEN, &sealed, base.version())
+        .put_secret(
+            &next,
+            RUN_TOKEN,
+            &sealed,
+            &current_vault(&store).await,
+            base.version(),
+        )
         .await
         .unwrap();
 
@@ -538,6 +603,200 @@ async fn secrets_without_a_vault_row_refuse_a_new_vault() {
     let before = keys.keys();
     assert_eq!(code(seal(&running).await), "secret-vault-missing");
     assert_eq!(keys.keys(), before, "no key was made");
-    assert_eq!(running.status().await.unwrap(), VaultStatus::Empty);
-    assert_eq!(code(open(&running, &sealed).await), "secret-key-missing");
+    assert_eq!(running.status().await.unwrap(), VaultStatus::VaultMissing);
+    assert_eq!(code(open(&running, &sealed).await), "secret-vault-missing");
+    assert_eq!(VaultStatus::VaultMissing.key_present(), Some(false));
+}
+
+#[tokio::test]
+async fn secrets_found_while_the_first_vault_is_made_refuse_it_and_drop_its_key() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let keys = Arc::new(MemorySecretStore::new());
+    let observed = Observed::new(store.clone(), keys.clone(), false);
+    observed.refuse_first_vault();
+    let vault = vault_over(observed, keys.clone());
+    assert_eq!(code(seal(&vault).await), "secret-vault-missing");
+    assert_eq!(
+        keys.keys(),
+        Vec::<String>::new(),
+        "the key made for it is gone"
+    );
+    assert!(store.vault().await.unwrap().is_none());
+}
+
+fn max() -> Account {
+    Account::new(
+        account_id(),
+        AccountSlug::parse("max").unwrap(),
+        AccountName::parse("Max").unwrap(),
+        ConfigDir::parse("/accounts/max").unwrap(),
+        1,
+        Timestamp::from_millis(5),
+    )
+}
+
+/// A vault that holds one token of `max`, stored through the service as the account service does.
+async fn holding_one() -> (
+    Arc<Store>,
+    Arc<MemorySecretStore>,
+    Arc<SecretVault>,
+    Account,
+) {
+    let (store, keys, vault) = fresh().await;
+    let base = max();
+    store.insert(&base).await.unwrap();
+    let next = base.secret_changed(Timestamp::from_millis(6));
+    let write = vault
+        .put(&next, RUN_TOKEN, TOKEN, base.version())
+        .await
+        .unwrap();
+    assert!(matches!(write, SecretWrite::Applied(_)));
+    (store, keys, vault, next)
+}
+
+#[tokio::test]
+async fn a_secret_sealed_before_a_reset_is_not_stored_into_the_new_vault() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let keys = Arc::new(MemorySecretStore::new());
+    let observed = Observed::new(store.clone(), keys.clone(), false);
+    let vault = vault_over(observed.clone(), keys.clone());
+    let base = max();
+    store.insert(&base).await.unwrap();
+    seal(&vault).await.unwrap();
+    let old = current_vault(&store).await;
+
+    let gate = observed.hold_next_put();
+    let next = base.secret_changed(Timestamp::from_millis(6));
+    let pending = tokio::spawn({
+        let vault = vault.clone();
+        let next = next.clone();
+        async move { vault.put(&next, RUN_TOKEN, TOKEN, Version::INITIAL).await }
+    });
+    gate.reached.notified().await;
+    assert!(vault.reset(&[]).await.unwrap().is_some());
+    gate.release.notify_one();
+
+    assert_eq!(pending.await.unwrap().unwrap(), SecretWrite::VaultChanged);
+    assert_ne!(current_vault(&store).await, old);
+    assert!(!store.has_any_secret().await.unwrap());
+    let stored = store.get(next.id()).await.unwrap().unwrap();
+    assert_eq!(
+        stored.version(),
+        Version::INITIAL,
+        "the refused write moved nothing"
+    );
+    let again = vault
+        .put(&next, RUN_TOKEN, TOKEN, Version::INITIAL)
+        .await
+        .unwrap();
+    assert!(matches!(again, SecretWrite::Applied(_)));
+}
+
+#[tokio::test]
+async fn a_reset_deletes_every_secret_and_starts_a_vault_with_a_new_key() {
+    let (store, keys, vault, holder) = holding_one().await;
+    let old = current_vault(&store).await;
+    let old_secret = store
+        .get_secret(holder.id(), RUN_TOKEN)
+        .await
+        .unwrap()
+        .unwrap();
+    let before = store.get(holder.id()).await.unwrap().unwrap();
+    assert!(before.has_run_token());
+
+    let next = before.secret_changed(Timestamp::from_millis(9));
+    let changes = vault
+        .reset(&[(next, before.version())])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(changes.len(), 1);
+    assert!(!store.has_any_secret().await.unwrap());
+    let row = store.vault().await.unwrap().unwrap();
+    assert_ne!(row.vault_id, old);
+    assert_eq!(row.key_version.get(), 1);
+    assert!(keys.keys().contains(&format!("data-key/{}", row.vault_id)));
+    let after = store.get(holder.id()).await.unwrap().unwrap();
+    assert_eq!(after.version(), before.version().next());
+    assert!(!after.has_run_token());
+
+    assert_eq!(vault.status().await.unwrap(), VaultStatus::Ready);
+    assert_eq!(code(open(&vault, &old_secret).await), "secret-unauthentic");
+    let next = after.secret_changed(Timestamp::from_millis(10));
+    let again = vault
+        .put(&next, RUN_TOKEN, TOKEN, after.version())
+        .await
+        .unwrap();
+    assert!(matches!(again, SecretWrite::Applied(_)));
+    let restarted = vault_over(store.clone(), keys);
+    let stored = store
+        .get_secret(holder.id(), RUN_TOKEN)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(open(&restarted, &stored).await.unwrap(), TOKEN);
+}
+
+#[tokio::test]
+async fn a_reset_with_a_stale_holder_or_a_missing_one_changes_nothing() {
+    let (store, keys, vault, holder) = holding_one().await;
+    let old = current_vault(&store).await;
+    let entries = keys.keys();
+    let current = store.get(holder.id()).await.unwrap().unwrap();
+    let next = current.secret_changed(Timestamp::from_millis(9));
+
+    let stale = vault.reset(&[(next, Version::INITIAL)]).await.unwrap();
+    assert!(stale.is_none());
+    let left_out = vault.reset(&[]).await.unwrap();
+    assert!(left_out.is_none(), "a holder not named stays whole");
+    assert!(store.has_any_secret().await.unwrap());
+    assert_eq!(current_vault(&store).await, old);
+    assert_eq!(keys.keys(), entries, "the keys made for them are gone");
+    let still = store.get(holder.id()).await.unwrap().unwrap();
+    assert_eq!(still.version(), current.version());
+}
+
+#[tokio::test]
+async fn a_reset_that_cannot_store_its_key_changes_nothing() {
+    let (store, _, _, holder) = holding_one().await;
+    let old = current_vault(&store).await;
+    let current = store.get(holder.id()).await.unwrap().unwrap();
+    let down = vault_over(store.clone(), Arc::new(FailingSecretStore));
+    let next = current.secret_changed(Timestamp::from_millis(9));
+    let error = down.reset(&[(next, current.version())]).await.unwrap_err();
+    assert_eq!(error.code(), "secret-store-failed");
+    assert!(store.has_any_secret().await.unwrap());
+    assert_eq!(current_vault(&store).await, old);
+}
+
+#[tokio::test]
+async fn a_reset_repairs_a_database_whose_key_is_not_on_this_machine() {
+    let (store, _, _, holder) = holding_one().await;
+    let empty_keys = Arc::new(MemorySecretStore::new());
+    let elsewhere = vault_over(store.clone(), empty_keys.clone());
+    assert_eq!(elsewhere.status().await.unwrap(), VaultStatus::KeyMissing);
+    let current = store.get(holder.id()).await.unwrap().unwrap();
+    let next = current.secret_changed(Timestamp::from_millis(9));
+    elsewhere
+        .reset(&[(next, current.version())])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(elsewhere.status().await.unwrap(), VaultStatus::Ready);
+    assert_eq!(empty_keys.keys().len(), 1);
+    assert!(seal(&elsewhere).await.is_ok());
+}
+
+#[test]
+fn only_a_key_store_that_does_not_answer_leaves_the_key_unknown() {
+    for (status, present) in [
+        (VaultStatus::Empty, Some(true)),
+        (VaultStatus::Ready, Some(true)),
+        (VaultStatus::KeyWrong, Some(true)),
+        (VaultStatus::KeyMissing, Some(false)),
+        (VaultStatus::VaultMissing, Some(false)),
+        (VaultStatus::Locked, None),
+    ] {
+        assert_eq!(status.key_present(), present, "{status:?}");
+    }
 }

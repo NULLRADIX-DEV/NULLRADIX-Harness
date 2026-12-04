@@ -1152,6 +1152,7 @@
         "tags": [
           "backups"
         ],
+        "description": "The backup list and settings. A backup holds the encrypted secrets but never the data key; it stays in this machine's key store.",
         "operationId": "list_backups",
         "responses": {
           "200": {
@@ -1178,6 +1179,7 @@
         "tags": [
           "backups"
         ],
+        "description": "Takes a backup now. It holds stored tokens only as ciphertext and never the data key, which stays in this machine's key store; a backup made before tokens moved into the database holds none, so they must be entered again after a restore.",
         "operationId": "create_backup",
         "responses": {
           "201": {
@@ -1244,6 +1246,7 @@
         "tags": [
           "backups"
         ],
+        "description": "Restores a backup. The data key is not part of a backup: on another machine or profile stored tokens cannot be read until the secrets are reset and the tokens entered again (see `vaultKeyPresent` of the last restore), and a backup made before tokens moved into the database holds none.",
         "operationId": "restore_backup",
         "requestBody": {
           "content": {
@@ -9532,6 +9535,65 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/secrets/reset": {
+      "post": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "Deletes every stored token and starts a new data key, for a database whose key is gone.",
+        "operationId": "reset_secrets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretsReset"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the person in the app resets the secrets: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An account changed meanwhile, try again: `secret-reset-conflict`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The secret store did not answer: `secret-store-failed`",
             "content": {
               "application/json": {
                 "schema": {
@@ -18878,13 +18940,18 @@
         "required": [
           "status",
           "version",
-          "apiVersion"
+          "apiVersion",
+          "secrets"
         ],
         "properties": {
           "apiVersion": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "secrets": {
+            "$ref": "#/components/schemas/SecretsHealth",
+            "description": "Whether stored secrets can be read; the daemon runs either way."
           },
           "status": {
             "type": "string"
@@ -19508,6 +19575,13 @@
           },
           "source": {
             "type": "string"
+          },
+          "vaultKeyPresent": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this machine holds the data key; `null` unless restored or the store is silent."
           }
         }
       },
@@ -23370,6 +23444,66 @@
             }
           }
         }
+      },
+      "SecretsCauseDto": {
+        "type": "string",
+        "description": "Why stored secrets cannot be read or written now.",
+        "enum": [
+          "key-missing",
+          "key-wrong",
+          "vault-missing",
+          "store-unreachable"
+        ]
+      },
+      "SecretsHealth": {
+        "type": "object",
+        "description": "Whether secrets can be stored and read; no vault yet counts as ready.",
+        "required": [
+          "status",
+          "backend"
+        ],
+        "properties": {
+          "backend": {
+            "type": "string",
+            "description": "Where the data key is kept, such as `Credential Manager` or `private file`."
+          },
+          "cause": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecretsCauseDto",
+                "description": "Set while the status is `locked`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SecretsStatusDto"
+          }
+        }
+      },
+      "SecretsReset": {
+        "type": "object",
+        "description": "What a reset did.",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accounts that held a stored secret; their versions moved.",
+            "minimum": 0
+          }
+        }
+      },
+      "SecretsStatusDto": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "locked"
+        ]
       },
       "SeenNote": {
         "type": "object",

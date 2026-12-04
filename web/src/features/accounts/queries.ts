@@ -3,6 +3,7 @@ import { api, type components } from '../../shared/api/client';
 import { unwrap, unwrapEmpty } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
+import { healthKeys } from '../daemon/queries';
 
 export type Account = components['schemas']['AccountDto'];
 export type AccountList = components['schemas']['AccountList'];
@@ -118,6 +119,20 @@ export function useClearRunToken() {
         }),
       ),
     onSettled: invalidate,
+  });
+}
+
+export type SecretsHealth = components['schemas']['SecretsHealth'];
+
+// Deletes every stored token and starts a new vault; accounts and health move with it.
+export function useResetSecrets() {
+  const invalidateAccounts = useInvalidate(accountKeys.all);
+  const invalidateHealth = useInvalidate(healthKeys.all);
+  return useMutation({
+    mutationFn: async () => unwrap(await api.POST('/api/v1/secrets/reset')),
+    onSettled: async () => {
+      await Promise.all([invalidateAccounts(), invalidateHealth()]);
+    },
   });
 }
 

@@ -43,6 +43,7 @@ mod repositories;
 mod review;
 mod run_log;
 mod runs;
+mod secrets;
 mod server;
 mod session_detail;
 mod sessions;
@@ -229,6 +230,7 @@ pub use run_log::{RunLogLineDto, RunLogPage};
 pub use runs::{
     OutputLineDto, OutputStreamDto, RunDto, RunList, RunOutput, RunStatusDto, StartRun,
 };
+pub use secrets::{SecretsCauseDto, SecretsHealth, SecretsReset, SecretsStatusDto};
 pub use server::serve;
 pub use session_detail::{
     ChangeOriginDto, ChangedFileDto, ClaimSession, ContextUsageDto, DiffHunkDto, DiffLineDto,
@@ -378,6 +380,7 @@ fn account_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(accounts::update_account, accounts::delete_account))
         .routes(routes!(accounts::set_run_token, accounts::clear_run_token))
         .routes(routes!(accounts::resume_account))
+        .routes(routes!(secrets::reset_secrets))
 }
 
 fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> {
@@ -1138,6 +1141,14 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
         test_api_on(store, dir, None, Limits::default()).await
+    }
+
+    /// The test daemon on the database file of `first`, with an empty key store of its own.
+    pub(crate) async fn test_api_beside(first: &TestApi) -> TestApi {
+        let store = Store::open(&first.backups_dir.path().join("nullradix.db"))
+            .await
+            .unwrap();
+        test_api_on(store, tempfile::tempdir().unwrap(), None, Limits::default()).await
     }
 
     #[allow(

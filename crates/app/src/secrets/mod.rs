@@ -15,6 +15,9 @@ pub mod service;
 pub mod testing;
 pub mod vault;
 
+/// What a store without a name of its own is called.
+pub const UNKNOWN_BACKEND: &str = "unknown";
+
 /// A stored secret; it never shows in debug output.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretValue(String);
@@ -66,6 +69,10 @@ pub trait SecretStore: Send + Sync {
     async fn put(&self, key: &str, value: &SecretValue) -> Result<(), AppError>;
     /// Removes the secret; a missing one is no error.
     async fn delete(&self, key: &str) -> Result<(), AppError>;
+    /// Name of the place the secrets are kept in, for people to read.
+    fn backend(&self) -> &'static str {
+        UNKNOWN_BACKEND
+    }
 }
 
 /// Secret store in memory, for tests.
@@ -105,6 +112,10 @@ impl SecretStore for MemorySecretStore {
     async fn delete(&self, key: &str) -> Result<(), AppError> {
         self.entries.lock().remove(key);
         Ok(())
+    }
+
+    fn backend(&self) -> &'static str {
+        "memory"
     }
 }
 

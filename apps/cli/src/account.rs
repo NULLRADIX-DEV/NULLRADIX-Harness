@@ -7,7 +7,8 @@ use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use nullradix_api::{
     AccountDto, AccountStatusDto, CreateAccount, CreateAccountLogin, LoginCode, LoginDto,
-    LoginStateDto, StartLogin, UpdateAccount, UsageReasonDto, UsageWindowDto,
+    LoginStateDto, SecretsCauseDto, SecretsHealth, StartLogin, UpdateAccount, UsageReasonDto,
+    UsageWindowDto,
 };
 use nullradix_client::{Client, ClientError};
 
@@ -205,7 +206,32 @@ fn list(client: &Client, json: bool) -> anyhow::Result<()> {
     for account in &accounts {
         println!("{}", describe(account));
     }
+    if let Some(hint) = client
+        .health()
+        .ok()
+        .and_then(|health| secrets_hint(&health.secrets))
+    {
+        eprintln!("{hint}");
+    }
     Ok(())
+}
+
+/// What to do when stored tokens cannot be read now; none while they can.
+fn secrets_hint(secrets: &SecretsHealth) -> Option<String> {
+    let cause = match secrets.cause? {
+        SecretsCauseDto::KeyMissing => "the data key of this database is not on this machine",
+        SecretsCauseDto::KeyWrong => "the data key on this machine does not open this database",
+        SecretsCauseDto::VaultMissing => "the database holds tokens but no vault for their key",
+        SecretsCauseDto::StoreUnreachable => {
+            return Some(format!(
+                "stored tokens cannot be read: the secret store ({}) did not answer, unlock it and try again",
+                secrets.backend
+            ));
+        }
+    };
+    Some(format!(
+        "stored tokens cannot be read: {cause}; run `nullradix confirm`, then reset the secrets in Settings > Accounts and enter the tokens again"
+    ))
 }
 
 fn set(client: &Client, args: SetArgs) -> anyhow::Result<()> {
@@ -550,6 +576,42 @@ mod tests {
         let text = format!("{clear:#}");
         assert!(text.contains("cannot clear the token of max"), "{text}");
         assert!(text.contains("remove a run token"), "{text}");
+    }
+
+    fn locked(cause: Option<SecretsCauseDto>) -> SecretsHealth {
+        SecretsHealth {
+            status: if cause.is_some() {
+                nullradix_api::SecretsStatusDto::Locked
+            } else {
+                nullradix_api::SecretsStatusDto::Ready
+            },
+            cause,
+            backend: String::from("Credential Manager"),
+        }
+    }
+
+    #[test]
+    fn a_lost_data_key_names_the_cause_and_the_remedy() {
+        assert_eq!(secrets_hint(&locked(None)), None);
+        for (cause, said) in [
+            (SecretsCauseDto::KeyMissing, "not on this machine"),
+            (SecretsCauseDto::KeyWrong, "does not open this database"),
+            (SecretsCauseDto::VaultMissing, "no vault for their key"),
+        ] {
+            let text = secrets_hint(&locked(Some(cause))).unwrap();
+            assert!(text.contains(said), "{text}");
+            assert!(text.contains("nullradix confirm"), "{text}");
+            assert!(
+                text.contains("reset the secrets in Settings > Accounts"),
+                "{text}"
+            );
+        }
+        let down = secrets_hint(&locked(Some(SecretsCauseDto::StoreUnreachable))).unwrap();
+        assert!(down.contains("Credential Manager"), "{down}");
+        assert!(
+            !down.contains("reset"),
+            "a reset cannot help while the store is down: {down}"
+        );
     }
 
     #[test]

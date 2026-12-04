@@ -121,6 +121,14 @@
       "http": { "method": "DELETE", "path": "/api/v1/accounts/{{max}}?version={{version}}" }
     },
     {
+      "name": "a token may not reset the secrets",
+      "http": { "method": "POST", "path": "/api/v1/secrets/reset" }
+    },
+    {
+      "name": "an unconfirmed session may not reset the secrets",
+      "http": { "method": "POST", "path": "/api/v1/secrets/reset", "auth": "session" }
+    },
+    {
       "name": "an unconfirmed session may not remove an account",
       "http": {
         "method": "DELETE",

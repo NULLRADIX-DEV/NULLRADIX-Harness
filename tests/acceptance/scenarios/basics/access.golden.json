@@ -9,6 +9,11 @@
     "response": {
       "json": {
         "apiVersion": 1,
+        "secrets": {
+          "backend": "<SECRET_STORE>",
+          "cause": null,
+          "status": "ready"
+        },
         "status": "ok",
         "version": "<VERSION>"
       },

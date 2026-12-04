@@ -509,6 +509,53 @@
     }
   },
   {
+    "name": "a token may not reset the secrets",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/secrets/reset"
+    },
+    "response": {
+      "json": {
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "secrets",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an unconfirmed session may not reset the secrets",
+    "request": {
+      "auth": "session",
+      "method": "POST",
+      "path": "/api/v1/secrets/reset"
+    },
+    "response": {
+      "json": {
+        "code": "step-up-required",
+        "detail": "changing fields that run commands needs a confirmation: run `nullradix confirm` in a terminal and open the link, or choose Confirm changes in the tray menu, then save again",
+        "errors": [
+          {
+            "field": "secrets",
+            "message": "needs a confirmation first"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:step-up-required"
+      },
+      "status": 403
+    }
+  },
+  {
     "name": "an unconfirmed session may not remove an account",
     "request": {
       "auth": "session",

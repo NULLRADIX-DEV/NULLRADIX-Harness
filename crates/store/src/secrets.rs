@@ -1,13 +1,14 @@
 use async_trait::async_trait;
 use nullradix_app::secrets::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultRecord,
+    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::vault::{
     KeyVersion, NONCE_LEN, Sealed, SecretPurpose, VAULT_ID_LEN, VaultId,
 };
-use nullradix_app::{AppError, ChangeOp, Entity};
+use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{Account, Id, Timestamp, Version};
 use sqlx::SqliteConnection;
+use uuid::Uuid;
 
 use crate::error::database;
 use crate::{Store, StoreError, accounts, change_feed};
@@ -48,8 +49,77 @@ async fn move_account(
     }))
 }
 
+async fn record_update(
+    connection: &mut SqliteConnection,
+    next: &Account,
+) -> Result<Change, AppError> {
+    Ok(change_feed::record(
+        connection,
+        Entity::Account,
+        next.id().as_uuid(),
+        ChangeOp::Update,
+        next.updated_at(),
+    )
+    .await?)
+}
+
+async fn write_vault(
+    connection: &mut SqliteConnection,
+    record: &VaultRecord,
+) -> Result<(), AppError> {
+    let vault_id = record.vault_id.as_bytes().as_slice();
+    let key_version = i64::from(record.key_version.get());
+    let nonce = record.canary.nonce().as_slice();
+    let canary = record.canary.ciphertext();
+    let created_at = record.created_at.as_millis();
+    sqlx::query!(
+        "INSERT INTO secret_vault (id, vault_id, key_version, canary_nonce, canary, created_at)
+         VALUES (1, ?, ?, ?, ?, ?)",
+        vault_id,
+        key_version,
+        nonce,
+        canary,
+        created_at,
+    )
+    .execute(connection)
+    .await
+    .map_err(database)?;
+    Ok(())
+}
+
 fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid stored secret {what}"))
+}
+
+/// Whether `vault_id` is the vault row of the database.
+async fn is_current(
+    connection: &mut SqliteConnection,
+    vault_id: &VaultId,
+) -> Result<bool, AppError> {
+    let vault_id = vault_id.as_bytes().as_slice();
+    let found = sqlx::query_scalar!(
+        "SELECT 1 FROM secret_vault WHERE id = 1 AND vault_id = ?",
+        vault_id,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(database)?;
+    Ok(found.is_some())
+}
+
+async fn any_secret(connection: &mut SqliteConnection) -> Result<bool, AppError> {
+    let found = sqlx::query_scalar!("SELECT 1 FROM account_secrets LIMIT 1")
+        .fetch_optional(connection)
+        .await
+        .map_err(database)?;
+    Ok(found.is_some())
+}
+
+async fn holders(connection: &mut SqliteConnection) -> Result<Vec<Uuid>, AppError> {
+    sqlx::query_scalar!(r#"SELECT DISTINCT account_id AS "account_id: Uuid" FROM account_secrets"#)
+        .fetch_all(connection)
+        .await
+        .map_err(database)
 }
 
 async fn read_vault(connection: &mut SqliteConnection) -> Result<Option<VaultRecord>, AppError> {
@@ -133,6 +203,7 @@ impl SecretRepository for Store {
         next: &Account,
         purpose: SecretPurpose,
         secret: &StoredSecret,
+        vault: &VaultId,
         expected: Version,
     ) -> Result<SecretWrite, AppError> {
         let id = next.id().as_uuid();
@@ -142,6 +213,9 @@ impl SecretRepository for Store {
         let ciphertext = secret.sealed.ciphertext();
         let millis = next.updated_at().as_millis();
         let mut tx = self.begin().await?;
+        if !is_current(&mut tx, vault).await? {
+            return Ok(SecretWrite::VaultChanged);
+        }
         if let Some(refused) = move_account(&mut tx, next, expected).await? {
             return Ok(refused);
         }
@@ -162,14 +236,7 @@ impl SecretRepository for Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
-        let change = change_feed::record(
-            &mut tx,
-            Entity::Account,
-            id,
-            ChangeOp::Update,
-            next.updated_at(),
-        )
-        .await?;
+        let change = record_update(&mut tx, next).await?;
         tx.commit().await.map_err(database)?;
         Ok(SecretWrite::Applied(change))
     }
@@ -197,14 +264,7 @@ impl SecretRepository for Store {
         if removed.rows_affected() == 0 {
             return Ok(SecretWrite::Absent);
         }
-        let change = change_feed::record(
-            &mut tx,
-            Entity::Account,
-            id,
-            ChangeOp::Update,
-            next.updated_at(),
-        )
-        .await?;
+        let change = record_update(&mut tx, next).await?;
         tx.commit().await.map_err(database)?;
         Ok(SecretWrite::Applied(change))
     }
@@ -214,36 +274,63 @@ impl SecretRepository for Store {
         read_vault(&mut connection).await
     }
 
-    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultRecord, AppError> {
-        let vault_id = record.vault_id.as_bytes().as_slice();
-        let key_version = i64::from(record.key_version.get());
-        let nonce = record.canary.nonce().as_slice();
-        let canary = record.canary.ciphertext();
-        let created_at = record.created_at.as_millis();
+    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultInit, AppError> {
         let mut tx = self.begin().await?;
-        sqlx::query!(
-            "INSERT INTO secret_vault (id, vault_id, key_version, canary_nonce, canary, created_at)
-             VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-            vault_id,
-            key_version,
-            nonce,
-            canary,
-            created_at,
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(database)?;
-        let standing = read_vault(&mut tx).await?;
+        let standing = match read_vault(&mut tx).await? {
+            Some(standing) => standing,
+            None if any_secret(&mut tx).await? => return Ok(VaultInit::SecretsWithoutVault),
+            None => {
+                write_vault(&mut tx, record).await?;
+                record.clone()
+            }
+        };
         tx.commit().await.map_err(database)?;
-        standing.ok_or_else(|| AppError::from(corrupt("vault row")))
+        Ok(VaultInit::Standing(standing))
     }
 
     async fn has_any_secret(&self) -> Result<bool, AppError> {
-        let found = sqlx::query_scalar!("SELECT 1 FROM account_secrets LIMIT 1")
-            .fetch_optional(&self.reader)
+        let mut connection = self.reader.acquire().await.map_err(database)?;
+        any_secret(&mut connection).await
+    }
+
+    async fn secret_holders(&self) -> Result<Vec<Id<Account>>, AppError> {
+        let mut connection = self.reader.acquire().await.map_err(database)?;
+        let found = holders(&mut connection).await?;
+        Ok(found.into_iter().map(Id::from_uuid).collect())
+    }
+
+    async fn reset_vault(
+        &self,
+        record: &VaultRecord,
+        moving: &[(Account, Version)],
+    ) -> Result<VaultReset, AppError> {
+        let mut tx = self.begin().await?;
+        let mut changes = Vec::with_capacity(moving.len());
+        for (next, expected) in moving {
+            if move_account(&mut tx, next, *expected).await?.is_some() {
+                return Ok(VaultReset::Stale);
+            }
+            changes.push(record_update(&mut tx, next).await?);
+        }
+        let moved: Vec<Uuid> = moving.iter().map(|(next, _)| next.id().as_uuid()).collect();
+        if holders(&mut tx)
+            .await?
+            .iter()
+            .any(|holder| !moved.contains(holder))
+        {
+            return Ok(VaultReset::Stale);
+        }
+        sqlx::query!("DELETE FROM account_secrets")
+            .execute(&mut *tx)
             .await
             .map_err(database)?;
-        Ok(found.is_some())
+        sqlx::query!("DELETE FROM secret_vault")
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+        write_vault(&mut tx, record).await?;
+        tx.commit().await.map_err(database)?;
+        Ok(VaultReset::Done(changes))
     }
 
     async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
@@ -291,8 +378,18 @@ mod tests {
         )
     }
 
-    async fn store_with(account: &Account) -> Store {
+    fn vault_id() -> VaultId {
+        VaultId::new([7; VAULT_ID_LEN])
+    }
+
+    async fn store_with_vault() -> Store {
         let store = Store::in_memory().await.unwrap();
+        store.init_vault(&record(7, 1)).await.unwrap();
+        store
+    }
+
+    async fn store_with(account: &Account) -> Store {
+        let store = store_with_vault().await;
         store.insert(account).await.unwrap();
         store
     }
@@ -330,7 +427,7 @@ mod tests {
         let current = stored(store, account).await;
         let next = current.secret_changed(at(millis));
         store
-            .put_secret(&next, purpose, secret, current.version())
+            .put_secret(&next, purpose, secret, &vault_id(), current.version())
             .await
             .unwrap()
     }
@@ -609,7 +706,13 @@ mod tests {
         let feed = feed_len(&store).await;
         let next = max.secret_changed(at(6));
         let write = store
-            .put_secret(&next, RUN_TOKEN, &secret(1, 20), Version::from_stored(7))
+            .put_secret(
+                &next,
+                RUN_TOKEN,
+                &secret(1, 20),
+                &vault_id(),
+                Version::from_stored(7),
+            )
             .await
             .unwrap();
         assert_eq!(write, SecretWrite::Stale);
@@ -620,11 +723,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_account_gets_no_secret() {
-        let store = Store::in_memory().await.unwrap();
+        let store = store_with_vault().await;
         let ghost = account(99, "ghost", AccountKind::Claude);
         let next = ghost.secret_changed(at(6));
         let put = store
-            .put_secret(&next, RUN_TOKEN, &secret(1, 20), ghost.version())
+            .put_secret(
+                &next,
+                RUN_TOKEN,
+                &secret(1, 20),
+                &vault_id(),
+                ghost.version(),
+            )
             .await
             .unwrap();
         assert_eq!(put, SecretWrite::NoAccount);
@@ -644,7 +753,7 @@ mod tests {
         let too_short = secret(1, 3);
         let next = max.secret_changed(at(6));
         let write = store
-            .put_secret(&next, RUN_TOKEN, &too_short, Version::INITIAL)
+            .put_secret(&next, RUN_TOKEN, &too_short, &vault_id(), Version::INITIAL)
             .await;
         assert!(write.is_err());
         assert_eq!(rows(&store).await, 0);
@@ -715,7 +824,7 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_lists_every_reference_and_says_which_run_tokens_are_sealed() {
-        let store = Store::in_memory().await.unwrap();
+        let store = store_with_vault().await;
         let mut accounts = Vec::new();
         for (n, slug, referenced) in [
             (1, "plain", false),
@@ -777,7 +886,10 @@ mod tests {
     async fn the_vault_row_reads_back_as_written() {
         let store = Store::in_memory().await.unwrap();
         let first = record(7, 40);
-        assert_eq!(store.init_vault(&first).await.unwrap(), first);
+        assert_eq!(
+            store.init_vault(&first).await.unwrap(),
+            VaultInit::Standing(first.clone())
+        );
         assert_eq!(store.vault().await.unwrap(), Some(first));
     }
 
@@ -787,7 +899,7 @@ mod tests {
         let first = record(1, 40);
         store.init_vault(&first).await.unwrap();
         let standing = store.init_vault(&record(2, 50)).await.unwrap();
-        assert_eq!(standing, first);
+        assert_eq!(standing, VaultInit::Standing(first.clone()));
         assert_eq!(store.vault().await.unwrap(), Some(first));
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM secret_vault")
             .fetch_one(&store.writer)
@@ -832,7 +944,13 @@ mod tests {
         let kept = current.secret_changed(at(6));
         applied(
             store
-                .put_secret(&kept, RUN_TOKEN, &secret(2, 20), current.version())
+                .put_secret(
+                    &kept,
+                    RUN_TOKEN,
+                    &secret(2, 20),
+                    &vault_id(),
+                    current.version(),
+                )
                 .await
                 .unwrap(),
         );
@@ -840,7 +958,13 @@ mod tests {
         assert_eq!(current.token_ref(), Some("account-token/x"));
         let next = current.secret_changed(at(7)).without_token_ref();
         let write = store
-            .put_secret(&next, RUN_TOKEN, &secret(1, 20), current.version())
+            .put_secret(
+                &next,
+                RUN_TOKEN,
+                &secret(1, 20),
+                &vault_id(),
+                current.version(),
+            )
             .await
             .unwrap();
         applied(write);
@@ -868,7 +992,13 @@ mod tests {
         let current = pointed(&store, &base).await;
         let next = current.secret_changed(at(7)).without_token_ref();
         let stale = store
-            .put_secret(&next, RUN_TOKEN, &secret(1, 20), base.version())
+            .put_secret(
+                &next,
+                RUN_TOKEN,
+                &secret(1, 20),
+                &vault_id(),
+                base.version(),
+            )
             .await
             .unwrap();
         assert_eq!(stale, SecretWrite::Stale);
@@ -877,5 +1007,148 @@ mod tests {
             Some("account-token/x")
         );
         assert_eq!(rows(&store).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_put_sealed_for_another_vault_is_refused_and_writes_nothing() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        let feed = feed_len(&store).await;
+        let next = max.secret_changed(at(6));
+        let other = VaultId::new([9; VAULT_ID_LEN]);
+        let write = store
+            .put_secret(&next, RUN_TOKEN, &secret(1, 20), &other, Version::INITIAL)
+            .await
+            .unwrap();
+        assert_eq!(write, SecretWrite::VaultChanged);
+        assert_eq!(rows(&store).await, 0);
+        assert_eq!(version_of(&store, &max).await, Version::INITIAL);
+        assert_eq!(feed_len(&store).await, feed);
+    }
+
+    #[tokio::test]
+    async fn a_put_without_any_vault_row_is_refused() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = Store::in_memory().await.unwrap();
+        store.insert(&max).await.unwrap();
+        let next = max.secret_changed(at(6));
+        let write = store
+            .put_secret(
+                &next,
+                RUN_TOKEN,
+                &secret(1, 20),
+                &vault_id(),
+                Version::INITIAL,
+            )
+            .await
+            .unwrap();
+        assert_eq!(write, SecretWrite::VaultChanged);
+        assert_eq!(rows(&store).await, 0);
+    }
+
+    #[tokio::test]
+    async fn no_first_vault_is_written_while_secrets_stand_without_one() {
+        let store = Store::in_memory().await.unwrap();
+        assert!(!refused(&store, &account_row("claude")).await);
+        assert!(!refused(&store, &secret_row(24, 20)).await);
+        let standing = store.init_vault(&record(3, 40)).await.unwrap();
+        assert_eq!(standing, VaultInit::SecretsWithoutVault);
+        assert_eq!(store.vault().await.unwrap(), None);
+        assert!(store.has_any_secret().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_reset_moves_holders_and_replaces_the_vault_in_one_transaction() {
+        let max = account(1, "max", AccountKind::Claude);
+        let other = account(2, "other", AccountKind::Claude);
+        let idle = account(3, "idle", AccountKind::Claude);
+        let store = store_with(&max).await;
+        store.insert(&other).await.unwrap();
+        store.insert(&idle).await.unwrap();
+        applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 6).await);
+        applied(put(&store, &other, API_KEY, &secret(2, 20), 6).await);
+        let feed = feed_len(&store).await;
+        let (max, other) = (stored(&store, &max).await, stored(&store, &other).await);
+        let moving = [
+            (max.secret_changed(at(9)), max.version()),
+            (other.secret_changed(at(9)), other.version()),
+        ];
+
+        let reset = store.reset_vault(&record(8, 50), &moving).await.unwrap();
+        let VaultReset::Done(changes) = reset else {
+            panic!("not done: {reset:?}");
+        };
+        assert_eq!(changes.len(), 2);
+        assert_eq!(rows(&store).await, 0);
+        assert_eq!(store.vault().await.unwrap(), Some(record(8, 50)));
+        assert_eq!(version_of(&store, &max).await, max.version().next());
+        assert_eq!(version_of(&store, &other).await, other.version().next());
+        assert_eq!(version_of(&store, &idle).await, Version::INITIAL);
+        assert_eq!(feed_len(&store).await, feed + 2);
+        assert!(!store.has_any_secret().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_reset_that_misses_a_holder_or_meets_a_stale_one_writes_nothing() {
+        let max = account(1, "max", AccountKind::Claude);
+        let other = account(2, "other", AccountKind::Claude);
+        let store = store_with(&max).await;
+        store.insert(&other).await.unwrap();
+        applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 6).await);
+        applied(put(&store, &other, RUN_TOKEN, &secret(2, 20), 6).await);
+        let feed = feed_len(&store).await;
+        let (max, other) = (stored(&store, &max).await, stored(&store, &other).await);
+
+        let missing = [(max.secret_changed(at(9)), max.version())];
+        let outcome = store.reset_vault(&record(8, 50), &missing).await.unwrap();
+        assert_eq!(outcome, VaultReset::Stale);
+        let stale = [
+            (max.secret_changed(at(9)), max.version()),
+            (other.secret_changed(at(9)), Version::from_stored(40)),
+        ];
+        let outcome = store.reset_vault(&record(8, 50), &stale).await.unwrap();
+        assert_eq!(outcome, VaultReset::Stale);
+        assert_eq!(rows(&store).await, 2);
+        assert_eq!(store.vault().await.unwrap(), Some(record(7, 1)));
+        assert_eq!(version_of(&store, &max).await, max.version());
+        assert_eq!(feed_len(&store).await, feed);
+    }
+
+    #[tokio::test]
+    async fn a_reset_the_table_refuses_leaves_everything_as_it_was() {
+        let max = account(1, "max", AccountKind::Claude);
+        let store = store_with(&max).await;
+        applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 6).await);
+        let feed = feed_len(&store).await;
+        let current = stored(&store, &max).await;
+        let mut bad = record(8, 50);
+        bad.canary = Sealed::new([8; NONCE_LEN], vec![8; 5]);
+        let moving = [(current.secret_changed(at(9)), current.version())];
+
+        assert!(store.reset_vault(&bad, &moving).await.is_err());
+        assert_eq!(rows(&store).await, 1);
+        assert_eq!(store.vault().await.unwrap(), Some(record(7, 1)));
+        assert_eq!(version_of(&store, &max).await, current.version());
+        assert_eq!(feed_len(&store).await, feed);
+    }
+
+    #[tokio::test]
+    async fn a_reset_without_holders_still_starts_the_new_vault() {
+        let store = store_with_vault().await;
+        let outcome = store.reset_vault(&record(8, 50), &[]).await.unwrap();
+        assert_eq!(outcome, VaultReset::Done(Vec::new()));
+        assert_eq!(store.vault().await.unwrap(), Some(record(8, 50)));
+    }
+
+    #[tokio::test]
+    async fn the_holders_are_the_accounts_with_a_secret_each_listed_once() {
+        let max = account(1, "max", AccountKind::Claude);
+        let other = account(2, "other", AccountKind::Claude);
+        let store = store_with(&max).await;
+        store.insert(&other).await.unwrap();
+        assert_eq!(store.secret_holders().await.unwrap(), Vec::new());
+        applied(put(&store, &max, RUN_TOKEN, &secret(1, 20), 6).await);
+        applied(put(&store, &max, API_KEY, &secret(1, 20), 7).await);
+        assert_eq!(store.secret_holders().await.unwrap(), vec![max.id()]);
     }
 }

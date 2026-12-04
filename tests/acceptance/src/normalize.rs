@@ -163,6 +163,8 @@ impl Normalizer {
                 *field = Value::from(0);
             } else if key == "version" && field.is_string() {
                 *field = Value::from("<VERSION>");
+            } else if key == "backend" && field.is_string() {
+                *field = Value::from("<SECRET_STORE>");
             } else {
                 self.value(field);
             }
@@ -215,6 +217,7 @@ mod tests {
             "createdAt": 17,
             "pid": 4242,
             "version": "0.1.0",
+            "backend": "Credential Manager",
             "rows": 2,
             "cwd": format!("{}/work", home.to_string_lossy().replace('\\', "/")),
             "code": "a".repeat(64),
@@ -229,6 +232,7 @@ mod tests {
                 "createdAt": "<TIME>",
                 "pid": 0,
                 "version": "<VERSION>",
+                "backend": "<SECRET_STORE>",
                 "rows": 2,
                 "cwd": "<HOME>/work",
                 "code": "<SECRET>",

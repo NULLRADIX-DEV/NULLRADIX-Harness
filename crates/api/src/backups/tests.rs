@@ -3,8 +3,11 @@ use axum::http::Request;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use nullradix_app::backups::{LastRestore, RestoreOutcome};
+use nullradix_domain::Timestamp;
+
 use crate::tests::{
-    TestApi, as_person, bearer, in_run, in_session, open_session, send,
+    TestApi, as_person, bearer, in_run, in_session, open_session, send, test_api_beside,
     test_api_on_disk as test_api,
 };
 
@@ -333,4 +336,87 @@ async fn stopping_the_daemon_drops_a_waiting_restore() {
         202
     );
     assert_eq!(api.backups.take_restore().await.unwrap(), None);
+}
+
+const TOKEN: &str = "sk-ant-oat01-never-in-a-backup";
+
+async fn with_a_token(api: &TestApi) {
+    let (_, created) = call(
+        api,
+        Request::post("/api/v1/accounts"),
+        Some(json!({ "name": "Max" })),
+    )
+    .await;
+    let id = created["id"].as_str().unwrap();
+    let cookie = confirmed(api).await;
+    let (status, json) = as_cookie(
+        api,
+        &cookie,
+        Request::put(format!("/api/v1/accounts/{id}/run-token")),
+        &json!({ "token": TOKEN, "version": 1 }),
+    )
+    .await;
+    assert_eq!(status, 200, "{json}");
+}
+
+fn restore_of(outcome: RestoreOutcome) -> LastRestore {
+    LastRestore {
+        at: Timestamp::from_millis(5),
+        source: String::from("nullradix-20261204-101500-000-manual.db"),
+        outcome,
+        detail: String::from("restored"),
+        safety: None,
+    }
+}
+
+#[tokio::test]
+async fn a_backup_holds_the_token_only_as_ciphertext() {
+    let api = test_api().await;
+    with_a_token(&api).await;
+    let name = made(&api).await;
+    let bytes = std::fs::read(api.backups_dir.path().join("backups").join(&name)).unwrap();
+    assert!(bytes.starts_with(b"SQLite format 3\0"));
+    let holds = |needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
+    assert!(holds(b"Max"), "the copy holds the account");
+    assert!(!holds(TOKEN.as_bytes()), "no plaintext token in the copy");
+    assert!(!holds(b"sk-ant-oat01"), "no token prefix in the copy");
+}
+
+#[tokio::test]
+async fn the_last_restore_says_whether_this_machine_holds_the_data_key() {
+    let api = test_api().await;
+    with_a_token(&api).await;
+    let (_, before) = call(&api, Request::get("/api/v1/backups"), None).await;
+    assert_eq!(before["lastRestore"], Value::Null);
+    api.backups
+        .record_restore(&restore_of(RestoreOutcome::Restored))
+        .await
+        .unwrap();
+
+    let (_, same) = call(&api, Request::get("/api/v1/backups"), None).await;
+    assert_eq!(same["lastRestore"]["vaultKeyPresent"], true);
+
+    let copied = test_api_beside(&api).await;
+    let (_, empty) = call(&copied, Request::get("/api/v1/backups"), None).await;
+    assert_eq!(empty["lastRestore"]["outcome"], "restored");
+    assert_eq!(empty["lastRestore"]["vaultKeyPresent"], false);
+}
+
+#[tokio::test]
+async fn a_restore_without_a_vault_has_no_key_to_miss_and_a_refused_one_says_nothing() {
+    let api = test_api().await;
+    api.backups
+        .record_restore(&restore_of(RestoreOutcome::Restored))
+        .await
+        .unwrap();
+    let (_, none) = call(&api, Request::get("/api/v1/backups"), None).await;
+    assert_eq!(none["lastRestore"]["vaultKeyPresent"], true);
+
+    api.backups
+        .record_restore(&restore_of(RestoreOutcome::Refused))
+        .await
+        .unwrap();
+    let (_, listed) = call(&api, Request::get("/api/v1/backups"), None).await;
+    assert_eq!(listed["lastRestore"]["outcome"], "refused");
+    assert_eq!(listed["lastRestore"]["vaultKeyPresent"], Value::Null);
 }

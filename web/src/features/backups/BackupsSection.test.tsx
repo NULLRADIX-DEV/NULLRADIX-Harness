@@ -1,9 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
-import { sizeText } from './BackupsSection';
+import { KEY_MISSING_AFTER_RESTORE, KEY_NOT_IN_BACKUPS, sizeText } from './BackupsSection';
 import type { Backups } from './queries';
 
 const LIST = 'GET /api/v1/backups';
@@ -117,6 +117,36 @@ describe('BackupsSection', () => {
     };
     await vi.advanceTimersByTimeAsync(1000);
     expect(await panel.findByText(/The replaced database is kept as/)).toBeInTheDocument();
+  });
+
+  it('says before a restore that the data key is not part of a backup', async () => {
+    fakeApi({ [LIST]: () => json(200, overview()) });
+    renderApp('/settings#backups');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: `Restore ${NAME}` }));
+    const confirm = within(screen.getByRole('group', { name: `Restore ${NAME}` }));
+    expect(confirm.getByText(KEY_NOT_IN_BACKUPS)).toBeInTheDocument();
+    expect(confirm.getByText(/boards, tickets, settings and browser sessions/)).toBeInTheDocument();
+  });
+
+  it('warns after a restore only when this machine lacks the data key', async () => {
+    const restored = {
+      at: 1_764_411_300_123,
+      source: NAME,
+      outcome: 'restored' as const,
+      detail: 'restored',
+      safety: null,
+    };
+    let lastRestore: NonNullable<Backups['lastRestore']> = { ...restored, vaultKeyPresent: true };
+    fakeApi({ [LIST]: () => json(200, overview({ lastRestore })) });
+    renderApp('/settings#backups');
+    const panel = await section();
+    expect(await panel.findByText(/Restored/)).toBeInTheDocument();
+    expect(panel.queryByText(new RegExp(KEY_MISSING_AFTER_RESTORE))).not.toBeInTheDocument();
+    cleanup();
+    lastRestore = { ...restored, vaultKeyPresent: false };
+    renderApp('/settings#backups');
+    expect(await screen.findByText(new RegExp(KEY_MISSING_AFTER_RESTORE))).toBeInTheDocument();
   });
 
   it('tells how to confirm when the session needs a step-up', async () => {

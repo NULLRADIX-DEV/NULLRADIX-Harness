@@ -236,10 +236,11 @@ function RestoreConfirm({
     <div className="backup-confirm" role="group" aria-label={`Restore ${backup.name}`}>
       <p>
         <strong>This replaces the whole database</strong> with the backup from{' '}
-        {whenText(backup.createdAt)}: boards, tickets, settings, tokens and browser sessions go back
-        to that moment, and what changed since then is gone. Runs must have ended. A backup of the
-        current database is taken first, and the dispatcher stays off afterwards.
+        {whenText(backup.createdAt)}: boards, tickets, settings and browser sessions go back to that
+        moment, and what changed since then is gone. Runs must have ended. A backup of the current
+        database is taken first, and the dispatcher stays off afterwards.
       </p>
+      <p className="muted">{KEY_NOT_IN_BACKUPS}</p>
       <label className="field">
         <span>
           Type <code>{backup.name}</code> to confirm
@@ -297,6 +298,12 @@ function DeleteConfirm({ backup, onDone }: { backup: Backup; onDone: () => void 
   );
 }
 
+export const KEY_NOT_IN_BACKUPS =
+  'Stored tokens come back encrypted, but the data key is not part of a backup. On another machine or profile, and for a backup from before tokens moved into the database, enter the tokens again.';
+
+export const KEY_MISSING_AFTER_RESTORE =
+  'This machine does not hold the data key of the restored database, so its stored tokens cannot be read. Reset the secrets in Settings > Accounts, then enter the tokens again.';
+
 function LastRestoreNote({ backups }: { backups: Backups }) {
   const last = backups.lastRestore;
   if (!last) return null;
@@ -309,6 +316,7 @@ function LastRestoreNote({ backups }: { backups: Backups }) {
     <p className={last.outcome === 'restored' ? 'muted' : 'form-error'}>
       {outcome} on {whenText(last.at)}: {last.detail}
       {last.safety ? `. The replaced database is kept as the backup ${last.safety}.` : ''}
+      {last.vaultKeyPresent === false && <> {KEY_MISSING_AFTER_RESTORE}</>}
     </p>
   );
 }

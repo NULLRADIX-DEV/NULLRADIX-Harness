@@ -33,6 +33,26 @@ pub enum SecretWrite {
     Stale,
     /// There is no such account; nothing was written.
     NoAccount,
+    /// The vault that sealed the secret was replaced meanwhile; nothing was written.
+    VaultChanged,
+}
+
+/// How writing the first vault row ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VaultInit {
+    /// The row that stands: the one just written, or the one another writer was first with.
+    Standing(VaultRecord),
+    /// There is no vault row but secrets are stored; no key may be made for them.
+    SecretsWithoutVault,
+}
+
+/// How replacing the vault ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VaultReset {
+    /// Every secret is gone, the vault is replaced and each holder moved to its next state.
+    Done(Vec<Change>),
+    /// A holder changed, was removed or appeared meanwhile; nothing was written.
+    Stale,
 }
 
 /// An account whose run token is still referenced in the platform secret store.
@@ -58,12 +78,13 @@ pub trait SecretRepository: Send + Sync {
         purpose: SecretPurpose,
     ) -> Result<bool, AppError>;
 
-    /// Stores the secret and moves the row to `next` (token reference too) at version `expected`.
+    /// Stores the secret and moves the row to `next`, only while `vault` is still the vault.
     async fn put_secret(
         &self,
         next: &Account,
         purpose: SecretPurpose,
         secret: &StoredSecret,
+        vault: &VaultId,
         expected: Version,
     ) -> Result<SecretWrite, AppError>;
 
@@ -78,11 +99,21 @@ pub trait SecretRepository: Send + Sync {
     /// The vault row, none before the first secret.
     async fn vault(&self) -> Result<Option<VaultRecord>, AppError>;
 
-    /// Writes the vault row unless there is one; returns the row that stands.
-    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultRecord, AppError>;
+    /// Writes the vault row unless there is one or secrets are stored without one.
+    async fn init_vault(&self, record: &VaultRecord) -> Result<VaultInit, AppError>;
 
     /// Whether any account holds a sealed secret.
     async fn has_any_secret(&self) -> Result<bool, AppError>;
+
+    /// The accounts that hold a sealed secret, in no order.
+    async fn secret_holders(&self) -> Result<Vec<Id<Account>>, AppError>;
+
+    /// Deletes every secret, replaces the vault and moves the holders in one transaction.
+    async fn reset_vault(
+        &self,
+        record: &VaultRecord,
+        holders: &[(Account, Version)],
+    ) -> Result<VaultReset, AppError>;
 
     /// Every account with a token reference, and whether its run token is sealed already.
     async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError>;
