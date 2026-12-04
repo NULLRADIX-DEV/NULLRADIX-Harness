@@ -9560,7 +9560,7 @@ impl Fixture {
     }
 }
 
-/// A call waiting for the lock has no event, so a bound shows it does not end; it ends within it.
+/// A wait for the lock has no event; without the lock the call would end well within this bound.
 async fn assert_waits_for_the_pass<T>(person: &mut tokio::task::JoinHandle<T>) {
     let ended = tokio::time::timeout(std::time::Duration::from_secs(1), person).await;
     assert!(ended.is_err(), "the person must wait for the pass");
