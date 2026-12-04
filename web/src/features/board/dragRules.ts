@@ -27,8 +27,7 @@ export function startsRun(status: TicketStatus): boolean {
   return RUN_COLUMNS.includes(status);
 }
 
-// The next column in a direction that takes the card, or null at the edge. A step never stops in
-// a column that starts a run: a person starts one by an explicit target, not on the way.
+// The next column in a direction that takes the card; it never stops in a run column.
 export function stepTarget(card: Dragged, direction: 1 | -1): Column | null {
   const from = COLUMNS.indexOf(card.column);
   for (let at = from + direction; at >= 0 && at < COLUMNS.length; at += direction) {
@@ -39,8 +38,7 @@ export function stepTarget(card: Dragged, direction: 1 | -1): Column | null {
   return null;
 }
 
-// What a move says, and whether an Undo would be right: moving back into a run column, or
-// out of one, would start a run again or leave the one that started going.
+// What a move says; no Undo into or out of a run column, it would start or leave a run.
 export function movedToast(
   key: string,
   status: TicketStatus,

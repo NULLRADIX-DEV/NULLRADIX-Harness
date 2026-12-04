@@ -8,8 +8,7 @@ import type { Board } from '../boards/queries';
 import { createProblem } from './messages';
 import { LABELS_UNREADABLE, useReadAutoLabels } from './useAutoLabels';
 
-// Done and not-needed need acceptance or a person; waiting follows from dependencies, and a ticket
-// in a run column has a run, so a new one is never created there.
+// Only where a ticket can start: not Waiting, the run columns, Done or Not needed.
 const CREATABLE: ReadonlySet<Column> = new Set(['backlog', 'planned']);
 
 export function canQuickAdd(column: Column): column is Column & TicketStatus {
