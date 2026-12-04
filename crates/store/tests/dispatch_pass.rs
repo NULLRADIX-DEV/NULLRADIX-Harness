@@ -9514,30 +9514,113 @@ async fn a_paused_dispatcher_refuses_a_person_start() {
 #[tokio::test]
 async fn the_pass_and_a_person_start_the_same_ticket_once() {
     let f = fixture().await;
-    f.enable().await;
+    f.with_free_accounts().await;
     let key = f.ready("Both want it", &["auto"]).await;
-    // the pass holds the ticket while git creates its worktree
-    let gate = Arc::new(Notify::new());
-    *f.machine.hold_create.lock().unwrap() = Some(gate.clone());
-    let pass = tokio::spawn({
-        let pass = f.dispatcher.pass.clone();
-        async move { pass.run().await }
-    });
-    f.machine.create_entered.notified().await;
-    let person = tokio::spawn({
+    // the pass is held before it claims the ticket: only the lock keeps the person out
+    let (pass, gate) = f.pass_held_before_its_claim().await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Planned);
+    let mut person = tokio::spawn({
         let service = f.dispatcher.service.clone();
         let key = key.clone();
         async move { service.start_work(&key).await }
     });
-    for _ in 0..20 {
-        tokio::task::yield_now().await;
-    }
-    assert!(!person.is_finished(), "the person waits for the pass");
+    assert_waits_for_the_pass(&mut person).await;
+    assert!(f.started_cwds().is_empty());
     gate.notify_one();
     let report = pass.await.unwrap();
     assert_eq!(report.started, [key.clone()], "{report:?}");
     let error = person.await.unwrap().unwrap_err();
     assert_eq!(error.code(), "work-not-ready");
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+impl Fixture {
+    /// Two accounts with room: with one only, the usage is not read when an account is picked.
+    async fn with_free_accounts(&self) {
+        for account in self.with_accounts(&["Max", "Pro"]).await {
+            self.limits.set(account.id(), 10, 10, Fixture::resets_in(4));
+        }
+    }
+
+    /// A pass held at its usage reading, which comes before it claims or starts anything.
+    async fn pass_held_before_its_claim(
+        &self,
+    ) -> (
+        tokio::task::JoinHandle<nullradix_app::dispatch::pass::PassReport>,
+        Arc<Notify>,
+    ) {
+        let gate = Arc::new(Notify::new());
+        *self.limits.hold.lock().unwrap() = Some(gate.clone());
+        let pass = tokio::spawn({
+            let pass = self.dispatcher.pass.clone();
+            async move { pass.run().await }
+        });
+        self.limits.entered.notified().await;
+        (pass, gate)
+    }
+}
+
+/// A wait for the lock has no event; without the lock the call would end well within this bound.
+async fn assert_waits_for_the_pass<T>(person: &mut tokio::task::JoinHandle<T>) {
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(1), person).await;
+    assert!(ended.is_err(), "the person must wait for the pass");
+}
+
+#[tokio::test]
+async fn the_pass_and_a_move_into_in_progress_start_the_ticket_once() {
+    let f = fixture().await;
+    f.with_free_accounts().await;
+    let key = f.ready("Both want it", &["auto"]).await;
+    let (pass, gate) = f.pass_held_before_its_claim().await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Planned);
+    let mut person = tokio::spawn({
+        let service = f.dispatcher.service.clone();
+        let (key, actor) = (key.clone(), f.person.clone());
+        async move {
+            service
+                .move_by_person(&key, TicketStatus::InProgress, None, &actor)
+                .await
+        }
+    });
+    assert_waits_for_the_pass(&mut person).await;
+    assert!(f.started_cwds().is_empty());
+    gate.notify_one();
+    let report = pass.await.unwrap();
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    // the ticket is in progress under a run: the move is refused, not a second start
+    let error = person.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "ticket-run-under-way");
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+#[tokio::test]
+async fn the_pass_and_a_move_into_in_planning_plan_the_ticket_once() {
+    let f = fixture().await;
+    f.with_free_accounts().await;
+    f.auto_planning(5).await;
+    // the first pass sets the clock of the automation; only newer tickets are taken up
+    assert!(f.dispatcher.pass.run().await.planned.is_empty());
+    f.advance(1);
+    let key = f.unplanned("Plan me", None).await;
+    let (pass, gate) = f.pass_held_before_its_claim().await;
+    assert_eq!(f.record(&key).await.planning_claim, None);
+    let mut person = tokio::spawn({
+        let service = f.dispatcher.service.clone();
+        let (key, actor) = (key.clone(), f.person.clone());
+        async move {
+            service
+                .move_by_person(&key, TicketStatus::InPlanning, None, &actor)
+                .await
+        }
+    });
+    assert_waits_for_the_pass(&mut person).await;
+    assert!(f.plan_runs(&key).await.is_empty());
+    gate.notify_one();
+    let report = pass.await.unwrap();
+    assert_eq!(report.planned, [key.clone()], "{report:?}");
+    let error = person.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "ticket-run-under-way");
+    assert_eq!(f.plan_runs(&key).await.len(), 1);
     assert_eq!(f.started_cwds().len(), 1);
 }
 
@@ -9959,7 +10042,14 @@ async fn a_plan_run_that_asks_a_question_returns_the_ticket_it_left_in_planning(
     f.dispatcher.pass.run().await;
     assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Question));
     assert_eq!(f.record(&key).await.status, TicketStatus::Backlog);
-    assert_eq!(f.marked(&key, SystemMarker::PlanEmpty).await.len(), 1);
+    // the marker only tells the run's comment apart; the text must not call a question empty
+    let bodies = f.marked(&key, SystemMarker::PlanEmpty).await;
+    assert_eq!(
+        bodies,
+        [format!(
+            "[dispatch] question: planning asked question ARC-Q0001.\nARC-0001 goes back to backlog.\n\nRun: {run}"
+        )]
+    );
 }
 
 #[tokio::test]
@@ -9991,4 +10081,270 @@ async fn a_manual_ticket_started_by_a_move_is_merged() {
     let report = f.dispatcher.pass.run().await;
     assert!(report.errors.is_empty(), "{report:?}");
     assert_eq!(f.jobs_of(&key).await.len(), 1, "{report:?}");
+}
+
+#[tokio::test]
+async fn a_merge_under_way_refuses_a_move_that_starts_a_run() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    // the conflict waits for a session the paused dispatcher may not start; the run is settled
+    f.dispatcher
+        .service
+        .pause(nullradix_app::dispatch::control::PauseFor::Minutes(15))
+        .await
+        .unwrap();
+    f.conflict_in(&["a.rs"]);
+    f.dispatcher.pass.run().await;
+    f.dispatcher.service.resume().await.unwrap();
+    assert!(f.job(&key).await.phase.active());
+    assert!(f.active_runs().await.is_empty());
+    for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+        let before = f.record(&key).await;
+        let error = f.move_by_person(&key, to).await.unwrap_err();
+        assert_eq!(error.code(), "ticket-run-under-way", "{to:?}");
+        assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+        assert!(error.message().contains("a merge under way"), "{error:?}");
+        assert_eq!(f.record(&key).await, before, "{to:?}");
+    }
+    assert!(f.plan_runs(&key).await.is_empty());
+    // the work run of the finished ticket is the only one that started
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+#[tokio::test]
+async fn a_setup_under_way_refuses_a_move_that_starts_a_run() {
+    let f = fixture().await;
+    f.configure(|config| {
+        setup_config(config);
+        config.enabled = false;
+    })
+    .await;
+    let gate = Arc::new(Notify::new());
+    *f.setup.release.lock().unwrap() = Some(gate.clone());
+    let key = f.ready("Build", &["manual"]).await;
+    let started = f.dispatcher.service.start_work(&key).await.unwrap();
+    assert_eq!(
+        started,
+        nullradix_app::dispatch::control::WorkStart::SettingUp
+    );
+    f.setup.entered.notified().await;
+    assert!(f.dispatcher.starter.launching_keys().contains(&key));
+    for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+        let before = f.record(&key).await;
+        let error = f.move_by_person(&key, to).await.unwrap_err();
+        assert_eq!(error.code(), "ticket-run-under-way", "{to:?}");
+        assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+        assert!(
+            error.message().contains("a setup or checks under way"),
+            "{error:?}"
+        );
+        assert_eq!(f.record(&key).await, before, "{to:?}");
+    }
+    assert!(f.plan_runs(&key).await.is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    // the refused moves started nothing: the one run is the one the setup was for
+    assert_eq!(f.started_cwds().len(), 1);
+    assert_eq!(f.active_runs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn checks_under_way_refuse_a_move_that_starts_a_run() {
+    let f = fixture().await;
+    f.configure(|config| {
+        config.autopilot.enabled = true;
+        config.checks = vec![check_step("cargo test", true)];
+    })
+    .await;
+    f.enable().await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let key = f.start_tickets(1).await.remove(0);
+    f.agent_changes(&key, "done", None).await;
+    f.finish_run(&key).await;
+    f.dispatcher.pass.run().await;
+    f.checks.entered.notified().await;
+    assert!(f.dispatcher.starter.launching_keys().contains(&key));
+    for to in [TicketStatus::InPlanning, TicketStatus::InProgress] {
+        let before = f.record(&key).await;
+        let error = f.move_by_person(&key, to).await.unwrap_err();
+        assert_eq!(error.code(), "ticket-run-under-way", "{to:?}");
+        assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+        // the run waits for its checks, so it is not evaluated yet
+        assert!(
+            error
+                .message()
+                .contains("a work run that is not evaluated yet"),
+            "{error:?}"
+        );
+        assert_eq!(f.record(&key).await, before, "{to:?}");
+    }
+    assert!(f.plan_runs(&key).await.is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    assert_eq!(f.started_cwds().len(), 1);
+}
+
+#[tokio::test]
+async fn a_person_start_that_fails_after_the_claim_counts_as_an_attempt_like_the_dispatchers() {
+    let f = fixture().await;
+    f.machine.fail_create.store(true, Ordering::SeqCst);
+    let key = f.ready("Build", &["manual"]).await;
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "work-start-failed");
+    let after_first = f.record(&key).await;
+    assert_eq!(after_first.assignee, None, "the claim was given back");
+    assert_eq!(after_first.status, TicketStatus::Planned);
+    // the comment is the one the dispatcher writes for a failed start, and it is the count
+    assert_eq!(
+        f.abort_bodies(&key).await,
+        [
+            "[dispatch] abort: attempt 1/2: the worker could not be started: git is broken.\nThe ticket goes back to planned."
+        ]
+    );
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "work-start-failed");
+    let last = f.record(&key).await;
+    assert_eq!(last.status, TicketStatus::Blocked);
+    assert_eq!(last.assignee, None);
+    assert_eq!(
+        last.blocked_reason.as_deref(),
+        Some("Automatic implementation aborted 2 times - please look at it")
+    );
+    let bodies = f.abort_bodies(&key).await;
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert!(bodies[1].contains("attempt 2/2"), "{bodies:?}");
+    assert!(
+        bodies[1].contains("the ticket goes to blocked."),
+        "{bodies:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_move_into_in_progress_that_fails_after_the_claim_counts_an_attempt_and_stays_put() {
+    let f = fixture().await;
+    f.machine.fail_create.store(true, Ordering::SeqCst);
+    let key = f.ready("Build", &["manual"]).await;
+    let error = f
+        .move_by_person(&key, TicketStatus::InProgress)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "work-start-failed");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.assignee, None);
+    assert_eq!(
+        f.abort_bodies(&key).await,
+        [
+            "[dispatch] abort: attempt 1/2: the worker could not be started: git is broken.\nThe ticket goes back to planned."
+        ]
+    );
+}
+
+impl Fixture {
+    /// Two accounts, both full: the first by its five hours, the second by its week.
+    async fn with_no_account_free(&self) -> Vec<Account> {
+        let accounts = self.with_accounts(&["Max", "Pro"]).await;
+        self.limits
+            .set(accounts[0].id(), 95, 10, Fixture::resets_in(3));
+        self.limits
+            .set(accounts[1].id(), 20, 91, Fixture::resets_in(5));
+        accounts
+    }
+
+    /// Room on both accounts again.
+    fn free_the_accounts(&self, accounts: &[Account]) {
+        for account in accounts {
+            self.limits.set(account.id(), 10, 10, Fixture::resets_in(4));
+        }
+    }
+}
+
+/// What a start says when no account is free: one text, the reason of the account choice.
+fn assert_no_account_free(error: &AppError) {
+    assert_eq!(error.code(), "dispatch-no-account");
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+    let message = error.message();
+    assert!(
+        message.starts_with("no account free (default: disabled; max: full"),
+        "{message}"
+    );
+    assert!(!message.contains("Claude account"), "{message}");
+}
+
+#[tokio::test]
+async fn a_plan_start_with_no_account_free_says_so_once_and_leaves_the_ticket() {
+    let f = fixture().await;
+    f.with_no_account_free().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    let before = f.record(&key).await;
+    let error = f.dispatcher.service.start_planning(&key).await.unwrap_err();
+    assert_no_account_free(&error);
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.plan_runs(&key).await.is_empty());
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn a_move_into_in_planning_with_no_account_free_says_so_and_moves_nothing() {
+    let f = fixture().await;
+    f.with_no_account_free().await;
+    let key = f.unplanned_with("Plan me", None, &["manual"]).await;
+    let before = f.record(&key).await;
+    let error = f
+        .move_by_person(&key, TicketStatus::InPlanning)
+        .await
+        .unwrap_err();
+    assert_no_account_free(&error);
+    assert_eq!(f.record(&key).await, before);
+    assert!(f.plan_runs(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn automatic_planning_with_no_account_free_waits_without_pausing_itself() {
+    let f = fixture().await;
+    let accounts = f.with_no_account_free().await;
+    f.auto_planning(5).await;
+    assert!(f.dispatcher.pass.run().await.planned.is_empty());
+    f.advance(1);
+    let key = f.unplanned("Plan me", None).await;
+    let report = f.dispatcher.pass.run().await;
+    // a busy account is no fault of the ticket and no environment fault: nothing is marked
+    assert!(
+        report.planned.is_empty() && report.errors.is_empty(),
+        "{report:?}"
+    );
+    assert!(f.plan_runs(&key).await.is_empty());
+    f.free_the_accounts(&accounts);
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.planned, [key], "{report:?}");
+}
+
+#[tokio::test]
+async fn a_research_start_with_no_account_free_says_so() {
+    let f = fixture().await;
+    f.with_no_account_free().await;
+    let key = f.open_question("Which database?").await;
+    let error = f.dispatcher.service.start_research(&key).await.unwrap_err();
+    assert_no_account_free(&error);
+    assert!(f.research_runs(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn automatic_research_with_no_account_free_waits_without_pausing_itself() {
+    let f = fixture().await;
+    let accounts = f.with_no_account_free().await;
+    f.auto_research(5, 5).await;
+    f.dispatcher.pass.run().await;
+    f.advance(1);
+    let key = f.open_question("Which database?").await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(
+        report.research.is_empty() && report.errors.is_empty(),
+        "{report:?}"
+    );
+    let research = f.dispatcher.service.overview(None).await.unwrap().research;
+    assert_eq!(research.automation.retry_at, None);
+    f.free_the_accounts(&accounts);
+    assert_eq!(f.dispatcher.pass.run().await.research, [key]);
 }

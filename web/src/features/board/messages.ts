@@ -29,7 +29,8 @@ export const PLANNING_MESSAGES: ProblemMessages = {
   'plan-claimed': 'Another agent is planning this ticket right now.',
   'plan-no-repo':
     'Set the repository of the board of this ticket on this machine, then plan it again.',
-  'dispatch-paused': 'The dispatcher is paused or no Claude account is free. Try again later.',
+  'dispatch-paused': 'The dispatcher is paused. Resume it or wait for the pause to end.',
+  'dispatch-no-account': 'No Claude account is free right now. Try again when a limit resets.',
   'plan-worktree-busy':
     'A folder of an earlier planning is in the way. Check the folder next to the repository by hand.',
   'ticket-not-found': 'This ticket no longer exists.',

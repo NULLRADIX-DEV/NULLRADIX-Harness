@@ -97,6 +97,26 @@ describe('TicketPlanning', () => {
     expect(button).toBeEnabled();
   });
 
+  it.each([
+    ['dispatch-paused', 'The dispatcher is paused'],
+    ['dispatch-no-account', 'No Claude account is free'],
+  ])('says apart that a planning is held back by %s', async (code, text) => {
+    const { api } = server();
+    api.set(`POST ${START}`, () => problem(409, code, 'held back'));
+    renderApp('/board');
+
+    const panel = await openPlanning();
+    const button = await panel.findByRole('button', { name: 'Plan' });
+    await vi.waitFor(() => {
+      expect(button).toBeEnabled();
+    });
+    await userEvent.click(button);
+
+    const alert = await panel.findByRole('alert');
+    expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent(/paused or no/);
+  });
+
   it('offers no planning on a ticket that is worked on or done', async () => {
     server([], { status: 'in-progress', column: 'in-progress' });
     renderApp('/board');

@@ -17,7 +17,8 @@ const MESSAGES: ProblemMessages = {
   'research-running': 'A research of this question is running already.',
   'board-repo-missing':
     'Link the question to a ticket of a board with a repository, or set the repository of a board of its project.',
-  'dispatch-paused': 'The dispatcher is paused or no Claude account is free. Try again later.',
+  'dispatch-paused': 'The dispatcher is paused. Resume it or wait for the pause to end.',
+  'dispatch-no-account': 'No Claude account is free right now. Try again when a limit resets.',
   'research-worktree-busy':
     'A folder of an earlier research is in the way. Check the folder next to the repository by hand.',
   'question-ticket-unknown': 'A ticket does not exist.',
