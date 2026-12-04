@@ -41,9 +41,12 @@ function useTyped(value: string, commit: (next: string) => void): [string, (next
 export function MemoryFilters({
   filter,
   onChange,
+  onEnterList,
 }: {
   filter: MemoryFilter;
   onChange: (filter: MemoryFilter) => void;
+  // Down in the search box goes to the list; false when the list has no row to go to
+  onEnterList: () => boolean;
 }) {
   const boards = useQuery(boardsQuery());
   const search = useRef<HTMLInputElement>(null);
@@ -83,6 +86,15 @@ export function MemoryFilters({
             if (event.key === 'Escape' && q !== '') {
               event.stopPropagation();
               setQ('');
+            } else if (
+              event.key === 'ArrowDown' &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              onEnterList()
+            ) {
+              event.preventDefault();
             }
           }}
         />

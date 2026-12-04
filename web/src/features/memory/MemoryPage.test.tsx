@@ -442,16 +442,87 @@ describe('MemoryPage entry', () => {
     expect(rule).toHaveFocus();
   });
 
-  it('leaves the search alone: keys typed there do not move between rows', async () => {
-    memoryServer();
+  it('goes from the search box to the first row with Down, and letters stay in the box', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([summary(), summary({ id: OTHER_ID, title: 'Keep PRs small', kind: 'experience' })]),
+    });
     const user = userEvent.setup();
     renderApp('/memory');
 
-    const row = await screen.findByRole('button', { name: /Use pnpm/ });
+    const first = await screen.findByRole('button', { name: /Use pnpm/ });
     const search = screen.getByRole('searchbox', { name: 'Search memory' });
-    await user.type(search, 'f{ArrowDown}');
+    await user.type(search, 'fo');
     expect(search).toHaveFocus();
-    expect(row).not.toHaveFocus();
+    expect(search).toHaveValue('fo');
+    expect(first).not.toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(first).toHaveFocus();
+    expect(search).toHaveValue('fo');
+    // from there the arrow keys walk the rows as before
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Keep PRs small/ })).toHaveFocus();
+  });
+
+  it('keeps Down in the search box when the list has no row', async () => {
+    memoryServer({ [`GET ${LIST}`]: () => page([]) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    await screen.findByText('No active entries.');
+    const search = screen.getByRole('searchbox', { name: 'Search memory' });
+    await user.type(search, 'a{ArrowDown}');
+    expect(search).toHaveFocus();
+  });
+
+  it('has one tab stop in the list: the open row, else the first', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ id: 'k1', title: 'Fact one', kind: 'knowledge' }),
+          summary({ id: 'k2', title: 'Fact two', kind: 'knowledge' }),
+          summary({ id: 'r1', title: 'A rule', kind: 'rule' }),
+        ]),
+      ['GET /api/v1/memory/k2']: () => json(200, entry({ id: 'k2', title: 'Fact two' })),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    const rows = async () => {
+      await screen.findByRole('button', { name: /Fact one/ });
+      return screen.getAllByRole('button', { name: /Fact|A rule/ });
+    };
+    // the first row in display order: the rules come first
+    expect((await rows()).map((row) => row.getAttribute('tabindex'))).toEqual(['0', '-1', '-1']);
+    expect(screen.getByRole('button', { name: /A rule/ })).toHaveAttribute('tabindex', '0');
+
+    // Tab and Shift+Tab pass the list on one row
+    const stops = new Set<string>();
+    const note = () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.dataset['memoryId'] !== undefined) {
+        stops.add(active.dataset['memoryId']);
+      }
+    };
+    screen.getByRole('searchbox', { name: 'Search memory' }).focus();
+    for (let step = 0; step < 30; step += 1) {
+      await user.tab();
+      note();
+    }
+    for (let step = 0; step < 30; step += 1) {
+      await user.tab({ shift: true });
+      note();
+    }
+    expect([...stops]).toEqual(['r1']);
+
+    // the open entry is the stop, wherever it stands
+    await user.click(screen.getByRole('button', { name: /Fact two/ }));
+    await screen.findByRole('article', { name: /Fact two/ });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Fact two/ })).toHaveAttribute('tabindex', '0');
+    });
+    expect(screen.getByRole('button', { name: /Fact one/ })).toHaveAttribute('tabindex', '-1');
+    expect(screen.getByRole('button', { name: /A rule/ })).toHaveAttribute('tabindex', '-1');
   });
 
   it('closes the entry on Escape and returns the focus to its row', async () => {
@@ -469,6 +540,60 @@ describe('MemoryPage entry', () => {
     });
     expect(router.state.location.search).not.toContain('entry=');
     expect(screen.getByRole('button', { name: /Use pnpm/ })).toHaveFocus();
+  });
+
+  it('closes the entry on Escape when the focus is on the page after a click on the text', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    const detail = within(await screen.findByRole('article', { name: /Use pnpm/ }));
+    // text that takes no focus: the click moves the focus to the body
+    await user.click(await detail.findByText('install before anything else.', { exact: false }));
+    expect(document.body).toHaveFocus();
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('entry=');
+    });
+    expect(screen.queryByRole('article', { name: /Use pnpm/ })).not.toBeInTheDocument();
+  });
+
+  it('closes the entry once on Escape', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: /Use pnpm/ }));
+    await screen.findByRole('article', { name: /Use pnpm/ });
+    const navigations: string[] = [];
+    const stop = router.subscribe((state) => {
+      navigations.push(state.location.search);
+    });
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('entry=');
+    });
+    stop();
+    // a second handler for the same key would close it twice
+    expect(navigations.filter((search) => !search.includes('entry='))).toHaveLength(1);
+  });
+
+  it('keeps the entry open when Escape is pressed in the search box', async () => {
+    memoryServer();
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await screen.findByRole('article', { name: /Use pnpm/ });
+    const search = screen.getByRole('searchbox', { name: 'Search memory' });
+    await user.click(search);
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('article', { name: /Use pnpm/ })).toBeInTheDocument();
+    // with a word typed the key clears it first, still without closing the entry
+    await user.type(search, 'abc');
+    await user.keyboard('{Escape}');
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('article', { name: /Use pnpm/ })).toBeInTheDocument();
   });
 
   it('opens an entry with its Markdown body and goes to it from the address', async () => {
