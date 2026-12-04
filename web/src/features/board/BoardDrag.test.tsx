@@ -165,14 +165,25 @@ describe('moves that start a run', () => {
     await inColumn('Planned');
   });
 
-  it('words a pause and a missing account the way the planning does', async () => {
+  it.each([
+    ['dispatch-paused', 'The dispatcher is paused. Resume it or wait for the pause to end.'],
+    ['dispatch-no-account', 'No Claude account is free right now. Try again when a limit resets.'],
+  ])('words %s the way the planning does', async (code, text) => {
     const { server, card } = await setup();
-    server.api.set(MOVE, () => problem(409, 'dispatch-paused', 'no account is free'));
+    server.api.set(MOVE, () => problem(409, code, 'the start was refused'));
     drag(card, region('In planning'));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The dispatcher is paused or no Claude account is free. Try again later.',
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(text);
     await inColumn('Backlog');
+  });
+
+  it('words a missing account for a work start too', async () => {
+    const { server, card } = await setup(planned);
+    server.api.set(MOVE, () => problem(409, 'dispatch-no-account', 'the start was refused'));
+    drag(card, region('In progress'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No Claude account is free right now. Try again when a limit resets.',
+    );
+    await inColumn('Planned');
   });
 
   it('words a refused planning like the Plan button does', async () => {

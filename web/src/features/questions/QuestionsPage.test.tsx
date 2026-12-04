@@ -331,6 +331,26 @@ describe('QuestionsPage', () => {
     expect(button).toBeEnabled();
   });
 
+  it.each([
+    ['dispatch-paused', 'The dispatcher is paused'],
+    ['dispatch-no-account', 'No Claude account is free'],
+  ])('says apart that a research is held back by %s', async (code, text) => {
+    const api = server();
+    api.set(`POST ${DETAIL}/research-runs`, () => problem(409, code, 'held back'));
+    renderApp('/questions?question=ARC-Q0001');
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    const button = await panel.findByRole('button', { name: 'Research' });
+    await vi.waitFor(() => {
+      expect(button).toBeEnabled();
+    });
+    await userEvent.click(button);
+
+    const alert = await panel.findByRole('alert');
+    expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent(/paused or no/);
+  });
+
   it('offers no research on a decided question', async () => {
     server(detail({ state: 'answered', ready: false }));
     renderApp('/questions?question=ARC-Q0001');
