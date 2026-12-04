@@ -18,8 +18,7 @@ const EMPTY_HINTS = {
   rejected: 'Rejected proposals are kept here.',
 } as const;
 
-// A heading that folds what it names; the count is of the entries as loaded.
-// Without onToggle it is a plain label: a search never folds a hit away.
+// Folds what it names; without onToggle it stays open, so a search never hides a hit.
 function FoldHeader({
   level,
   label,

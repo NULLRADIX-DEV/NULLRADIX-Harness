@@ -113,7 +113,7 @@ describe('MemoryPage list', () => {
           summary({
             title: 'zumble-mute-404',
             summary: 'Voice mute',
-            snippet: 'Players are muted when the bot joins',
+            snippet: 'Players are \u0002muted\u0003 when the bot joins',
           }),
         ]),
     });
