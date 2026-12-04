@@ -282,9 +282,8 @@ fn marked(text: String) -> Option<String> {
     text.contains(MATCH_START).then_some(text)
 }
 
-/// A body hit read from the description or the text after front matter; else none.
+/// A body hit read from the text after front matter, else from the description; else none.
 fn body_snippet(body: &str) -> Option<String> {
-    let first = body.find(MATCH_START)?;
     // the marks must not hide a fence or a key from the front matter reader
     let plain: String = body
         .chars()
@@ -292,13 +291,16 @@ fn body_snippet(body: &str) -> Option<String> {
         .collect();
     let (_, plain_rest) = SourceFrontMatter::split(&plain);
     let rest_at = marked_offset(body, plain.len() - plain_rest.len());
-    if first >= rest_at {
-        return Some(window(&body[rest_at..]));
+    let rest = &body[rest_at..];
+    if rest.contains(MATCH_START) {
+        return Some(window(rest));
     }
+    // a hit in any other front matter line, such as the name, shows nothing
     let (front, _) = SourceFrontMatter::split(body);
-    let description = front.description()?;
-    let at = body[..rest_at].find(&description)?;
-    (at <= first && first < at + description.len()).then(|| window(&description))
+    front
+        .description()
+        .filter(|description| description.contains(MATCH_START))
+        .map(|description| window(&description))
 }
 
 /// The byte offset in marked text where the text without marks has used `plain` bytes.

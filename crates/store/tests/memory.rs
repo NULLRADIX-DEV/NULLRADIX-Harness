@@ -298,6 +298,67 @@ async fn a_hit_in_the_body_after_the_front_matter_shows_body_text_only() {
     assert!(!snippet.contains("quokka"), "{snippet:?}");
 }
 
+async fn create_plain(fx: &Fixture, body: &str) {
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "Team notes", body))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_word_in_the_name_and_the_body_shows_the_body_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: legacy-parity\ndescription: Every feature moves over\n---\nKeep the legacy way.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "legacy").await.unwrap();
+    assert!(snippet.contains("\u{2}legacy\u{3}"), "{snippet:?}");
+    assert!(snippet.contains("way"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_word_in_the_name_and_the_description_shows_the_description_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: legacy-parity\ndescription: Every legacy feature moves over\n---\nThe body says little.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "legacy").await.unwrap();
+    assert!(snippet.contains("\u{2}legacy\u{3}"), "{snippet:?}");
+    assert!(snippet.contains("Every"), "{snippet:?}");
+    assert!(!snippet.contains("name:"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+}
+
+#[tokio::test]
+async fn a_word_only_in_the_name_with_other_front_matter_shows_no_snippet() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: legacy-parity\ndescription: Every feature moves over\n---\nThe body says little.\n",
+    )
+    .await;
+    assert_eq!(snippet_of(&fx, "legacy").await, None);
+}
+
+#[tokio::test]
+async fn a_hit_in_a_block_scalar_description_shows_its_text() {
+    let fx = fixture().await;
+    create_plain(
+        &fx,
+        "---\nname: Plain\ndescription: >-\n  Folded text about\n  the platypus habit\ntype: x\n---\nBody.\n",
+    )
+    .await;
+    let snippet = snippet_of(&fx, "platypus").await.unwrap();
+    assert!(snippet.contains("\u{2}platypus\u{3}"), "{snippet:?}");
+    assert!(!snippet.contains("description:"), "{snippet:?}");
+    assert!(!snippet.contains("type:"), "{snippet:?}");
+}
+
 #[tokio::test]
 async fn a_hit_on_the_front_matter_fence_shows_no_front_matter_line() {
     let fx = fixture().await;
