@@ -120,6 +120,7 @@
             "fallback": false,
             "hasRunToken": false,
             "id": "<ID-1>",
+            "kind": "claude",
             "limitFiveHour": null,
             "limitWeek": null,
             "name": "Default",

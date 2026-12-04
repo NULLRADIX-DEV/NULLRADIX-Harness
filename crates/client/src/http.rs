@@ -1846,6 +1846,7 @@ mod tests {
         Arc::new(nullradix_app::accounts::AccountService::new(
             store.clone(),
             Arc::new(nullradix_app::secrets::MemorySecretStore::new()),
+            nullradix_app::secrets::testing::memory_vault(store.clone()),
             Arc::new(nullradix_runner::LocalAccountFolders::new(
                 std::env::temp_dir().join("nullradix-client-tests-accounts"),
             )),
@@ -2643,6 +2644,7 @@ mod tests {
             .create_account(&CreateAccount {
                 name: String::from("Max"),
                 config_dir: None,
+                kind: None,
             })
             .unwrap();
         assert_eq!(created.slug, "max");

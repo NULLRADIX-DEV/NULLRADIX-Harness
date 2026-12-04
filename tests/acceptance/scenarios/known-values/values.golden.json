@@ -486,6 +486,7 @@
         "fallback": false,
         "hasRunToken": false,
         "id": "<ID-10>",
+        "kind": "claude",
         "limitFiveHour": null,
         "limitWeek": null,
         "name": "Max",

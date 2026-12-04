@@ -407,7 +407,7 @@ impl UsageService {
         let renewal = self
             .renewal
             .as_ref()
-            .filter(|_| account.token_ref().is_some())
+            .filter(|_| account.has_run_token())
             .ok_or(UsageReason::TokenExpired)?;
         match renewal.renew(dir).await {
             Renewal::Renewed => {
