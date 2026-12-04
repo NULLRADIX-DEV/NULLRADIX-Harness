@@ -29,8 +29,7 @@ export function autoAfterTyping(
     label !== null && before.includes(label) && !after.includes(label);
   if (added(opt.optOutLabel)) return false;
   if (added(opt.optInLabel)) return true;
-  if (removed(opt.optInLabel)) return false;
-  if (removed(opt.optOutLabel) && opt.optInLabel === null) return true;
+  if (removed(opt.optInLabel) || removed(opt.optOutLabel)) return isAuto(after, opt);
   return auto;
 }
 

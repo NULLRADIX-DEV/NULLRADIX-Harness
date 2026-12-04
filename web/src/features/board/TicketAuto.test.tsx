@@ -341,6 +341,27 @@ describe('the Auto switch of the new ticket dialog', () => {
     expect(await sent(api.requests(CREATE))).toMatchObject({ labels: ['web', 'auto'] });
   });
 
+  it('turns the switch back on when the opt-out label is deleted and the opt-in label is typed', async () => {
+    const { api } = server({});
+    renderApp('/board');
+    const form = await openDialog();
+    const toggle = form.getByRole('switch', { name: 'Auto' });
+    await waitFor(() => {
+      expect(toggle).toBeEnabled();
+    });
+    const labels = form.getByRole('combobox', { name: 'Labels' });
+    await userEvent.type(labels, 'auto, manual');
+    expect(toggle).not.toBeChecked();
+    await userEvent.keyboard('{Backspace}'.repeat('manual'.length));
+    expect(labels).toHaveValue('auto, ');
+    expect(toggle).toBeChecked();
+    await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
+
+    await screen.findByText('ARC-0002 created.');
+    expect(await sent(api.requests(CREATE))).toMatchObject({ labels: ['auto'] });
+  });
+
   it('takes a typed label off that the switch contradicts', async () => {
     const { api } = server({});
     renderApp('/board');

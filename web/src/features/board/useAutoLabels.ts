@@ -23,7 +23,7 @@ export function useAutoLabels(): AutoLabels | null {
   return useAutoLabelsState().opt;
 }
 
-// The labels of the dispatcher: the cached ones when loaded, else waits for them; throws if unread.
+// The labels of the dispatcher: the cache while fresh, else fetched; throws if they cannot be read.
 export function useReadAutoLabels(): () => Promise<AutoLabels> {
   const client = useQueryClient();
   return async () => {
