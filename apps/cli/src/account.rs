@@ -207,9 +207,9 @@ fn list(client: &Client, json: bool) -> anyhow::Result<()> {
         println!("{}", describe(account));
     }
     if let Some(hint) = client
-        .health()
+        .secrets_status()
         .ok()
-        .and_then(|health| secrets_hint(&health.secrets))
+        .and_then(|secrets| secrets_hint(&secrets))
     {
         eprintln!("{hint}");
     }
@@ -226,6 +226,11 @@ fn secrets_hint(secrets: &SecretsHealth) -> Option<String> {
             return Some(format!(
                 "stored tokens cannot be read: the secret store ({}) did not answer, unlock it and try again",
                 secrets.backend
+            ));
+        }
+        SecretsCauseDto::DatabaseFailed => {
+            return Some(String::from(
+                "stored tokens cannot be read: the database did not answer, see the daemon log and try again",
             ));
         }
     };
@@ -611,6 +616,12 @@ mod tests {
         assert!(
             !down.contains("reset"),
             "a reset cannot help while the store is down: {down}"
+        );
+        let broken = secrets_hint(&locked(Some(SecretsCauseDto::DatabaseFailed))).unwrap();
+        assert!(broken.contains("database did not answer"), "{broken}");
+        assert!(
+            !broken.contains("Credential Manager") && !broken.contains("reset"),
+            "the key store is not the cause: {broken}"
         );
     }
 

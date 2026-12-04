@@ -29,11 +29,13 @@ pub enum SecretsCauseDto {
     KeyWrong,
     /// Secrets are stored but the database has no vault row for their key.
     VaultMissing,
-    /// The secret store or the database did not answer.
+    /// The secret store did not answer; nothing needs to be reset.
     StoreUnreachable,
+    /// The database did not answer, so the vault could not be looked at.
+    DatabaseFailed,
 }
 
-/// Whether secrets can be stored and read; no vault yet counts as ready.
+/// Whether secrets can be stored and read; health shows the last finding, ready until a check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretsHealth {
@@ -45,18 +47,25 @@ pub struct SecretsHealth {
 }
 
 impl SecretsHealth {
-    /// Reads the state without creating a key.
-    pub(crate) async fn read(accounts: &AccountService) -> Self {
-        Self::of(&accounts.secrets_status().await, accounts.secrets_backend())
+    /// What the daemon last found, without any I/O: the liveness probe must never wait on a store.
+    pub(crate) fn last_known(accounts: &AccountService) -> Self {
+        let status = accounts.secrets_last_known().unwrap_or(VaultStatus::Empty);
+        Self::of(status, accounts.secrets_backend())
     }
 
-    fn of(status: &Result<VaultStatus, AppError>, backend: &str) -> Self {
+    /// Reads the database and the key store now; creates and changes nothing.
+    async fn checked(accounts: &AccountService) -> Self {
+        Self::of(accounts.secrets_status().await, accounts.secrets_backend())
+    }
+
+    fn of(status: VaultStatus, backend: &str) -> Self {
         let cause = match status {
-            Ok(VaultStatus::Empty | VaultStatus::Ready) => None,
-            Ok(VaultStatus::KeyMissing) => Some(SecretsCauseDto::KeyMissing),
-            Ok(VaultStatus::KeyWrong) => Some(SecretsCauseDto::KeyWrong),
-            Ok(VaultStatus::VaultMissing) => Some(SecretsCauseDto::VaultMissing),
-            Ok(VaultStatus::Locked) | Err(_) => Some(SecretsCauseDto::StoreUnreachable),
+            VaultStatus::Empty | VaultStatus::Ready => None,
+            VaultStatus::KeyMissing => Some(SecretsCauseDto::KeyMissing),
+            VaultStatus::KeyWrong => Some(SecretsCauseDto::KeyWrong),
+            VaultStatus::VaultMissing => Some(SecretsCauseDto::VaultMissing),
+            VaultStatus::Locked => Some(SecretsCauseDto::StoreUnreachable),
+            VaultStatus::DatabaseFailed => Some(SecretsCauseDto::DatabaseFailed),
         };
         Self {
             status: if cause.is_some() {
@@ -76,6 +85,20 @@ impl SecretsHealth {
 pub struct SecretsReset {
     /// Accounts that held a stored secret; their versions moved.
     pub accounts: u64,
+}
+
+/// Looks at the vault now: reads the database and the key store, and changes nothing.
+#[utoipa::path(
+    get,
+    path = "/secrets/status",
+    tag = "secrets",
+    responses(
+        (status = 200, body = SecretsHealth),
+        (status = 401, body = Problem),
+    )
+)]
+pub(crate) async fn secrets_status(State(state): State<ApiState>) -> Json<SecretsHealth> {
+    Json(SecretsHealth::checked(&state.accounts).await)
 }
 
 /// Deletes every stored token and starts a new data key, for a database whose key is gone.
@@ -101,9 +124,8 @@ pub(crate) async fn reset_secrets(
         .command_refusal(command_writer(&principal, context))
         .await?;
     let accounts = state.accounts.reset_secrets(refusal).await?;
-    Ok(Json(SecretsReset {
-        accounts: u64::try_from(accounts).unwrap_or(u64::MAX),
-    }))
+    let accounts = u64::try_from(accounts).map_err(AppError::internal)?;
+    Ok(Json(SecretsReset { accounts }))
 }
 
 #[cfg(test)]
@@ -135,9 +157,14 @@ mod tests {
                 SecretsStatusDto::Locked,
                 Some(SecretsCauseDto::StoreUnreachable),
             ),
+            (
+                VaultStatus::DatabaseFailed,
+                SecretsStatusDto::Locked,
+                Some(SecretsCauseDto::DatabaseFailed),
+            ),
         ];
         for (status, expected, cause) in cases {
-            let health = SecretsHealth::of(&Ok(status), "memory");
+            let health = SecretsHealth::of(status, "memory");
             assert_eq!(
                 (health.status, health.cause),
                 (expected, cause),
@@ -145,15 +172,5 @@ mod tests {
             );
             assert_eq!(health.backend, "memory");
         }
-    }
-
-    #[test]
-    fn a_database_that_does_not_answer_locks_the_secrets() {
-        let health = SecretsHealth::of(
-            &Err(AppError::internal(std::io::Error::other("down"))),
-            "file",
-        );
-        assert_eq!(health.status, SecretsStatusDto::Locked);
-        assert_eq!(health.cause, Some(SecretsCauseDto::StoreUnreachable));
     }
 }

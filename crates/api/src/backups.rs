@@ -11,7 +11,6 @@ use nullradix_app::backups::{
     BackupEntry, BackupOverview, BackupService, LastRestore, RestoreAsker, RestoreOutcome,
     settings_from,
 };
-use nullradix_app::secrets::service::VaultStatus;
 use nullradix_domain::backup::BackupReason;
 use nullradix_domain::{Timestamp, Version};
 use serde::{Deserialize, Serialize};
@@ -206,12 +205,7 @@ pub struct RestoreStarted {
 /// The overview as the API shows it; the data key is looked up only when a restore happened.
 async fn present(state: &ApiState, overview: BackupOverview) -> BackupsDto {
     let vault_key_present = if overview.last_restore.is_some() {
-        state
-            .accounts
-            .secrets_status()
-            .await
-            .ok()
-            .and_then(VaultStatus::key_present)
+        state.accounts.secrets_status().await.key_present()
     } else {
         None
     };

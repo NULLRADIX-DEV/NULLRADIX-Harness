@@ -1786,6 +1786,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/secrets/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Looks at the vault now: reads the database and the key store, and changes nothing. */
+        get: operations["secrets_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -4015,7 +4032,7 @@ export interface components {
         Health: {
             /** Format: int32 */
             apiVersion: number;
-            /** @description Whether stored secrets can be read; the daemon runs either way. */
+            /** @description What the daemon last found about stored secrets, read from memory; it runs either way. */
             secrets: components["schemas"]["SecretsHealth"];
             status: string;
             version: string;
@@ -5434,8 +5451,8 @@ export interface components {
          * @description Why stored secrets cannot be read or written now.
          * @enum {string}
          */
-        SecretsCauseDto: "key-missing" | "key-wrong" | "vault-missing" | "store-unreachable";
-        /** @description Whether secrets can be stored and read; no vault yet counts as ready. */
+        SecretsCauseDto: "key-missing" | "key-wrong" | "vault-missing" | "store-unreachable" | "database-failed";
+        /** @description Whether secrets can be stored and read; health shows the last finding, ready until a check. */
         SecretsHealth: {
             /** @description Where the data key is kept, such as `Credential Manager` or `private file`. */
             backend: string;
@@ -7027,7 +7044,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version */
+            /** @description Stale version, or the secrets were reset meanwhile: `secret-vault-changed` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7045,7 +7062,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The secret store did not answer */
+            /** @description The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing` */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -13734,6 +13751,33 @@ export interface operations {
             };
             /** @description The secret store did not answer: `secret-store-failed` */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    secrets_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretsHealth"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

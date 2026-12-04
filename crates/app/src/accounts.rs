@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::auth::CommandRefusal;
 use crate::repositories::refusal_on;
 use crate::secrets::repository::SecretWrite;
-use crate::secrets::service::{SecretVault, VaultStatus};
+use crate::secrets::service::{SecretVault, VaultStatus, vault_changed};
 use crate::secrets::vault::SecretPurpose;
 use crate::secrets::{SecretStore, SecretValue};
 use crate::usage::LoginRenewal;
@@ -111,13 +111,6 @@ fn purpose_unsupported(purpose: SecretPurpose) -> AppError {
     AppError::invalid(
         "secret-purpose-invalid",
         format!("accounts take no {} yet", purpose.as_str()),
-    )
-}
-
-fn vault_changed() -> AppError {
-    AppError::conflict(
-        "secret-vault-changed",
-        "the secrets were reset while this was saved; try again",
     )
 }
 
@@ -577,9 +570,15 @@ impl AccountService {
         Ok(account)
     }
 
-    /// How far the vault is, found without creating anything.
-    pub async fn secrets_status(&self) -> Result<VaultStatus, AppError> {
+    /// How far the vault is, found by reading the database and the key store; creates nothing.
+    pub async fn secrets_status(&self) -> VaultStatus {
         self.vault.status().await
+    }
+
+    /// What the last use of the vault found; none before the first. Does no I/O.
+    #[must_use]
+    pub fn secrets_last_known(&self) -> Option<VaultStatus> {
+        self.vault.last_known()
     }
 
     /// Name of the place the data key is kept in.
@@ -599,7 +598,8 @@ impl AccountService {
             match self.get(id).await {
                 Ok(account) => {
                     let expected = account.version();
-                    holders.push((account.secret_changed(now), expected));
+                    let next = account.secret_changed(now).with_sealed_run_token(false);
+                    holders.push((next, expected));
                 }
                 Err(error) if error.kind() == crate::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),

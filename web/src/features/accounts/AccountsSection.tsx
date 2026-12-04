@@ -11,6 +11,7 @@ import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
   accountsQuery,
+  secretsStatusQuery,
   usageQuery,
   useClearRunToken,
   useResetSecrets,
@@ -28,7 +29,6 @@ import {
   type LoginStatus,
   type SecretsHealth,
 } from './queries';
-import { healthQuery } from '../daemon/queries';
 import './accounts.css';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
@@ -49,6 +49,7 @@ const MESSAGES = {
   'run-token-invalid':
     'This does not look like a token of `claude setup-token`. It starts with sk-ant-oat.',
   'secret-store-failed': 'The system secret store did not answer. Try again in a moment.',
+  'secret-vault-changed': 'The secrets were reset in the meantime. Enter the token again.',
   'command-change-needs-person': 'Only the person in the app can change a run token.',
 };
 
@@ -79,6 +80,9 @@ export const LOCKED_REMEDY =
 
 export const STORE_UNREACHABLE =
   'The system secret store did not answer, so the stored tokens cannot be read or changed now. Unlock it or start its service; nothing needs to be reset.';
+
+export const DATABASE_FAILED =
+  'The database did not answer, so the stored tokens cannot be checked now. Try again in a moment; nothing needs to be reset.';
 
 export const REASONS = {
   disabled: 'No limits are read while the account is disabled.',
@@ -710,6 +714,13 @@ function ResetSecretsDialog({ onClose }: { onClose: () => void }) {
 function LockedSecrets({ secrets }: { secrets: SecretsHealth }) {
   const [resetting, setResetting] = useState(false);
   const cause = secrets.cause ?? null;
+  if (cause === 'database-failed') {
+    return (
+      <Alert tone="warning" title="The stored tokens cannot be checked.">
+        {DATABASE_FAILED}
+      </Alert>
+    );
+  }
   if (cause === null || cause === 'store-unreachable') {
     return (
       <Alert tone="warning" title="The stored tokens are locked.">
@@ -746,8 +757,8 @@ function LockedSecrets({ secrets }: { secrets: SecretsHealth }) {
 }
 
 function SecretsNotice() {
-  const { data } = useQuery(healthQuery());
-  return data?.secrets.status === 'locked' ? <LockedSecrets secrets={data.secrets} /> : null;
+  const { data } = useQuery(secretsStatusQuery());
+  return data?.status === 'locked' ? <LockedSecrets secrets={data} /> : null;
 }
 
 function RunTokenLine({ account, onSet }: { account: Account; onSet: () => void }) {

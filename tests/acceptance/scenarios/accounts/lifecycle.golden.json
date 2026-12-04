@@ -173,6 +173,21 @@
     }
   },
   {
+    "name": "look at the secrets",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/secrets/status"
+    },
+    "response": {
+      "json": {
+        "backend": "private file",
+        "cause": null,
+        "status": "ready"
+      },
+      "status": 200
+    }
+  },
+  {
     "cli": [
       "account",
       "set",
@@ -668,6 +683,35 @@
     },
     "response": {
       "json": {},
+      "status": 200
+    }
+  },
+  {
+    "name": "a confirmed session resets the secrets",
+    "request": {
+      "auth": "session",
+      "method": "POST",
+      "path": "/api/v1/secrets/reset"
+    },
+    "response": {
+      "json": {
+        "accounts": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the secrets are ready after the reset",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/secrets/status"
+    },
+    "response": {
+      "json": {
+        "backend": "private file",
+        "cause": null,
+        "status": "ready"
+      },
       "status": 200
     }
   },

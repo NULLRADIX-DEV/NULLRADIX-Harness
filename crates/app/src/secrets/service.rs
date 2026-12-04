@@ -29,6 +29,8 @@ pub enum VaultStatus {
     Locked,
     /// Secrets are stored but the database has no vault row.
     VaultMissing,
+    /// The database did not answer, so nothing is known about the vault.
+    DatabaseFailed,
 }
 
 impl VaultStatus {
@@ -36,9 +38,9 @@ impl VaultStatus {
     #[must_use]
     pub const fn key_present(self) -> Option<bool> {
         match self {
-            Self::Empty | Self::Ready | Self::KeyWrong => Some(true),
-            Self::KeyMissing | Self::VaultMissing => Some(false),
-            Self::Locked => None,
+            Self::Empty | Self::Ready => Some(true),
+            Self::KeyMissing | Self::KeyWrong | Self::VaultMissing => Some(false),
+            Self::Locked | Self::DatabaseFailed => None,
         }
     }
 }
@@ -93,6 +95,15 @@ fn vault_missing() -> AppError {
     )
 }
 
+/// A reset replaced the vault between two steps of one call; the caller looks again.
+#[must_use]
+pub fn vault_changed() -> AppError {
+    AppError::conflict(
+        "secret-vault-changed",
+        "the secrets were reset while this was under way; try again",
+    )
+}
+
 fn vault_failed(error: VaultError) -> AppError {
     match error {
         VaultError::PlaintextSize => AppError::invalid(
@@ -106,6 +117,34 @@ fn vault_failed(error: VaultError) -> AppError {
         ),
         other => AppError::internal(other),
     }
+}
+
+fn status_of(found: &Result<Option<Arc<Loaded>>, Fault>) -> VaultStatus {
+    match found {
+        Ok(None) => VaultStatus::Empty,
+        Ok(Some(_)) => VaultStatus::Ready,
+        Err(Fault::Missing) => VaultStatus::KeyMissing,
+        Err(Fault::Wrong) => VaultStatus::KeyWrong,
+        Err(Fault::Store(_)) => VaultStatus::Locked,
+        Err(Fault::VaultMissing) => VaultStatus::VaultMissing,
+        Err(Fault::Repository(_)) => VaultStatus::DatabaseFailed,
+    }
+}
+
+fn open_stored(
+    loaded: &Loaded,
+    account: Id<Account>,
+    kind: AccountKind,
+    purpose: SecretPurpose,
+    stored: &StoredSecret,
+) -> Result<Plaintext, AppError> {
+    let context = SecretContext {
+        account,
+        kind,
+        purpose,
+        key_version: stored.key_version,
+    };
+    open(&loaded.key, &context, &stored.sealed).map_err(vault_failed)
 }
 
 /// The data key of the database, as loaded.
@@ -129,6 +168,8 @@ pub struct SecretVault {
     keys: Arc<dyn DataKeyProvider>,
     clock: Arc<dyn Clock>,
     loaded: Mutex<Option<Arc<Loaded>>>,
+    /// What the last check, seal, open or reset found; read without any I/O.
+    last: Mutex<Option<VaultStatus>>,
 }
 
 impl SecretVault {
@@ -143,6 +184,7 @@ impl SecretVault {
             keys,
             clock,
             loaded: Mutex::new(None),
+            last: Mutex::new(None),
         }
     }
 
@@ -191,13 +233,7 @@ impl SecretVault {
         stored: &StoredSecret,
     ) -> Result<Plaintext, AppError> {
         let loaded = self.key_for_opening().await?;
-        let context = SecretContext {
-            account,
-            kind,
-            purpose,
-            key_version: stored.key_version,
-        };
-        open(&loaded.key, &context, &stored.sealed).map_err(vault_failed)
+        open_stored(&loaded, account, kind, purpose, stored)
     }
 
     /// Seals `plaintext` and stores it with the row; a vault replaced meanwhile is `VaultChanged`.
@@ -222,12 +258,15 @@ impl SecretVault {
         account: &Account,
         purpose: SecretPurpose,
     ) -> Result<Option<Plaintext>, AppError> {
+        let before = self.repository.vault().await?.map(|record| record.vault_id);
         let Some(stored) = self.repository.get_secret(account.id(), purpose).await? else {
             return Ok(None);
         };
-        self.open(account.id(), account.kind(), purpose, &stored)
-            .await
-            .map(Some)
+        let loaded = self.key_for_opening().await?;
+        if before != Some(loaded.vault_id) {
+            return Err(vault_changed());
+        }
+        open_stored(&loaded, account.id(), account.kind(), purpose, &stored).map(Some)
     }
 
     pub async fn has(
@@ -248,17 +287,23 @@ impl SecretVault {
         self.repository.delete_secret(next, purpose, expected).await
     }
 
-    /// Whether secrets can be sealed and opened now; creates and changes nothing.
-    pub async fn status(&self) -> Result<VaultStatus, AppError> {
-        match self.standing().await {
-            Ok(None) => Ok(VaultStatus::Empty),
-            Ok(Some(_)) => Ok(VaultStatus::Ready),
-            Err(Fault::Missing) => Ok(VaultStatus::KeyMissing),
-            Err(Fault::Wrong) => Ok(VaultStatus::KeyWrong),
-            Err(Fault::Store(_)) => Ok(VaultStatus::Locked),
-            Err(Fault::VaultMissing) => Ok(VaultStatus::VaultMissing),
-            Err(Fault::Repository(error)) => Err(error),
+    /// Whether secrets can be sealed and opened now; reads the stores, creates nothing.
+    pub async fn status(&self) -> VaultStatus {
+        let found = self.standing().await;
+        if let Err(Fault::Repository(error)) = &found {
+            tracing::warn!(code = error.code(), "the vault state could not be read");
         }
+        status_of(&found)
+    }
+
+    /// What the last check, seal, open or reset found; none before the first one. Does no I/O.
+    #[must_use]
+    pub fn last_known(&self) -> Option<VaultStatus> {
+        *self.last.lock()
+    }
+
+    fn note(&self, status: VaultStatus) {
+        *self.last.lock() = Some(status);
     }
 
     /// The name of the place the data key is kept in.
@@ -277,18 +322,8 @@ impl SecretVault {
         &self,
         holders: &[(Account, Version)],
     ) -> Result<Option<Vec<Change>>, AppError> {
-        let vault_id = VaultId::generate().map_err(vault_failed)?;
-        let key = DataKey::generate().map_err(vault_failed)?;
-        self.keys
-            .create(&vault_id, &key)
-            .await
-            .map_err(Fault::from)?;
-        let record = VaultRecord {
-            vault_id,
-            key_version: KeyVersion::FIRST,
-            canary: seal_canary(&key, &vault_id).map_err(vault_failed)?,
-            created_at: self.clock.now(),
-        };
+        let (record, key) = self.fresh_key().await?;
+        let vault_id = record.vault_id;
         match self.repository.reset_vault(&record, holders).await {
             Ok(VaultReset::Done(changes)) => {
                 self.remember(Loaded {
@@ -296,13 +331,17 @@ impl SecretVault {
                     key_version: record.key_version,
                     key,
                 });
+                self.note(VaultStatus::Ready);
                 Ok(Some(changes))
             }
             Ok(VaultReset::Stale) => {
                 self.discard_key(&vault_id).await;
                 Ok(None)
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                tracing::warn!(vault = %vault_id, code = error.code(), "the data key stays in the secret store, the reset may or may not have been written");
+                Err(error)
+            }
         }
     }
 
@@ -327,8 +366,14 @@ impl SecretVault {
         }
     }
 
-    /// The key of the vault row as it is now; none without a row.
+    /// The key of the vault row as it is now, noted as the last known state; none without a row.
     async fn standing(&self) -> Result<Option<Arc<Loaded>>, Fault> {
+        let found = self.read_standing().await;
+        self.note(status_of(&found));
+        found
+    }
+
+    async fn read_standing(&self) -> Result<Option<Arc<Loaded>>, Fault> {
         let Some(record) = self.repository.vault().await? else {
             self.forget();
             if self.repository.has_any_secret().await? {
@@ -346,10 +391,12 @@ impl SecretVault {
     }
 
     async fn key_for_sealing(&self) -> Result<Arc<Loaded>, AppError> {
-        match self.standing().await? {
-            Some(loaded) => Ok(loaded),
-            None => self.create_first().await,
+        if let Some(loaded) = self.standing().await? {
+            return Ok(loaded);
         }
+        let loaded = self.create_first().await?;
+        self.note(VaultStatus::Ready);
+        Ok(loaded)
     }
 
     async fn key_for_opening(&self) -> Result<Arc<Loaded>, AppError> {
@@ -368,15 +415,33 @@ impl SecretVault {
         }))
     }
 
-    /// Stores a fresh key first and the vault row second, so a row never lacks its key.
-    async fn create_first(&self) -> Result<Arc<Loaded>, AppError> {
+    /// Stores a fresh key and reads it back, so no row is built from a key that was not kept.
+    async fn fresh_key(&self) -> Result<(VaultRecord, DataKey), AppError> {
         let vault_id = VaultId::generate().map_err(vault_failed)?;
         let key = DataKey::generate().map_err(vault_failed)?;
         self.keys
             .create(&vault_id, &key)
             .await
             .map_err(Fault::from)?;
-        match self.publish(vault_id).await? {
+        let key = match self.keys.load(&vault_id).await {
+            Ok(key) => key,
+            Err(KeyError::Store(error)) => return Err(error),
+            Err(error) => return Err(secret_store_failed(error)),
+        };
+        let record = VaultRecord {
+            vault_id,
+            key_version: KeyVersion::FIRST,
+            canary: seal_canary(&key, &vault_id).map_err(vault_failed)?,
+            created_at: self.clock.now(),
+        };
+        Ok((record, key))
+    }
+
+    /// Stores a fresh key first and the vault row second, so a row never lacks its key.
+    async fn create_first(&self) -> Result<Arc<Loaded>, AppError> {
+        let (record, key) = self.fresh_key().await?;
+        let vault_id = record.vault_id;
+        match self.publish(record, key).await? {
             Published::Won(loaded) => Ok(loaded),
             Published::Lost(standing) => {
                 self.discard_key(&vault_id).await;
@@ -389,19 +454,9 @@ impl SecretVault {
         }
     }
 
-    /// Reads the key back and writes the row; a failed insert leaves only the unused key entry.
-    async fn publish(&self, vault_id: VaultId) -> Result<Published, AppError> {
-        let key = match self.keys.load(&vault_id).await {
-            Ok(key) => key,
-            Err(KeyError::Store(error)) => return Err(error),
-            Err(error) => return Err(secret_store_failed(error)),
-        };
-        let record = VaultRecord {
-            vault_id,
-            key_version: KeyVersion::FIRST,
-            canary: seal_canary(&key, &vault_id).map_err(vault_failed)?,
-            created_at: self.clock.now(),
-        };
+    /// Writes the row; a failed insert leaves only the unused key entry.
+    async fn publish(&self, record: VaultRecord, key: DataKey) -> Result<Published, AppError> {
+        let vault_id = record.vault_id;
         let initiated = self
             .repository
             .init_vault(&record)

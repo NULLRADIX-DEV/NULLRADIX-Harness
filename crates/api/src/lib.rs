@@ -380,6 +380,7 @@ fn account_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(accounts::update_account, accounts::delete_account))
         .routes(routes!(accounts::set_run_token, accounts::clear_run_token))
         .routes(routes!(accounts::resume_account))
+        .routes(routes!(secrets::secrets_status))
         .routes(routes!(secrets::reset_secrets))
 }
 
@@ -825,6 +826,7 @@ pub(crate) mod tests {
     use nullradix_app::UuidV7Generator;
     use nullradix_app::auth::Secret;
     use nullradix_app::code_query::CodeQueryParts;
+    use nullradix_app::secrets::service::SecretVault;
     use nullradix_store::Store;
     use tower::ServiceExt;
 
@@ -1094,12 +1096,13 @@ pub(crate) mod tests {
     fn test_accounts(
         store: &Arc<Store>,
         signal: &ChangeSignal,
+        vault: Option<Arc<SecretVault>>,
     ) -> (Arc<AccountService>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let accounts = Arc::new(AccountService::new(
             store.clone(),
             Arc::new(nullradix_app::secrets::MemorySecretStore::new()),
-            nullradix_app::secrets::testing::memory_vault(store.clone()),
+            vault.unwrap_or_else(|| nullradix_app::secrets::testing::memory_vault(store.clone())),
             Arc::new(nullradix_runner::LocalAccountFolders::new(
                 dir.path().join("accounts"),
             )),
@@ -1151,15 +1154,35 @@ pub(crate) mod tests {
         test_api_on(store, tempfile::tempdir().unwrap(), None, Limits::default()).await
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "wires every service of the test daemon"
-    )]
+    /// The test daemon with a vault of the test's own, such as one that counts its calls.
+    pub(crate) async fn test_api_with_vault(
+        vault: impl FnOnce(Arc<Store>) -> Arc<SecretVault>,
+    ) -> TestApi {
+        let store = Store::in_memory().await.unwrap();
+        let vault = vault(Arc::new(store.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        test_api_around(store, dir, None, Limits::default(), Some(vault)).await
+    }
+
     async fn test_api_on(
         store: Store,
         dir: tempfile::TempDir,
         web_dir: Option<PathBuf>,
         limits: Limits,
+    ) -> TestApi {
+        test_api_around(store, dir, web_dir, limits, None).await
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "wires every service of the test daemon"
+    )]
+    async fn test_api_around(
+        store: Store,
+        dir: tempfile::TempDir,
+        web_dir: Option<PathBuf>,
+        limits: Limits,
+        vault: Option<Arc<SecretVault>>,
     ) -> TestApi {
         let store = Arc::new(store);
         let auth = Arc::new(AuthService::new(
@@ -1176,7 +1199,7 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
-        let (accounts, accounts_dir) = test_accounts(&store, &signal);
+        let (accounts, accounts_dir) = test_accounts(&store, &signal, vault);
         let changes: Arc<dyn ChangeFeed> = store.clone();
         let runs_dir = tempfile::tempdir().unwrap();
         let (runner, runners) = test_runners(&store, &signal, runs_dir.path()).await;

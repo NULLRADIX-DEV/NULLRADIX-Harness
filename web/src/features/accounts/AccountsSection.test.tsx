@@ -8,6 +8,7 @@ import {
   CONFLICT_MESSAGE,
   LIMIT_MESSAGE,
   LOCKED_CAUSE,
+  DATABASE_FAILED,
   LOCKED_REMEDY,
   REASONS,
   STORE_UNREACHABLE,
@@ -792,8 +793,7 @@ describe('AccountsSection login', () => {
       let current = secrets;
       return accountsServer(undefined, {
         ...CONFIRMED,
-        'GET /api/v1/health': () =>
-          json(200, { status: 'ok', version: '0.1.0', apiVersion: 1, secrets: current }),
+        'GET /api/v1/secrets/status': () => json(200, current),
         'POST /api/v1/secrets/reset': () => {
           current = READY;
           return json(200, { accounts: 1 });
@@ -815,6 +815,33 @@ describe('AccountsSection login', () => {
       expect(text).toHaveTextContent(LOCKED_REMEDY);
       expect(text).toHaveTextContent('Credential Manager');
       expect(screen.getByRole('button', { name: 'Reset secrets' })).toBeInTheDocument();
+    });
+
+    it('says a database that does not answer needs no reset', async () => {
+      lockedServer({ ...LOCKED, cause: 'database-failed' });
+      renderApp('/settings#accounts');
+      expect(await screen.findByText(DATABASE_FAILED)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reset secrets' })).not.toBeInTheDocument();
+    });
+
+    it('asks the daemon to look, not the health check', async () => {
+      const { api } = lockedServer(LOCKED);
+      renderApp('/settings#accounts');
+      expect(await screen.findByText('The stored tokens are locked.')).toBeInTheDocument();
+      expect(api.requests('GET /api/v1/secrets/status').length).toBeGreaterThan(0);
+    });
+
+    it('tells a token that lost to a reset to be entered again', async () => {
+      lockedServer(READY, {
+        [`PUT /api/v1/accounts/${MAX_ID}/run-token`]: () =>
+          problem(409, 'secret-vault-changed', 'reset meanwhile'),
+      });
+      renderApp('/settings#accounts');
+      await row('Max');
+      const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+      await userEvent.type(form.getByLabelText('Run token'), FAKE_TOKEN);
+      await userEvent.click(form.getByRole('button', { name: 'Save token' }));
+      expect(await form.findByRole('alert')).toHaveTextContent('reset in the meantime');
     });
 
     it('names the other causes with the same remedy', async () => {

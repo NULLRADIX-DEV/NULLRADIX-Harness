@@ -3,7 +3,6 @@ import { api, type components } from '../../shared/api/client';
 import { unwrap, unwrapEmpty } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
-import { healthKeys } from '../daemon/queries';
 
 export type Account = components['schemas']['AccountDto'];
 export type AccountList = components['schemas']['AccountList'];
@@ -124,14 +123,26 @@ export function useClearRunToken() {
 
 export type SecretsHealth = components['schemas']['SecretsHealth'];
 
-// Deletes every stored token and starts a new vault; accounts and health move with it.
+export const secretKeys = {
+  status: ['secrets', 'status'] as const,
+};
+
+// The daemon reads its database and key store for this; health only reports the last answer.
+export function secretsStatusQuery() {
+  return queryOptions({
+    queryKey: secretKeys.status,
+    queryFn: async () => unwrap(await api.GET('/api/v1/secrets/status')),
+  });
+}
+
+// Deletes every stored token and starts a new vault; accounts and the status move with it.
 export function useResetSecrets() {
   const invalidateAccounts = useInvalidate(accountKeys.all);
-  const invalidateHealth = useInvalidate(healthKeys.all);
+  const invalidateStatus = useInvalidate(secretKeys.status);
   return useMutation({
     mutationFn: async () => unwrap(await api.POST('/api/v1/secrets/reset')),
     onSettled: async () => {
-      await Promise.all([invalidateAccounts(), invalidateHealth()]);
+      await Promise.all([invalidateAccounts(), invalidateStatus()]);
     },
   });
 }

@@ -741,7 +741,7 @@
             }
           },
           "409": {
-            "description": "Stale version",
+            "description": "Stale version, or the secrets were reset meanwhile: `secret-vault-changed`",
             "content": {
               "application/json": {
                 "schema": {
@@ -761,7 +761,7 @@
             }
           },
           "503": {
-            "description": "The secret store did not answer",
+            "description": "The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9594,6 +9594,35 @@
           },
           "503": {
             "description": "The secret store did not answer: `secret-store-failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/secrets/status": {
+      "get": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "Looks at the vault now: reads the database and the key store, and changes nothing.",
+        "operationId": "secrets_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretsHealth"
+                }
+              }
+            }
+          },
+          "401": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18951,7 +18980,7 @@
           },
           "secrets": {
             "$ref": "#/components/schemas/SecretsHealth",
-            "description": "Whether stored secrets can be read; the daemon runs either way."
+            "description": "What the daemon last found about stored secrets, read from memory; it runs either way."
           },
           "status": {
             "type": "string"
@@ -23452,12 +23481,13 @@
           "key-missing",
           "key-wrong",
           "vault-missing",
-          "store-unreachable"
+          "store-unreachable",
+          "database-failed"
         ]
       },
       "SecretsHealth": {
         "type": "object",
-        "description": "Whether secrets can be stored and read; no vault yet counts as ready.",
+        "description": "Whether secrets can be stored and read; health shows the last finding, ready until a check.",
         "required": [
           "status",
           "backend"

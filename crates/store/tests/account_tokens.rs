@@ -846,10 +846,7 @@ async fn a_database_next_to_an_empty_key_provider_refuses_set_and_open_and_says_
         assert!(text.contains("nullradix confirm"), "{text}");
     }
     assert_eq!(empty.keys(), Vec::<String>::new(), "no key was made");
-    assert_eq!(
-        copied.secrets_status().await.unwrap(),
-        VaultStatus::KeyMissing
-    );
+    assert_eq!(copied.secrets_status().await, VaultStatus::KeyMissing);
     assert!(copied.get(max.id()).await.unwrap().has_run_token());
 }
 
@@ -880,7 +877,7 @@ async fn a_reset_clears_the_secrets_moves_their_accounts_and_lets_set_work_again
     );
     let changes = f.store.changes_since(0, 1000).await.unwrap().len();
     assert_eq!(changes, feed + 1, "the clients learn of the account");
-    assert_eq!(copied.secrets_status().await.unwrap(), VaultStatus::Ready);
+    assert_eq!(copied.secrets_status().await, VaultStatus::Ready);
     assert_eq!(empty.keys().len(), 1, "the new key is on this machine");
 
     let again = copied

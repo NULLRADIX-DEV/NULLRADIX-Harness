@@ -364,10 +364,10 @@ pub(crate) async fn delete_account(
         (status = 401, body = Problem),
         (status = 403, description = "Only the person in the app sets a token: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version", body = Problem),
+        (status = 409, description = "Stale version, or the secrets were reset meanwhile: `secret-vault-changed`", body = Problem),
         (status = 422, description = "The token does not look like one of `claude setup-token`",
             body = Problem),
-        (status = 503, description = "The secret store did not answer", body = Problem),
+        (status = 503, description = "The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing`", body = Problem),
     )
 )]
 pub(crate) async fn set_run_token(

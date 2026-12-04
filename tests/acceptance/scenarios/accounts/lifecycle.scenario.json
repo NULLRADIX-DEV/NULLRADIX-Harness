@@ -35,6 +35,10 @@
       "save": { "default": "json.items.0.id" }
     },
     {
+      "name": "look at the secrets",
+      "http": { "method": "GET", "path": "/api/v1/secrets/status" }
+    },
+    {
       "name": "set limits in the CLI",
       "cli": {
         "args": ["account", "set", "max-private", "--limit-five-hour", "50", "--limit-week", "80"]
@@ -154,6 +158,14 @@
         "auth": "session",
         "keep": ["none"]
       }
+    },
+    {
+      "name": "a confirmed session resets the secrets",
+      "http": { "method": "POST", "path": "/api/v1/secrets/reset", "auth": "session" }
+    },
+    {
+      "name": "the secrets are ready after the reset",
+      "http": { "method": "GET", "path": "/api/v1/secrets/status" }
     },
     {
       "name": "a confirmed session may not remove the default account",

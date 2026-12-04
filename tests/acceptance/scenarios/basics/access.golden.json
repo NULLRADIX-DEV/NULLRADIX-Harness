@@ -10,7 +10,7 @@
       "json": {
         "apiVersion": 1,
         "secrets": {
-          "backend": "<SECRET_STORE>",
+          "backend": "private file",
           "cause": null,
           "status": "ready"
         },
