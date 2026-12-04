@@ -64,12 +64,13 @@ export function MemoryList({
   const list = useInfiniteQuery(memoryListQuery(filter));
   const folds = useFoldedGroups(filter.project === '' ? 'general' : filter.project);
   const boardName = useBoardName();
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = list;
   // the page count is a dependency: a page that arrives at once leaves no idle render between
   const pages = list.data?.pages.length ?? 0;
+  // no fetch of the next page while any fetch runs: it would cancel a refetch of a live change
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, pages, fetchNextPage]);
+    if (hasNextPage && !isFetching && !isFetchNextPageError) void fetchNextPage();
+  }, [hasNextPage, isFetching, isFetchNextPageError, pages, fetchNextPage]);
   // an entry edited between two pages can come again; the first one counts
   const items = useMemo(() => {
     const seen = new Set<string>();

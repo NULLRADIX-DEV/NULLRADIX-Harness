@@ -5,7 +5,15 @@ import { SearchIcon } from '../../shared/ui/icons';
 import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
 import { useShortcut } from '../palette/shortcuts';
-import { KIND_LABELS, KINDS, NO_FILTER, isFiltering, sameKey, type MemoryFilter } from './filter';
+import {
+  KIND_LABELS,
+  KINDS,
+  NO_FILTER,
+  isFiltering,
+  sameKey,
+  searchesAllAreas,
+  type MemoryFilter,
+} from './filter';
 
 export const TYPING_DEBOUNCE_MS = 200;
 
@@ -123,6 +131,8 @@ export function MemoryFilters({
       {filter.project !== '' && (
         <Select
           aria-label="Board"
+          // a board narrows one area; a search over every area has none
+          disabled={searchesAllAreas(filter)}
           value={filter.board}
           options={[{ value: '', label: 'Board: all' }, ...boardOptions]}
           onChange={(board) => {

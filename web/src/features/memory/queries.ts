@@ -23,10 +23,13 @@ export const PAGE_SIZE = 500;
 // Enough to tell the nav count from "99+"
 const COUNT_LIMIT = 100;
 
+type ListRequest = ReturnType<typeof listQuery>;
+
 export const memoryKeys = {
   all: ['memory'] as const,
   lists: () => [...memoryKeys.all, 'list'] as const,
-  list: (filter: MemoryFilter, limit: number) => [...memoryKeys.lists(), filter, limit] as const,
+  // the request the daemon gets, so filters that ask the same thing share one list
+  list: (request: ListRequest) => [...memoryKeys.lists(), request] as const,
   counts: (state: MemoryState) => [...memoryKeys.all, 'counts', state] as const,
   detail: (id: string) => [...memoryKeys.all, 'detail', id] as const,
   proposed: () => [...memoryKeys.all, 'proposed'] as const,
@@ -44,11 +47,12 @@ export const memoryLive: ChangeRegistry = {
 // The filter as the daemon takes it: General is global scope; a search in all areas names none.
 function listQuery(filter: MemoryFilter, limit: number) {
   const tag = filter.tag.trim().toLowerCase();
+  const q = filter.q.trim();
   const everywhere = searchesAllAreas(filter);
   return {
     state: filter.state,
     limit,
-    ...(filter.q === '' ? {} : { q: filter.q }),
+    ...(q === '' ? {} : { q }),
     ...(filter.kind === '' ? {} : { kind: filter.kind }),
     ...(tag === '' ? {} : { tag }),
     ...(!everywhere && filter.project === '' ? { scope: 'global' as const } : {}),
@@ -61,15 +65,16 @@ function listQuery(filter: MemoryFilter, limit: number) {
 
 // Pages follow the `next` cursor of the page before; no `next` ends the list.
 export function memoryListQuery(filter: MemoryFilter, limit = PAGE_SIZE) {
+  const request = listQuery(filter, limit);
   return infiniteQueryOptions({
-    queryKey: memoryKeys.list(filter, limit),
+    queryKey: memoryKeys.list(request),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) =>
       unwrap(
         await api.GET('/api/v1/memory', {
           params: {
             query: {
-              ...listQuery(filter, limit),
+              ...request,
               ...(pageParam === undefined ? {} : { before: pageParam }),
             },
           },

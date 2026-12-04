@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { json, problem } from '../../test/fakeApi';
@@ -15,6 +15,7 @@ import {
 } from '../../test/memoryServer';
 import { renderApp } from '../../test/renderApp';
 import { choose } from '../../test/select';
+import { memoryKeys } from './queries';
 
 // the list requests, not the count of proposals the page asks for as well
 function listRequests(api: ReturnType<typeof memoryServer>): Request[] {
@@ -186,6 +187,66 @@ describe('MemoryPage list', () => {
     // an entry on both pages is listed once
     expect(screen.getAllByRole('button', { name: /Use pnpm/ })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a live change that arrives while the further pages still load', async () => {
+    let title = 'Old title';
+    let slow = true;
+    let holding = false;
+    let release: (() => void) | null = null;
+    const api = memoryServer({
+      [`GET ${LIST}`]: (request) => {
+        const before = params(request).get('before');
+        if (before === 'c2') {
+          // the first request for the last page stays open, as a slow page does
+          if (slow) {
+            slow = false;
+            return new Promise<Response>(() => undefined);
+          }
+          return page([summary({ id: 'p3', title: 'Third page' })]);
+        }
+        if (before === 'c1') return page([summary({ id: 'p2', title: 'Second page' })], 'c2');
+        const first = page([summary({ id: 'p1', title })], 'c1');
+        // the refetch of the first page answers when the test lets it
+        return holding
+          ? new Promise<Response>((resolve) => {
+              release = () => {
+                resolve(first);
+              };
+            })
+          : first;
+      },
+    });
+    const { queryClient } = renderApp('/memory');
+
+    await screen.findByRole('button', { name: /Old title/ });
+    await waitFor(() => {
+      expect(
+        listRequests(api).filter((request) => params(request).get('before') === 'c2'),
+      ).toHaveLength(1);
+    });
+    title = 'New title';
+    holding = true;
+    await act(async () => {
+      void queryClient.invalidateQueries({ queryKey: memoryKeys.all });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(release).not.toBeNull();
+    });
+    // the page is idle and has more to load while the refetch runs: it must not start another
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    holding = false;
+    await act(async () => {
+      release?.();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByRole('button', { name: /New title/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Third page/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Old title/ })).not.toBeInTheDocument();
   });
 
   it('says why the list failed and tries again', async () => {

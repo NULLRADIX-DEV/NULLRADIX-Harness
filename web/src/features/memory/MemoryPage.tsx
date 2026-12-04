@@ -9,7 +9,14 @@ import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { projectsQuery } from '../projects/queries';
 import { CreateMemoryDialog } from './CreateMemoryDialog';
 import type { MemoryDraft } from './draft';
-import { NO_FILTER, STATES, STATE_LABELS, sameKey, type MemoryFilter } from './filter';
+import {
+  NO_FILTER,
+  STATES,
+  STATE_LABELS,
+  sameKey,
+  searchesAllAreas,
+  type MemoryFilter,
+} from './filter';
 import { MemoryAreas } from './MemoryAreas';
 import { MemoryDetail } from './MemoryDetail';
 import { MemoryFilters } from './MemoryFilters';
@@ -132,7 +139,8 @@ export function MemoryPage() {
   }));
   // another area closes the entry of the one before
   function chooseArea(key: string) {
-    const next: MemoryFilter = { ...filter, project: key, board: '' };
+    // an area is a place of its own: choosing one leaves the search over every area
+    const next: MemoryFilter = { ...filter, project: key, board: '', all: false };
     openEntry(null, next);
   }
   return (
@@ -154,7 +162,11 @@ export function MemoryPage() {
         />
       </div>
       <div className="mem-body">
-        <MemoryAreas project={filter.project} state={filter.state} onChoose={chooseArea} />
+        <MemoryAreas
+          project={searchesAllAreas(filter) ? null : filter.project}
+          state={filter.state}
+          onChoose={chooseArea}
+        />
         <div className="mem-main">
           {view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />

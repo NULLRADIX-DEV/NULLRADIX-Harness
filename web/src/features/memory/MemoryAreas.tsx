@@ -15,8 +15,9 @@ export function MemoryAreas({
   state,
   onChoose,
 }: {
-  // key of the open project, empty for General
-  project: string;
+  // key of the open project, empty for General; null while no area is open, as in a search
+  // over every area
+  project: string | null;
   state: MemoryState;
   onChoose: (project: string) => void;
 }) {
@@ -27,6 +28,7 @@ export function MemoryAreas({
     counts === undefined
       ? null
       : ([...counts].find(([counted]) => sameKey(counted, key))?.[1] ?? 0);
+  const open = (key: string) => project !== null && sameKey(project, key);
   return (
     <nav className="mem-areas" aria-label="Memory areas">
       <ul>
@@ -48,8 +50,8 @@ export function MemoryAreas({
           <li key={entry.id}>
             <button
               type="button"
-              className={sameKey(project, entry.key) ? 'mem-area on' : 'mem-area'}
-              aria-current={sameKey(project, entry.key) ? 'page' : undefined}
+              className={open(entry.key) ? 'mem-area on' : 'mem-area'}
+              aria-current={open(entry.key) ? 'page' : undefined}
               onClick={() => {
                 onChoose(entry.key);
               }}
