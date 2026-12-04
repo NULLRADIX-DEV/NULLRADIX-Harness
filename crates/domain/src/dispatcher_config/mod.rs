@@ -7,7 +7,10 @@ mod prompt_run;
 mod prompt_template;
 mod values;
 
-pub use config::{DispatcherConfig, FALLBACK_PROFILE, PLAN_AGENT_PREFIX, RESEARCH_AGENT_PREFIX};
+pub use config::{
+    DispatcherConfig, FALLBACK_PROFILE, PLAN_AGENT_PREFIX, RESEARCH_AGENT_PREFIX, is_auto,
+};
+pub(crate) use config::{opt_in_missing, opted_out};
 pub use fingerprint::{FINGERPRINT_HASH_LEN, Fingerprint};
 pub use normalize::{ConfigError, ConfigFieldError, allowed_models, effort_problem, model_problem};
 pub use prompt_check::{

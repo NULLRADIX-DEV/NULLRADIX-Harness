@@ -106,11 +106,12 @@ pub use dispatch_pass::{
     ABORT_PREFIX, ACCOUNT_LABEL_PREFIX, AccountChoice, AccountChoiceInput, AccountReserve,
     AccountState, AllowedAccounts, DispatcherPhase, DispatcherState, DispatcherStateRecord,
     EstimatedReserve, IdleReason, LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady,
-    PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, ReadinessFacts, RepositoryFact, ReserveFor,
-    RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts, choose_account,
-    choose_profile, clock_text, escalate, estimate_reserve, failed_attempts, idle_reason, is_abort,
-    is_abort_of, known_tools, label_keywords, label_overrides, label_problem, minutes_of_day,
-    not_ready, pending_reserve, phase, plan_estimate, plan_file_count,
+    PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode,
+    RepositoryFact, ReserveFor, RunningWork, UsageSample, UsageSnapshot, account_label,
+    allowed_accounts, choose_account, choose_profile, clock_text, escalate, estimate_reserve,
+    failed_attempts, idle_reason, is_abort, is_abort_of, known_tools, label_keywords,
+    label_overrides, label_problem, minutes_of_day, not_ready, pending_reserve, phase,
+    plan_estimate, plan_file_count,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -131,7 +132,7 @@ pub use dispatcher_config::{
     PlaceholderInfo, PlanRun, PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates,
     PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule,
     RuleCondition, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep, allowed_models,
-    default_template, effort_problem, missing_parts, model_problem, placeholder_names,
+    default_template, effort_problem, is_auto, missing_parts, model_problem, placeholder_names,
     placeholders, render_prompt, render_template, required_parts, size_problem,
     unknown_placeholders,
 };

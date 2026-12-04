@@ -241,6 +241,35 @@ impl DispatcherConfig {
     }
 }
 
+fn has_label(labels: &[String], wanted: &str) -> bool {
+    labels.iter().any(|label| label == wanted)
+}
+
+/// The opt-out label the ticket carries, if the configuration names one.
+pub(crate) fn opted_out<'a>(config: &'a DispatcherConfig, labels: &[String]) -> Option<&'a str> {
+    config
+        .opt_out_label
+        .as_deref()
+        .filter(|label| has_label(labels, label))
+}
+
+/// The opt-in label the ticket lacks, if the configuration names one.
+pub(crate) fn opt_in_missing<'a>(
+    config: &'a DispatcherConfig,
+    labels: &[String],
+) -> Option<&'a str> {
+    config
+        .opt_in_label
+        .as_deref()
+        .filter(|label| !has_label(labels, label))
+}
+
+/// Whether the ticket is Auto: opted in, and not opted out.
+#[must_use]
+pub fn is_auto(config: &DispatcherConfig, labels: &[String]) -> bool {
+    opted_out(config, labels).is_none() && opt_in_missing(config, labels).is_none()
+}
+
 /// Prefix of the agent planning a ticket.
 pub const PLAN_AGENT_PREFIX: &str = "planner-";
 /// Prefix of the agent researching a question.
@@ -295,6 +324,23 @@ mod tests {
         assert!(!config.autopilot_applies(&labels(&["docs", " Interactive "])));
         config.autopilot.except_label = None;
         assert!(config.autopilot_applies(&labels(&["interactive"])));
+    }
+
+    #[test]
+    fn a_ticket_is_auto_with_the_opt_in_label_and_without_the_opt_out_label() {
+        let config = DispatcherConfig::default();
+        assert!(is_auto(&config, &labels(&["auto"])));
+        assert!(is_auto(&config, &labels(&["docs", "auto"])));
+        assert!(!is_auto(&config, &labels(&["auto", "manual"])));
+        assert!(!is_auto(&config, &labels(&["manual"])));
+        assert!(!is_auto(&config, &labels(&[])));
+        let open = DispatcherConfig {
+            opt_in_label: None,
+            ..config
+        };
+        assert!(is_auto(&open, &labels(&[])));
+        assert!(is_auto(&open, &labels(&["docs"])));
+        assert!(!is_auto(&open, &labels(&["manual"])));
     }
 
     #[test]
