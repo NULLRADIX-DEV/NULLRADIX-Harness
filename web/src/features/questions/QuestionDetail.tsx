@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Badge } from '../../shared/ui/Badge';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { useNow } from '../../shared/lib/useNow';
-import { dayLabel } from '../board/TicketHistory';
+import { dayLabel } from '../board/timeline';
 import { initials } from '../board/TicketComments';
 import {
   isResearching,
@@ -20,17 +20,12 @@ import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
+import { STATE_LABELS } from './filter';
 import { questionProblem } from './messages';
 import { QuestionEditForm } from './QuestionEditForm';
 import { QuestionRail } from './QuestionRail';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-
-export const STATE_LABELS = {
-  open: 'Open',
-  answered: 'Answered',
-  discarded: 'Discarded',
-} as const;
 
 // Starts a research run by hand; the dispatcher settles it and the result arrives as live updates.
 function ResearchButton({ questionKey }: { questionKey: string }) {

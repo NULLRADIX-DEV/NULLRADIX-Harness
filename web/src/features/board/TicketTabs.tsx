@@ -9,8 +9,8 @@ import { TicketReview } from '../review/TicketReview';
 import type { TicketDetail } from '../tickets/queries';
 import { TextTab, type TextField } from './TextTab';
 import { TicketComments } from './TicketComments';
-import { TicketHistory } from './TicketHistory';
 import { TicketSteps } from './TicketSteps';
+import { TicketTimeline } from './TicketTimeline';
 import type { TicketActions } from './useTicketActions';
 
 export type TabKey = TextField | 'steps' | 'comments' | 'questions' | 'review' | 'activity';
@@ -91,7 +91,15 @@ export function TicketTabs({
       key: 'history',
       label: 'History',
       filled: false,
-      content: <TicketHistory history={history} />,
+      content: (
+        <TicketTimeline
+          history={history}
+          comments={comments}
+          runs={runs}
+          actions={actions}
+          boardId={ticket.boardId}
+        />
+      ),
     },
   ];
 
