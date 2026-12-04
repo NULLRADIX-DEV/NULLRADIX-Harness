@@ -9,6 +9,7 @@ import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { Tabs, type TabItem } from '../../shared/ui/Tabs';
 import type { Project } from '../projects/queries';
 import { DependenciesPanel } from './DependenciesPanel';
+import { FolderMap } from './FolderMap';
 import { MapState } from './MapState';
 import { ModulesTab } from './ModulesTab';
 import { OutlineTab } from './OutlineTab';
@@ -18,6 +19,7 @@ import { SearchTab } from './SearchTab';
 import './codemap.css';
 
 const TABS: readonly TabItem<CodeTab>[] = [
+  { id: 'map', label: 'Map' },
   { id: 'modules', label: 'Folders' },
   { id: 'search', label: 'Search' },
   { id: 'outline', label: 'Outline' },
@@ -189,6 +191,15 @@ export function CodePanel({ project }: { project: Project }) {
             }}
             panelClassName="cm-tab-panel"
           >
+            {route.tab === 'map' && (
+              <FolderMap
+                projectId={projectId}
+                repository={name}
+                onOpenFolder={(folder) => {
+                  route.set({ tab: 'outline', path: folder });
+                }}
+              />
+            )}
             {route.tab === 'modules' && (
               <ModulesTab
                 projectId={projectId}

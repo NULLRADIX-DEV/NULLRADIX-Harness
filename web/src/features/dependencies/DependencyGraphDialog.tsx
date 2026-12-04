@@ -1,14 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { IconButton } from '../../shared/ui/IconButton';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Dialog } from '../../shared/ui/Dialog';
+import { GraphZoom } from '../graph/GraphZoom';
+import { layoutGraph } from '../graph/layout';
+import { useGraphView } from '../graph/useGraphView';
 import { COLUMN_LABELS } from '../tickets/labels';
 import type { Column } from '../tickets/queries';
-import { GraphCanvas } from './GraphCanvas';
-import { NODE_HEIGHT, NODE_WIDTH, layoutGraph } from './graphLayout';
-import { ZOOM_STEP, type ScaleLimits } from '../markdown/diagramView';
-import { usePanZoom } from '../markdown/usePanZoom';
 import { findNode } from './graphView';
 import { SEARCH_MAX } from './picker';
 import {
@@ -17,6 +16,7 @@ import {
   type DependencyGraph,
   type GraphScopeOption,
 } from './queries';
+import { TicketGraph } from './TicketGraph';
 import './dependencies.css';
 
 const LEGEND: readonly Column[] = [
@@ -31,8 +31,6 @@ const LEGEND: readonly Column[] = [
 ];
 
 export const EMPTY_GRAPH = 'No tickets with dependencies.';
-// 2000 tickets in one chain fit at about 0.2 %; past 200 % a node only grows.
-const GRAPH_LIMITS: ScaleLimits = { min: 0.001, max: 2 };
 export const NOT_FOUND = 'No ticket in the graph matches.';
 
 function Icon({ size = 16, children }: { size?: number; children: ReactNode }) {
@@ -61,23 +59,23 @@ export function cycleText(graph: DependencyGraph): string {
 
 function Chips({ graph }: { graph: DependencyGraph }) {
   return (
-    <div className="dep-graph-chips">
-      <span className="dep-graph-chip">
+    <div className="graph-chips">
+      <span className="graph-chip">
         {graph.nodes.length === 1 ? '1 ticket' : `${String(graph.nodes.length)} tickets`}
       </span>
       {graph.criticalPath.length > 0 && (
-        <span className="dep-graph-chip is-critical">
+        <span className="graph-chip is-critical">
           <span className="dep-graph-chip-line" aria-hidden="true" />
           Critical path: {graph.criticalPath.length} open
         </span>
       )}
       {graph.hiddenWithoutEdges > 0 && (
-        <span className="dep-graph-chip is-quiet" title="Tickets without dependencies are left out">
+        <span className="graph-chip is-quiet" title="Tickets without dependencies are left out">
           {graph.hiddenWithoutEdges} without dependencies hidden
         </span>
       )}
       {graph.hiddenDone > 0 && (
-        <span className="dep-graph-chip is-quiet">{graph.hiddenDone} finished hidden</span>
+        <span className="graph-chip is-quiet">{graph.hiddenDone} finished hidden</span>
       )}
     </div>
   );
@@ -85,9 +83,9 @@ function Chips({ graph }: { graph: DependencyGraph }) {
 
 function Legend() {
   return (
-    <div className="dep-graph-legend" role="group" aria-label="Legend">
+    <div className="graph-legend" role="group" aria-label="Legend">
       <ul aria-label="Status">
-        <li className="dep-graph-legend-title" aria-hidden="true">
+        <li className="graph-legend-title" aria-hidden="true">
           Status
         </li>
         {LEGEND.map((column) => (
@@ -98,7 +96,7 @@ function Legend() {
         ))}
       </ul>
       <ul aria-label="Edges">
-        <li className="dep-graph-legend-title" aria-hidden="true">
+        <li className="graph-legend-title" aria-hidden="true">
           Edges
         </li>
         <li className="legend-critical">Critical path</li>
@@ -136,8 +134,6 @@ export function DependencyGraphDialog({
   const [showLegend, setShowLegend] = useState(true);
   const [search, setSearch] = useState('');
   const [missed, setMissed] = useState(false);
-  // a found node waits here until it is drawn at full size
-  const pendingFocus = useRef<string | null>(null);
   const query = useQuery(dependencyGraphQuery(projectId, scope, showDone));
   const graph = query.data;
   const layout = useMemo(
@@ -148,30 +144,16 @@ export function DependencyGraphDialog({
       ),
     [graph],
   );
-  const size = useMemo(
-    () => ({ w: Math.max(1, layout.width), h: Math.max(1, layout.height) }),
-    [layout.width, layout.height],
-  );
   const {
     size: stageSize,
     view,
     fit,
     zoomCentered,
     actualSize,
-    focusPoint,
+    focusNode,
     onKeyDown,
     stageProps,
-  } = usePanZoom(size, { limits: GRAPH_LIMITS, keepPress: '[data-key]' });
-  const stage = stageProps.ref;
-
-  useEffect(() => {
-    const key = pendingFocus.current;
-    if (key === null) return;
-    const node = stage.current?.querySelector<SVGGElement>(`g[data-key="${CSS.escape(key)}"]`);
-    if (!node) return;
-    node.focus();
-    pendingFocus.current = null;
-  });
+  } = useGraphView(layout);
 
   function choose(index: number) {
     setChosen(index);
@@ -180,11 +162,7 @@ export function DependencyGraphDialog({
 
   function find() {
     const key = graph ? findNode(graph.nodes, search) : null;
-    const box = key === null ? undefined : layout.nodes.get(key);
-    setMissed(box === undefined);
-    if (key === null || !box) return;
-    focusPoint({ x: box.x + NODE_WIDTH / 2, y: box.y + NODE_HEIGHT / 2 });
-    pendingFocus.current = key;
+    setMissed(key === null || !focusNode(key));
   }
 
   const current = scope.kind === 'ticket' ? scope.key : undefined;
@@ -218,7 +196,7 @@ export function DependencyGraphDialog({
           </div>
           {graph && <Chips graph={graph} />}
         </div>
-        <div className="dep-graph-tools">
+        <div className="graph-tools">
           {scopes.length > 1 && (
             <div className="segmented" role="group" aria-label="Scope">
               {scopes.map((each, index) => (
@@ -249,7 +227,7 @@ export function DependencyGraphDialog({
             Finished
           </label>
           <input
-            className="dep-graph-search"
+            className="graph-search"
             maxLength={SEARCH_MAX}
             type="search"
             aria-label="Find a ticket"
@@ -260,34 +238,7 @@ export function DependencyGraphDialog({
               setMissed(false);
             }}
           />
-          <div className="dep-graph-zoom" role="group" aria-label="Zoom">
-            <IconButton
-              icon="zoomOut"
-              label="Zoom out"
-              variant="ghost"
-              onClick={() => {
-                zoomCentered(1 / ZOOM_STEP);
-              }}
-            />
-            <button
-              type="button"
-              className="dep-graph-zoom-value"
-              aria-label="Zoom to 100 %"
-              title="Zoom to 100 %"
-              onClick={actualSize}
-            >
-              {Math.round(view.scale * 100)} %
-            </button>
-            <IconButton
-              icon="zoomIn"
-              label="Zoom in"
-              variant="ghost"
-              onClick={() => {
-                zoomCentered(ZOOM_STEP);
-              }}
-            />
-            <IconButton icon="fit" label="Fit" variant="ghost" onClick={fit} />
-          </div>
+          <GraphZoom view={view} zoomCentered={zoomCentered} actualSize={actualSize} fit={fit} />
           <IconButton
             icon="legend"
             label="Legend"
@@ -311,35 +262,35 @@ export function DependencyGraphDialog({
       </header>
       {showLegend && <Legend />}
       {missed && (
-        <p className="muted dep-graph-state" role="status">
+        <p className="muted graph-state" role="status">
           {NOT_FOUND}
         </p>
       )}
       {graph && graph.cycleEdges.length > 0 && (
-        <p className="banner dep-graph-state" role="alert">
+        <p className="banner graph-state" role="alert">
           {cycleText(graph)}
         </p>
       )}
       {(query.status === 'pending' || query.isPlaceholderData) && (
-        <p className="muted dep-graph-state">Loading the graph...</p>
+        <p className="muted graph-state">Loading the graph...</p>
       )}
       {failed !== null && (
-        <p className="banner dep-graph-state" role="alert">
+        <p className="banner graph-state" role="alert">
           {failed}
         </p>
       )}
       {graph?.nodes.length === 0 && !query.isPlaceholderData && (
-        <p className="muted dep-graph-state">{EMPTY_GRAPH}</p>
+        <p className="muted graph-state">{EMPTY_GRAPH}</p>
       )}
       <div
         tabIndex={0}
-        className="diagram-viewer-stage dep-graph-stage"
+        className="diagram-viewer-stage graph-stage"
         aria-label="Move and zoom the graph"
         onKeyDown={onKeyDown}
         {...stageProps}
       >
         {graph && graph.nodes.length > 0 && (
-          <GraphCanvas
+          <TicketGraph
             graph={graph}
             layout={layout}
             view={view}

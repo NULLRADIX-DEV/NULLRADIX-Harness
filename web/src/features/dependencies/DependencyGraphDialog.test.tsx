@@ -79,7 +79,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
-    const stage = this.classList.contains('dep-graph-stage');
+    const stage = this.classList.contains('graph-stage');
     return stage ? new DOMRect(0, 0, stageSize.w, stageSize.h) : new DOMRect();
   });
 });
@@ -122,7 +122,7 @@ describe('DependencyGraphDialog', () => {
     expect(svg).toHaveAttribute('height', '700');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Legend' }));
     stageSize = { w: 1200, h: 760 };
-    const stage = dialog.querySelector('.dep-graph-stage');
+    const stage = dialog.querySelector('.graph-stage');
     if (!stage) throw new Error('no stage');
     act(() => {
       FakeResizeObserver.resize(stage);
@@ -166,7 +166,7 @@ describe('DependencyGraphDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Zoom to 100 %' })).toHaveTextContent('50 %');
     const svg = within(dialog).getByRole('group', { name: 'Dependency graph' });
     // more nodes than DETAIL_NODES near the screen: all of them are plain boxes
-    expect(svg.querySelectorAll('.dep-graph-dot').length).toBeGreaterThan(0);
+    expect(svg.querySelectorAll('.graph-dot').length).toBeGreaterThan(0);
     expect(within(svg).queryAllByRole('button')).toHaveLength(0);
     expect(document.querySelectorAll('*').length).toBeLessThan(DOM_LIMIT);
   });
@@ -177,7 +177,7 @@ describe('DependencyGraphDialog', () => {
     await within(dialog).findByText('2000 tickets');
     const svg = within(dialog).getByRole('group', { name: 'Dependency graph' });
     await waitFor(() => {
-      expect(svg.querySelectorAll('.dep-graph-dot').length).toBeGreaterThan(0);
+      expect(svg.querySelectorAll('.graph-dot').length).toBeGreaterThan(0);
     });
     expect(document.querySelectorAll('*').length).toBeLessThan(DOM_LIMIT);
     // fitted, the nodes are plain boxes without text
