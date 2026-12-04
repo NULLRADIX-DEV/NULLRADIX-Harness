@@ -344,3 +344,49 @@
 .mem-row-button.always {
   border-inline-start: 3px solid var(--accent);
 }
+
+/* a heading that folds its list: a chevron turns with the state */
+.mem-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mem-fold::before {
+  content: '';
+  flex: none;
+  width: 0.4em;
+  height: 0.4em;
+  margin-inline-end: var(--space-1);
+  border-inline-end: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.mem-fold[aria-expanded='true']::before {
+  transform: rotate(45deg);
+}
+
+.mem-fold:hover {
+  color: var(--text);
+}
+
+.mem-fold:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.mem-fold-count {
+  font-weight: 400;
+}

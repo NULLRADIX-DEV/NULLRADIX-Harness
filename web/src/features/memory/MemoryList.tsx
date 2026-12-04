@@ -4,6 +4,7 @@ import { Alert } from '../../shared/ui/Alert';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { isFiltering, type MemoryFilter } from './filter';
+import { groupFoldId, sectionFoldId, useFoldedGroups } from './foldedGroups';
 import { sectionsOf } from './group';
 import { MemoryRow } from './MemoryRow';
 import { memoryProblem } from './messages';
@@ -17,6 +18,30 @@ const EMPTY_HINTS = {
   rejected: 'Rejected proposals are kept here.',
 } as const;
 
+// A heading that folds what it names; the count is of the entries as loaded.
+function FoldHeader({
+  level,
+  label,
+  count,
+  open,
+  onToggle,
+}: {
+  level: 3 | 4;
+  label: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const Heading = level === 3 ? 'h3' : 'h4';
+  return (
+    <Heading className={level === 3 ? 'mem-section-title' : 'mem-group-title'}>
+      <button type="button" className="mem-fold" aria-expanded={open} onClick={onToggle}>
+        <span>{label}</span> <span className="mem-fold-count">({count})</span>
+      </button>
+    </Heading>
+  );
+}
+
 // Every entry of a filter: the pages follow the cursor of the daemon until it has no more.
 export function MemoryList({
   filter,
@@ -28,6 +53,7 @@ export function MemoryList({
   onOpen: (id: string) => void;
 }) {
   const list = useInfiniteQuery(memoryListQuery(filter));
+  const folds = useFoldedGroups(filter.project === '' ? 'general' : filter.project);
   const boardName = useBoardName();
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
   // the page count is a dependency: a page that arrives at once leaves no idle render between
@@ -88,29 +114,60 @@ export function MemoryList({
   });
   return (
     <>
-      {sections.map((section) => (
-        <section key={section.id} className="mem-section" aria-label={section.title ?? undefined}>
-          {section.title !== null && <h3 className="mem-section-title">{section.title}</h3>}
-          {section.groups.map((group) => (
-            <div key={group.id} className="mem-group">
-              {group.label !== '' && <h4 className="mem-group-title">{group.label}</h4>}
-              <ul
-                className="mem-rows"
-                aria-label={group.label === '' ? 'Memory entries' : group.label}
-              >
-                {group.items.map((entry) => (
-                  <MemoryRow
-                    key={entry.id}
-                    entry={entry}
-                    selected={entry.id === selectedId}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </ul>
-            </div>
-          ))}
-        </section>
-      ))}
+      {sections.map((section) => {
+        const sectionId = sectionFoldId(section.id);
+        const sectionOpen = section.title === null || !folds.folded(sectionId);
+        return (
+          <section key={section.id} className="mem-section" aria-label={section.title ?? undefined}>
+            {section.title !== null && (
+              <FoldHeader
+                level={3}
+                label={section.title}
+                count={section.groups.reduce((total, group) => total + group.items.length, 0)}
+                open={sectionOpen}
+                onToggle={() => {
+                  folds.toggle(sectionId);
+                }}
+              />
+            )}
+            {sectionOpen &&
+              section.groups.map((group) => {
+                const groupId = groupFoldId(section.id, group.id);
+                const open = group.label === '' || !folds.folded(groupId);
+                return (
+                  <div key={group.id} className="mem-group">
+                    {group.label !== '' && (
+                      <FoldHeader
+                        level={4}
+                        label={group.label}
+                        count={group.items.length}
+                        open={open}
+                        onToggle={() => {
+                          folds.toggle(groupId);
+                        }}
+                      />
+                    )}
+                    {open && (
+                      <ul
+                        className="mem-rows"
+                        aria-label={group.label === '' ? 'Memory entries' : group.label}
+                      >
+                        {group.items.map((entry) => (
+                          <MemoryRow
+                            key={entry.id}
+                            entry={entry}
+                            selected={entry.id === selectedId}
+                            onOpen={onOpen}
+                          />
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+          </section>
+        );
+      })}
       {moreFailed && (
         <Alert
           tone="danger"

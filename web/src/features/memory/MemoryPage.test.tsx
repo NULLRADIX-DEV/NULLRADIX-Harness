@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { json, problem } from '../../test/fakeApi';
 import {
   BOARD_ID,
@@ -218,6 +218,148 @@ describe('MemoryPage list', () => {
     });
     renderApp('/memory');
     expect(await screen.findByRole('tab', { name: 'Proposed 2' })).toBeInTheDocument();
+  });
+});
+
+const THREE_FACTS = [
+  summary({ id: 'k1', title: 'Fact one', kind: 'knowledge' }),
+  summary({ id: 'k2', title: 'Fact two', kind: 'knowledge' }),
+  summary({ id: 'k3', title: 'Fact three', kind: 'knowledge' }),
+  summary({ id: 'r1', title: 'A rule', kind: 'rule' }),
+];
+
+describe('MemoryPage folding', () => {
+  it('folds a group and remembers it per area', async () => {
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    const first = renderApp('/memory');
+
+    const header = await screen.findByRole('button', { name: 'Knowledge (3)' });
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    await user.click(header);
+
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Knowledge' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /A rule/ })).toBeInTheDocument();
+    expect(window.localStorage.getItem('nullradix.memory.folded.general')).toBe(
+      JSON.stringify(['group:all:knowledge']),
+    );
+
+    // a new visit keeps it folded
+    first.unmount();
+    renderApp('/memory');
+    await screen.findByRole('button', { name: /A rule/ });
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+
+    // another area has its own state
+    const areas = within(screen.getByRole('navigation', { name: 'Memory areas' }));
+    await user.click(await areas.findByRole('button', { name: /ARC/ }));
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await user.click(areas.getByRole('button', { name: /General/ }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Knowledge (3)' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  it('unfolds a folded group again', async () => {
+    window.localStorage.setItem(
+      'nullradix.memory.folded.general',
+      JSON.stringify(['group:all:knowledge']),
+    );
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    await user.click(await screen.findByRole('button', { name: 'Knowledge (3)' }));
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    expect(window.localStorage.getItem('nullradix.memory.folded.general')).toBe('[]');
+  });
+
+  it('folds a board section with its groups', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({
+            id: '1',
+            title: 'Board rule',
+            scope: 'board',
+            projectKey: 'ARC',
+            boardId: BOARD_ID,
+          }),
+          summary({ id: '2', title: 'Project rule', scope: 'project', projectKey: 'ARC' }),
+        ]),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory?project=ARC');
+
+    await user.click(await screen.findByRole('button', { name: 'Board Main (1)' }));
+    expect(screen.queryByRole('button', { name: /Board rule/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Project rule/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Whole project (1)' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(window.localStorage.getItem('nullradix.memory.folded.ARC')).toBe(
+      JSON.stringify([`section:board-${BOARD_ID}`]),
+    );
+  });
+
+  it('starts unfolded when the stored state is broken', async () => {
+    window.localStorage.setItem('nullradix.memory.folded.general', '{not json');
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Knowledge (3)' }));
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+  });
+
+  it('folds for the visit when the storage is blocked', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    const user = userEvent.setup();
+    renderApp('/memory');
+
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Knowledge (3)' }));
+    expect(screen.queryByRole('button', { name: /Fact one/ })).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  it('shows the hits of a search without groups and folds nothing', async () => {
+    window.localStorage.setItem(
+      'nullradix.memory.folded.general',
+      JSON.stringify(['group:all:knowledge', 'group:all:all', 'section:all']),
+    );
+    memoryServer({ [`GET ${LIST}`]: () => page(THREE_FACTS) });
+    renderApp('/memory?q=fact');
+
+    expect(await screen.findByRole('button', { name: /Fact one/ })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Memory entries' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Knowledge \(\d+\)/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
   });
 });
 

@@ -44,7 +44,7 @@ describe('rules past the first page', () => {
     expect(await rules.findByRole('button', { name: /Old rule/ })).toBeInTheDocument();
     expect(
       screen.getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent),
-    ).toEqual(['Rules', 'Knowledge']);
+    ).toEqual(['Rules (1)', 'Knowledge (1)']);
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
     expect(listRequests(api).some((request) => params(request).get('before') === 'c1')).toBe(true);
     expect(params(listRequests(api)[0]).get('limit')).toBe('500');
