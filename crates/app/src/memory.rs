@@ -209,6 +209,14 @@ pub struct MemoryPage {
     pub next: Option<MemoryCursor>,
 }
 
+/// The entries of one area: General, or a project with its boards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaCount {
+    /// The key of the project; none for General.
+    pub project_key: Option<String>,
+    pub count: u64,
+}
+
 /// What a sync knows of the entry of one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFileState {
@@ -227,6 +235,8 @@ pub trait MemoryRepository: Send + Sync {
     async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError>;
     /// Best hits first for a search, else the newest change first.
     async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError>;
+    /// The entries a list of `filter` shows, counted per area: General first, then by project key.
+    async fn count_by_area(&self, filter: &MemoryFilter) -> Result<Vec<AreaCount>, AppError>;
     /// Entries marked always and in force at `now` whose scope covers the project and board.
     async fn always_for(
         &self,
@@ -544,6 +554,23 @@ impl MemoryService {
             filter.in_force_at = Some(self.clock.now());
         }
         self.repository.list(&filter).await
+    }
+
+    /// The entries `list` shows for `actor` in `state`, counted per area.
+    pub async fn counts(
+        &self,
+        actor: &MemoryActor,
+        state: MemoryState,
+    ) -> Result<Vec<AreaCount>, AppError> {
+        let mut filter = MemoryFilter {
+            state: Some(state),
+            ..MemoryFilter::default()
+        };
+        if let MemoryActor::Agent { .. } = actor {
+            filter.state = Some(MemoryState::Active);
+            filter.in_force_at = Some(self.clock.now());
+        }
+        self.repository.count_by_area(&filter).await
     }
 
     /// Agents read entries in force and their own proposals; the person reads every entry.
@@ -1002,6 +1029,25 @@ mod tests {
             Ok(MemoryPage { items, next: None })
         }
 
+        async fn count_by_area(&self, filter: &MemoryFilter) -> Result<Vec<AreaCount>, AppError> {
+            let count = self
+                .0
+                .entries
+                .lock()
+                .values()
+                .filter(|entry| {
+                    filter
+                        .state
+                        .is_none_or(|state| entry.record().state == state)
+                        && filter.in_force_at.is_none_or(|now| entry.in_force(now))
+                })
+                .count() as u64;
+            Ok(vec![AreaCount {
+                project_key: None,
+                count,
+            }])
+        }
+
         async fn always_for(
             &self,
             project: Option<Id<Project>>,
@@ -1375,6 +1421,32 @@ mod tests {
         let seen = memory.list(&agent(), &asking).await.unwrap();
         let states: Vec<MemoryState> = seen.items.iter().map(|item| item.state).collect();
         assert_eq!(states, [MemoryState::Active]);
+    }
+
+    #[tokio::test]
+    async fn counts_follow_what_the_actor_may_list() {
+        let memory = service();
+        memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap();
+        memory
+            .create(&MemoryActor::Person, &input("doc", false))
+            .await
+            .unwrap();
+        let counted = |actor: MemoryActor, state: MemoryState| {
+            let memory = &memory;
+            async move {
+                let counts = memory.counts(&actor, state).await.unwrap();
+                counts.iter().map(|area| area.count).sum::<u64>()
+            }
+        };
+        assert_eq!(counted(MemoryActor::Person, MemoryState::Active).await, 1);
+        assert_eq!(counted(MemoryActor::Person, MemoryState::Proposed).await, 1);
+        assert_eq!(counted(MemoryActor::Person, MemoryState::Archived).await, 0);
+        // an agent sees only entries in force, whatever it asks for
+        assert_eq!(counted(agent(), MemoryState::Proposed).await, 1);
+        assert_eq!(counted(agent(), MemoryState::Archived).await, 1);
     }
 
     #[tokio::test]

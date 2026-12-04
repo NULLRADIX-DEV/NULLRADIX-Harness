@@ -838,6 +838,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["count_memory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/export": {
         parameters: {
             query?: never;
@@ -4218,6 +4234,17 @@ export interface components {
              */
             elevatedUntil?: number | null;
             kind: components["schemas"]["PrincipalKind"];
+        };
+        /** @description The entries of one area: General, or a project with its boards. */
+        MemoryAreaCount: {
+            /** Format: int64 */
+            count: number;
+            /** @description Key of the project; none for General. */
+            projectKey?: string | null;
+        };
+        MemoryCounts: {
+            /** @description General first, then the projects by key; areas without entries are left out. */
+            items: components["schemas"]["MemoryAreaCount"][];
         };
         /** @description A memory entry; timestamps are Unix milliseconds. */
         MemoryDto: {
@@ -9459,6 +9486,46 @@ export interface operations {
                 };
             };
             /** @description Bad field or scope */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    count_memory: {
+        parameters: {
+            query?: {
+                /** @description Active when left out. */
+                state?: components["schemas"]["MemoryStateDto"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entries a list shows, counted per area; agents see only entries in force */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCounts"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad state */
             422: {
                 headers: {
                     [name: string]: unknown;

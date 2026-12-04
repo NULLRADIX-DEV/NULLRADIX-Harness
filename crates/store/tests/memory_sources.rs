@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    MemoryActor, MemoryFilter, MemoryPage, MemoryPatch, MemoryRepository, MemoryService,
+    AreaCount, MemoryActor, MemoryFilter, MemoryPage, MemoryPatch, MemoryRepository, MemoryService,
     MemoryView, MemoryWrite, ScopeFilter, ScopeInput, SourceFileState,
 };
 use nullradix_app::memory_sources::{
@@ -1533,6 +1533,10 @@ impl MemoryRepository for Counting {
 
     async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError> {
         MemoryRepository::list(self.inner.as_ref(), filter).await
+    }
+
+    async fn count_by_area(&self, filter: &MemoryFilter) -> Result<Vec<AreaCount>, AppError> {
+        MemoryRepository::count_by_area(self.inner.as_ref(), filter).await
     }
 
     async fn always_for(

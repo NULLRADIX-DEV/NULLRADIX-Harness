@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository,
+    AreaCount, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository,
     MemorySummary, MemoryView, MemoryWrite, ProposalTotals, ScopeFilter, SourceFileState, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
@@ -707,6 +707,30 @@ impl MemoryRepository for Store {
         let page = search(&mut read, filter).await?;
         read.commit().await.map_err(database)?;
         Ok(page)
+    }
+
+    async fn count_by_area(&self, filter: &MemoryFilter) -> Result<Vec<AreaCount>, AppError> {
+        // the list's own conditions, so a count always matches what the list shows
+        let mut builder = QueryBuilder::<Sqlite>::new(
+            "SELECT p.key, COUNT(*) FROM memory_entries m
+             LEFT JOIN projects p ON p.id = m.project_id WHERE 1 = 1",
+        );
+        push_conditions(&mut builder, filter);
+        builder.push(" GROUP BY p.key ORDER BY p.key IS NOT NULL, p.key");
+        let rows = builder
+            .build()
+            .fetch_all(&self.reader)
+            .await
+            .map_err(database)?;
+        rows.iter()
+            .map(|row| {
+                Ok(AreaCount {
+                    project_key: row.try_get::<Option<String>, _>(0).map_err(database)?,
+                    count: u64::try_from(row.try_get::<i64, _>(1).map_err(database)?)
+                        .map_err(|_| corrupt("count"))?,
+                })
+            })
+            .collect()
     }
 
     async fn always_for(
