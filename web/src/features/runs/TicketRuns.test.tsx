@@ -189,6 +189,15 @@ describe('ticket Runs tab', () => {
     expect(server.api.requests(route)).toHaveLength(2);
   });
 
+  it('asks for the biggest page the daemon gives, so a long run needs one request', async () => {
+    const server = serve([dispatchRun()], { [WORK_ID]: pages(FINISHED_PAGE) });
+    renderApp('/board');
+    const runs = await openRunsTab(/^Runs/);
+    expect(await runs.findByText('Reading the login code')).toBeInTheDocument();
+    const [request] = server.api.requests(`GET /api/v1/runs/${WORK_ID}/transcript`);
+    expect(new URL(request?.url ?? '').searchParams.get('limit')).toBe('50000');
+  });
+
   it('polls the transcript of an active run until it finished', async () => {
     const running = dispatchRun({ status: 'running', finishedAt: null, result: null });
     const server = serve([running], {

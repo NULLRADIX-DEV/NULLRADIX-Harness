@@ -1574,6 +1574,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{id}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["run_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{id}/output": {
         parameters: {
             query?: never;
@@ -4900,6 +4916,28 @@ export interface components {
         RunKindDto: "work" | "merge" | "research" | "plan";
         RunList: {
             items: components["schemas"]["RunDto"][];
+        };
+        /** @description One line of the run log: the text, or the event when asked for and the line is a JSON object. */
+        RunLogLineDto: {
+            /** @description The line as a JSON value, trimmed and not byte for byte; for readers of events only. */
+            event?: unknown;
+            /** Format: int64 */
+            seq: number;
+            stream: components["schemas"]["OutputStreamDto"];
+            /** @description The line as written; absent when `event` holds it. */
+            text?: string | null;
+        };
+        RunLogPage: {
+            /** @description The run ended and no output is left. */
+            finished: boolean;
+            /**
+             * Format: int64
+             * @description The last line read; ask for lines after it.
+             */
+            lastSeq: number;
+            lines: components["schemas"]["RunLogLineDto"][];
+            /** @description The read stopped at its limit; ask again at once. */
+            more: boolean;
         };
         RunOutput: {
             /** @description Whether the run ended and these are its last lines; then no lines will follow. */
@@ -12573,6 +12611,59 @@ export interface operations {
             };
         };
     };
+    run_log: {
+        parameters: {
+            query?: {
+                /** @description Return lines after this sequence number. */
+                after?: number;
+                /** @description At most this many lines, up to 50000; a read also ends after a few megabytes. */
+                limit?: number;
+                /** @description Give every line as `text`, exactly as the process wrote it, and none as `event`. */
+                raw?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Run id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunLogPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     run_output: {
         parameters: {
             query?: {
@@ -12732,7 +12823,7 @@ export interface operations {
             query?: {
                 /** @description Read output lines after this sequence number. */
                 after?: number;
-                /** @description At most this many output lines, up to 1000. */
+                /** @description At most this many output lines, up to 50000; a read also ends after a few megabytes. */
                 limit?: number;
             };
             header?: never;

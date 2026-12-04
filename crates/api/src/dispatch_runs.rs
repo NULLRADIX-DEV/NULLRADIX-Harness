@@ -18,6 +18,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::require_token;
+use crate::run_log::json_page;
 use crate::runs::{RunDto, RunPath};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
@@ -544,7 +545,7 @@ pub(crate) struct TranscriptQuery {
     /// Read output lines after this sequence number.
     #[serde(default)]
     after: i64,
-    /// At most this many output lines, up to 1000.
+    /// At most this many output lines, up to 50000; a read also ends after a few megabytes.
     limit: Option<u32>,
 }
 
@@ -574,7 +575,7 @@ pub(crate) async fn run_transcript(
     State(state): State<ApiState>,
     ApiPath(path): ApiPath<RunPath>,
     ApiQuery(query): ApiQuery<TranscriptQuery>,
-) -> Result<Json<TranscriptDto>, ApiError> {
+) -> Result<Response, ApiError> {
     let limit = query
         .limit
         .unwrap_or(DEFAULT_TRANSCRIPT)
@@ -583,7 +584,7 @@ pub(crate) async fn run_transcript(
         .dispatch_runs
         .transcript(Id::from_uuid(path.id), query.after.max(0), limit)
         .await?;
-    Ok(Json(TranscriptDto {
+    json_page(move || TranscriptDto {
         lines: page
             .entries
             .into_iter()
@@ -592,7 +593,8 @@ pub(crate) async fn run_transcript(
         last_seq: page.last_seq,
         finished: page.finished,
         more: page.more,
-    }))
+    })
+    .await
 }
 
 #[utoipa::path(

@@ -15,6 +15,7 @@ const TEST_ID = '0190a0b0-0000-7000-8000-0000000000a2';
 interface Page {
   lines: OutputLine[];
   finished: boolean;
+  more?: boolean;
 }
 
 function run(overrides: Partial<Run> = {}): Run {
@@ -36,11 +37,16 @@ function line(seq: number, text: string, stream: OutputLine['stream'] = 'stdout'
 // Serves the pages of one run in order, then an empty unfinished page.
 function pages(...served: Page[]): Handler {
   const queue = [...served];
-  return () => json(200, queue.shift() ?? { lines: [], finished: false });
+  return (request) => {
+    const after = Number(new URL(request.url).searchParams.get('after') ?? 0);
+    const next = queue.shift();
+    if (!next) return json(200, { lines: [], lastSeq: after, finished: false, more: false });
+    return json(200, { lastSeq: next.lines.at(-1)?.seq ?? after, more: false, ...next });
+  };
 }
 
 function outputRoute(id: string) {
-  return `GET /api/v1/runs/${id}/output`;
+  return `GET /api/v1/runs/${id}/log`;
 }
 
 // In-memory daemon for the runs routes.
@@ -128,12 +134,76 @@ describe('RunsSection', () => {
     expect(within(output).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   });
 
+  it('asks for the raw form and shows every line exactly as the daemon sent it', async () => {
+    const exact = [
+      '{"id":18446744073709551615,"big":9007199254740993,"n":1.0,"x":1e2}',
+      '{"10":"a","2":"b","1":"c"}',
+      String.raw`{"s":"\u00e9 \/ \u0041","dup":1,"dup":2}`,
+      '   {"a" :  1}   ',
+      'plain  text   with  spaces ',
+    ];
+    const server = runsServer([run()], {
+      [BUILD_ID]: pages({ lines: exact.map((text, at) => line(at + 1, text)), finished: true }),
+    });
+    renderApp('/dashboard');
+    await open(/cargo build/);
+    const output = await screen.findByRole('region', { name: 'cargo build' });
+    await waitFor(() => {
+      expect(output.querySelectorAll('.run-line')).toHaveLength(exact.length);
+    });
+    const shown = [...output.querySelectorAll('.run-line')].map((row) => row.textContent);
+    expect(shown).toEqual(exact);
+    const [request] = server.api.requests(outputRoute(BUILD_ID));
+    expect(new URL(request?.url ?? '').searchParams.get('raw')).toBe('true');
+  });
+
+  it('stops with an error when the raw log has a line without text, skipping none', async () => {
+    const server = runsServer([run()], {
+      [BUILD_ID]: () =>
+        json(200, {
+          lines: [
+            { seq: 1, stream: 'stdout', text: 'fine' },
+            { seq: 2, stream: 'stdout', event: { type: 'user' } },
+          ],
+          lastSeq: 2,
+          finished: false,
+          more: false,
+        }),
+    });
+    renderApp('/dashboard');
+    await open(/cargo build/);
+    const output = await screen.findByRole('region', { name: 'cargo build' });
+    expect(await within(output).findByText('Could not load the output.')).toBeInTheDocument();
+    expect(within(output).queryByText(/retrying/)).not.toBeInTheDocument();
+    expect(within(output).queryByText('fine')).not.toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, OUTPUT_POLL_MS + 300)));
+    expect(server.api.requests(outputRoute(BUILD_ID))).toHaveLength(1);
+  });
+
+  it('asks again at once while the daemon says more waits, not after a pause', async () => {
+    const server = runsServer([run()], {
+      [BUILD_ID]: pages(
+        { lines: [line(1, 'first'), line(2, 'second')], finished: false, more: true },
+        { lines: [line(3, 'third')], finished: true },
+      ),
+    });
+    renderApp('/dashboard');
+    await open(/cargo build/);
+    const output = await screen.findByRole('region', { name: 'cargo build' });
+    expect(
+      await within(output).findByText('third', {}, { timeout: OUTPUT_POLL_MS / 2 }),
+    ).toBeVisible();
+    const limit = String(OUTPUT_PAGE);
+    expect(afters(server.api, BUILD_ID)).toEqual([`0/${limit}`, `2/${limit}`]);
+    expect(limit).toBe('50000');
+  });
+
   it('keeps every line of a log longer than the pages and the old limit', async () => {
     // pages above the asked size keep the test short; the log crosses the window size on the second
     const total = WINDOW_FROM + 1000;
     const all = Array.from({ length: total }, (_, at) => line(at + 1, `out ${String(at + 1)}`));
     const served = [
-      { lines: all.slice(0, 3000), finished: false },
+      { lines: all.slice(0, 3000), finished: false, more: true },
       { lines: all.slice(3000), finished: true },
     ];
     runsServer([run()], { [BUILD_ID]: pages(...served) });

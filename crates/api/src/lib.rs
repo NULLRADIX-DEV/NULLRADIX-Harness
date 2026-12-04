@@ -39,6 +39,7 @@ mod projects;
 mod questions;
 mod repositories;
 mod review;
+mod run_log;
 mod runs;
 mod server;
 mod session_detail;
@@ -211,6 +212,7 @@ pub use review::{
     AcceptReview, ReturnReview, ReviewDto, ReviewFileContentDto, ReviewFileDto, ReviewPatchDto,
     ReviewStateDto, TestRunDto,
 };
+pub use run_log::{RunLogLineDto, RunLogPage};
 pub use runs::{
     OutputLineDto, OutputStreamDto, RunDto, RunList, RunOutput, RunStatusDto, StartRun,
 };
@@ -457,6 +459,7 @@ fn run_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(runs::get_run))
         .routes(routes!(runs::cancel_run))
         .routes(routes!(runs::run_output))
+        .routes(routes!(run_log::run_log))
         .routes(routes!(dispatch_runs::run_transcript))
         .routes(routes!(dispatch_runs::list_screenshots))
         .routes(routes!(dispatch_runs::screenshot))
@@ -702,12 +705,19 @@ fn compression() -> CompressionLayer<impl Predicate> {
         .compress_when(SizeAbove::new(COMPRESS_ABOVE).and(Compressible))
 }
 
+/// Goes out unpacked: the 4.4 MB big-run log took 169 ms with gzip, 149 brotli, 84 plain.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Uncompressed;
+
 /// Only types that shrink: JSON, text, scripts and SVG; never the event stream, which must flow.
 #[derive(Clone, Copy)]
 struct Compressible;
 
 impl Predicate for Compressible {
     fn should_compress<B: axum::body::HttpBody>(&self, response: &Response<B>) -> bool {
+        if response.extensions().get::<Uncompressed>().is_some() {
+            return false;
+        }
         let Some(kind) = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -810,6 +820,8 @@ pub(crate) mod tests {
         pub(crate) backups: Arc<BackupService>,
         pub(crate) backups_dir: tempfile::TempDir,
         pub(crate) _accounts_dir: tempfile::TempDir,
+        /// Where the test runner keeps the folders of its runs.
+        pub(crate) runs_dir: tempfile::TempDir,
     }
 
     pub(crate) async fn test_api() -> TestApi {
@@ -888,10 +900,11 @@ pub(crate) mod tests {
     async fn test_runners(
         store: &Arc<Store>,
         signal: &ChangeSignal,
+        runs_dir: &std::path::Path,
     ) -> (Arc<nullradix_runner::LocalRunner>, Arc<RunnerService>) {
         let runner = Arc::new(
             nullradix_runner::LocalRunner::new(
-                std::env::temp_dir().join("nullradix-api-tests"),
+                runs_dir.to_path_buf(),
                 nullradix_runner::SupervisorCommand {
                     program: PathBuf::from("nullradix-missing-supervisor"),
                     args: Vec::new(),
@@ -1109,7 +1122,8 @@ pub(crate) mod tests {
         ));
         let (accounts, accounts_dir) = test_accounts(&store, &signal);
         let changes: Arc<dyn ChangeFeed> = store.clone();
-        let (runner, runners) = test_runners(&store, &signal).await;
+        let runs_dir = tempfile::tempdir().unwrap();
+        let (runner, runners) = test_runners(&store, &signal, runs_dir.path()).await;
         let boards = Arc::new(BoardService::new(
             store.clone(),
             store.clone(),
@@ -1393,6 +1407,7 @@ pub(crate) mod tests {
             backups,
             backups_dir,
             _accounts_dir: accounts_dir,
+            runs_dir,
         }
     }
 

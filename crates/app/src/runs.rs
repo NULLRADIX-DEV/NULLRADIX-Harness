@@ -124,10 +124,15 @@ pub struct RunReport {
     pub claude: Option<ClaudeReport>,
 }
 
+/// Bytes of output a runner returns per read at most; a read always holds one line.
+pub const OUTPUT_READ_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunProgress {
     /// Output after the requested sequence number, oldest first.
     pub lines: Vec<OutputLine>,
+    /// The read stopped at `OUTPUT_READ_BYTES` with output left, fewer lines than asked for.
+    pub more: bool,
     pub report: Option<RunReport>,
     /// Whether the process supervising the run still exists.
     pub alive: bool,
@@ -141,6 +146,7 @@ pub trait RunnerPort: Send + Sync {
     async fn start(&self, run: Id<Run>, spec: &RunSpec) -> Result<u32, AppError>;
     /// Asks the run to stop; the report arrives later through `progress`.
     async fn cancel(&self, run: Id<Run>) -> Result<(), AppError>;
+    /// At most `limit` lines of output after `after` and `OUTPUT_READ_BYTES` bytes of them.
     async fn progress(&self, run: Id<Run>, after: i64, limit: u32)
     -> Result<RunProgress, AppError>;
     /// Finds the repository an absolute folder on this runner belongs to.

@@ -12,10 +12,32 @@ export type Dispatch = components['schemas']['DispatchDto'];
 export type RunKind = components['schemas']['RunKindDto'];
 export type AbortCategory = components['schemas']['AbortCategoryDto'];
 export type RunUsage = components['schemas']['RunUsageDto'];
-export type OutputLine = components['schemas']['OutputLineDto'];
+type LogLine = components['schemas']['RunLogLineDto'];
+// A line of the raw log, which the daemon always gives as text.
+export type OutputLine = Omit<LogLine, 'text' | 'event'> & { text: string };
+
+// The daemon broke its promise that the raw log has text for every line.
+class RawLogError extends Error {}
+
+function rawLine(line: LogLine): OutputLine {
+  if (typeof line.text !== 'string') throw new RawLogError(`line ${String(line.seq)} has no text`);
+  return { seq: line.seq, stream: line.stream, text: line.text };
+}
+
+// Shown like a refusal, as polling again would only meet the same page.
+function invalidOutput(error: RawLogError): ApiProblemError {
+  return new ApiProblemError({
+    type: 'about:blank',
+    title: 'Invalid output',
+    status: 502,
+    code: 'output-invalid',
+    detail: error.message,
+  });
+}
 
 export const RUN_LIST_LIMIT = 50;
-export const OUTPUT_PAGE = 500;
+// The daemon's cap per request; one page holds most logs and `more` asks for the rest.
+export const OUTPUT_PAGE = 50_000;
 export const OUTPUT_POLL_MS = 1000;
 export const OUTPUT_RETRY_MS = 3000;
 
@@ -81,14 +103,15 @@ export function useRunOutput(runId: string): RunOutputState {
     async function poll() {
       try {
         const page = unwrap(
-          await api.GET('/api/v1/runs/{id}/output', {
-            params: { path: { id: runId }, query: { after, limit: OUTPUT_PAGE } },
+          await api.GET('/api/v1/runs/{id}/log', {
+            params: { path: { id: runId }, query: { after, limit: OUTPUT_PAGE, raw: true } },
           }),
         );
         if (stopped) return;
-        const last = page.lines.at(-1);
-        if (last) after = last.seq;
-        for (const next of page.lines) received.push(next);
+        // the whole page is checked first, so a bad one skips no line
+        const lines = page.lines.map(rawLine);
+        after = page.lastSeq;
+        for (const next of lines) received.push(next);
         setState({
           lines: received,
           count: received.length,
@@ -101,11 +124,14 @@ export function useRunOutput(runId: string): RunOutputState {
           void client.invalidateQueries({ queryKey: runKeys.all });
           return;
         }
-        // a full page means more is waiting right away
-        const full = page.lines.length >= OUTPUT_PAGE;
-        timer = setTimeout(() => void poll(), full ? 0 : OUTPUT_POLL_MS);
+        // a page cut at the daemon's limit means more is waiting right away
+        timer = setTimeout(() => void poll(), page.more ? 0 : OUTPUT_POLL_MS);
       } catch (error) {
         if (stopped) return;
+        if (error instanceof RawLogError) {
+          setState((previous) => ({ ...previous, retrying: false, refused: invalidOutput(error) }));
+          return;
+        }
         if (error instanceof ApiProblemError && error.status < 500) {
           if (isUnauthorized(error)) void recheckSession(client);
           setState((previous) => ({ ...previous, retrying: false, refused: error }));
