@@ -490,6 +490,7 @@ async fn callers_are_exact_and_the_name_only_ones_are_listed_apart() {
         );
         assert_eq!(dependency["kind"], "calls");
         assert_eq!(dependency["depth"], 1);
+        assert_eq!(dependency["proven"], true);
     }
     // the call on a receiver of unknown type is no caller of it, and says so
     assert_eq!(
@@ -499,6 +500,7 @@ async fn callers_are_exact_and_the_name_only_ones_are_listed_apart() {
     let name_only = &result["nameOnly"][0];
     assert_eq!(name_only["to"], Value::Null);
     assert_eq!(name_only["resolution"], Value::Null);
+    assert_eq!(name_only["proven"], false);
     assert_eq!(name_only["from"]["path"], "src/api/routes.rs");
     assert_eq!(result["more"], false);
     assert_eq!(result["nameOnly"].as_array().unwrap().len(), 1);
@@ -581,6 +583,90 @@ async fn what_a_symbol_refers_to_marks_external_name_only_unmatched_and_by_name(
     assert_eq!(dependency["resolution"], "by-name");
     assert_eq!(dependency["end"], "symbol");
     assert_eq!(dependency["to"]["qualifiedName"], "app::app::util::helper");
+    assert_eq!(dependency["proven"], false);
+}
+
+/// `guess` reaches `mid` by name only; `mid` calls `get` exactly.
+fn guess_files() -> Vec<nullradix_domain::IndexedFile> {
+    let module =
+        |name: &str, qualified: &str| sym(SymbolKind::Module, name, qualified, None, (1, 9));
+    let function =
+        |name: &str, qualified: &str| sym(SymbolKind::Function, name, qualified, Some(0), (2, 8));
+    vec![
+        rust_file(
+            "src/app/guess.rs",
+            vec![
+                module("guess", "app::g"),
+                function("guess", "app::g::guess"),
+            ],
+            // the path names a module the repository lacks, so only the name matches
+            vec![call(1, "mid", Some("app::g::mid"), 4)],
+        ),
+        rust_file(
+            "src/app/mid.rs",
+            vec![module("mid", "app::m"), function("mid", "app::m::mid")],
+            vec![call(1, "get", Some("app::app::store::db::get"), 4)],
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_step_after_a_by_name_step_is_not_proven() {
+    let m = mapped_with(guess_files()).await;
+    let (status, out) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::g::guess&direction=out&depth=2",
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    let steps: Vec<(u64, &str, &str, bool)> = out["items"][0]["result"]["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dependency| {
+            (
+                dependency["depth"].as_u64().unwrap(),
+                dependency["resolution"].as_str().unwrap(),
+                dependency["targetName"].as_str().unwrap(),
+                dependency["proven"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        vec![(1, "by-name", "mid", false), (2, "exact", "get", false),]
+    );
+    // walking up from `get`, `mid` is an exact caller and `guess` reaches it by name only
+    let (_, up) = get(
+        &m,
+        &url(
+            &m,
+            "/dependencies?symbol=app::app::store::db::get&direction=in&depth=2",
+        ),
+    )
+    .await;
+    let proven: Vec<(&str, bool)> = up["items"][0]["result"]["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|dependency| {
+            ["app::m::mid", "app::g::guess"]
+                .contains(&dependency["from"]["qualifiedName"].as_str().unwrap())
+        })
+        .map(|dependency| {
+            (
+                dependency["from"]["qualifiedName"].as_str().unwrap(),
+                dependency["proven"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        proven,
+        vec![("app::m::mid", true), ("app::g::guess", false)]
+    );
 }
 
 #[tokio::test]

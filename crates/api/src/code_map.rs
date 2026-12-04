@@ -555,6 +555,8 @@ pub struct CodeDependencyDto {
     /// How the target was found; set exactly when `to` is.
     pub resolution: Option<CodeResolutionDto>,
     pub end: CodeEdgeEndDto,
+    /// Every symbol step from the symbol asked about to this reference was matched exactly.
+    pub proven: bool,
 }
 
 impl From<&Dependency> for CodeDependencyDto {
@@ -568,6 +570,7 @@ impl From<&Dependency> for CodeDependencyDto {
             line: dependency.line,
             resolution: dependency.resolution.map(Into::into),
             end: dependency.end.into(),
+            proven: dependency.proven,
         }
     }
 }

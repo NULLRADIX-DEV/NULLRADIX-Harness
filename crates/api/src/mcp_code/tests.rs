@@ -1095,6 +1095,63 @@ async fn a_cursor_needs_its_repository_when_the_project_has_several() {
 }
 
 #[tokio::test]
+async fn a_step_after_a_by_name_step_is_marked_not_proven_for_agents() {
+    let module =
+        |name: &str, qualified: &str| sym(SymbolKind::Module, name, qualified, None, (1, 9));
+    let function =
+        |name: &str, qualified: &str| sym(SymbolKind::Function, name, qualified, Some(0), (2, 8));
+    let m = mapped_with(vec![
+        rust_file(
+            "src/app/guess.rs",
+            vec![
+                module("guess", "app::g"),
+                function("guess", "app::g::guess"),
+            ],
+            vec![call(1, "mid", Some("app::g::mid"), 4)],
+        ),
+        rust_file(
+            "src/app/mid.rs",
+            vec![module("mid", "app::m"), function("mid", "app::m::mid")],
+            vec![
+                call(1, "get", Some("app::app::store::db::get"), 4),
+                call(1, "tokio::spawn", None, 5),
+            ],
+        ),
+    ])
+    .await;
+    let deep = tool(
+        &m,
+        "code_deps",
+        json!({ "symbol": "app::g::guess", "direction": "out", "depth": 2 }),
+    )
+    .await;
+    let lines: Vec<&str> = text(&deep).lines().collect();
+    assert!(
+        lines.contains(
+            &"src/app/guess.rs:4 calls app::m::mid (src/app/mid.rs:2) [by name, not proven]"
+        ),
+        "{}",
+        text(&deep)
+    );
+    assert!(
+        lines.iter().any(|line| line
+            .starts_with("d2 src/app/mid.rs:4 calls app::m::mid -> app::app::store::db::get")
+            && line.ends_with("[not proven: reached through a by-name step]")),
+        "{}",
+        text(&deep)
+    );
+    // a step that is exact all the way carries no mark
+    let sure = tool(
+        &m,
+        "code_deps",
+        json!({ "symbol": "app::m::mid", "direction": "out", "depth": 2 }),
+    )
+    .await;
+    assert!(text(&sure).contains("[external]"), "{}", text(&sure));
+    assert!(!text(&sure).contains("by-name step"), "{}", text(&sure));
+}
+
+#[tokio::test]
 async fn a_caller_found_by_name_is_marked_on_incoming_lines_too() {
     let m = mapped().await;
     let callers = tool(

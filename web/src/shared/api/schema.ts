@@ -3218,6 +3218,8 @@ export interface components {
              * @description Line of the reference in the file of `from`.
              */
             line: number;
+            /** @description Every symbol step from the symbol asked about to this reference was matched exactly. */
+            proven: boolean;
             resolution?: components["schemas"]["CodeResolutionDto"] | null;
             /** @description The name the code uses for the target. */
             targetName: string;

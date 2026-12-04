@@ -4,6 +4,8 @@ import { COUNT_CAP, formatCount } from '../../app/layout/navCounts';
 import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Tabs, type TabItem } from '../../shared/ui/Tabs';
+import { CodePanel } from '../codemap/CodePanel';
+import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { projectsQuery } from '../projects/queries';
 import { CreateMemoryDialog } from './CreateMemoryDialog';
 import type { MemoryDraft } from './draft';
@@ -13,12 +15,17 @@ import { MemoryDetail } from './MemoryDetail';
 import { MemoryFilters } from './MemoryFilters';
 import { MemoryList } from './MemoryList';
 import { proposedInQuery, type MemoryState } from './queries';
-import { useMemoryRoute } from './route';
+import { useMemoryRoute, type MemoryView } from './route';
 import './memory.css';
 
 // Memory for the prompts of runs: an area per General and project, filters, list and open entry.
+const VIEWS: readonly SegmentedOption<MemoryView>[] = [
+  { value: 'entries', label: 'Entries' },
+  { value: 'code', label: 'Code' },
+];
+
 export function MemoryPage() {
-  const { filter, setFilter, entryId, openEntry } = useMemoryRoute();
+  const { view, setView, filter, setFilter, entryId, openEntry } = useMemoryRoute();
   const [creating, setCreating] = useState(false);
   const projects = useQuery(projectsQuery());
   // the proposals of the area the tabs list
@@ -76,12 +83,15 @@ export function MemoryPage() {
     <div className="page mem-page">
       <div className="mem-head">
         <h1 className="page-title">Memory</h1>
+        {project !== undefined && (
+          <Segmented label="Memory view" value={view} options={VIEWS} onChange={setView} />
+        )}
         <IconButton
           icon="add"
           label="New entry"
           type="button"
           variant="primary"
-          disabled={!canCreate}
+          disabled={!canCreate || view === 'code'}
           onClick={() => {
             setCreating(true);
           }}
@@ -90,36 +100,42 @@ export function MemoryPage() {
       <div className="mem-body">
         <MemoryAreas project={filter.project} onChoose={chooseArea} />
         <div className="mem-main">
-          <MemoryFilters filter={filter} onChange={setFilter} />
-          <div className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}>
-            <section ref={list} tabIndex={-1} className="mem-list" aria-label="Memory list">
-              <Tabs
-                label="State"
-                tabs={tabs}
-                value={filter.state}
-                onChange={(state) => {
-                  setFilter({ ...filter, state });
-                }}
-                panelClassName="mem-list-panel"
-              >
-                <MemoryList filter={filter} selectedId={entryId} onOpen={openEntry} />
-              </Tabs>
-            </section>
-            {entryId !== null && (
-              <MemoryDetail
-                key={entryId}
-                id={entryId}
-                onClose={() => {
-                  leaving.current = { id: entryId };
-                  openEntry(null);
-                }}
-                onDeleted={() => {
-                  leaving.current = { id: null };
-                  openEntry(null);
-                }}
-              />
-            )}
-          </div>
+          {view === 'code' && project !== undefined ? (
+            <CodePanel key={project.id} project={project} />
+          ) : (
+            <>
+              <MemoryFilters filter={filter} onChange={setFilter} />
+              <div className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}>
+                <section ref={list} tabIndex={-1} className="mem-list" aria-label="Memory list">
+                  <Tabs
+                    label="State"
+                    tabs={tabs}
+                    value={filter.state}
+                    onChange={(state) => {
+                      setFilter({ ...filter, state });
+                    }}
+                    panelClassName="mem-list-panel"
+                  >
+                    <MemoryList filter={filter} selectedId={entryId} onOpen={openEntry} />
+                  </Tabs>
+                </section>
+                {entryId !== null && (
+                  <MemoryDetail
+                    key={entryId}
+                    id={entryId}
+                    onClose={() => {
+                      leaving.current = { id: entryId };
+                      openEntry(null);
+                    }}
+                    onDeleted={() => {
+                      leaving.current = { id: null };
+                      openEntry(null);
+                    }}
+                  />
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
       {creating && (
