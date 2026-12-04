@@ -239,7 +239,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -279,7 +279,7 @@
             "scope": "global",
             "snippet": "Use \u0002WAL\u0003 mode",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -447,7 +447,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -486,7 +486,7 @@
             "proposedBy": null,
             "scope": "global",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "sqlite",
               "store"
@@ -779,7 +779,7 @@
             "proposedBy": null,
             "scope": "project",
             "state": "active",
-            "summary": "The database runs in **WAL** mode.",
+            "summary": "The database runs in WAL mode.",
             "tags": [
               "store"
             ],
