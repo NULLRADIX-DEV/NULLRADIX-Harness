@@ -16,10 +16,23 @@ type LogLine = components['schemas']['RunLogLineDto'];
 // A line of the raw log, which the daemon always gives as text.
 export type OutputLine = Omit<LogLine, 'text' | 'event'> & { text: string };
 
-// The raw form has text for every line; an event there would be the daemon's mistake.
+// The daemon broke its promise that the raw log has text for every line.
+class RawLogError extends Error {}
+
 function rawLine(line: LogLine): OutputLine {
-  if (typeof line.text !== 'string') throw new Error(`line ${String(line.seq)} has no text`);
+  if (typeof line.text !== 'string') throw new RawLogError(`line ${String(line.seq)} has no text`);
   return { seq: line.seq, stream: line.stream, text: line.text };
+}
+
+// Shown like a refusal, as polling again would only meet the same page.
+function invalidOutput(error: RawLogError): ApiProblemError {
+  return new ApiProblemError({
+    type: 'about:blank',
+    title: 'Invalid output',
+    status: 502,
+    code: 'output-invalid',
+    detail: error.message,
+  });
 }
 
 export const RUN_LIST_LIMIT = 50;
@@ -95,8 +108,10 @@ export function useRunOutput(runId: string): RunOutputState {
           }),
         );
         if (stopped) return;
+        // the whole page is checked first, so a bad one skips no line
+        const lines = page.lines.map(rawLine);
         after = page.lastSeq;
-        for (const next of page.lines) received.push(rawLine(next));
+        for (const next of lines) received.push(next);
         setState({
           lines: received,
           count: received.length,
@@ -113,6 +128,10 @@ export function useRunOutput(runId: string): RunOutputState {
         timer = setTimeout(() => void poll(), page.more ? 0 : OUTPUT_POLL_MS);
       } catch (error) {
         if (stopped) return;
+        if (error instanceof RawLogError) {
+          setState((previous) => ({ ...previous, retrying: false, refused: invalidOutput(error) }));
+          return;
+        }
         if (error instanceof ApiProblemError && error.status < 500) {
           if (isUnauthorized(error)) void recheckSession(client);
           setState((previous) => ({ ...previous, retrying: false, refused: error }));

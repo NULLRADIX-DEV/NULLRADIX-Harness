@@ -580,6 +580,34 @@ mod tests {
         }
         // the answers are in hand, their bodies not yet read, and every permit is back
         assert_eq!(limits.free_run_pages(), crate::limits::RUN_PAGES);
+        assert_eq!(limits.waiting_run_pages(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_wait_leaves_the_count_of_waiting_requests() {
+        let limits = crate::Limits::default();
+        let mut held = Vec::new();
+        for _ in 0..crate::limits::RUN_PAGES {
+            held.push(limits.run_page().await.unwrap());
+        }
+        assert_eq!(limits.waiting_run_pages(), 0, "a free page is no wait");
+        let waiter = {
+            let limits = limits.clone();
+            tokio::spawn(async move { limits.run_page().await })
+        };
+        for _ in 0..10_000 {
+            if limits.waiting_run_pages() == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(limits.waiting_run_pages(), 1);
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+        assert_eq!(limits.waiting_run_pages(), 0);
+        // the page a cancelled request never took is still free to the next
+        held.pop();
+        assert!(limits.run_page().await.is_ok());
     }
 
     #[tokio::test]

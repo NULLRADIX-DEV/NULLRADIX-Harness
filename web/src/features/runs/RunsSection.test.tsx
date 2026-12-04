@@ -157,6 +157,29 @@ describe('RunsSection', () => {
     expect(new URL(request?.url ?? '').searchParams.get('raw')).toBe('true');
   });
 
+  it('stops with an error when the raw log has a line without text, skipping none', async () => {
+    const server = runsServer([run()], {
+      [BUILD_ID]: () =>
+        json(200, {
+          lines: [
+            { seq: 1, stream: 'stdout', text: 'fine' },
+            { seq: 2, stream: 'stdout', event: { type: 'user' } },
+          ],
+          lastSeq: 2,
+          finished: false,
+          more: false,
+        }),
+    });
+    renderApp('/dashboard');
+    await open(/cargo build/);
+    const output = await screen.findByRole('region', { name: 'cargo build' });
+    expect(await within(output).findByText('Could not load the output.')).toBeInTheDocument();
+    expect(within(output).queryByText(/retrying/)).not.toBeInTheDocument();
+    expect(within(output).queryByText('fine')).not.toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, OUTPUT_POLL_MS + 300)));
+    expect(server.api.requests(outputRoute(BUILD_ID))).toHaveLength(1);
+  });
+
   it('asks again at once while the daemon says more waits, not after a pause', async () => {
     const server = runsServer([run()], {
       [BUILD_ID]: pages(

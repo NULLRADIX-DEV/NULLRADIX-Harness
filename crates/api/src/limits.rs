@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Request, State};
@@ -6,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use nullradix_app::AppError;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use crate::{API_PREFIX, problem};
 
@@ -34,9 +35,25 @@ pub struct Limits {
     pub max_connections: usize,
     streams: Arc<Semaphore>,
     pages: Arc<Semaphore>,
-    /// Requests waiting in `run_page`, for tests to know one reached the wait.
-    #[cfg(test)]
-    waiting: Arc<std::sync::atomic::AtomicUsize>,
+    /// Requests waiting for a page.
+    waiting: Arc<AtomicUsize>,
+}
+
+/// One request waiting for a page; it leaves the count when the wait ends or is cancelled.
+struct Waiting(Arc<AtomicUsize>);
+
+impl Waiting {
+    /// Joins the wait; the number waiting, this one included.
+    fn join(count: &Arc<AtomicUsize>) -> (Self, usize) {
+        let waiting = count.fetch_add(1, Ordering::SeqCst) + 1;
+        (Self(Arc::clone(count)), waiting)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Limits {
@@ -53,27 +70,29 @@ impl Limits {
             max_connections: max_connections.max(1),
             streams: Arc::new(Semaphore::new(max_event_streams)),
             pages: Arc::new(Semaphore::new(RUN_PAGES)),
-            #[cfg(test)]
             waiting: Arc::default(),
         }
     }
 
     /// Waits for the right to build one page of run output; drop it before the page is sent.
     pub(crate) async fn run_page(&self) -> Result<OwnedSemaphorePermit, AppError> {
-        #[cfg(test)]
-        self.waiting
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let permit = self.pages.clone().acquire_owned().await;
-        #[cfg(test)]
-        self.waiting
-            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        permit.map_err(AppError::internal)
+        match Arc::clone(&self.pages).try_acquire_owned() {
+            Ok(permit) => return Ok(permit),
+            Err(TryAcquireError::NoPermits) => {}
+            Err(error @ TryAcquireError::Closed) => return Err(AppError::internal(error)),
+        }
+        let (_waiting, count) = Waiting::join(&self.waiting);
+        tracing::debug!(waiting = count, "a run page waits for a free slot");
+        Arc::clone(&self.pages)
+            .acquire_owned()
+            .await
+            .map_err(AppError::internal)
     }
 
     /// Requests now waiting for a page.
     #[cfg(test)]
     pub(crate) fn waiting_run_pages(&self) -> usize {
-        self.waiting.load(std::sync::atomic::Ordering::SeqCst)
+        self.waiting.load(Ordering::SeqCst)
     }
 
     /// Pages that could be built now.
