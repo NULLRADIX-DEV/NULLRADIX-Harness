@@ -156,7 +156,7 @@ export function useMoveTicket() {
           body: { status, version, ...(acceptance === undefined ? {} : { acceptance }) },
         }),
       ),
-    onSuccess: async (ticket, { status }) => {
+    onSuccess: (ticket, { status }) => {
       queryClient.setQueryData<TicketDetail>(
         ticketKeys.detail(ticket.key),
         (detail) => detail && { ...detail, ticket },
@@ -166,7 +166,8 @@ export function useMoveTicket() {
           card.key === ticket.key && card.version < ticket.version ? movedCard(card, ticket) : card,
         ),
       );
-      if (RUN_COLUMNS.includes(status)) await runs();
+      // not awaited: the callers do not wait for the runs to load
+      if (RUN_COLUMNS.includes(status)) void runs();
     },
     onSettled: changed,
   });

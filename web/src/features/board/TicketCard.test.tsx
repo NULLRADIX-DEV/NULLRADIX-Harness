@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { cardOf, ticket } from '../../test/boardServer';
+import { ToastProvider } from '../../shared/ui/Toast';
 import type { ActiveWork } from '../runs/activeWork';
 import type { Ticket } from '../tickets/queries';
 import { TicketCard } from './TicketCard';
@@ -64,16 +65,34 @@ describe('TicketCard running marker', () => {
     expect(card.querySelector('.running-dot')).toHaveAttribute('aria-hidden', 'true');
   });
 
+  const HELD = 'Run "merge" holds ARC-0001; it cannot be dragged until that has ended';
+
   it('is held in place by its run: no drag, no Shift+Arrow move, a tooltip names the run', () => {
     const onMove = vi.fn();
     render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} onMove={onMove} work={work} />);
-    expect(screen.getByRole('article')).toHaveAttribute('draggable', 'false');
-    fireEvent.keyDown(screen.getByRole('article'), { key: 'ArrowRight', shiftKey: true });
+    const card = screen.getByRole('article');
+    expect(card).toHaveAttribute('draggable', 'false');
+    expect(card).toHaveAttribute('aria-roledescription', 'card');
+    fireEvent.keyDown(card, { key: 'ArrowRight', shiftKey: true });
     expect(onMove).not.toHaveBeenCalled();
-    expect(screen.getByText('Merging').closest('.running-row')).toHaveAttribute(
-      'title',
-      'Run "merge" holds ARC-0001; it cannot be moved until that has ended',
+    expect(screen.getByText('Merging').closest('.running-row')).toHaveAttribute('title', HELD);
+  });
+
+  it('puts the hold into the accessible description of a held card', () => {
+    render(<TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} onMove={vi.fn()} work={work} />);
+    expect(screen.getByRole('button', { name: /ARC-0001/ })).toHaveAccessibleDescription(
+      /Run "merge" holds ARC-0001; it cannot be dragged until that has ended/,
     );
+  });
+
+  it('announces why Shift+Arrow does nothing on a held card', async () => {
+    render(
+      <ToastProvider>
+        <TicketCard ticket={cardOf(ticket())} onOpen={vi.fn()} onMove={vi.fn()} work={work} />
+      </ToastProvider>,
+    );
+    fireEvent.keyDown(screen.getByRole('article'), { key: 'ArrowRight', shiftKey: true });
+    expect(await screen.findByText(HELD, { selector: '.toast-message' })).toBeInTheDocument();
   });
 
   it('drags a card without active work', () => {
