@@ -4910,9 +4910,9 @@ export interface components {
         RunList: {
             items: components["schemas"]["RunDto"][];
         };
-        /** @description One line of the run log: the text, or the event when the line is a JSON object. */
+        /** @description One line of the run log: the text, or the event when asked for and the line is a JSON object. */
         RunLogLineDto: {
-            /** @description The line itself when it is a JSON object, such as a stream-json event of Claude. */
+            /** @description The line as a JSON value, trimmed and not byte for byte; for readers of events, not for display. */
             event?: unknown;
             /** Format: int64 */
             seq: number;
@@ -12611,6 +12611,8 @@ export interface operations {
                 after?: number;
                 /** @description At most this many lines, up to 50000; a read also ends after a few megabytes. */
                 limit?: number;
+                /** @description Give every line as `text`, exactly as the process wrote it, and none as `event`. */
+                raw?: boolean;
             };
             header?: never;
             path: {

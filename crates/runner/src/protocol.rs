@@ -497,11 +497,12 @@ pub(crate) fn read_output(files: &RunFiles, after: i64, limit: u32) -> io::Resul
     let mut read = 0_usize;
     let mut more = false;
     while lines.len() < capacity {
+        buffer.clear();
         if read >= OUTPUT_READ_BYTES {
-            more = !reader.fill_buf()?.is_empty();
+            // a line still being written is not more output yet
+            more = reader.read_until(b'\n', &mut buffer)? > 0 && buffer.last() == Some(&b'\n');
             break;
         }
-        buffer.clear();
         if reader.read_until(b'\n', &mut buffer)? == 0 || buffer.last() != Some(&b'\n') {
             break;
         }
@@ -611,6 +612,17 @@ mod tests {
         // the limit of lines stops a read first, without a claim of more
         let few = read_output(&files, 0, 5).unwrap();
         assert_eq!((few.lines.len(), few.more), (5, false));
+    }
+
+    #[test]
+    fn a_half_written_line_after_the_budget_is_not_more_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = RunFiles::at(dir.path());
+        write_texts(&files, (0..128).map(|_| "x".repeat(64 * 1024)));
+        let mut output = File::options().append(true).open(files.output()).unwrap();
+        output.write_all(br#"{"seq":129,"str"#).unwrap();
+        let read = read_output(&files, 0, u32::MAX).unwrap();
+        assert_eq!((read.lines.len(), read.more), (128, false));
     }
 
     #[test]

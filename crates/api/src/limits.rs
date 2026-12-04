@@ -5,6 +5,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
+use nullradix_app::AppError;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{API_PREFIX, problem};
@@ -19,6 +20,8 @@ pub const BACKUP_TIMEOUT: Duration = Duration::from_mins(30);
 const MAX_CONNECTIONS: usize = 128;
 /// One stream per open tab; the rest of the connections stay free for requests.
 const MAX_EVENT_STREAMS: usize = 32;
+/// Pages of run output built at once; each holds up to 8 MiB read, plus its copies and its JSON.
+pub(crate) const RUN_PAGES: usize = 4;
 
 /// Time and count limits of the HTTP edge.
 #[derive(Debug, Clone)]
@@ -30,6 +33,7 @@ pub struct Limits {
     /// Connections served at once; more wait in the accept queue.
     pub max_connections: usize,
     streams: Arc<Semaphore>,
+    pages: Arc<Semaphore>,
 }
 
 impl Limits {
@@ -45,7 +49,23 @@ impl Limits {
             request_timeout,
             max_connections: max_connections.max(1),
             streams: Arc::new(Semaphore::new(max_event_streams)),
+            pages: Arc::new(Semaphore::new(RUN_PAGES)),
         }
+    }
+
+    /// Waits for the right to build one page of run output; drop it before the page is sent.
+    pub(crate) async fn run_page(&self) -> Result<OwnedSemaphorePermit, AppError> {
+        self.pages
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(AppError::internal)
+    }
+
+    /// Pages that could be built now.
+    #[cfg(test)]
+    pub(crate) fn free_run_pages(&self) -> usize {
+        self.pages.available_permits()
     }
 
     /// A place for one more event stream, held until the stream ends.

@@ -1,10 +1,10 @@
-//! The raw log of a run in big pages, its events served as JSON values.
+//! The raw log of a run in big pages, as written or with its events as JSON values.
 
 use axum::extract::State;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use nullradix_app::AppError;
-use nullradix_app::runs::{OutputLine, RunProgress};
+use nullradix_app::runs::{OutputLine, OutputStream, RunProgress};
 use nullradix_domain::Id;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -16,7 +16,7 @@ use crate::{ApiError, ApiPath, ApiQuery, ApiState, Problem, Uncompressed};
 /// Lines of the run log one request returns at most; the runner also stops at a byte budget.
 pub(crate) const MAX_LOG_LINES: u32 = 50_000;
 
-/// One line of the run log: the text, or the event when the line is a JSON object.
+/// One line of the run log: the text, or the event when asked for and the line is a JSON object.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunLogLineDto {
@@ -25,16 +25,16 @@ pub struct RunLogLineDto {
     /// The line as written; absent when `event` holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// The line itself when it is a JSON object, such as a stream-json event of Claude.
+    /// The line as a JSON value, trimmed and not byte for byte; for readers of events only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<serde_json::Value>)]
     pub event: Option<Box<RawValue>>,
 }
 
-impl From<OutputLine> for RunLogLineDto {
-    fn from(line: OutputLine) -> Self {
-        // a piece of a longer line is no event, whatever it looks like
-        let event = (!line.continues && line.text.trim_start().starts_with('{'))
+impl RunLogLineDto {
+    /// The line as text, or as an event when it is a whole JSON object and `text` does not insist.
+    fn new(line: OutputLine, text: bool) -> Self {
+        let event = (!text && !line.continues && line.text.trim_start().starts_with('{'))
             .then(|| serde_json::from_str::<Box<RawValue>>(&line.text).ok())
             .flatten();
         let text = event.is_none().then_some(line.text);
@@ -45,6 +45,27 @@ impl From<OutputLine> for RunLogLineDto {
             event,
         }
     }
+}
+
+/// The lines of a page; the tail of a split line is text; `before` is the line ahead of the page.
+fn log_lines(
+    lines: Vec<OutputLine>,
+    text: bool,
+    before: Option<&OutputLine>,
+) -> Vec<RunLogLineDto> {
+    let pipe = |stream: OutputStream| usize::from(stream == OutputStream::Stderr);
+    // per pipe: whether the last piece seen goes on in the next one
+    let mut open = [false; 2];
+    if let Some(line) = before {
+        open[pipe(line.stream)] = line.continues;
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            let tail = std::mem::replace(&mut open[pipe(line.stream)], line.continues);
+            RunLogLineDto::new(line, text || tail)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -67,6 +88,9 @@ pub(crate) struct LogQuery {
     after: i64,
     /// At most this many lines, up to 50000; a read also ends after a few megabytes.
     limit: Option<u32>,
+    /// Give every line as `text`, exactly as the process wrote it, and none as `event`.
+    #[serde(default)]
+    raw: bool,
 }
 
 /// Builds a page and writes its JSON off the async runtime; the page goes out unpacked.
@@ -104,12 +128,18 @@ pub(crate) async fn run_log(
     ApiPath(path): ApiPath<RunPath>,
     ApiQuery(query): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
+    let id = Id::from_uuid(path.id);
     let after = query.after.max(0);
     let limit = query.limit.unwrap_or(MAX_LOG_LINES).clamp(1, MAX_LOG_LINES);
-    let (run, progress) = state
-        .runs
-        .output(Id::from_uuid(path.id), after, limit)
-        .await?;
+    // held while the page is read and written, not while it is sent
+    let _page = state.limits.run_page().await?;
+    let (run, progress) = state.runs.output(id, after, limit).await?;
+    let before = if query.raw || after == 0 {
+        None
+    } else {
+        let (_, ahead) = state.runs.output(id, after - 1, 1).await?;
+        ahead.lines.into_iter().find(|line| line.seq == after)
+    };
     // a lost run has no report but will not write more either
     let ended = progress.report.is_some() || !run.status().is_active();
     let drained = drained(&progress, limit);
@@ -117,11 +147,7 @@ pub(crate) async fn run_log(
     json_page(move || {
         let last_seq = progress.lines.last().map_or(after, |line| line.seq);
         RunLogPage {
-            lines: progress
-                .lines
-                .into_iter()
-                .map(RunLogLineDto::from)
-                .collect(),
+            lines: log_lines(progress.lines, query.raw, before.as_ref()),
             last_seq,
             finished: ended && drained,
             more: !drained,
@@ -154,15 +180,15 @@ mod tests {
             .to_string()
     }
 
-    fn folder(id: &str) -> PathBuf {
-        std::env::temp_dir().join("nullradix-api-tests").join(id)
+    fn folder(api: &TestApi, id: &str) -> PathBuf {
+        api.runs_dir.path().join(id)
     }
 
     /// Writes the output files of a run as the supervisor does, a half written line last if asked.
-    fn write_output(id: &str, pieces: &[Piece], torn: bool) {
-        fs::create_dir_all(folder(id)).unwrap();
-        let mut output = File::create(folder(id).join("output.jsonl")).unwrap();
-        let mut index = File::create(folder(id).join("output.idx")).unwrap();
+    fn write_output(api: &TestApi, id: &str, pieces: &[Piece], torn: bool) {
+        fs::create_dir_all(folder(api, id)).unwrap();
+        let mut output = File::create(folder(api, id).join("output.jsonl")).unwrap();
+        let mut index = File::create(folder(api, id).join("output.idx")).unwrap();
         let mut offset = 0_u64;
         for (seq, (stream, text, continues)) in (1..).zip(pieces) {
             let mut record = json!({ "seq": seq, "stream": stream, "text": text });
@@ -244,7 +270,7 @@ mod tests {
             stdout("42"),
             stdout(&event("last")),
         ];
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         let (status, log) = get(&api, &format!("/api/v1/runs/{id}/log")).await;
         assert_eq!(status, 200);
@@ -287,7 +313,7 @@ mod tests {
         let api = test_api().await;
         let id = ended_run(&api).await;
         let pieces: Vec<Piece> = (1..=5).map(|n| stdout(&format!("line {n}"))).collect();
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log?limit=2")).await;
         assert_eq!(
@@ -320,7 +346,7 @@ mod tests {
         let id = ended_run(&api).await;
         let total = usize::try_from(MAX_LOG_LINES).unwrap() + 1;
         let pieces: Vec<Piece> = (0..total).map(|_| stdout("x")).collect();
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         for query in ["", "?limit=4000000000"] {
             let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log{query}")).await;
@@ -356,7 +382,7 @@ mod tests {
             .map(|_| ("stdout", "x".repeat(64 * 1024), true))
             .collect();
         const { assert!(131 * 64 * 1024 > OUTPUT_READ_BYTES) };
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log")).await;
         let read = page["lines"].as_array().unwrap().len();
@@ -406,7 +432,7 @@ mod tests {
     async fn a_run_still_writing_is_not_finished_and_its_half_written_line_waits() {
         let api = test_api().await;
         let id = active_run(&api).await;
-        write_output(&id, &[stdout(&event("a")), stdout("b")], true);
+        write_output(&api, &id, &[stdout(&event("a")), stdout("b")], true);
 
         let (_, log) = get(&api, &format!("/api/v1/runs/{id}/log")).await;
         assert_eq!(log["lines"].as_array().unwrap().len(), 2);
@@ -419,9 +445,14 @@ mod tests {
         assert_eq!(log["lastSeq"], 2, "nothing new keeps the cursor");
 
         // the line is completed and the supervisor reports the end
-        write_output(&id, &[stdout(&event("a")), stdout("b"), stdout("c")], false);
+        write_output(
+            &api,
+            &id,
+            &[stdout(&event("a")), stdout("b"), stdout("c")],
+            false,
+        );
         fs::write(
-            folder(&id).join("result.json"),
+            folder(&api, &id).join("result.json"),
             json!({ "outcome": "succeeded", "exitCode": 0, "error": null }).to_string(),
         )
         .unwrap();
@@ -434,11 +465,114 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_raw_log_gives_every_line_byte_for_byte_as_text() {
+        let api = test_api().await;
+        let id = ended_run(&api).await;
+        let stored = [
+            r#"{"id":18446744073709551615,"big":9007199254740993,"n":1.0,"x":1e2}"#,
+            r#"{"10":"a","2":"b","1":"c"}"#,
+            r#"{"s":"\u00e9 \/ \u0041","dup":1,"dup":2}"#,
+            r#"   {"a" :  1}   "#,
+            "plain  text with  spaces ",
+        ];
+        let pieces: Vec<Piece> = stored.iter().map(|text| stdout(text)).collect();
+        write_output(&api, &id, &pieces, false);
+
+        let (status, body) = get_bytes(&api, &format!("/api/v1/runs/{id}/log?raw=true")).await;
+        assert_eq!(status, 200);
+        let page: Value = serde_json::from_slice(&body).unwrap();
+        let lines = page["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), stored.len());
+        for (line, text) in lines.iter().zip(stored) {
+            assert_eq!(line["text"], text);
+            assert_eq!(line.get("event"), None);
+        }
+        // the same paging as the other form
+        let path = format!("/api/v1/runs/{id}/log?raw=true&after=3&limit=1");
+        let (_, next) = get(&api, &path).await;
+        assert_eq!(next["lines"][0]["text"], stored[3]);
+        assert_eq!((&next["lastSeq"], &next["more"]), (&json!(4), &json!(true)));
+        // without the flag an object comes as a value, which is not its bytes
+        let (_, events) = get(&api, &format!("/api/v1/runs/{id}/log?limit=2")).await;
+        assert_eq!(events["lines"][1]["event"]["10"], "a");
+        assert_eq!(events["lines"][1].get("text"), None);
+    }
+
+    #[tokio::test]
+    async fn the_tail_of_a_split_line_is_never_an_event() {
+        let api = test_api().await;
+        let id = ended_run(&api).await;
+        let pieces: Vec<Piece> = vec![
+            ("stdout", String::from(r#"{"a":"#), true),
+            ("stderr", String::from(r#"{"e":1}"#), false),
+            ("stdout", String::from(r#"{"b":1}"#), false),
+            ("stdout", String::from(r#"{"c":1}"#), false),
+        ];
+        write_output(&api, &id, &pieces, false);
+        let kinds = |page: &Value| -> Vec<&'static str> {
+            page["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|line| {
+                    if line.get("event").is_some() {
+                        "event"
+                    } else {
+                        "text"
+                    }
+                })
+                .collect()
+        };
+
+        let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log")).await;
+        assert_eq!(kinds(&page), ["text", "event", "text", "event"]);
+        // a page starting inside the split line knows it from the line ahead of it
+        let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log?after=1")).await;
+        assert_eq!(kinds(&page), ["event", "text", "event"]);
+        let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log?after=3")).await;
+        assert_eq!(kinds(&page), ["event"]);
+    }
+
+    #[tokio::test]
+    async fn pages_of_run_output_wait_for_a_permit_and_release_it_before_sending() {
+        let limits = crate::Limits::default();
+        let api = crate::tests::test_api_with(None, limits.clone()).await;
+        let id = ended_run(&api).await;
+        write_output(&api, &id, &[stdout("a")], false);
+        let mut held = Vec::new();
+        for _ in 0..crate::limits::RUN_PAGES {
+            held.push(limits.run_page().await.unwrap());
+        }
+        for path in ["log", "log?raw=true", "output"] {
+            let request = bearer(
+                Request::get(format!("/api/v1/runs/{id}/{path}")),
+                &api.token,
+            )
+            .body(Body::empty())
+            .unwrap();
+            let waiting = api.router.clone().oneshot(request);
+            let wait = std::time::Duration::from_millis(300);
+            let answer = tokio::time::timeout(wait, waiting).await;
+            assert!(answer.is_err(), "{path} answered without a permit");
+        }
+        held.pop();
+        let request = bearer(Request::get(format!("/api/v1/runs/{id}/log")), &api.token)
+            .body(Body::empty())
+            .unwrap();
+        let response = api.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        // the answer is in hand, its body not yet read, and the permit is back
+        assert_eq!(limits.free_run_pages(), 1);
+        drop(held);
+        assert_eq!(limits.free_run_pages(), crate::limits::RUN_PAGES);
+    }
+
+    #[tokio::test]
     async fn the_log_and_the_transcript_go_out_unpacked_and_the_older_output_packed() {
         let api = test_api().await;
         let id = ended_run(&api).await;
         let pieces: Vec<Piece> = (0..3000).map(|_| stdout(&"x".repeat(200))).collect();
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         let encoding = async |path: String| {
             let request = bearer(Request::get(path), &api.token)
@@ -472,7 +606,7 @@ mod tests {
         let pieces: Vec<Piece> = (0..1500)
             .map(|n| stdout(&event(&format!("say {n}"))))
             .collect();
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         let (status, page) = get(&api, &format!("/api/v1/runs/{id}/transcript?limit=5000")).await;
         assert_eq!(status, 200);
@@ -489,7 +623,7 @@ mod tests {
         let id = ended_run(&api).await;
         let total = usize::try_from(nullradix_app::dispatch::runs::MAX_TRANSCRIPT_LINES).unwrap();
         let pieces: Vec<Piece> = (0..=total).map(|_| stdout("x")).collect();
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         let (_, page) = get(
             &api,
@@ -514,7 +648,7 @@ mod tests {
         let api = test_api().await;
         let id = ended_run(&api).await;
         let pieces: Vec<Piece> = (0..131).map(|_| stdout(&"x".repeat(64 * 1024))).collect();
-        write_output(&id, &pieces, false);
+        write_output(&api, &id, &pieces, false);
 
         let (_, page) = get(&api, &format!("/api/v1/runs/{id}/transcript?limit=5000")).await;
         let read = page["lines"].as_array().unwrap().len();

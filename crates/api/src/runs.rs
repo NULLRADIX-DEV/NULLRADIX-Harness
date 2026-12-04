@@ -317,6 +317,7 @@ pub(crate) async fn run_output(
     ApiQuery(query): ApiQuery<OutputQuery>,
 ) -> Result<Json<RunOutput>, ApiError> {
     let limit = query.limit.unwrap_or(MAX_OUTPUT).clamp(1, MAX_OUTPUT);
+    let _page = state.limits.run_page().await?;
     let (run, progress) = state
         .runs
         .output(Id::from_uuid(path.id), query.after, limit)

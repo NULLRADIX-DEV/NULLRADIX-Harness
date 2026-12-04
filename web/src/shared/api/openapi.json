@@ -8609,6 +8609,15 @@
               "format": "int32",
               "minimum": 0
             }
+          },
+          {
+            "name": "raw",
+            "in": "query",
+            "description": "Give every line as `text`, exactly as the process wrote it, and none as `event`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -21466,14 +21475,14 @@
       },
       "RunLogLineDto": {
         "type": "object",
-        "description": "One line of the run log: the text, or the event when the line is a JSON object.",
+        "description": "One line of the run log: the text, or the event when asked for and the line is a JSON object.",
         "required": [
           "seq",
           "stream"
         ],
         "properties": {
           "event": {
-            "description": "The line itself when it is a JSON object, such as a stream-json event of Claude."
+            "description": "The line as a JSON value, trimmed and not byte for byte; for readers of events, not for display."
           },
           "seq": {
             "type": "integer",
