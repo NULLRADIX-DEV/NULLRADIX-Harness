@@ -3,11 +3,12 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { BOARD_ID, PROJECT_ID, boardServer, entry, ticket } from '../../test/boardServer';
 import { configView, labelsView } from '../../test/dispatcherFixture';
-import { json } from '../../test/fakeApi';
+import { json, problem } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
 import type { Ticket } from '../tickets/queries';
-import { NO_AUTO_LABELS_HINT } from './AutoSwitch';
+import { LABELS_FAILED_HINT, NO_AUTO_LABELS_HINT } from './AutoSwitch';
+import { LABELS_UNREADABLE } from './useAutoLabels';
 
 const KEY = 'ARC-0001';
 const CONFIG = '/api/v1/dispatcher/config';
@@ -132,6 +133,19 @@ describe('the Auto switch of a ticket', () => {
     expect(api.requests(`PATCH /api/v1/tickets/${KEY}`)).toHaveLength(0);
   });
 
+  it('says why the switch is disabled when the configuration cannot be read', async () => {
+    const { api } = server({ labels: ['x'] });
+    api.set(`GET ${CONFIG}`, () => problem(500, 'internal', 'boom'));
+    renderApp('/board');
+    const panel = await openTicket();
+    const toggle = panel.getByRole('switch', { name: 'Auto' });
+    await waitFor(() => {
+      expect(toggle).toHaveAccessibleDescription(LABELS_FAILED_HINT);
+    });
+    expect(toggle).toBeDisabled();
+    expect(api.requests(`PATCH /api/v1/tickets/${KEY}`)).toHaveLength(0);
+  });
+
   it('does not save while the configuration is not loaded', async () => {
     const hold = gate();
     const { api } = server({ labels: ['x'] });
@@ -244,7 +258,27 @@ describe('the Auto switch of the new ticket dialog', () => {
     expect(await sent(api.requests(CREATE))).toMatchObject({ labels: [] });
   });
 
-  it('is disabled while the configuration is not loaded and sends the labels as typed', async () => {
+  it('waits for the configuration on Create and then follows the switch', async () => {
+    const hold = gate();
+    const { api } = server({}, labelsView(null, 'manual'));
+    api.set(`GET ${CONFIG}`, async () => {
+      await hold.opened;
+      return json(200, labelsView(null, 'manual'));
+    });
+    renderApp('/board');
+    const form = await openDialog();
+    expect(form.getByRole('switch', { name: 'Auto' })).toBeDisabled();
+    await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
+    await userEvent.type(form.getByRole('combobox', { name: 'Labels' }), 'web');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
+    expect(api.requests(CREATE)).toHaveLength(0);
+
+    hold.open();
+    await screen.findByText('ARC-0002 created.');
+    expect(await sent(api.requests(CREATE))).toMatchObject({ labels: ['web', 'manual'] });
+  });
+
+  it('keeps a label typed before the configuration came as the switch says', async () => {
     const hold = gate();
     const { api } = server({});
     api.set(`GET ${CONFIG}`, async () => {
@@ -253,14 +287,78 @@ describe('the Auto switch of the new ticket dialog', () => {
     });
     renderApp('/board');
     const form = await openDialog();
-    expect(form.getByRole('switch', { name: 'Auto' })).toBeDisabled();
     await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
-    await userEvent.type(form.getByRole('combobox', { name: 'Labels' }), 'web');
+    await userEvent.type(form.getByRole('combobox', { name: 'Labels' }), 'auto');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
+
+    hold.open();
+    await screen.findByText('ARC-0002 created.');
+    expect(await sent(api.requests(CREATE))).toMatchObject({ labels: ['auto'] });
+  });
+
+  it('does not create the ticket when the configuration cannot be read', async () => {
+    const { api } = server({});
+    api.set(`GET ${CONFIG}`, () => problem(500, 'internal', 'boom'));
+    renderApp('/board');
+    const form = await openDialog();
+    const toggle = form.getByRole('switch', { name: 'Auto' });
+    await waitFor(() => {
+      expect(toggle).toHaveAccessibleDescription(LABELS_FAILED_HINT);
+    });
+    expect(toggle).toBeDisabled();
+    await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
+
+    expect(await form.findByText(LABELS_UNREADABLE)).toBeInTheDocument();
+    expect(api.requests(CREATE)).toHaveLength(0);
+    expect(form.getByRole('button', { name: 'Create' })).toBeEnabled();
+  });
+
+  it('turns the switch on when the opt-in label is typed, and off when it is removed', async () => {
+    const { api } = server({});
+    renderApp('/board');
+    const form = await openDialog();
+    const toggle = form.getByRole('switch', { name: 'Auto' });
+    await waitFor(() => {
+      expect(toggle).toBeEnabled();
+    });
+    const labels = form.getByRole('combobox', { name: 'Labels' });
+    await userEvent.type(labels, 'web, auto');
+    expect(toggle).toBeChecked();
+    await userEvent.type(labels, ', manual');
+    expect(toggle).not.toBeChecked();
+    await userEvent.clear(labels);
+    await userEvent.type(labels, 'web, auto');
+    expect(toggle).toBeChecked();
+    await userEvent.clear(labels);
+    await userEvent.type(labels, 'web');
+    expect(toggle).not.toBeChecked();
+    await userEvent.type(labels, ', auto');
+    await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
     await userEvent.click(form.getByRole('button', { name: 'Create' }));
 
     await screen.findByText('ARC-0002 created.');
-    expect(await sent(api.requests(CREATE))).toMatchObject({ labels: ['web'] });
-    hold.open();
+    expect(await sent(api.requests(CREATE))).toMatchObject({ labels: ['web', 'auto'] });
+  });
+
+  it('takes a typed label off that the switch contradicts', async () => {
+    const { api } = server({});
+    renderApp('/board');
+    const form = await openDialog();
+    const toggle = form.getByRole('switch', { name: 'Auto' });
+    await waitFor(() => {
+      expect(toggle).toBeEnabled();
+    });
+    const labels = form.getByRole('combobox', { name: 'Labels' });
+    await userEvent.type(labels, 'web, manual');
+    await userEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(labels).toHaveValue('web');
+    await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Add tickets');
+    await userEvent.click(form.getByRole('button', { name: 'Create' }));
+
+    await screen.findByText('ARC-0002 created.');
+    expect(await sent(api.requests(CREATE))).toMatchObject({ labels: ['web', 'auto'] });
   });
 });
 

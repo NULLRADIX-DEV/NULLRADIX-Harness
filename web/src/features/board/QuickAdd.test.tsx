@@ -2,8 +2,10 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { boardServer, entry, ticket } from '../../test/boardServer';
-import { problem } from '../../test/fakeApi';
+import { labelsView } from '../../test/dispatcherFixture';
+import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { LABELS_UNREADABLE } from './useAutoLabels';
 
 const CREATE =
   'POST /api/v1/projects/0190a0b0-0000-7000-8000-000000000001/boards/0190a0b0-0000-7000-8000-0000000000b1/tickets';
@@ -28,6 +30,57 @@ describe('quick add', () => {
     await user.type(input, 'Second idea{Enter}');
     expect(await within(column).findByText('Second idea')).toBeInTheDocument();
     expect(within(column).getByText('2')).toBeInTheDocument();
+  });
+
+  it('creates a Manual ticket: with the opt-in label set the body has no labels', async () => {
+    const user = userEvent.setup();
+    const { api } = boardServer();
+    renderApp('/board');
+    const { column, input } = await open('Backlog');
+    await user.type(input, 'First idea{Enter}');
+    await within(column).findByText('First idea');
+    const [request] = api.requests(CREATE);
+    expect(await request?.clone().json()).toEqual({ title: 'First idea', status: 'backlog' });
+  });
+
+  it('adds the opt-out label to a new ticket when there is no opt-in label', async () => {
+    const user = userEvent.setup();
+    const { api } = boardServer();
+    api.set('GET /api/v1/dispatcher/config', () => json(200, labelsView(null, 'manual')));
+    renderApp('/board');
+    const { column, input } = await open('Backlog');
+    await user.type(input, 'First idea{Enter}');
+    await within(column).findByText('First idea');
+    const [request] = api.requests(CREATE);
+    expect(await request?.clone().json()).toEqual({
+      title: 'First idea',
+      status: 'backlog',
+      labels: ['manual'],
+    });
+  });
+
+  it('adds nothing when neither label is configured', async () => {
+    const user = userEvent.setup();
+    const { api } = boardServer();
+    api.set('GET /api/v1/dispatcher/config', () => json(200, labelsView(null, null)));
+    renderApp('/board');
+    const { column, input } = await open('Backlog');
+    await user.type(input, 'First idea{Enter}');
+    await within(column).findByText('First idea');
+    const [request] = api.requests(CREATE);
+    expect(await request?.clone().json()).toEqual({ title: 'First idea', status: 'backlog' });
+  });
+
+  it('creates nothing and says so when the configuration cannot be read', async () => {
+    const user = userEvent.setup();
+    const { api } = boardServer();
+    api.set('GET /api/v1/dispatcher/config', () => problem(500, 'internal', 'boom'));
+    renderApp('/board');
+    const { column, input } = await open('Backlog');
+    await user.type(input, 'First idea{Enter}');
+    expect(await within(column).findByText(LABELS_UNREADABLE)).toBeInTheDocument();
+    expect(api.requests(CREATE)).toHaveLength(0);
+    expect(input).toHaveValue('First idea');
   });
 
   it('names a created ticket in a toast that opens it', async () => {

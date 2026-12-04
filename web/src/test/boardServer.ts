@@ -9,6 +9,7 @@ import type {
   TicketDetail,
   TicketStatus,
 } from '../features/tickets/queries';
+import { configView } from './dispatcherFixture';
 import { fakeApi, json, problem } from './fakeApi';
 
 export const PROJECT_ID = '0190a0b0-0000-7000-8000-000000000001';
@@ -154,6 +155,7 @@ function setup(boards: Board[], initial: Entry[]) {
   const entries = new Map(initial.map((item) => [item.ticket.key, item]));
   const api = fakeApi({
     'GET /api/v1/boards': () => json(200, { items: boards }),
+    'GET /api/v1/dispatcher/config': () => json(200, configView()),
     'GET /api/v1/cards': (request) => {
       const boardId = urlOf(request).searchParams.get('boardId');
       const items = [...entries.values()]

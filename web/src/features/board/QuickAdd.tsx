@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import { fieldErrors } from '../../shared/api/fieldErrors';
 import { FieldError } from '../../shared/ui/FormError';
+import { withAuto } from '../tickets/autoLabel';
 import { COLUMN_LABELS } from '../tickets/labels';
 import { useCreateTicket, type Column, type Ticket, type TicketStatus } from '../tickets/queries';
 import type { Board } from '../boards/queries';
 import { createProblem } from './messages';
+import { LABELS_UNREADABLE, useReadAutoLabels } from './useAutoLabels';
 
 // Done and not-needed need acceptance or a person; waiting and in-progress follow from work.
 const CREATABLE: ReadonlySet<Column> = new Set(['backlog', 'in-planning', 'planned']);
@@ -30,10 +32,14 @@ export function QuickAdd({
   const [title, setTitle] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const create = useCreateTicket();
+  const readLabels = useReadAutoLabels();
+  const [reading, setReading] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
   const errorId = useId();
   const name = COLUMN_LABELS[column];
-  const message =
-    create.error === null
+  const message = unreadable
+    ? LABELS_UNREADABLE
+    : create.error === null
       ? undefined
       : (fieldErrors(create.error)['title'] ?? createProblem(create.error) ?? undefined);
 
@@ -41,11 +47,27 @@ export function QuickAdd({
     input.current?.focus();
   }, []);
 
-  function submit() {
+  // A new ticket is Manual; under some configurations that is a label, so they are read first.
+  async function submit() {
     const text = title.trim();
-    if (text === '' || create.isPending) return;
+    if (text === '' || create.isPending || reading) return;
+    setUnreadable(false);
+    setReading(true);
+    let labels: string[];
+    try {
+      labels = withAuto([], false, await readLabels());
+    } catch {
+      setUnreadable(true);
+      return;
+    } finally {
+      setReading(false);
+    }
     create.mutate(
-      { projectId: board.projectId, boardId: board.id, input: { title: text, status: column } },
+      {
+        projectId: board.projectId,
+        boardId: board.id,
+        input: { title: text, status: column, ...(labels.length > 0 ? { labels } : {}) },
+      },
       {
         onSuccess: (ticket) => {
           setTitle('');
@@ -64,13 +86,13 @@ export function QuickAdd({
     } else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (event.shiftKey) onMore(title.trim());
-      else submit();
+      else void submit();
     }
   }
 
   function onBlur(event: FocusEvent<HTMLDivElement>) {
     if (event.currentTarget.contains(event.relatedTarget)) return;
-    if (title.trim() === '' && !create.isPending) onClose();
+    if (title.trim() === '' && !create.isPending && !reading) onClose();
   }
 
   return (
@@ -86,6 +108,7 @@ export function QuickAdd({
         onChange={(event) => {
           setTitle(event.target.value);
           if (create.isError) create.reset();
+          setUnreadable(false);
         }}
         onKeyDown={onKeyDown}
       />

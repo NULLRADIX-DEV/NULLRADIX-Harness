@@ -21,9 +21,9 @@ import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { Combobox } from '../../shared/ui/Combobox';
 import { Select } from '../../shared/ui/Select';
 import { useTicketLabelChoices } from '../knownValues/queries';
-import { canSwitchAuto, withAuto, type AutoLabels } from '../tickets/autoLabel';
+import { autoAfterTyping, withAuto, type AutoLabels } from '../tickets/autoLabel';
 import { AutoSwitch } from './AutoSwitch';
-import { useAutoLabels } from './useAutoLabels';
+import { LABELS_UNREADABLE, useAutoLabelsState, useReadAutoLabels } from './useAutoLabels';
 
 const SHOWN_FIELDS = ['title', 'description', 'labels', 'acceptance'];
 
@@ -54,15 +54,9 @@ export interface TicketPrefill {
   status: TicketStatus;
 }
 
-// The labels as typed, and the switch where the dispatcher's labels are known and can express it.
-function labelsOf(draft: Draft, opt: AutoLabels | null): string[] {
-  const typed = splitList(draft.labels);
-  return opt !== null && canSwitchAuto(opt) ? withAuto(typed, draft.auto, opt) : typed;
-}
-
 function inputOf(
   draft: Draft,
-  opt: AutoLabels | null,
+  opt: AutoLabels,
   allowDuplicate: boolean,
   status: TicketStatus | undefined,
 ): CreateTicketInput {
@@ -71,7 +65,7 @@ function inputOf(
   return {
     title: draft.title.trim(),
     priority: draft.priority,
-    labels: labelsOf(draft, opt),
+    labels: withAuto(splitList(draft.labels), draft.auto, opt),
     dependsOn: [...draft.dependsOn],
     needsPlanning: draft.needsPlanning,
     ...(status === undefined ? {} : { status }),
@@ -105,7 +99,12 @@ export function NewTicketDialog({
       ? { 'aria-invalid': true as const, 'aria-describedby': `${errorId}-${field}` }
       : {};
   const labels = useTicketLabelChoices(board.projectId, board.id);
-  const opt = useAutoLabels();
+  const { opt, failed } = useAutoLabelsState();
+  const readLabels = useReadAutoLabels();
+  const [settledFor, setSettledFor] = useState<AutoLabels | null>(null);
+  const [reading, setReading] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
+  const pending = create.isPending || reading;
   const dirty =
     draft.dependsOn.length > 0 ||
     draft.priority !== EMPTY.priority ||
@@ -120,12 +119,60 @@ export function NewTicketDialog({
     setDraft((previous) => ({ ...previous, ...change }));
   }
 
-  function send(allowDuplicate: boolean) {
+  // Labels typed before the dispatcher labels were known: they decide the switch once known.
+  if (opt !== null && opt !== settledFor) {
+    setSettledFor(opt);
+    setDraft((previous) => ({
+      ...previous,
+      auto: autoAfterTyping(previous.auto, [], splitList(previous.labels), opt),
+    }));
+  }
+
+  function editLabels(text: string) {
+    setDraft((previous) => ({
+      ...previous,
+      labels: text,
+      auto:
+        opt === null
+          ? previous.auto
+          : autoAfterTyping(previous.auto, splitList(previous.labels), splitList(text), opt),
+    }));
+  }
+
+  // The switch decides what the typed labels say about it.
+  function editAuto(auto: boolean) {
+    if (opt === null) return;
+    const contradicting = auto ? opt.optOutLabel : opt.optInLabel;
+    setDraft((previous) => ({
+      ...previous,
+      auto,
+      labels: splitList(previous.labels)
+        .filter((label) => label !== contradicting)
+        .join(', '),
+    }));
+  }
+
+  // The labels of the dispatcher are read first: Manual is a label under some configurations.
+  async function send(allowDuplicate: boolean) {
+    setUnreadable(false);
+    setReading(true);
+    let known: AutoLabels;
+    try {
+      known = await readLabels();
+    } catch {
+      setUnreadable(true);
+      return;
+    } finally {
+      setReading(false);
+    }
+    // typed before the labels were known: the typed labels of the switch decide it
+    const auto =
+      opt === null ? autoAfterTyping(draft.auto, [], splitList(draft.labels), known) : draft.auto;
     create.mutate(
       {
         projectId: board.projectId,
         boardId: board.id,
-        input: inputOf(draft, opt, allowDuplicate, prefill?.status),
+        input: inputOf({ ...draft, auto }, known, allowDuplicate, prefill?.status),
       },
       { onSuccess: onCreated },
     );
@@ -133,12 +180,12 @@ export function NewTicketDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (draft.title.trim() === '' || create.isPending) return;
-    send(false);
+    if (draft.title.trim() === '' || pending) return;
+    void send(false);
   }
 
   function cancel() {
-    if (create.isPending) return;
+    if (pending) return;
     if (dirty) setAsking(true);
     else onClose();
   }
@@ -201,9 +248,7 @@ export function NewTicketDialog({
               problem={labels.problem}
               separator=","
               placeholder="comma separated"
-              onChange={(text) => {
-                edit({ labels: text });
-              }}
+              onChange={editLabels}
             />
           </label>
           <FieldError id={`${errorId}-labels`} message={problems['labels']} />
@@ -244,13 +289,7 @@ export function NewTicketDialog({
             }}
           />
         </div>
-        <AutoSwitch
-          on={draft.auto}
-          opt={opt}
-          onChange={(auto) => {
-            edit({ auto });
-          }}
-        />
+        <AutoSwitch on={draft.auto} opt={opt} failed={failed} onChange={editAuto} />
         <label className="option-row db-field-check wide">
           <input
             type="checkbox"
@@ -278,7 +317,11 @@ export function NewTicketDialog({
       <FieldError id={`${errorId}-acceptance`} message={problems['acceptance']} />
       <FormError
         message={
-          hasUnplacedProblem(create.error, SHOWN_FIELDS) ? createProblem(create.error) : null
+          unreadable
+            ? LABELS_UNREADABLE
+            : hasUnplacedProblem(create.error, SHOWN_FIELDS)
+              ? createProblem(create.error)
+              : null
         }
       />
       {asking ? (
@@ -290,25 +333,21 @@ export function NewTicketDialog({
         />
       ) : (
         <div className="actions">
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={create.isPending || draft.title.trim() === ''}
-          >
+          <Button type="submit" variant="primary" disabled={pending || draft.title.trim() === ''}>
             Create
           </Button>
           {duplicate !== null && (
             <Button
               type="button"
-              disabled={create.isPending}
+              disabled={pending}
               onClick={() => {
-                send(true);
+                void send(true);
               }}
             >
               Create anyway
             </Button>
           )}
-          <Button type="button" disabled={create.isPending} onClick={cancel}>
+          <Button type="button" disabled={pending} onClick={cancel}>
             Cancel
           </Button>
         </div>

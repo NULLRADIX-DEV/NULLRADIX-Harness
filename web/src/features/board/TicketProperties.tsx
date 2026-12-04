@@ -12,7 +12,7 @@ import type { Ticket, TicketStatus } from '../tickets/queries';
 import { AutoSwitch } from './AutoSwitch';
 import { InlineField } from './InlineField';
 import { TicketSpec } from './TicketSpec';
-import { useAutoLabels } from './useAutoLabels';
+import { useAutoLabelsState } from './useAutoLabels';
 import type { TicketActions } from './useTicketActions';
 
 function labelText(text: string): string {
@@ -37,7 +37,7 @@ export function TicketProperties({
   const labels = useTicketLabelChoices(ticket.projectId, ticket.boardId);
   const assignees = useBoardChoices(ticket.projectId, ticket.boardId, 'assignees');
   const branches = useBranchChoices(ticket.projectId, ticket.boardId);
-  const opt = useAutoLabels();
+  const { opt, failed } = useAutoLabelsState();
   return (
     <section className="db-properties-grid" aria-label="Properties">
       <div className="db-fields">
@@ -87,6 +87,7 @@ export function TicketProperties({
         <AutoSwitch
           on={opt !== null && isAuto(ticket.labels, opt)}
           opt={opt}
+          failed={failed}
           busy={busy}
           onChange={(on) => {
             if (opt !== null) void actions.save({ labels: withAuto(ticket.labels, on, opt) });

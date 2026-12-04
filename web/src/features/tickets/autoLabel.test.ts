@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAuto, withAuto, type AutoLabels } from './autoLabel';
+import { autoAfterTyping, isAuto, withAuto, type AutoLabels } from './autoLabel';
 
 const BOTH: AutoLabels = { optInLabel: 'auto', optOutLabel: 'manual' };
 const IN_ONLY: AutoLabels = { optInLabel: 'auto', optOutLabel: null };
@@ -61,5 +61,21 @@ describe('withAuto', () => {
         expect(isAuto(withAuto(labels, false, opt), opt)).toBe(false);
       }
     }
+  });
+});
+
+describe('autoAfterTyping', () => {
+  it.each([
+    ['the opt-in label is added', false, [], ['auto'], BOTH, true],
+    ['the opt-in label is removed', true, ['auto'], [], BOTH, false],
+    ['the opt-out label is added', true, [], ['manual'], BOTH, false],
+    ['the opt-out label is removed, an opt-in label set', false, ['manual'], [], BOTH, false],
+    ['the opt-out label is removed, no opt-in label', false, ['manual'], [], OUT_ONLY, true],
+    ['both are added at once: the opt-out wins', true, [], ['auto', 'manual'], BOTH, false],
+    ['other labels change nothing', true, ['x'], ['x', 'y'], BOTH, true],
+    ['a label that was there stays', false, ['auto'], ['auto', 'y'], BOTH, false],
+    ['no label configured: nothing', true, [], ['auto'], NEITHER, true],
+  ])('%s', (_name, auto, before, after, opt, expected) => {
+    expect(autoAfterTyping(auto, before, after, opt)).toBe(expected);
   });
 });
