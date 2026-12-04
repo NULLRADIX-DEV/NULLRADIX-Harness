@@ -398,7 +398,7 @@ async fn a_vault_that_cannot_be_used_deletes_nothing_and_logs_once() {
     // a vault row whose key this machine lacks stops it the same way
     let seed = f.accounts.create("Seed", None, None).await.unwrap();
     f.accounts
-        .set_token(seed.id(), "sk-ant-oat01-seed", seed.version())
+        .set_token(seed.id(), "sk-ant-oat01-seed", seed.version(), None)
         .await
         .unwrap();
     let missing_key = migration_over(
@@ -420,7 +420,7 @@ async fn a_token_set_while_the_old_one_is_read_is_kept() {
     let (id, version) = (max.id(), max.version());
     *f.legacy.on_get.lock().unwrap() = Some(Box::new(move || {
         Box::pin(async move {
-            accounts.set_token(id, NEWER, version).await.unwrap();
+            accounts.set_token(id, NEWER, version, None).await.unwrap();
         })
     }));
 
@@ -443,7 +443,7 @@ async fn a_token_set_between_the_put_and_the_delete_is_kept() {
     let (id, version) = (max.id(), max.version().next());
     *f.legacy.on_delete.lock().unwrap() = Some(Box::new(move || {
         Box::pin(async move {
-            accounts.set_token(id, NEWER, version).await.unwrap();
+            accounts.set_token(id, NEWER, version, None).await.unwrap();
         })
     }));
 
