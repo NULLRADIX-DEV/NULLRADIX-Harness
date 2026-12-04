@@ -240,7 +240,7 @@ export function BulkBar({
   const chosen = (cards ?? []).filter((card) => keys.includes(card.key));
   const known = [...new Set((cards ?? []).flatMap((card) => card.labels))].sort();
 
-  async function busyWith(work: Promise<void>) {
+  async function busyWith(work: Promise<unknown>) {
     setBusy(true);
     try {
       await work;
