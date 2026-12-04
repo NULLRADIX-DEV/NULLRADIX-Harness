@@ -10042,7 +10042,14 @@ async fn a_plan_run_that_asks_a_question_returns_the_ticket_it_left_in_planning(
     f.dispatcher.pass.run().await;
     assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Question));
     assert_eq!(f.record(&key).await.status, TicketStatus::Backlog);
-    assert_eq!(f.marked(&key, SystemMarker::PlanEmpty).await.len(), 1);
+    // the marker only tells the run's comment apart; the text must not call a question empty
+    let bodies = f.marked(&key, SystemMarker::PlanEmpty).await;
+    assert_eq!(
+        bodies,
+        [format!(
+            "[dispatch] question: planning asked question ARC-Q0001.\nARC-0001 goes back to backlog.\n\nRun: {run}"
+        )]
+    );
 }
 
 #[tokio::test]

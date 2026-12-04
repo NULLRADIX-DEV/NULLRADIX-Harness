@@ -502,8 +502,8 @@ impl PlanningRuns {
                 Some(run.id()),
             )
             .await;
-        let why = format!("planning asked question {}", keys.join(", "));
-        self.rest(detail, run, place, &why).await
+        let head = format!("question: planning asked question {}", keys.join(", "));
+        self.rest(detail, run, place, &head).await
     }
 
     async fn outcome(
@@ -540,7 +540,7 @@ impl PlanningRuns {
             return Ok(DispatchOutcome::Question);
         }
         if never_spawned(run) {
-            self.rest(&detail, run, place, &why_empty(run)).await?;
+            self.rest(&detail, run, place, &empty_head(run)).await?;
             return Ok(self.log_never_spawned(run, key).await);
         }
         let kind = match run
@@ -616,13 +616,13 @@ impl PlanningRuns {
         Ok(DispatchOutcome::Other)
     }
 
-    /// Comments, then takes a ticket out of In Planning after its plan run ended without a plan.
+    /// Comments with `head`, plan-empty marker kept (see `commented`), then leaves In Planning.
     async fn rest(
         &self,
         detail: &TicketDetail,
         run: &Run,
         place: Option<TicketStatus>,
-        why: &str,
+        head: &str,
     ) -> Result<(), AppError> {
         let Some(place) = place else {
             return Ok(());
@@ -630,7 +630,7 @@ impl PlanningRuns {
         let record = detail.view.ticket.record();
         if !commented(detail, run) {
             let body = format!(
-                "[dispatch] plan-empty: {why}.\n{}\n\nRun: {}",
+                "[dispatch] {head}.\n{}\n\nRun: {}",
                 goes_back(record, place),
                 run.id()
             );
@@ -917,7 +917,7 @@ fn planned(record: &TicketRecord, agent: &str, since: Timestamp) -> bool {
         .is_some_and(|(by, at)| by == agent && *at >= since)
 }
 
-/// Whether the plan-empty comment of this run is on the ticket already.
+/// Whether the comment of this run, which carries the plan-empty marker, is on the ticket.
 fn commented(detail: &TicketDetail, run: &Run) -> bool {
     detail.comments.iter().any(|line| {
         let record = line.comment.record();
@@ -938,6 +938,11 @@ fn resting_place(record: &TicketRecord) -> Option<TicketStatus> {
 
 fn goes_back(record: &TicketRecord, place: TicketStatus) -> String {
     format!("{} goes back to {}.", record.key, place.as_str())
+}
+
+/// What the comment of a plan run without a plan says first.
+fn empty_head(run: &Run) -> String {
+    format!("plan-empty: {}", why_empty(run))
 }
 
 fn why_empty(run: &Run) -> String {
