@@ -24,7 +24,9 @@ test('a card moves by drag and by keyboard and stays after a reload', async ({ p
   await expect(inColumn(page, 'Backlog', 'Drag me')).toHaveCount(0);
 
   await inColumn(page, 'Planned', 'Drag me').focus();
+  // a keyboard step passes the run columns, so it starts no run
   await page.keyboard.press('Shift+ArrowRight');
-  await expect(inColumn(page, 'In progress', 'Drag me')).toBeVisible();
-  await expect(inColumn(page, 'In progress', 'Drag me')).toBeFocused();
+  await expect(inColumn(page, 'Blocked', 'Drag me')).toBeVisible();
+  await expect(inColumn(page, 'Blocked', 'Drag me')).toBeFocused();
+  await expect(inColumn(page, 'In progress', 'Drag me')).toHaveCount(0);
 });
