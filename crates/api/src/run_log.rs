@@ -93,15 +93,22 @@ pub(crate) struct LogQuery {
     raw: bool,
 }
 
-/// Builds a page and writes its JSON off the async runtime; the page goes out unpacked.
-pub(crate) async fn json_page<T: Serialize + Send + 'static>(
+/// Builds a page and writes its JSON off the async runtime.
+pub(crate) async fn json_body<T: Serialize + Send + 'static>(
     build: impl FnOnce() -> T + Send + 'static,
 ) -> Result<Response, ApiError> {
     let body = tokio::task::spawn_blocking(move || serde_json::to_vec(&build()))
         .await
         .map_err(AppError::internal)?
         .map_err(AppError::internal)?;
-    let mut response = ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+    Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
+}
+
+/// Like `json_body`, but the page goes out unpacked.
+pub(crate) async fn json_page<T: Serialize + Send + 'static>(
+    build: impl FnOnce() -> T + Send + 'static,
+) -> Result<Response, ApiError> {
+    let mut response = json_body(build).await?;
     response.extensions_mut().insert(Uncompressed);
     Ok(response)
 }
@@ -543,6 +550,7 @@ mod tests {
         for _ in 0..crate::limits::RUN_PAGES {
             held.push(limits.run_page().await.unwrap());
         }
+        let mut requests = Vec::new();
         for path in ["log", "log?raw=true", "output"] {
             let request = bearer(
                 Request::get(format!("/api/v1/runs/{id}/{path}")),
@@ -550,20 +558,27 @@ mod tests {
             )
             .body(Body::empty())
             .unwrap();
-            let waiting = api.router.clone().oneshot(request);
-            let wait = std::time::Duration::from_millis(300);
-            let answer = tokio::time::timeout(wait, waiting).await;
-            assert!(answer.is_err(), "{path} answered without a permit");
+            let router = api.router.clone();
+            requests.push(tokio::spawn(async move {
+                router.oneshot(request).await.unwrap()
+            }));
         }
-        held.pop();
-        let request = bearer(Request::get(format!("/api/v1/runs/{id}/log")), &api.token)
-            .body(Body::empty())
-            .unwrap();
-        let response = api.router.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), 200);
-        // the answer is in hand, its body not yet read, and the permit is back
-        assert_eq!(limits.free_run_pages(), 1);
+        // the requests stop at the wait, and nothing is built while no page is free
+        for _ in 0..10_000 {
+            if limits.waiting_run_pages() == requests.len() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(limits.waiting_run_pages(), requests.len());
+        assert!(requests.iter().all(|request| !request.is_finished()));
+        assert_eq!(limits.free_run_pages(), 0);
         drop(held);
+        for request in requests {
+            let response = request.await.unwrap();
+            assert_eq!(response.status(), 200);
+        }
+        // the answers are in hand, their bodies not yet read, and every permit is back
         assert_eq!(limits.free_run_pages(), crate::limits::RUN_PAGES);
     }
 

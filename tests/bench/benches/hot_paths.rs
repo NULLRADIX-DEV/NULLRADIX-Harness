@@ -25,8 +25,9 @@ fn version_of(detail: &Value) -> i64 {
 fn bench_big_run(group: &mut BenchmarkGroup<'_, WallTime>, api: &Api, home: &Path, binary: &Path) {
     let big = seed_big_run(api, home, binary, BIG_RUN_EVENTS).unwrap();
     let log = format!("/api/v1/runs/{big}/log");
+    let raw = format!("/api/v1/runs/{big}/log?raw=true");
     let transcript = format!("/api/v1/runs/{big}/transcript?limit=50000");
-    for path in [&log, &transcript] {
+    for path in [&log, &raw, &transcript] {
         let page = api.get(path).unwrap();
         assert_eq!(
             page["lines"].as_array().map(Vec::len),
@@ -41,6 +42,10 @@ fn bench_big_run(group: &mut BenchmarkGroup<'_, WallTime>, api: &Api, home: &Pat
         .measurement_time(Duration::from_secs(6));
     group.bench_function("run_log", |b| {
         b.iter(|| black_box(api.get_len(&log).unwrap()));
+    });
+    // the form the web page reads
+    group.bench_function("run_log_raw", |b| {
+        b.iter(|| black_box(api.get_len(&raw).unwrap()));
     });
     group.bench_function("run_transcript", |b| {
         b.iter(|| black_box(api.get_len(&transcript).unwrap()));

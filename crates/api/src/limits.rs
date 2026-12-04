@@ -34,6 +34,9 @@ pub struct Limits {
     pub max_connections: usize,
     streams: Arc<Semaphore>,
     pages: Arc<Semaphore>,
+    /// Requests waiting in `run_page`, for tests to know one reached the wait.
+    #[cfg(test)]
+    waiting: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Limits {
@@ -50,16 +53,27 @@ impl Limits {
             max_connections: max_connections.max(1),
             streams: Arc::new(Semaphore::new(max_event_streams)),
             pages: Arc::new(Semaphore::new(RUN_PAGES)),
+            #[cfg(test)]
+            waiting: Arc::default(),
         }
     }
 
     /// Waits for the right to build one page of run output; drop it before the page is sent.
     pub(crate) async fn run_page(&self) -> Result<OwnedSemaphorePermit, AppError> {
-        self.pages
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(AppError::internal)
+        #[cfg(test)]
+        self.waiting
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let permit = self.pages.clone().acquire_owned().await;
+        #[cfg(test)]
+        self.waiting
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        permit.map_err(AppError::internal)
+    }
+
+    /// Requests now waiting for a page.
+    #[cfg(test)]
+    pub(crate) fn waiting_run_pages(&self) -> usize {
+        self.waiting.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Pages that could be built now.

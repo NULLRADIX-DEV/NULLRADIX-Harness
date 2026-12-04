@@ -21482,7 +21482,7 @@
         ],
         "properties": {
           "event": {
-            "description": "The line as a JSON value, trimmed and not byte for byte; for readers of events, not for display."
+            "description": "The line as a JSON value, trimmed and not byte for byte; for readers of events only."
           },
           "seq": {
             "type": "integer",

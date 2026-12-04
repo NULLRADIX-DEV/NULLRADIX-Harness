@@ -4912,7 +4912,7 @@ export interface components {
         };
         /** @description One line of the run log: the text, or the event when asked for and the line is a JSON object. */
         RunLogLineDto: {
-            /** @description The line as a JSON value, trimmed and not byte for byte; for readers of events, not for display. */
+            /** @description The line as a JSON value, trimmed and not byte for byte; for readers of events only. */
             event?: unknown;
             /** Format: int64 */
             seq: number;

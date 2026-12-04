@@ -12,7 +12,15 @@ export type Dispatch = components['schemas']['DispatchDto'];
 export type RunKind = components['schemas']['RunKindDto'];
 export type AbortCategory = components['schemas']['AbortCategoryDto'];
 export type RunUsage = components['schemas']['RunUsageDto'];
-export type OutputLine = components['schemas']['RunLogLineDto'];
+type LogLine = components['schemas']['RunLogLineDto'];
+// A line of the raw log, which the daemon always gives as text.
+export type OutputLine = Omit<LogLine, 'text' | 'event'> & { text: string };
+
+// The raw form has text for every line; an event there would be the daemon's mistake.
+function rawLine(line: LogLine): OutputLine {
+  if (typeof line.text !== 'string') throw new Error(`line ${String(line.seq)} has no text`);
+  return { seq: line.seq, stream: line.stream, text: line.text };
+}
 
 export const RUN_LIST_LIMIT = 50;
 // The daemon's cap per request; one page holds most logs and `more` asks for the rest.
@@ -88,7 +96,7 @@ export function useRunOutput(runId: string): RunOutputState {
         );
         if (stopped) return;
         after = page.lastSeq;
-        for (const next of page.lines) received.push(next);
+        for (const next of page.lines) received.push(rawLine(next));
         setState({
           lines: received,
           count: received.length,
