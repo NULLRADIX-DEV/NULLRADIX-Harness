@@ -240,7 +240,7 @@ describe('TicketTimeline', () => {
     expect(await request?.json()).toEqual({ body: 'Looks good' });
     expect(await panel.findByText('Looks good')).toBeInTheDocument();
     expect(panel.queryByRole('region', { name: 'Comment composer' })).not.toBeInTheDocument();
-    expect(panel.getByRole('button', { name: 'Comment' })).toBeEnabled();
+    expect(panel.getByRole('button', { name: 'Comment' })).toHaveFocus();
     expect(panel.getByRole('button', { name: 'Comments (2)' })).toBeInTheDocument();
   });
 
@@ -253,6 +253,7 @@ describe('TicketTimeline', () => {
     await user.click(panel.getByRole('button', { name: 'Cancel' }));
 
     expect(panel.queryByRole('region', { name: 'Comment composer' })).not.toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Comment' })).toHaveFocus();
     expect(fake.api.requests(`POST ${BASE}/comments`)).toHaveLength(0);
   });
 

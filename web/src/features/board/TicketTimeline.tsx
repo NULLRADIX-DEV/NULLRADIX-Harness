@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Button } from '../../shared/ui/Button';
 import { useNow } from '../../shared/lib/useNow';
@@ -74,10 +74,18 @@ export function TicketTimeline({
   const order = orderSetting.use();
   const hidden = hiddenKindsSetting.use();
   const [composing, setComposing] = useState(false);
+  const commentButton = useRef<HTMLButtonElement>(null);
+  const wasComposing = useRef(false);
   const events = useMemo(() => buildTimeline(history, comments, runs), [history, comments, runs]);
   const counts = useMemo(() => countKinds(events), [events]);
   const shown = events.filter((event) => !hidden.includes(event.kind));
   const ordered = order === 'newest' ? shown.toReversed() : shown;
+
+  useEffect(() => {
+    // hand focus back to the button that opened the box once it closes
+    if (!composing && wasComposing.current) commentButton.current?.focus();
+    wasComposing.current = composing;
+  }, [composing]);
 
   function toggleKind(kind: TimelineKind) {
     hiddenKindsSetting.set(
@@ -88,9 +96,10 @@ export function TicketTimeline({
   return (
     <div className="tl-timeline">
       <div className="tl-bar">
-        <Button
+        <button
+          ref={commentButton}
           type="button"
-          className="small"
+          className="btn small"
           disabled={composing}
           aria-expanded={composing}
           onClick={() => {
@@ -98,7 +107,7 @@ export function TicketTimeline({
           }}
         >
           Comment
-        </Button>
+        </button>
         <div className="tl-filters" role="group" aria-label="Filter kinds">
           {TIMELINE_KINDS.filter((kind) => counts.has(kind)).map((kind) => (
             <button
