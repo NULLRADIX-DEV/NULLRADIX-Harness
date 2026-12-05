@@ -1513,22 +1513,22 @@ mod views {
         assert_eq!(top.left_out, 1);
     }
 
-    /// A file `dir/f.rs` with one function `go`, which calls each of `calls` once.
-    fn caller(dir: &str, calls: &[&str]) -> nullradix_domain::IndexedFile {
+    /// A file `dir/stem.rs` whose `go` calls the `go` of `f.rs` in each folder of `calls`.
+    fn caller(dir: &str, stem: &str, calls: &[&str]) -> nullradix_domain::IndexedFile {
         file(
-            &format!("{dir}/f.rs"),
+            &format!("{dir}/{stem}.rs"),
             vec![
                 placed(
                     SymbolKind::Module,
-                    "f",
-                    &format!("app::{dir}::f"),
+                    stem,
+                    &format!("app::{dir}::{stem}"),
                     None,
                     (1, 90),
                 ),
                 placed(
                     SymbolKind::Function,
                     "go",
-                    &format!("app::{dir}::f::go"),
+                    &format!("app::{dir}::{stem}::go"),
                     Some(0),
                     (2, 89),
                 ),
@@ -1546,10 +1546,12 @@ mod views {
         let (store, index) = mapped().await;
         // b0 refers to zz three times, to b1 twice and to b2 once; zz is not among the first four
         let files = [
-            caller("b0", &["zz", "zz", "zz", "b1", "b1", "b2"]),
-            caller("b1", &[]),
-            caller("b2", &[]),
-            caller("zz", &[]),
+            caller("b0", "f", &["zz", "zz", "zz", "b1", "b1", "b2"]),
+            caller("b1", "f", &[]),
+            // a second file of b1 calls into the first one: no link from a folder to itself
+            caller("b1", "g", &["b1", "b1", "b1"]),
+            caller("b2", "f", &[]),
+            caller("zz", "f", &[]),
         ];
         store.replace_files(index, &[], &files).await.unwrap();
         resolve(&store, index).await;

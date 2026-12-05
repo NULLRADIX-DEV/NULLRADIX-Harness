@@ -1,6 +1,8 @@
-import { SEARCH_MAX } from '../graph/view';
 import { COLUMNS, COLUMN_LABELS } from '../tickets/labels';
 import type { Column, TicketStatus } from '../tickets/queries';
+
+// Longer searches are cut; no key or title needs more.
+export const SEARCH_MAX = 100;
 
 // Finished tickets need nothing any more: their dependencies are read only and never offered.
 export const CLOSED_STATUSES: readonly TicketStatus[] = ['done', 'not-needed'];

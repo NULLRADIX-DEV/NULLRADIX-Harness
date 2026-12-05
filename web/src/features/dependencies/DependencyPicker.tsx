@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { SEARCH_MAX } from '../graph/view';
 import { cardsQuery } from '../tickets/queries';
 import { dependentsOf } from './graphView';
-import { pickerGroups, type PickerEntry, type PickerTarget } from './picker';
+import { SEARCH_MAX, pickerGroups, type PickerEntry, type PickerTarget } from './picker';
 import { dependencyGraphQuery } from './queries';
 
 export const NO_MATCH = 'No matching open ticket on this board.';

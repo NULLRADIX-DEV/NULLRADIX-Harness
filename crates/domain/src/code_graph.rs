@@ -38,7 +38,7 @@ pub struct FolderRead {
     pub counts: Vec<ModuleCount>,
     /// How many folders the map has.
     pub total: u64,
-    /// Links between the folders of `counts` only, [`GRAPH_LINKS_PER_FOLDER`] per folder at most.
+    /// Links among `counts`, never of a folder to itself, [`GRAPH_LINKS_PER_FOLDER`] per folder.
     pub links: ModuleLinks,
 }
 

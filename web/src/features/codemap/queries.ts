@@ -103,6 +103,8 @@ export function modulesQuery(projectId: string, repository: string) {
 export function graphQuery(projectId: string, repository: string) {
   return queryOptions({
     queryKey: codeKeys.graph(projectId, repository),
+    // only a map built again makes it old, and that invalidates it
+    staleTime: Infinity,
     queryFn: async () =>
       unwrap(
         await api.GET('/api/v1/projects/{id}/code-map/graph', {

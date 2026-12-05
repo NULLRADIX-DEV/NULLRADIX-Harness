@@ -7,8 +7,7 @@ import { GraphCanvas, type NodeLook } from '../graph/GraphCanvas';
 import { GraphZoom } from '../graph/GraphZoom';
 import { NODE_HEIGHT, NODE_INSET, layoutGraph } from '../graph/layout';
 import { useGraphView } from '../graph/useGraphView';
-import { SEARCH_MAX } from '../graph/view';
-import { drawnEdges, findFolder, shortFolder } from './folderGraph';
+import { FOLDER_SEARCH_MAX, drawnEdges, findFolder, shortFolder } from './folderGraph';
 import { ListFailed, count } from './parts';
 import { graphQuery, type CodeGraph, type CodeGraphNode } from './queries';
 
@@ -133,7 +132,7 @@ function FolderGraphView({
           >
             <input
               className="graph-search"
-              maxLength={SEARCH_MAX}
+              maxLength={FOLDER_SEARCH_MAX}
               type="search"
               aria-label="Find a folder"
               placeholder="Find a folder"
