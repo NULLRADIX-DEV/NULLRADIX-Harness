@@ -2,8 +2,8 @@ import type { DrawnEdge } from '../graph/view';
 import type { CodeGraph, CodeGraphNode } from './queries';
 
 const PATH_CHARS = 26;
-// A search holds a whole path of the map, which has at most 1000 characters.
-export const FOLDER_SEARCH_MAX = 1000;
+// A path has at most 1000 characters, each at most two UTF-16 units of an input length.
+export const FOLDER_SEARCH_MAX = 2 * 1000;
 const ROOT = '.';
 // the widest edge look: references double from one look to the next
 export const WIDTH_LOOKS = 5;

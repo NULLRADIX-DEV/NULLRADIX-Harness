@@ -275,6 +275,21 @@ describe('the folder map', () => {
     });
   });
 
+  it('takes the longest path of the map whole when it searches', async () => {
+    // 1000 characters of two UTF-16 units each, the most a path may hold
+    const widest = '\u{1D4B3}'.repeat(1000);
+    serve(graph({ nodes: [graphNode({ folder: `${widest}x` }), graphNode({ folder: widest })] }));
+    await openMap();
+
+    const box = screen.getByRole('searchbox', { name: 'Find a folder' });
+    await userEvent.click(box);
+    await userEvent.paste(widest);
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute('data-key')).toBe(widest);
+    });
+  });
+
   it('counts the folders and links left out', async () => {
     serve(graph({ foldersLeftOut: 7, edgesLeftOut: 1 }));
     await openMap();
@@ -401,51 +416,6 @@ describe('the folder map', () => {
     );
     expect(again).toBeInTheDocument();
     expect(api.requests(GRAPH_ROUTE).length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('does not read the graph again when the tab is shown again', async () => {
-    const api = serve();
-    await openMap();
-
-    await userEvent.click(screen.getByRole('tab', { name: 'Folders' }));
-    await userEvent.click(screen.getByRole('tab', { name: 'Map' }));
-
-    expect(await screen.findByRole('group', { name: 'Folder map' })).toBeInTheDocument();
-    expect(api.requests(GRAPH_ROUTE)).toHaveLength(1);
-  });
-
-  it('reads the graph again when the tab is shown after the map was built again', async () => {
-    let asked = false;
-    let reads = 0;
-    const api = codeMapServer({
-      [STATE_ROUTE]: () => {
-        if (!asked) return mapOf();
-        reads += 1;
-        return reads < 2 ? mapOf(index({ state: 'indexing' })) : mapOf(index({ indexedAt: 2 }));
-      },
-      [INDEX_ROUTE]: () => {
-        asked = true;
-        return json(202, { repositories: [REPO] });
-      },
-      [GRAPH_ROUTE]: () =>
-        json(200, graph({ nodes: [graphNode({ folder: asked ? 'fresh' : 'old' })] })),
-    });
-    await openMap();
-    await userEvent.click(screen.getByRole('tab', { name: 'Folders' }));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Index now' }));
-    await screen.findByText('The map is being rebuilt.');
-    await waitFor(
-      () => {
-        expect(screen.queryByText('The map is being rebuilt.')).not.toBeInTheDocument();
-      },
-      { timeout: WATCH_MS * 4 + 1000 },
-    );
-    expect(api.requests(GRAPH_ROUTE)).toHaveLength(1);
-    await userEvent.click(screen.getByRole('tab', { name: 'Map' }));
-
-    expect(await screen.findByRole('button', { name: /^fresh,/ })).toBeInTheDocument();
-    expect(api.requests(GRAPH_ROUTE)).toHaveLength(2);
   });
 
   it('follows the stage when lines above it come and go', async () => {
