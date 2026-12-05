@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    CodeFamily, CodeIndex, CodeIndexId, CodeLanguage, CodeMapError, CodePackage, Dependency,
-    DepsQuery, EdgeId, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState,
-    IndexedFile, NewCodeIndex, ParsedFile, Repository, Resolver, Runner, SymbolQuery, SymbolRef,
-    TextError, Timestamp, Version, python_roots,
+    CodeFamily, CodeIndex, CodeIndexId, CodeLanguage, CodeMapError, CodePackage, CodeWorkspace,
+    Dependency, DepsQuery, EdgeId, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts,
+    IndexState, IndexedFile, NewCodeIndex, ParsedFile, Repository, Resolver, Runner, SymbolQuery,
+    SymbolRef, TextError, Timestamp, Version, crate_ident, python_roots,
 };
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -23,9 +23,9 @@ use crate::repositories::CheckoutRepository;
 use crate::{AppError, ChangeFeed, ChangeOp, ChangeSignal, Clock, Entity, FieldProblem};
 
 /// Version of what the Rust extraction makes of a file; bump it with every change to it.
-pub const RUST_EXTRACTOR_VERSION: u32 = 1;
+pub const RUST_EXTRACTOR_VERSION: u32 = 2;
 /// Version of what the TypeScript and JavaScript extraction makes of a file; bump it likewise.
-pub const SCRIPT_EXTRACTOR_VERSION: u32 = 1;
+pub const SCRIPT_EXTRACTOR_VERSION: u32 = 2;
 /// Version of what the C# extraction makes of a file; bump it likewise.
 pub const CSHARP_EXTRACTOR_VERSION: u32 = 2;
 /// Version of what the Python extraction makes of a file; bump it likewise.
@@ -51,21 +51,36 @@ impl Default for ExtractorVersions {
     }
 }
 
-/// What a file's hash is mixed with besides its content, per language family.
+/// What a file's hash is mixed with besides its content, per language family, as digests.
 struct HashKeys {
-    rust: String,
-    script: String,
-    csharp: String,
-    python: String,
+    rust: [u8; 32],
+    script: [u8; 32],
+    csharp: [u8; 32],
+    python: [u8; 32],
 }
 
 impl HashKeys {
+    /// Hashes the whole layout once for all files, so it runs on a blocking thread.
     fn new(versions: ExtractorVersions, layout: &Layout) -> Self {
+        let digest = |text: String| -> [u8; 32] { Sha256::digest(text.as_bytes()).into() };
         Self {
-            rust: format!("{}\n{}", versions.rust, package_key(&layout.packages)),
-            script: versions.script.to_string(),
-            csharp: versions.csharp.to_string(),
-            python: format!("{}\n{}", versions.python, package_key(&layout.python_roots)),
+            rust: digest(format!(
+                "{}\n{}\n{}",
+                versions.rust,
+                package_key(&layout.packages),
+                rename_key(&layout.workspace, &layout.packages)
+            )),
+            script: digest(format!(
+                "{}\n{}",
+                versions.script,
+                npm_key(&layout.workspace)
+            )),
+            csharp: digest(versions.csharp.to_string()),
+            python: digest(format!(
+                "{}\n{}",
+                versions.python,
+                package_key(&layout.python_roots)
+            )),
         }
     }
 }
@@ -77,6 +92,8 @@ struct Layout {
     packages: Vec<CodePackage>,
     /// Top-level Python packages, for Python files.
     python_roots: Vec<CodePackage>,
+    /// Renamed Cargo dependencies and npm workspace packages.
+    workspace: CodeWorkspace,
 }
 
 /// How often the checkouts are looked at for a moved `HEAD` or git index.
@@ -102,6 +119,8 @@ pub struct SourceFile {
 pub struct SourceScan {
     pub files: Vec<SourceFile>,
     pub packages: Vec<CodePackage>,
+    /// What the Cargo and npm manifests say about names the code uses.
+    pub workspace: CodeWorkspace,
     /// Files of a known language left out: too big, generated or beyond the file limit.
     pub skipped: u64,
 }
@@ -143,6 +162,8 @@ pub struct ParseInput<'a> {
     pub packages: &'a [CodePackage],
     /// The top-level Python packages of the checkout, with the folders they lie in.
     pub python_roots: &'a [CodePackage],
+    /// Renamed Cargo dependencies and npm workspace packages of the checkout.
+    pub workspace: &'a CodeWorkspace,
 }
 
 /// Reads definitions and references out of a file; blocks, so it runs on a blocking thread.
@@ -567,19 +588,29 @@ impl CodeMapService {
                 pass.old_names.extend(dropped);
             }
         }
-        let layout = Layout {
-            python_roots: python_roots(
-                scan.files
+        let extractors = self.extractors;
+        let (files, packages, workspace) = (scan.files, scan.packages, scan.workspace);
+        // the layout and its keys are read over every file and manifest, so not on the runtime
+        let (files, layout, keys) = task::spawn_blocking(move || {
+            let python_roots = python_roots(
+                files
                     .iter()
                     .filter(|file| file.language == CodeLanguage::Python)
                     .map(|file| file.path.as_str()),
-            ),
-            packages: scan.packages,
-        };
-        let keys = Arc::new(HashKeys::new(self.extractors, &layout));
-        let layout = Arc::new(layout);
+            );
+            let layout = Layout {
+                packages,
+                python_roots,
+                workspace,
+            };
+            let keys = HashKeys::new(extractors, &layout);
+            (files, layout, keys)
+        })
+        .await
+        .map_err(AppError::internal)?;
+        let (layout, keys) = (Arc::new(layout), Arc::new(keys));
         let known = Arc::new(known);
-        for chunk in scan.files.chunks(CHUNK) {
+        for chunk in files.chunks(CHUNK) {
             if self.shutdown.is_cancelled() {
                 return Err(stopped());
             }
@@ -890,6 +921,38 @@ fn package_key(packages: &[CodePackage]) -> String {
     entries.join("\n")
 }
 
+/// The Cargo dependencies renamed to a crate of the repository as text, in a fixed order.
+fn rename_key(workspace: &CodeWorkspace, packages: &[CodePackage]) -> String {
+    let local: HashSet<String> = packages
+        .iter()
+        .map(|package| crate_ident(&package.name))
+        .collect();
+    workspace
+        .renames()
+        .iter()
+        .filter(|rename| local.contains(&rename.package))
+        .map(|rename| format!("{}:{}={}", rename.dir, rename.alias, rename.package))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The npm workspace packages as text, in a fixed order.
+fn npm_key(workspace: &CodeWorkspace) -> String {
+    workspace
+        .npm_packages()
+        .iter()
+        .map(|package| {
+            let subpaths: Vec<String> = package
+                .subpaths
+                .iter()
+                .map(|(key, module)| format!("{key}={module}"))
+                .collect();
+            format!("{}={}|{}", package.name, package.entry, subpaths.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What a file is stored under: its content, the extraction version, for some the packages too.
 fn content_hash(language: CodeLanguage, bytes: &[u8], keys: &HashKeys) -> String {
     let key = match language.family() {
@@ -901,7 +964,7 @@ fn content_hash(language: CodeLanguage, bytes: &[u8], keys: &HashKeys) -> String
     let mut digest = Sha256::new();
     digest.update(bytes);
     digest.update(b"\0");
-    digest.update(key.as_bytes());
+    digest.update(key);
     hex(&digest.finalize())
 }
 
@@ -941,6 +1004,7 @@ fn read_and_parse(
         source: &bytes,
         packages: &layout.packages,
         python_roots: &layout.python_roots,
+        workspace: &layout.workspace,
     };
     let indexed = parser
         .parse(&input)
@@ -1101,15 +1165,15 @@ mod tests {
     fn keys(versions: ExtractorVersions, packages: &[CodePackage]) -> HashKeys {
         let layout = Layout {
             packages: packages.to_vec(),
-            python_roots: Vec::new(),
+            ..Layout::default()
         };
         HashKeys::new(versions, &layout)
     }
 
     fn python_keys(versions: ExtractorVersions, python_roots: &[CodePackage]) -> HashKeys {
         let layout = Layout {
-            packages: Vec::new(),
             python_roots: python_roots.to_vec(),
+            ..Layout::default()
         };
         HashKeys::new(versions, &layout)
     }
@@ -1196,5 +1260,91 @@ mod tests {
         let swapped = [package("b", "y"), package("a", "x")];
         assert_eq!(package_key(&one), package_key(&swapped));
         assert_ne!(package_key(&one), package_key(&one[..1]));
+    }
+
+    #[test]
+    fn the_hash_follows_renamed_dependencies_for_rust_and_workspace_packages_for_scripts() {
+        use nullradix_domain::{CodeRename, NpmPackage};
+
+        let bytes = b"fn a() {}";
+        let renamed = |package: &str| {
+            CodeWorkspace::new(
+                vec![CodeRename {
+                    dir: "crates/a".to_owned(),
+                    alias: "x".to_owned(),
+                    package: package.to_owned(),
+                }],
+                Vec::new(),
+            )
+        };
+        let sdk = |entry: &str, subpath: &str| {
+            CodeWorkspace::new(
+                Vec::new(),
+                vec![NpmPackage {
+                    name: "@x/sdk".to_owned(),
+                    entry: entry.to_owned(),
+                    subpaths: vec![("parts".to_owned(), subpath.to_owned())],
+                }],
+            )
+        };
+        let hash = |language, workspace: CodeWorkspace| {
+            let package = |name: &str| CodePackage {
+                dir: format!("crates/{name}"),
+                name: name.to_owned(),
+            };
+            let layout = Layout {
+                packages: vec![package("b"), package("c")],
+                workspace,
+                ..Layout::default()
+            };
+            let keys = HashKeys::new(ExtractorVersions::default(), &layout);
+            content_hash(language, bytes, &keys)
+        };
+        let none = CodeWorkspace::default;
+        assert_eq!(
+            hash(CodeLanguage::Rust, none()),
+            hash(CodeLanguage::Rust, renamed("outside")),
+            "a rename to a crate outside the repository changes no extraction"
+        );
+        assert_ne!(
+            hash(CodeLanguage::Rust, none()),
+            hash(CodeLanguage::Rust, renamed("b"))
+        );
+        assert_ne!(
+            hash(CodeLanguage::Rust, renamed("b")),
+            hash(CodeLanguage::Rust, renamed("c"))
+        );
+        assert_ne!(
+            hash(CodeLanguage::Tsx, none()),
+            hash(CodeLanguage::Tsx, sdk("s", "p"))
+        );
+        assert_ne!(
+            hash(CodeLanguage::Tsx, sdk("s", "p")),
+            hash(CodeLanguage::Tsx, sdk("t", "p"))
+        );
+        assert_ne!(
+            hash(CodeLanguage::Tsx, sdk("s", "p")),
+            hash(CodeLanguage::Tsx, sdk("s", "q"))
+        );
+        for language in [CodeLanguage::CSharp, CodeLanguage::Python] {
+            assert_eq!(
+                hash(language, none()),
+                hash(language, sdk("s", "p")),
+                "{language:?}"
+            );
+            assert_eq!(
+                hash(language, none()),
+                hash(language, renamed("b")),
+                "{language:?}"
+            );
+        }
+        assert_eq!(
+            hash(CodeLanguage::Rust, none()),
+            hash(CodeLanguage::Rust, sdk("s", "p"))
+        );
+        assert_eq!(
+            hash(CodeLanguage::Tsx, none()),
+            hash(CodeLanguage::Tsx, renamed("b"))
+        );
     }
 }
