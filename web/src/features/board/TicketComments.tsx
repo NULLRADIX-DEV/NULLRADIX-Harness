@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent } from 'react';
 import { cardsQuery, type Comment } from '../tickets/queries';
-import { dayLabel } from './TicketHistory';
+import { dayLabel } from './timeline';
 import type { TicketActions } from './useTicketActions';
 import { useNow } from '../../shared/lib/useNow';
 import { MarkdownEditor, MarkdownView } from '../markdown/lazy';
@@ -24,7 +24,21 @@ export function initials(name: string): string {
 }
 
 // Markdown box with the send button below; Ctrl+Enter or Cmd+Enter sends, blank text never.
-function Composer({ actions, boardId }: { actions: TicketActions; boardId?: string | undefined }) {
+export function Composer({
+  actions,
+  boardId,
+  autoFocus = false,
+  onSent,
+  onCancel,
+}: {
+  actions: TicketActions;
+  boardId?: string | undefined;
+  autoFocus?: boolean;
+  // called after the comment is saved
+  onSent?: () => void;
+  // when given, a Cancel button closes the box
+  onCancel?: () => void;
+}) {
   const [body, setBody] = useState('');
   const [uploads, setUploads] = useState(0);
   const { data: tickets = [] } = useQuery({
@@ -37,7 +51,9 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
   function send() {
     if (empty || actions.busy || uploads > 0) return;
     void actions.comment(body).then((saved) => {
-      if (saved) setBody('');
+      if (!saved) return;
+      setBody('');
+      onSent?.();
     });
   }
 
@@ -56,6 +72,7 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
           placeholder="Write a comment"
           value={body}
           tickets={tickets}
+          autoFocus={autoFocus}
           showPreview={body.trim() !== ''}
           onChange={setBody}
           onKeyDown={onKeyDown}
@@ -63,6 +80,11 @@ function Composer({ actions, boardId }: { actions: TicketActions; boardId?: stri
         />
         <div className="db-composer-actions">
           <span className="muted">Ctrl+Enter</span>
+          {onCancel && (
+            <Button type="button" variant="ghost" className="small" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
           <Button
             type="button"
             variant="primary"
