@@ -3069,6 +3069,82 @@ async fn a_write_closing_a_cycle_waits_for_the_one_in_flight_and_is_refused() {
 }
 
 #[tokio::test]
+async fn cards_wait_on_open_dependencies_like_the_list() {
+    let fx = fixture().await;
+    let (arc, web) = crossing_boards(&fx).await;
+    let ticket = |title: &str, depends_on: &[&str]| NewTicket {
+        acceptance: Some(String::from("It works.")),
+        depends_on: depends_on.iter().map(|key| (*key).to_owned()).collect(),
+        ..titled(title)
+    };
+    // ARC-5 turns not needed, WEB-3 stays open, ARC-8 is deleted
+    let more = [
+        (&arc, ticket("Spare", &["ARC-5", "ARC-1"])),
+        (&arc, ticket("Over the web", &["WEB-3", "ARC-5"])),
+        (&arc, ticket("Goes away", &[])),
+        (&arc, ticket("Needs the gone", &["ARC-8", "ARC-1"])),
+        (&web, ticket("Twice", &["ARC-3", "ARC-4"])),
+    ];
+    for (board, input) in more {
+        fx.create(board, input, PERSON).await.unwrap();
+    }
+    let unneeded = TicketPatch {
+        status: Some(String::from("not-needed")),
+        ..patch()
+    };
+    fx.update("ARC-5", unneeded, 1, PERSON).await.unwrap();
+    fx.tickets
+        .delete("ARC-8", &fx.person, None, false)
+        .await
+        .unwrap();
+
+    let scopes = [
+        TicketScope {
+            project: None,
+            board: Some(arc.id()),
+        },
+        TicketScope {
+            project: None,
+            board: Some(web.id()),
+        },
+        TicketScope {
+            project: None,
+            board: None,
+        },
+    ];
+    let mut waiting = Vec::new();
+    for scope in scopes {
+        let cards = fx.tickets.cards(scope).await.unwrap();
+        let views = fx
+            .tickets
+            .list(&TicketFilter {
+                scope,
+                ..TicketFilter::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(cards.len(), views.len());
+        for (card, view) in cards.iter().zip(&views) {
+            let key = view.ticket.key().to_string();
+            assert_eq!(card.card.key, *view.ticket.key(), "{key}");
+            assert_eq!(card.column, view.column, "{key}");
+            assert_eq!(card.depends_open, view.depends_open, "{key}");
+            if !card.depends_open.is_empty() {
+                assert_eq!(card.column, Column::Waiting, "{key}");
+                waiting.push(key);
+            }
+        }
+    }
+    waiting.sort();
+    waiting.dedup();
+    assert_eq!(
+        waiting,
+        ["ARC-0003", "ARC-0004", "ARC-0007", "WEB-0002", "WEB-0004"],
+        "done, not needed and deleted dependencies are met; the rest are open"
+    );
+}
+
+#[tokio::test]
 async fn cards_show_what_the_list_shows_and_flag_texts_blank_as_rust_trims() {
     let fx = fixture().await;
     let (arc, _) = crossing_boards(&fx).await;
