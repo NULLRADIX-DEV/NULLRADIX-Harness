@@ -14,7 +14,7 @@ use nullradix_domain::{
     CodeWorkspace, NetworkShares, NpmPackage, crate_ident, script_module,
 };
 
-/// Folders that never hold source worth mapping.
+/// Folders that never hold source worth mapping; a change needs a new `SCAN_RULES_VERSION`.
 const SKIPPED_FOLDERS: [&str; 8] = [
     "node_modules",
     "target",
@@ -40,6 +40,7 @@ const WORKSPACE_ROOTS_MAX: usize = 20;
 const GLOB_STEPS_MAX: usize = 1_000_000;
 /// Bytes at the start of a file that tell whether a tool wrote it.
 const GENERATED_SCAN: usize = 1024;
+// a change needs a new SCAN_RULES_VERSION in the app
 const GENERATED_MARKERS: [&str; 7] = [
     "@generated",
     "auto-generated",
@@ -886,16 +887,10 @@ fn steps(path: &Path) -> Vec<Step> {
         .collect()
 }
 
-/// A junction target as Windows names it inside, `\??\C:\x`, in the spelling of a normal path.
-fn win32_spelling(target: PathBuf) -> PathBuf {
-    let text = target.to_string_lossy();
-    let Some(rest) = text.strip_prefix(r"\??\") else {
-        return target;
-    };
-    match rest.strip_prefix(r"UNC\") {
-        Some(share) => PathBuf::from(format!(r"\\{share}")),
-        None => PathBuf::from(rest),
-    }
+/// A link target in the spelling of a normal path; Windows names a long one `\\?\C:\...`.
+fn local_target(target: PathBuf) -> PathBuf {
+    let text = target.to_string_lossy().into_owned();
+    plain_drive_path(&text).map_or(target, PathBuf::from)
 }
 
 impl FsCodeSource {
@@ -910,9 +905,8 @@ impl FsCodeSource {
             return None;
         }
         let real = self.without_links(links, &wanted)?;
-        let real = links.real(&real).ok()?;
-        let text = real.to_string_lossy().into_owned();
-        let real = plain_drive_path(&text).map_or(real, PathBuf::from);
+        // only this call can tell a mapped network drive, so its answer is checked again
+        let real = local_target(links.real(&real).ok()?);
         (!self.shares.refuses(&real.to_string_lossy())).then_some(real)
     }
 
@@ -942,7 +936,7 @@ impl FsCodeSource {
                         continue;
                     };
                     followed += 1;
-                    let target = win32_spelling(target);
+                    let target = local_target(target);
                     if followed > LINKS_MAX || self.shares.refuses(&target.to_string_lossy()) {
                         return None;
                     }
@@ -1016,8 +1010,8 @@ mod tests {
     use nullradix_domain::{CodeLanguage, NetworkShares};
 
     use super::{
-        Budget, FsCodeSource, Links, NpmManifest, Pattern, SourceFile, npm_packages,
-        plain_drive_path, win32_spelling,
+        Budget, FsCodeSource, Links, NpmManifest, Pattern, SourceFile, local_target, npm_packages,
+        plain_drive_path,
     };
 
     fn workspace_glob(pattern: &str, path: &str) -> bool {
@@ -1182,7 +1176,10 @@ mod tests {
     #[test]
     fn a_listed_machine_may_be_followed() {
         let mut disk = Fake::with(&FOLDERS, &[("/repo/share", "//server/share/meta")]);
-        disk.folders.insert(PathBuf::from("//server/share/meta"));
+        // Windows walks this target as one share, Unix as folders below /server
+        for folder in ["//server/share/meta", "/server", "/server/share"] {
+            disk.folders.insert(PathBuf::from(folder));
+        }
         let source = FsCodeSource::default().with_shares(NetworkShares::new(["server"]));
         let found = source.followed_on(&disk, Path::new("/repo"), "share");
         assert_eq!(found, Some(PathBuf::from("//server/share/meta")));
@@ -1216,19 +1213,25 @@ mod tests {
     }
 
     #[test]
-    fn a_junction_target_loses_its_nt_prefix() {
-        assert_eq!(
-            win32_spelling(PathBuf::from(r"\??\C:\work\x")),
-            PathBuf::from(r"C:\work\x")
-        );
-        assert_eq!(
-            win32_spelling(PathBuf::from(r"\??\UNC\server\share\x")),
-            PathBuf::from(r"\\server\share\x")
-        );
-        assert_eq!(
-            win32_spelling(PathBuf::from("/work/x")),
-            PathBuf::from("/work/x")
-        );
+    fn a_long_link_target_loses_its_verbatim_drive_prefix_only() {
+        let plain = |text: &str| local_target(PathBuf::from(text));
+        assert_eq!(plain(r"\\?\C:\work\x"), PathBuf::from(r"C:\work\x"));
+        for kept in [r"\\?\UNC\server\share\x", r"C:\work\x", "/work/x"] {
+            assert_eq!(plain(kept), PathBuf::from(kept), "{kept}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_a_long_local_path_is_followed() {
+        // std names a target over 260 units `\\?\C:\...`, which reads as a device
+        let mut disk = Fake::with(&[], &[(r"C:\repo\meta", r"\\?\C:\store\real")]);
+        for folder in [r"C:\repo", r"C:\store", r"C:\store\real"] {
+            disk.folders.insert(PathBuf::from(folder));
+        }
+        let source = FsCodeSource::default();
+        let found = source.followed_on(&disk, Path::new(r"C:\repo"), "meta");
+        assert_eq!(found, Some(PathBuf::from(r"C:\store\real")));
     }
 
     #[test]

@@ -184,9 +184,7 @@ async fn a_stamp_is_kept_with_the_finished_index_and_dropped_by_the_next_claim()
     let now = Timestamp::from_millis(2);
     let claimed = first.claimed("/work/arches", now).unwrap();
     assert!(store.save(&claimed, first.version()).await.unwrap());
-    let finished = claimed
-        .finished(Some("abcd"), IndexCounts::default(), now)
-        .stamped(Some(stamp()));
+    let finished = claimed.finished(Some("abcd"), IndexCounts::default(), Some(stamp()), now);
     assert!(store.save(&finished, claimed.version()).await.unwrap());
     let stored = store.find(repository).await.unwrap().unwrap();
     assert_eq!(stored.record().stamp, Some(stamp()));
@@ -203,6 +201,31 @@ async fn a_stamp_is_kept_with_the_finished_index_and_dropped_by_the_next_claim()
             .stamp,
         None
     );
+}
+
+#[tokio::test]
+async fn a_stamp_is_stored_whole_or_not_at_all() {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let first = index(&store, repository).await;
+    for half in [
+        "UPDATE code_indexes SET stamp_fingerprint = 'c1|10|99' WHERE id = ?",
+        "UPDATE code_indexes SET stamp_extractors = 'rust=1' WHERE id = ?",
+    ] {
+        let refused = sqlx::query(half)
+            .bind(first.id().value())
+            .execute(&store.writer)
+            .await;
+        assert!(refused.is_err(), "{half}");
+    }
+    let whole = sqlx::query(
+        "UPDATE code_indexes SET stamp_fingerprint = 'c1|10|99', stamp_extractors = 'rust=1'
+         WHERE id = ?",
+    )
+    .bind(first.id().value())
+    .execute(&store.writer)
+    .await;
+    assert!(whole.is_ok());
 }
 
 #[tokio::test]

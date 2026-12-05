@@ -4,9 +4,9 @@ use strum::{EnumIter, EnumString, IntoStaticStr};
 
 use crate::{Id, Repository, TextError, Timestamp, Version, required_text, utf16_prefix};
 
-/// Files of one repository the map holds at most; more are skipped and counted.
+/// Files of one repository the map holds at most; a change needs a new `SCAN_RULES_VERSION`.
 pub const CODE_FILES_MAX: usize = 20_000;
-/// Largest file in bytes the map parses; bigger files are skipped and counted.
+/// Largest file in bytes the map parses; a change needs a new `SCAN_RULES_VERSION`.
 pub const CODE_FILE_BYTES_MAX: u64 = 1024 * 1024;
 /// Symbols one file yields at most.
 pub const SYMBOLS_PER_FILE_MAX: usize = 10_000;
@@ -74,7 +74,7 @@ impl CodeLanguage {
         self.into()
     }
 
-    /// The language of a file by its extension; declaration files and others have none.
+    /// The language of a file by its extension; a change needs a new `SCAN_RULES_VERSION`.
     #[must_use]
     pub fn of_path(path: &str) -> Option<Self> {
         let name = path.rsplit('/').next().unwrap_or(path);
@@ -436,19 +436,18 @@ impl CodeIndex {
             && self.0.stamp.as_ref() == Some(stamp)
     }
 
-    /// The index with what its finished run stood on.
+    /// The index after a run that ended well, with what the run stood on when that is known.
     #[must_use]
-    pub fn stamped(&self, stamp: Option<IndexStamp>) -> Self {
-        let mut next = self.0.clone();
-        next.stamp = stamp;
-        Self(next)
-    }
-
-    /// The index after a run that ended well.
-    #[must_use]
-    pub fn finished(&self, commit: Option<&str>, counts: IndexCounts, now: Timestamp) -> Self {
+    pub fn finished(
+        &self,
+        commit: Option<&str>,
+        counts: IndexCounts,
+        stamp: Option<IndexStamp>,
+        now: Timestamp,
+    ) -> Self {
         let mut next = self.0.clone();
         next.state = IndexState::Idle;
+        next.stamp = stamp;
         next.commit = commit.map(str::to_owned);
         next.last_error = None;
         next.indexed_at = Some(now);
@@ -855,7 +854,7 @@ mod tests {
             edges: 7,
             skipped: 8,
         };
-        let done = claimed.finished(Some("def"), counts, now);
+        let done = claimed.finished(Some("def"), counts, None, now);
         assert_eq!(done.state(), IndexState::Idle);
         assert_eq!(done.record().commit.as_deref(), Some("def"));
         assert_eq!(done.record().indexed_at, Some(now));
@@ -884,7 +883,8 @@ mod tests {
     fn only_an_idle_index_on_the_same_folder_and_stamp_is_unchanged() {
         let now = Timestamp::from_millis(20);
         let stamp = IndexStamp::new("c1|10|99", "rust=1").unwrap();
-        let done = index().stamped(Some(stamp.clone()));
+        let run = index().claimed("/work/arches", now).unwrap();
+        let done = run.finished(None, IndexCounts::default(), Some(stamp.clone()), now);
         assert!(done.is_unchanged("/work/arches", &stamp));
         assert!(done.is_unchanged(" /work/arches ", &stamp));
         assert!(!done.is_unchanged("/work/moved", &stamp));
@@ -899,10 +899,11 @@ mod tests {
         let failed = done.failed("x", IndexCounts::default(), now);
         assert!(!failed.is_unchanged("/work/arches", &stamp));
         assert_eq!(failed.record().stamp, None);
-        let restarted = claimed.stamped(Some(stamp.clone())).interrupted(now);
+        let restarted = claimed.interrupted(now);
         assert_eq!(restarted.record().stamp, None);
-        let finished = claimed.finished(None, IndexCounts::default(), now);
-        assert_eq!(finished.record().stamp, None, "a stamp is given explicitly");
+        // only a finish carries a stamp, and without one the index stands on nothing
+        let unstamped = claimed.finished(None, IndexCounts::default(), None, now);
+        assert!(!unstamped.is_unchanged("/work/arches", &stamp));
     }
 
     #[test]

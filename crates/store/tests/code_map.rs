@@ -6,7 +6,7 @@
     reason = "integration tests fail loudly"
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -43,6 +43,8 @@ struct ScriptedSource {
     active: AtomicUsize,
     most_active: AtomicUsize,
     failing: Mutex<bool>,
+    /// Paths whose reading fails, as a file another program holds open does.
+    unreadable: Mutex<HashSet<String>>,
     packages: Mutex<Vec<CodePackage>>,
 }
 
@@ -59,6 +61,7 @@ impl ScriptedSource {
             active: AtomicUsize::new(0),
             most_active: AtomicUsize::new(0),
             failing: Mutex::new(false),
+            unreadable: Mutex::new(HashSet::new()),
             packages: Mutex::new(vec![CodePackage {
                 dir: String::new(),
                 name: "arches".to_owned(),
@@ -148,6 +151,12 @@ impl CodeSource for ScriptedSource {
     }
 
     fn read(&self, root: &Path, path: &str) -> Result<Option<Vec<u8>>, SourceError> {
+        if self.unreadable.lock().unwrap().contains(path) {
+            return Err(SourceError {
+                what: path.to_owned(),
+                message: "the file is in use".to_owned(),
+            });
+        }
         let files = self.files.lock().unwrap();
         Ok(files
             .get(&root_text(root))
@@ -1449,7 +1458,7 @@ async fn a_restart_walks_again_when_the_checkout_moved_meanwhile() {
 }
 
 #[tokio::test]
-async fn a_restart_walks_again_when_an_extractor_changed() {
+async fn a_restart_walks_again_when_an_extractor_or_the_scan_rules_changed() {
     let mut h = harness().await;
     let repository = arches(&h).await;
     h.indexed(repository).await;
@@ -1471,6 +1480,10 @@ async fn a_restart_walks_again_when_an_extractor_changed() {
             python: base.python + 1,
             ..base
         },
+        ExtractorVersions {
+            scan: base.scan + 1,
+            ..base
+        },
     ] {
         restarted(&mut h, bumped);
         assert_eq!(
@@ -1484,6 +1497,48 @@ async fn a_restart_walks_again_when_an_extractor_changed() {
         assert!(scans_at_start(&mut h).await.is_empty(), "{}", bumped.key());
         assert!(h.service.state(repository).await.unwrap().is_some());
     }
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_while_a_file_could_not_be_read() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.source
+        .unreadable
+        .lock()
+        .unwrap()
+        .insert("src/b.rs".into());
+    let report = h.indexed(repository).await;
+    assert_eq!((report.unreadable, report.counts.files), (1, 1));
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Idle));
+    // the same trouble leaves the index unstamped, and a start that finds it gone repairs it
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
+    h.source.unreadable.lock().unwrap().clear();
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
+    restarted(&mut h, ExtractorVersions::default());
+    assert!(scans_at_start(&mut h).await.is_empty());
+    let index = h.service.state(repository).await.unwrap().unwrap();
+    assert_eq!(index.counts().files, 2);
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_when_the_checkout_moved_during_the_run() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.source.hold_scans();
+    let run = tokio::spawn({
+        let service = h.service.clone();
+        async move { service.index(repository).await.unwrap() }
+    });
+    assert_eq!(h.next_scan().await, ROOT);
+    // a commit lands after the run read the state it stands on
+    h.source.move_head(ROOT, "second");
+    h.source.release_scans();
+    assert!(matches!(run.await.unwrap(), IndexOutcome::Indexed(_)));
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
 }
 
 #[tokio::test]
