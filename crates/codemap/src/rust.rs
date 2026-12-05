@@ -877,7 +877,7 @@ enum Last {
     /// A dot right after a bare `self`.
     DotOnSelf,
     Separator,
-    /// An item keyword, so the name next to it is declared.
+    /// An item keyword; the name next to it is declared.
     Keyword,
 }
 
@@ -886,7 +886,7 @@ enum Last {
 enum Head {
     #[default]
     Plain,
-    /// Right after a dot, so it names a method.
+    /// Right after a dot: a method name.
     Method,
     /// Right after `self` and a dot.
     SelfMethod,
@@ -910,7 +910,7 @@ struct Reading<'t> {
 }
 
 impl Extractor<'_> {
-    /// The calls in the body of a macro: tokens only, so a name followed by parentheses.
+    /// The calls in a macro body; its tokens show a name followed by parentheses.
     fn macro_calls(&mut self, invocation: Node<'_>, ctx: Ctx) {
         let Some(body) = children(invocation)
             .into_iter()
@@ -1002,7 +1002,7 @@ impl Extractor<'_> {
                 let opens = token.child(0).map_or("", |opening| opening.kind());
                 let path = std::mem::take(&mut reading.path);
                 let named = !path.is_empty() && last != Last::Separator && !reading.declares;
-                // tokens cannot tell `Name(x) =>` patterns from calls, so skip those
+                // `Name(x) =>` patterns look like calls in tokens, skip them
                 let pattern = path
                     .last()
                     .is_some_and(|last| self.text(*last).starts_with(char::is_uppercase))

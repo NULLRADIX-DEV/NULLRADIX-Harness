@@ -242,15 +242,19 @@ fn read_cargo(root: &Path, relative: &str) -> Option<CargoManifest> {
 /// The dependencies the packages rename, those inherited from a workspace included.
 fn cargo_renames(manifests: &[CargoManifest]) -> Vec<CodeRename> {
     let mut renames = Vec::new();
+    let roots: Vec<(&str, &HashMap<String, String>)> = manifests
+        .iter()
+        .filter_map(|manifest| Some((manifest.dir.as_str(), manifest.shared.as_ref()?)))
+        .collect();
     for manifest in manifests {
         if manifest.dependencies.is_empty() {
             continue;
         }
-        let shared = manifests
+        let shared = roots
             .iter()
-            .filter(|other| other.shared.is_some() && is_within(&other.dir, &manifest.dir))
-            .max_by_key(|other| other.dir.len())
-            .and_then(|other| other.shared.as_ref());
+            .filter(|(dir, _)| is_within(dir, &manifest.dir))
+            .max_by_key(|(dir, _)| dir.len())
+            .map(|(_, shared)| *shared);
         for (key, package) in &manifest.dependencies {
             let package = match package {
                 Some(package) => package,
@@ -446,7 +450,7 @@ fn is_member(workspace: &NpmManifest, dir: &str) -> bool {
     member
 }
 
-/// Folders build tools write to, which a package points its entry at.
+/// Build output folders a package may point its entry at.
 const BUILD_FOLDERS: [&str; 5] = ["dist", "build", "lib", "out", "esm"];
 /// Where the entry of a package lies when its manifest names none we can find.
 const DEFAULT_ENTRIES: [&str; 2] = ["src/index", "index"];
