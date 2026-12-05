@@ -1239,25 +1239,35 @@ impl Extractor<'_> {
                 }
             }
         }
-        // a second look lets a path start at a name another `use` of the block brought in
-        let mut first = HashMap::new();
-        for item in &items {
-            if let (Some(local), Some(path)) =
-                (local_name(item), self.expand(&item.path, place, None, None))
-            {
-                first.insert(local, path);
+        // a path may start at a name another `use` brought in, so look again until nothing moves
+        let mut bindings = self.resolve_items(&items, place, None);
+        for _ in 0..items.len().min(USE_DEPTH_MAX) {
+            let next = self.resolve_items(&items, place, Some(&bindings));
+            if next == bindings {
+                break;
             }
+            bindings = next;
         }
+        (bindings, glob)
+    }
+
+    /// The names the items of a block bring in, seen from a place and from names found so far.
+    fn resolve_items(
+        &self,
+        items: &[UseItem],
+        place: Place<'_>,
+        found: Option<&HashMap<String, String>>,
+    ) -> HashMap<String, String> {
         let mut bindings = HashMap::new();
-        for item in &items {
+        for item in items {
             let Some(local) = local_name(item) else {
                 continue;
             };
-            if let Some(path) = self.expand(&item.path, place, Some(&first), Some(&local)) {
+            if let Some(path) = self.expand(&item.path, place, found, Some(&local)) {
                 bindings.insert(local, path);
             }
         }
-        (bindings, glob)
+        bindings
     }
 
     /// Takes back what blocks past the scope limit put into a shared scope, once they ended.

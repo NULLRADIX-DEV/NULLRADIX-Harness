@@ -762,10 +762,12 @@ fn all_patterns_of_a_repository_share_a_budget_of_comparisons() {
                 "export const a = 1;",
             );
         }
-        npm_names(&dir).len()
+        let scan = FsCodeSource::default().scan(dir.path()).unwrap();
+        (scan.workspace.npm_packages().len(), scan.skipped)
     };
-    assert_eq!(members(268), 268);
-    assert_eq!(members(269), 268);
+    assert_eq!(members(268), (268, 0));
+    assert_eq!(members(269), (268, 1), "the one past the budget is counted");
+    assert_eq!(members(271), (268, 3));
 }
 
 #[test]

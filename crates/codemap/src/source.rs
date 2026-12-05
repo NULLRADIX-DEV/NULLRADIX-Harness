@@ -385,13 +385,22 @@ fn read_npm(root: &Path, relative: &str) -> Option<NpmManifest> {
 }
 
 /// Characters left to compare; a repository gets a fixed amount for all its patterns.
-struct Budget(usize);
+struct Budget {
+    left: usize,
+    /// Some work did not fit.
+    out: bool,
+}
 
 impl Budget {
+    fn new(left: usize) -> Self {
+        Self { left, out: false }
+    }
+
     /// Whether the work fit; when it did not, nothing is left.
     fn spend(&mut self, cost: usize) -> bool {
-        let left = self.0.checked_sub(cost);
-        self.0 = left.unwrap_or(0);
+        let left = self.left.checked_sub(cost);
+        self.left = left.unwrap_or(0);
+        self.out |= left.is_none();
         left.is_some()
     }
 }
@@ -527,20 +536,35 @@ impl WorkspaceRoot {
     }
 }
 
+/// What the roots above a folder say about it.
+#[derive(Debug, PartialEq, Eq)]
+enum Membership {
+    Member,
+    Outside,
+    /// A root above it was left unread, as the budget ran out.
+    Unchecked,
+}
+
 /// Whether a root above the folder `dir` lists it as a member.
-fn is_member(roots: &HashMap<&str, WorkspaceRoot>, dir: &str, budget: &mut Budget) -> bool {
+fn membership(roots: &HashMap<&str, WorkspaceRoot>, dir: &str, budget: &mut Budget) -> Membership {
     let segments: Vec<Vec<char>> = dir.split('/').map(|part| part.chars().collect()).collect();
     let mut above = dir;
+    let mut unchecked = false;
     while !above.is_empty() {
         above = above.rsplit_once('/').map_or("", |(parent, _)| parent);
-        if roots
-            .get(above)
-            .is_some_and(|root| root.admits(&segments, budget))
-        {
-            return true;
+        let Some(root) = roots.get(above) else {
+            continue;
+        };
+        if !budget.out && root.admits(&segments, budget) {
+            return Membership::Member;
         }
+        unchecked |= budget.out;
     }
-    false
+    if unchecked {
+        Membership::Unchecked
+    } else {
+        Membership::Outside
+    }
 }
 
 /// Build output folders a package may point its entry at.
@@ -570,7 +594,7 @@ fn source_module(dir: &str, target: &str, modules: &HashSet<String>) -> Option<S
 }
 
 /// The npm workspace packages whose entry is a source file of the scan.
-fn npm_packages(manifests: &[NpmManifest], files: &[SourceFile]) -> Vec<NpmPackage> {
+fn npm_packages(manifests: &[NpmManifest], files: &[SourceFile]) -> (Vec<NpmPackage>, u64) {
     let modules: HashSet<String> = files
         .iter()
         .filter(|file| file.language.family() == CodeFamily::Script)
@@ -582,14 +606,20 @@ fn npm_packages(manifests: &[NpmManifest], files: &[SourceFile]) -> Vec<NpmPacka
         .take(WORKSPACE_ROOTS_MAX)
         .map(|manifest| (manifest.dir.as_str(), WorkspaceRoot::new(manifest)))
         .collect();
-    let mut budget = Budget(GLOB_STEPS_MAX);
+    let mut budget = Budget::new(GLOB_STEPS_MAX);
+    let mut unchecked = 0_u64;
     let mut packages = Vec::new();
     for manifest in manifests {
         let Some(name) = manifest.name.as_ref().filter(|name| !name.is_empty()) else {
             continue;
         };
-        if !is_member(&roots, &manifest.dir, &mut budget) {
-            continue;
+        match membership(&roots, &manifest.dir, &mut budget) {
+            Membership::Member => {}
+            Membership::Outside => continue,
+            Membership::Unchecked => {
+                unchecked += 1;
+                continue;
+            }
         }
         let defaults = DEFAULT_ENTRIES.iter().map(|entry| (*entry).to_owned());
         let entry = manifest
@@ -617,7 +647,7 @@ fn npm_packages(manifests: &[NpmManifest], files: &[SourceFile]) -> Vec<NpmPacka
             subpaths,
         });
     }
-    packages
+    (packages, unchecked)
 }
 
 fn leading_bytes(path: &Path) -> Vec<u8> {
@@ -710,7 +740,16 @@ impl CodeSource for FsCodeSource {
                 size,
             });
         }
-        scan.workspace = CodeWorkspace::new(cargo_renames(&cargo), npm_packages(&npm, &scan.files));
+        let (npm_packages, unchecked) = npm_packages(&npm, &scan.files);
+        if unchecked > 0 {
+            tracing::warn!(
+                root = %root.display(),
+                unchecked,
+                "the workspace patterns ran past their budget, so some packages are not matched"
+            );
+            scan.skipped = scan.skipped.saturating_add(unchecked);
+        }
+        scan.workspace = CodeWorkspace::new(cargo_renames(&cargo), npm_packages);
         Ok(scan)
     }
 
@@ -877,7 +916,7 @@ mod tests {
 
     fn workspace_glob(pattern: &str, path: &str) -> bool {
         let segments: Vec<Vec<char>> = path.split('/').map(|part| part.chars().collect()).collect();
-        Pattern::new(pattern).matches(&segments, &mut Budget(usize::MAX))
+        Pattern::new(pattern).matches(&segments, &mut Budget::new(usize::MAX))
     }
 
     #[test]

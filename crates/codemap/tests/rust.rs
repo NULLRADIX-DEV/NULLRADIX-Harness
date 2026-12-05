@@ -881,7 +881,7 @@ fn blocks_past_the_scope_limit_give_their_imports_back_at_their_end() {
 fn a_block_import_may_start_at_a_name_another_import_brought_in() {
     let file = parse(
         "crates/app/src/m.rs",
-        "use crate::p;\nfn first() { use crate::x; use x::Y; Y::go(); }\nfn second() { use x::Y; use crate::x; Y::go(); }\nfn third() { use crate::x; { use x::Y; Y::go(); } }\nfn fourth() { use p::Q; Q::go(); }\nfn fifth() { use log::log; log::info(); }\n",
+        "use crate::p;\nfn first() { use crate::x; use x::Y; Y::go(); }\nfn second() { use x::Y; use crate::x; Y::go(); }\nfn third() { use crate::x; { use x::Y; Y::go(); } }\nfn fourth() { use p::Q; Q::go(); }\nfn fifth() { use crate::a; use a::b; use b::C; C::go(); }\nfn sixth() { use b::C; use a::b; use crate::a; C::go(); }\nfn seventh() { use util::util; util::go(); }\n",
     );
     let go = |owner: &str, target: &str| {
         assert_eq!(
@@ -898,9 +898,11 @@ fn a_block_import_may_start_at_a_name_another_import_brought_in() {
     go("second", "nullradix_app::x::Y::go");
     go("third", "nullradix_app::x::Y::go");
     go("fourth", "nullradix_app::p::Q::go");
+    go("fifth", "nullradix_app::a::b::C::go");
+    go("sixth", "nullradix_app::a::b::C::go");
     assert_eq!(
-        edges(&file, "nullradix_app::m::fifth", EdgeKind::Calls),
-        vec![edge("log::log::info", None)],
-        "a name does not start its own path"
+        edges(&file, "nullradix_app::m::seventh", EdgeKind::Calls),
+        vec![edge("util::util::go", None)],
+        "a module may share its name with the crate that holds it"
     );
 }
