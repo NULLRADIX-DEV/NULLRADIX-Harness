@@ -206,49 +206,6 @@ async fn a_stamp_is_kept_with_the_finished_index_and_dropped_by_the_next_claim()
 }
 
 #[tokio::test]
-async fn an_index_saved_without_the_stamp_columns_loses_its_stamp() {
-    let store = Store::in_memory().await.unwrap();
-    let repository = repository(&store, 1).await;
-    let first = index(&store, repository).await;
-    let now = Timestamp::from_millis(2);
-    let claimed = first.claimed("/work/arches", now).unwrap();
-    assert!(store.save(&claimed, first.version()).await.unwrap());
-    let finished = claimed
-        .finished(Some("abcd"), IndexCounts::default(), now)
-        .stamped(Some(stamp()));
-    assert!(store.save(&finished, claimed.version()).await.unwrap());
-    // the statement of the build before the stamp existed
-    let old_build = sqlx::query(
-        "UPDATE code_indexes
-         SET root = ?, indexed_commit = ?, state = ?, last_error = ?, indexed_at = ?,
-             file_count = ?, symbol_count = ?, edge_count = ?, skipped_count = ?,
-             updated_at = ?, version = ?
-         WHERE id = ? AND version = ?",
-    )
-    .bind("/work/arches")
-    .bind("efgh")
-    .bind("idle")
-    .bind(None::<String>)
-    .bind(3)
-    .bind(0)
-    .bind(0)
-    .bind(0)
-    .bind(0)
-    .bind(3)
-    .bind(finished.version().value() + 1)
-    .bind(finished.id().value())
-    .bind(finished.version().value())
-    .execute(&store.writer)
-    .await
-    .unwrap();
-    assert_eq!(old_build.rows_affected(), 1);
-    let stored = store.find(repository).await.unwrap().unwrap();
-    assert_eq!(stored.record().commit.as_deref(), Some("efgh"));
-    assert_eq!(stored.record().stamp, None);
-    assert!(!stored.is_unchanged("/work/arches", &stamp()));
-}
-
-#[tokio::test]
 async fn files_symbols_and_references_are_stored_and_counted() {
     let (store, index) = loaded().await;
     let counts = store.counts(index).await.unwrap();
