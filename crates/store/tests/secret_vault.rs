@@ -93,6 +93,8 @@ struct Observed {
     put_gate: Mutex<Option<Gate>>,
     /// Holds the next `get_secret` after it read the secret, until it is released.
     get_gate: Mutex<Option<Gate>>,
+    /// Holds the next `vault()` after it read the row, until it is released.
+    vault_gate: Mutex<Option<Gate>>,
     /// The database does not answer when the vault row is read.
     unreadable: AtomicBool,
     /// The next `init_vault` finds secrets stored without a vault.
@@ -125,6 +127,7 @@ impl Observed {
             shown: Mutex::new(Shown::TheStoresRow),
             put_gate: Mutex::new(None),
             get_gate: Mutex::new(None),
+            vault_gate: Mutex::new(None),
             unreadable: AtomicBool::new(false),
             orphans: AtomicBool::new(false),
         })
@@ -143,6 +146,12 @@ impl Observed {
     fn hold_next_get(&self) -> Gate {
         let gate = Gate::new();
         *self.get_gate.lock().unwrap() = Some(gate.clone());
+        gate
+    }
+
+    fn hold_next_vault_read(&self) -> Gate {
+        let gate = Gate::new();
+        *self.vault_gate.lock().unwrap() = Some(gate.clone());
         gate
     }
 
@@ -210,10 +219,20 @@ impl SecretRepository for Observed {
         if self.unreadable.load(Ordering::SeqCst) {
             return Err(AppError::unavailable("database-busy", "the read failed"));
         }
-        if let Shown::Row(row) = &*self.shown.lock().unwrap() {
-            return Ok(row.clone());
+        let shown = match &*self.shown.lock().unwrap() {
+            Shown::Row(row) => Some(row.clone()),
+            Shown::TheStoresRow => None,
+        };
+        let row = match shown {
+            Some(row) => row,
+            None => self.inner.vault().await?,
+        };
+        let gate = self.vault_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
         }
-        self.inner.vault().await
+        Ok(row)
     }
 
     async fn has_any_secret(&self) -> Result<bool, AppError> {
@@ -962,5 +981,35 @@ async fn the_last_known_status_follows_every_use_of_the_vault_and_needs_no_io() 
         vault.status().await,
         VaultStatus::KeyMissing,
         "the reset made another vault whose key is not in this key store"
+    );
+}
+
+#[tokio::test]
+async fn a_status_read_that_began_before_a_reset_does_not_undo_its_ready_note() {
+    let (store, _, first) = fresh().await;
+    seal(&first).await.unwrap();
+    let empty_keys = Arc::new(MemorySecretStore::new());
+    let observed = Observed::new(store.clone(), empty_keys.clone(), false);
+    let restored = vault_over(observed.clone(), empty_keys);
+
+    let gate = observed.hold_next_vault_read();
+    let reading = tokio::spawn({
+        let restored = restored.clone();
+        async move { restored.status().await }
+    });
+    gate.reached.notified().await;
+    assert!(restored.reset(&[]).await.unwrap().is_some());
+    assert_eq!(restored.last_known(), Some(VaultStatus::Ready));
+    gate.release.notify_one();
+
+    assert_eq!(
+        reading.await.unwrap(),
+        VaultStatus::KeyMissing,
+        "the read itself saw the old row and no old key"
+    );
+    assert_eq!(
+        restored.last_known(),
+        Some(VaultStatus::Ready),
+        "an observation that began earlier never replaces a later note"
     );
 }

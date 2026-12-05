@@ -254,10 +254,11 @@ pub struct CardRow {
     pub version: Version,
 }
 
-/// Cards with the dependency index around them, read at the same moment.
+/// Cards with the statuses of their dependencies, read at the same moment.
 #[derive(Debug, Clone, Default)]
 pub struct CardSnapshot {
     pub cards: Vec<CardRow>,
+    /// Only the statuses of the cards' dependencies: no dependents, no unlocks.
     pub index: DependencyIndex,
 }
 
