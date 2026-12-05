@@ -51,6 +51,8 @@ test('Shift+ArrowRight moves the selection with the focused card and again to Bl
   await page.keyboard.press('Shift+ArrowRight');
   await expect(inColumn(page, 'Planned', 'First keys')).toBeFocused();
   await expect(inColumn(page, 'Planned', 'Second keys')).toBeVisible();
+  // The board shows the step before the daemon answers, and a press meanwhile is dropped.
+  await expect(page.getByText('Moved 2 tickets to Planned').first()).toBeVisible();
 
   await page.keyboard.press('Shift+ArrowRight');
   await expect(inColumn(page, 'Blocked', 'First keys')).toBeFocused();

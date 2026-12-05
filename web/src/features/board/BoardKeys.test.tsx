@@ -1,53 +1,23 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { boardServer, entry, ticket } from '../../test/boardServer';
+import type { boardServer } from '../../test/boardServer';
+import {
+  card,
+  key,
+  opener,
+  region,
+  runOn,
+  select,
+  setupBoard as setup,
+} from '../../test/boardView';
 import { json } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
-import { renderApp } from '../../test/renderApp';
-import { dispatchRun } from '../../test/runFixtures';
-import type { Ticket } from '../tickets/queries';
 
 const STEP_RIGHT = '{Shift>}{ArrowRight}{/Shift}';
 
-function key(number: number): string {
-  return `ARC-${String(number).padStart(4, '0')}`;
-}
-
 function move(number: number): string {
   return `POST /api/v1/tickets/${key(number)}/move`;
-}
-
-async function setup(
-  overrides: Record<number, Partial<Ticket>> = {},
-  prepare: (server: ReturnType<typeof boardServer>) => void = () => undefined,
-) {
-  const entries = [1, 2, 3].map((number) =>
-    entry(ticket({ number, title: `Card ${String(number)}`, ...overrides[number] })),
-  );
-  const server = boardServer({ entries });
-  prepare(server);
-  renderApp('/board');
-  await screen.findByText('Card 1');
-  return server;
-}
-
-function card(title: string) {
-  const found = screen.getByText(title).closest<HTMLElement>('article');
-  if (found === null) throw new Error('no card');
-  return found;
-}
-
-function region(name: string) {
-  return screen.getByRole('region', { name });
-}
-
-function opener(title: string) {
-  return within(card(title)).getByRole('button', { name: new RegExp(title) });
-}
-
-function select(...titles: string[]) {
-  for (const title of titles) fireEvent.click(opener(title), { ctrlKey: true });
 }
 
 function focusOn(title: string) {
@@ -87,16 +57,6 @@ function hold(server: ReturnType<typeof boardServer>, numbers: number[]) {
     });
   }
   return answer;
-}
-
-function runOn(number: number) {
-  const base = dispatchRun();
-  return dispatchRun({
-    status: 'running',
-    finishedAt: null,
-    label: `${key(number)} work`,
-    ...(base.dispatch ? { dispatch: { ...base.dispatch, subjectKey: key(number) } } : {}),
-  });
 }
 
 describe('Shift+Arrow on a selection', () => {
@@ -155,7 +115,7 @@ describe('Shift+Arrow on a selection', () => {
   });
 
   it('moves the others and names the run that holds the focused card', async () => {
-    const server = await setup({}, ({ api }) => {
+    const server = await setup({}, 3, ({ api }) => {
       api.set('GET /api/v1/runs', () => json(200, { items: [runOn(2)] }));
     });
     await waitFor(() => {
@@ -175,7 +135,7 @@ describe('Shift+Arrow on a selection', () => {
   });
 
   it('says a run holds a single card and sends nothing', async () => {
-    const server = await setup({}, ({ api }) => {
+    const server = await setup({}, 3, ({ api }) => {
       api.set('GET /api/v1/runs', () => json(200, { items: [runOn(2)] }));
     });
     await waitFor(() => {
