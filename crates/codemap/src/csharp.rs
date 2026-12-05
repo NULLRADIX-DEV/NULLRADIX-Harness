@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
-use nullradix_domain::{EdgeKind, ParsedFile, SymbolKind, csharp_module};
+use nullradix_domain::{
+    EdgeKind, PATH_ALTERNATIVES_SEPARATOR, ParsedFile, SymbolKind, csharp_module,
+};
 use tree_sitter::{Node, Tree};
 
 use crate::common::{
@@ -13,6 +15,8 @@ use crate::common::{
 
 /// Scopes, namespace levels and base types one lookup of a type goes through before it stops.
 const LOOKUP_STEPS_MAX: usize = 64;
+/// Base types of one type that are looked through for a nested type; the rest are left out.
+const BASES_PER_TYPE_MAX: usize = 16;
 /// Namespaces brought in with a `using` that a type not declared in the file is looked for in.
 const ALTERNATIVES_FROM_USINGS_MAX: usize = 32;
 
@@ -45,8 +49,8 @@ struct Generic {
 
 /// A base type as a declaration writes it, before the types of the file are all known.
 struct BaseDeclared {
-    /// The qualified name of the type that lists it.
-    owner: String,
+    /// The scope of the type that lists it.
+    owner: usize,
     /// The scope around the declaration, where the base is looked up.
     scope: usize,
     segments: Vec<String>,
@@ -67,6 +71,8 @@ enum Looked {
     Parameter,
     /// A type the file declares, by its qualified name.
     Declared(String),
+    /// A declared type that a part of a partial type elsewhere may shadow, declared one last.
+    Doubtful(Vec<String>),
     /// An alias, with the segments it stands for.
     Alias(Vec<String>),
     /// Nothing the file knows: where the type may live, the likeliest first.
@@ -126,12 +132,46 @@ impl Declarations {
         }
         // outer types come first, so the base of a nested one is found through theirs
         for base in std::mem::take(&mut self.pending_bases) {
-            if let Some(path) = self.declared_path(&base.segments, base.scope) {
-                let known = self.bases.entry(base.owner).or_default();
-                if !known.contains(&path) {
-                    known.push(path);
+            let owner = self.scopes[base.owner].qualified.as_str();
+            let full = self
+                .bases
+                .get(owner)
+                .is_some_and(|known| known.len() >= BASES_PER_TYPE_MAX);
+            if full {
+                continue;
+            }
+            let Some(path) = self.declared_path(&base.segments, base.scope) else {
+                continue;
+            };
+            match self.bases.get_mut(owner) {
+                Some(known) => {
+                    if !known.contains(&path) {
+                        known.push(path);
+                    }
+                }
+                None => {
+                    self.bases.insert(owner.to_owned(), vec![path]);
                 }
             }
+        }
+    }
+
+    /// The type named by `rest` below the declared type `declared`, when the file declares it.
+    fn below_declared(&self, declared: &str, rest: &[String]) -> Option<String> {
+        let full = std::iter::once(declared)
+            .chain(rest.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("::");
+        self.types.contains_key(&full).then_some(full)
+    }
+
+    /// What the file declares at `path`, or at the first of several alternative paths that it does.
+    fn kind_of(&self, path: &str) -> Option<SymbolKind> {
+        match path.strip_prefix(PATH_ALTERNATIVES_SEPARATOR) {
+            Some(list) => list
+                .split(PATH_ALTERNATIVES_SEPARATOR)
+                .find_map(|alternative| self.types.get(alternative).copied()),
+            None => self.types.get(path).copied(),
         }
     }
 
@@ -149,13 +189,10 @@ impl Declarations {
             (!namespace.is_empty() && self.types.contains_key(&path)).then_some(path)
         };
         match self.lookup(first, site) {
-            Looked::Declared(path) => {
-                let full = std::iter::once(path.as_str())
-                    .chain(rest.iter().map(String::as_str))
-                    .collect::<Vec<_>>()
-                    .join("::");
-                self.types.contains_key(&full).then_some(full)
-            }
+            Looked::Declared(path) => self.below_declared(&path, rest),
+            Looked::Doubtful(mut paths) => paths
+                .pop()
+                .and_then(|path| self.below_declared(&path, rest)),
             Looked::Alias(target) => namespaced(
                 target
                     .iter()
@@ -192,6 +229,15 @@ impl Declarations {
         None
     }
 
+    /// A declared type, put behind the places a part of a partial type elsewhere may hold it.
+    fn found(mut doubts: Vec<String>, path: String) -> Looked {
+        if doubts.is_empty() {
+            return Looked::Declared(path);
+        }
+        doubts.push(path);
+        Looked::Doubtful(doubts)
+    }
+
     /// What a name used as a type stands for, looking where C# looks and in that order.
     fn lookup(&self, name: &str, site: Site) -> Looked {
         let mut steps = 0;
@@ -209,6 +255,8 @@ impl Declarations {
             generic = self.generics[index].parent;
         }
         let mut guesses: Vec<String> = Vec::new();
+        // nested types a part of a partial type in another file may declare
+        let mut doubts: Vec<String> = Vec::new();
         let mut at = Some(site.scope);
         while let Some(index) = at {
             let scope = &self.scopes[index];
@@ -221,10 +269,17 @@ impl Declarations {
                     if scope.type_parameters.contains(name) {
                         return Looked::Parameter;
                     }
-                    if site.hide != Some(index)
-                        && let Some(found) = self.nested_type(&scope.qualified, name, &mut visits)
-                    {
-                        return Looked::Declared(found);
+                    if site.hide != Some(index) {
+                        if let Some(found) = self.nested_type(&scope.qualified, name, &mut visits) {
+                            return Self::found(doubts, found);
+                        }
+                        if self.partial.contains(&scope.qualified) {
+                            let candidate = format!("{}::{name}", scope.qualified);
+                            if doubts.len() + 1 < ALTERNATIVES_MAX {
+                                doubts.push(candidate.clone());
+                            }
+                            push_guess(&mut guesses, candidate);
+                        }
                     }
                 }
                 ScopeKind::Namespace => {
@@ -243,7 +298,7 @@ impl Declarations {
                         }
                         let candidate = format!("{level}::{name}");
                         if self.types.contains_key(&candidate) {
-                            return Looked::Declared(candidate);
+                            return Self::found(doubts, candidate);
                         }
                         if innermost && let Some(target) = scope.aliases.get(name) {
                             return Looked::Alias(target.clone());
@@ -269,7 +324,7 @@ impl Declarations {
                     // the types of the file outside every namespace are named after the file
                     let global = format!("{}::{name}", scope.qualified);
                     if self.types.contains_key(&global) {
-                        return Looked::Declared(global);
+                        return Self::found(doubts, global);
                     }
                     if let Some(target) = scope.aliases.get(name) {
                         return Looked::Alias(target.clone());
@@ -448,7 +503,7 @@ impl Collector<'_> {
     }
 
     /// The first type of each entry in the base list of a type, for the file to look up later.
-    fn bases(&mut self, node: Node<'_>, owner: &str, scope: usize) {
+    fn bases(&mut self, node: Node<'_>, owner: usize, scope: usize) {
         let Some(list) = children(node)
             .into_iter()
             .find(|child| child.kind() == "base_list")
@@ -465,7 +520,7 @@ impl Collector<'_> {
                 continue;
             };
             self.found.pending_bases.push(BaseDeclared {
-                owner: owner.to_owned(),
+                owner,
                 scope,
                 segments: segments.into_iter().map(str::to_owned).collect(),
             });
@@ -570,7 +625,7 @@ impl<'t> Visit<'t> for Collector<'_> {
                     .open(qualified.clone(), ScopeKind::Type, Some(scope));
                 self.found.scopes[opened].type_parameters = self.type_parameters(node);
                 self.found.opened.insert(node.id(), opened);
-                self.bases(node, &qualified, scope);
+                self.bases(node, opened, scope);
                 Next::Children(Place {
                     scope: opened,
                     ..place
@@ -809,7 +864,7 @@ impl<'s> Extractor<'s> {
                 path: Some(path),
             },
             Looked::Alias(target) => self.aliased(&target),
-            Looked::Guess(paths) => Typed {
+            Looked::Doubtful(paths) | Looked::Guess(paths) => Typed {
                 name: name.to_owned(),
                 path: alternatives(paths),
             },
@@ -823,19 +878,21 @@ impl<'s> Extractor<'s> {
             return self.simple_type(first, site);
         }
         let last = (*segments.last()?).to_owned();
-        match self.declared.lookup(first, site) {
-            Looked::Parameter => None,
+        let declared = match self.declared.lookup(first, site) {
+            Looked::Parameter => return None,
             Looked::Alias(target) => {
                 let mut full: Vec<&str> = target.iter().map(String::as_str).collect();
                 full.extend(rest);
-                Some(self.namespaced(&full))
+                return Some(self.namespaced(&full));
             }
-            Looked::Declared(declared) => Some(Typed {
-                name: last,
-                path: Some(format!("{declared}::{}", rest.join("::"))),
-            }),
-            Looked::Guess(_) => Some(self.namespaced(segments)),
-        }
+            Looked::Declared(declared) => declared,
+            Looked::Doubtful(mut paths) => paths.pop()?,
+            Looked::Guess(_) => return Some(self.namespaced(segments)),
+        };
+        Some(Typed {
+            name: last,
+            path: Some(format!("{declared}::{}", rest.join("::"))),
+        })
     }
 
     fn resolve_type(&self, node: Node<'_>, site: Site) -> Option<Typed> {
@@ -859,6 +916,7 @@ impl<'s> Extractor<'s> {
         if rest.is_empty() {
             return match self.declared.lookup(first, site) {
                 Looked::Declared(path) => Some(path),
+                Looked::Doubtful(mut paths) => paths.pop(),
                 Looked::Alias(target) => self.aliased(&target).path,
                 Looked::Parameter | Looked::Guess(_) => None,
             };
@@ -1004,7 +1062,7 @@ impl<'s> Extractor<'s> {
         let known = base
             .path
             .as_ref()
-            .and_then(|path| self.declared.types.get(path));
+            .and_then(|path| self.declared.kind_of(path));
         if owner == Some(SymbolKind::Interface) {
             return EdgeKind::Extends;
         }

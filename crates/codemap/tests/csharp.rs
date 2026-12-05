@@ -1050,3 +1050,101 @@ fn a_folder_whose_name_starts_with_a_mark_is_no_list_of_alternatives() {
         );
     }
 }
+
+#[test]
+fn a_part_of_a_partial_type_in_another_file_may_hold_the_nested_type() {
+    let file = parse(
+        "src/Form.cs",
+        "namespace Acme;\npartial class Form { Mode m; }\nclass Plain { Mode p; }\nclass Mode { }\nstatic class Helper { public static void Run() { } }\npartial class Form { void Go() { Helper.Run(); } }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Form", EdgeKind::UsesType),
+        vec![edge("Mode", Some("|Acme::Form::Mode|Acme::Mode"))],
+        "the nested type of another part comes before the one of the namespace"
+    );
+    assert_eq!(
+        edges(&file, "Acme::Plain", EdgeKind::UsesType),
+        vec![edge("Mode", Some("Acme::Mode"))],
+        "a type that is not partial has no other part"
+    );
+    assert_eq!(
+        edges(&file, "Acme::Form::Go", EdgeKind::Calls),
+        vec![edge("Run", Some("Acme::Helper::Run"))],
+        "a receiver stays the type the file declares"
+    );
+    let unknown = parse(
+        "src/Other.cs",
+        "namespace Acme;\npartial class Form { Missing m; }\nclass Plain { Missing p; }\n",
+    );
+    assert_eq!(
+        edges(&unknown, "Acme::Form", EdgeKind::UsesType),
+        vec![edge("Missing", Some("|Acme::Form::Missing|Acme::Missing"))]
+    );
+    assert_eq!(
+        edges(&unknown, "Acme::Plain", EdgeKind::UsesType),
+        vec![edge("Missing", Some("Acme::Missing"))]
+    );
+}
+
+#[test]
+fn a_nested_type_in_another_part_wins_over_the_type_of_the_namespace() {
+    let mapped = map(&[
+        (
+            "src/Form.cs",
+            "namespace Acme;\npartial class Form { Mode m; }\nclass Plain { Mode p; }\nclass Mode { }\n",
+        ),
+        (
+            "src/FormParts.cs",
+            "namespace Acme;\npartial class Form { enum Mode { Fast } }\n",
+        ),
+    ]);
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    assert_eq!(
+        mapped.target("Acme::Form", EdgeKind::UsesType, "Mode"),
+        exact("Acme::Form::Mode")
+    );
+    assert_eq!(
+        mapped.target("Acme::Plain", EdgeKind::UsesType, "Mode"),
+        exact("Acme::Mode")
+    );
+}
+
+#[test]
+fn a_base_class_of_a_partial_type_is_still_told_from_an_interface() {
+    let file = parse(
+        "src/Form.cs",
+        "namespace Acme;\ninterface Shape { }\nclass Base { }\npartial class Outer { class Inner : Base, Shape { } }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::Inner", EdgeKind::Extends),
+        vec![edge("Base", Some("|Acme::Outer::Base|Acme::Base"))]
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::Inner", EdgeKind::Implements),
+        vec![edge("Shape", Some("|Acme::Outer::Shape|Acme::Shape"))]
+    );
+}
+
+#[test]
+fn only_the_first_base_types_of_a_type_are_looked_through() {
+    let uses = |holder: usize| {
+        let mut code = String::from("namespace Acme;\nclass Item { }\n");
+        for number in 0..20 {
+            if number == holder {
+                let _ = writeln!(code, "class B{number} {{ public class Item {{ }} }}");
+            } else {
+                let _ = writeln!(code, "class B{number} {{ }}");
+            }
+        }
+        let bases: Vec<String> = (0..20).map(|number| format!("B{number}")).collect();
+        let _ = writeln!(code, "class User : {} {{ Item i; }}", bases.join(", "));
+        let file = parse("src/Wide.cs", &code);
+        edges(&file, "Acme::User", EdgeKind::UsesType)
+    };
+    assert_eq!(uses(15), vec![edge("Item", Some("Acme::B15::Item"))]);
+    assert_eq!(
+        uses(16),
+        vec![edge("Item", Some("Acme::Item"))],
+        "past the limit the base types are not followed"
+    );
+}

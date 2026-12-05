@@ -932,12 +932,14 @@ fn a_namespace_package_without_an_init_file_is_local() {
 
 #[test]
 fn a_type_variable_is_a_type_and_a_constant_stays_one() {
-    let source = "from typing import TypeVar\nimport typing as t\nT = TypeVar(\"T\")\nKT = t.TypeVar(\"KT\")\nP = ParamSpec(\"P\")\nLIMIT = limit(\"T\")\nMAX = 5\nlower = TypeVar(\"lower\")\n\n\ndef first(items: list[T], key: KT) -> T:\n    pass\n";
+    let source = "from typing import TypeVar\nimport typing as t\nT = TypeVar(\"T\")\nKT = t.TypeVar(\"KT\")\nP = ParamSpec(\"P\")\nKeyT = TypeVar(\"KeyT\")\nItem = typing.TypeVar(\"Item\")\nLIMIT = limit(\"T\")\nMAX = 5\nlower = TypeVar(\"lower\")\n\n\ndef first(items: list[T], key: KT, name: KeyT, item: Item) -> T:\n    pass\n";
     let file = parse("src/acme/generic.py", source);
     for (name, kind) in [
         ("T", SymbolKind::Type),
         ("KT", SymbolKind::Type),
         ("P", SymbolKind::Type),
+        ("KeyT", SymbolKind::Type),
+        ("Item", SymbolKind::Type),
         ("LIMIT", SymbolKind::Const),
         ("MAX", SymbolKind::Const),
     ] {
@@ -949,9 +951,11 @@ fn a_type_variable_is_a_type_and_a_constant_stays_one() {
     }
     assert!(!file.symbols.iter().any(|symbol| symbol.name == "lower"));
     let mapped = map(&[("src/acme/generic.py", source)]);
-    assert_eq!(
-        mapped.target("acme.generic::first", EdgeKind::UsesType, "T"),
-        Some(("acme.generic::T".to_owned(), Resolution::Exact)),
-        "an annotation reaches its type variable"
-    );
+    for name in ["T", "KeyT", "Item"] {
+        assert_eq!(
+            mapped.target("acme.generic::first", EdgeKind::UsesType, name),
+            Some((format!("acme.generic::{name}"), Resolution::Exact)),
+            "an annotation reaches its type variable {name}"
+        );
+    }
 }

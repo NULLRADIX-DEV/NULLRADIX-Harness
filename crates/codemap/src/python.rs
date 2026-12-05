@@ -249,13 +249,10 @@ impl<'s> Extractor<'s> {
                     stack.extend(node.child_by_field_name("definition"));
                 }
                 "expression_statement" => {
-                    if let Some(name) = node
+                    if let Some((name, _)) = node
                         .named_child(0)
                         .filter(|assignment| assignment.kind() == "assignment")
-                        .and_then(|assignment| assignment.child_by_field_name("left"))
-                        .filter(|left| left.kind() == "identifier")
-                        .map(|left| self.text(left))
-                        .filter(|name| is_constant_name(name))
+                        .and_then(|assignment| self.assigned(assignment))
                     {
                         self.declared.insert(name.to_owned());
                     }
@@ -645,22 +642,27 @@ impl<'s> Extractor<'s> {
         called.is_some_and(|called| TYPE_VARIABLES.contains(&self.text(called)))
     }
 
-    /// An assignment of a constant: a symbol that owns what its value refers to.
-    fn constant<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
-        let Some(name) = node
+    /// The name an assignment defines, and whether it is a type variable or a constant.
+    fn assigned(&self, assignment: Node<'_>) -> Option<(&'s str, SymbolKind)> {
+        let name = assignment
             .child_by_field_name("left")
             .filter(|left| left.kind() == "identifier")
-            .map(|left| self.text(left))
-            .filter(|name| is_constant_name(name))
-        else {
+            .map(|left| self.text(left))?;
+        if name.starts_with(char::is_uppercase) && self.declares_type_variable(assignment) {
+            Some((name, SymbolKind::Type))
+        } else if is_constant_name(name) {
+            Some((name, SymbolKind::Const))
+        } else {
+            None
+        }
+    }
+
+    /// An assignment of a constant or a type variable: a symbol that owns what its value refers to.
+    fn constant<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
+        let Some((name, kind)) = self.assigned(node) else {
             return Next::Children(ctx);
         };
         let qualified = format!("{}::{name}", self.sink.qualified(ctx.scope));
-        let kind = if self.declares_type_variable(node) {
-            SymbolKind::Type
-        } else {
-            SymbolKind::Const
-        };
         let symbol = self.sink.add_symbol(NewSymbol {
             kind,
             name,
