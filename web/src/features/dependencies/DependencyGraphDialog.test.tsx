@@ -114,6 +114,18 @@ describe('DependencyGraphDialog', () => {
     });
   });
 
+  it('draws the edges of the critical path in their own look', async () => {
+    serve(graph());
+    const dialog = await openGraph();
+    await within(dialog).findByText('3 tickets');
+    const svg = within(dialog).getByRole('group', { name: 'Dependency graph' });
+    const critical = svg.querySelector('path.graph-edge.is-critical');
+    // one critical link, ARC-0001 to ARC-0002, and one plain link beside it
+    expect(critical?.getAttribute('d')?.split('M')).toHaveLength(2);
+    expect(svg.querySelectorAll('path.graph-arrow.is-critical')).toHaveLength(1);
+    expect(svg.querySelectorAll('path.graph-edge:not(.is-critical)')).toHaveLength(1);
+  });
+
   it('follows the stage when lines above it come and go', async () => {
     serve(graph());
     const dialog = await openGraph();

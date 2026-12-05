@@ -8,6 +8,9 @@ import {
   type LayoutEdge,
 } from './layout';
 
+// Longer searches are cut; no key, title or path needs more.
+export const SEARCH_MAX = 100;
+
 export interface Rect {
   left: number;
   top: number;

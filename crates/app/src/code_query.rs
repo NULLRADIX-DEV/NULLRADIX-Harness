@@ -7,9 +7,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{
     CodeIndex, CodeIndexId, Dependency, DepsQuery, Direction, EdgeKind, FolderEntry, FolderGraph,
-    FoundSymbol, GRAPH_FOLDERS_MAX, GRAPH_LINKS_PER_FOLDER, Id, IndexState, MODULE_LINKS_MAX,
-    Module, ModuleCount, ModuleDependency, ModuleLinks, ModulesQuery, OutlineSymbol, Project,
-    Repository, Run, SymbolId, SymbolKind, SymbolLookup, SymbolQuery, normalize_path,
+    FolderRead, FoundSymbol, GRAPH_FOLDERS_MAX, GRAPH_LINKS_PER_FOLDER, Id, IndexState,
+    MODULE_LINKS_MAX, Module, ModuleCount, ModuleDependency, ModuleLinks, ModulesQuery,
+    OutlineSymbol, Project, Repository, Run, SymbolId, SymbolKind, SymbolLookup, SymbolQuery,
+    normalize_path,
 };
 
 use crate::boards::BoardService;
@@ -53,16 +54,20 @@ pub trait CodeViewRepository: Send + Sync {
         after: Option<&str>,
         limit: u32,
     ) -> Result<Vec<ModuleCount>, AppError>;
-    /// How many folders the map has.
-    async fn folder_total(&self, index: CodeIndexId) -> Result<u64, AppError>;
-    /// Exact references out of `from`, most first, `per_folder` at most; `to` narrows the targets.
+    /// Exact references out of `from`, most first, `per_folder` at most.
     async fn module_links(
         &self,
         index: CodeIndexId,
         from: &[String],
-        to: Option<&[String]>,
         per_folder: u32,
     ) -> Result<ModuleLinks, AppError>;
+    /// The first `folders` folders by name and the links among them, all from one snapshot.
+    async fn folder_read(
+        &self,
+        index: CodeIndexId,
+        folders: u32,
+        per_folder: u32,
+    ) -> Result<FolderRead, AppError>;
     /// The symbols of a file by position, at most `limit`; none when the file is not in the map.
     async fn file_symbols(
         &self,
@@ -634,14 +639,11 @@ impl CodeQueryService {
     }
 
     async fn folder_graph(&self, index: CodeIndexId) -> Result<FolderGraph, AppError> {
-        let counts = self.views.modules(index, None, GRAPH_FOLDERS_MAX).await?;
-        let total = self.views.folder_total(index).await?;
-        let folders: Vec<String> = counts.iter().map(|count| count.folder.clone()).collect();
-        let links = self
+        let read = self
             .views
-            .module_links(index, &folders, Some(&folders), GRAPH_LINKS_PER_FOLDER)
+            .folder_read(index, GRAPH_FOLDERS_MAX, GRAPH_LINKS_PER_FOLDER)
             .await?;
-        Ok(FolderGraph::build(counts, total, links))
+        Ok(FolderGraph::build(read))
     }
 
     async fn modules(
@@ -659,7 +661,7 @@ impl CodeQueryService {
         let folders: Vec<String> = counts.iter().map(|count| count.folder.clone()).collect();
         let links = self
             .views
-            .module_links(index, &folders, None, MODULE_LINKS_MAX)
+            .module_links(index, &folders, MODULE_LINKS_MAX)
             .await?
             .links;
         let modules = counts

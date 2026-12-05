@@ -71,7 +71,9 @@ pub use check::{
     CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,
     check_abort_reason, check_feedback, output_tail, runs_aborted_since_start,
 };
-pub use code_graph::{FolderEdge, FolderGraph, GRAPH_FOLDERS_MAX, GRAPH_LINKS_PER_FOLDER};
+pub use code_graph::{
+    FolderEdge, FolderGraph, FolderRead, GRAPH_FOLDERS_MAX, GRAPH_LINKS_PER_FOLDER,
+};
 pub use code_map::{
     CODE_DEPTH_MAX, CODE_ERROR_MAX, CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CODE_LIMIT_DEFAULT,
     CODE_LIMIT_MAX, CODE_PATH_MAX, CODE_QUERY_MAX, CodeFamily, CodeIndex, CodeIndexId,

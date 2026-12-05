@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { GraphCanvas, type NodeLook } from '../graph/GraphCanvas';
-import { NODE_HEIGHT, NODE_WIDTH, type GraphLayout } from '../graph/layout';
+import { NODE_HEIGHT, NODE_INSET, NODE_WIDTH, type GraphLayout } from '../graph/layout';
 import type { DrawnEdge } from '../graph/view';
 import type { Size, View } from '../markdown/diagramView';
 import { COLUMN_LABELS } from '../tickets/labels';
@@ -8,8 +8,7 @@ import { criticalPairs } from './graphView';
 import type { DependencyGraph, GraphNode } from './queries';
 
 const TITLE_CHARS = 26;
-const INSET = 16;
-const BAR = { y: NODE_HEIGHT - 10, width: NODE_WIDTH - 2 * INSET, height: 3 };
+const BAR = { y: NODE_HEIGHT - 10, width: NODE_WIDTH - 2 * NODE_INSET, height: 3 };
 
 function short(text: string): string {
   return text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}...` : text;
@@ -35,12 +34,12 @@ function StepsBar({ done, total }: { done: number; total: number }) {
   const fill = Math.round((BAR.width * Math.min(done, total)) / total);
   return (
     <g className={done >= total ? 'dep-graph-steps is-complete' : 'dep-graph-steps'}>
-      <text className="dep-graph-steps-text" x={NODE_WIDTH - INSET} y={25} textAnchor="end">
+      <text className="dep-graph-steps-text" x={NODE_WIDTH - NODE_INSET} y={25} textAnchor="end">
         {`${String(done)}/${String(total)}`}
       </text>
       <rect
         className="dep-graph-steps-track"
-        x={INSET}
+        x={NODE_INSET}
         y={BAR.y}
         width={BAR.width}
         height={BAR.height}
@@ -48,7 +47,7 @@ function StepsBar({ done, total }: { done: number; total: number }) {
       />
       <rect
         className="dep-graph-steps-fill"
-        x={INSET}
+        x={NODE_INSET}
         y={BAR.y}
         width={fill}
         height={BAR.height}
@@ -62,10 +61,10 @@ function content(node: GraphNode) {
   return (
     <>
       <rect className="dep-graph-stripe" width={4} height={NODE_HEIGHT - 16} y={8} rx={2} />
-      <text className="dep-graph-id" x={INSET} y={25}>
+      <text className="dep-graph-id" x={NODE_INSET} y={25}>
         {node.key}
       </text>
-      <text className="dep-graph-title" x={INSET} y={46}>
+      <text className="dep-graph-title" x={NODE_INSET} y={46}>
         {short(node.title)}
       </text>
       <StepsBar done={node.stepsDone} total={node.stepsTotal} />

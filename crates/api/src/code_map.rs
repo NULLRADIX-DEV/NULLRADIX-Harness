@@ -438,11 +438,11 @@ pub struct CodeGraphDto {
     pub nodes: Vec<CodeGraphNodeDto>,
     /// Free of cycles, by the folder referring and then the one referred to.
     pub edges: Vec<CodeGraphEdgeDto>,
-    /// References closing a cycle, so two folders refer to each other; missing in `edges`.
+    /// References each closing a cycle of folders; missing in `edges`.
     pub cycle_edges: Vec<CodeGraphEdgeDto>,
     /// Folders left out beyond the first 2000.
     pub folders_left_out: u64,
-    /// References between shown folders left out beyond the 16 most referred to per folder.
+    /// Links between shown folders left out beyond the 16 most referred to per folder.
     pub edges_left_out: u64,
 }
 

@@ -5,15 +5,14 @@ import { IconButton } from '../../shared/ui/IconButton';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { GraphCanvas, type NodeLook } from '../graph/GraphCanvas';
 import { GraphZoom } from '../graph/GraphZoom';
-import { NODE_HEIGHT, layoutGraph } from '../graph/layout';
+import { NODE_HEIGHT, NODE_INSET, layoutGraph } from '../graph/layout';
 import { useGraphView } from '../graph/useGraphView';
+import { SEARCH_MAX } from '../graph/view';
 import { drawnEdges, findFolder, shortFolder } from './folderGraph';
 import { ListFailed, count } from './parts';
 import { graphQuery, type CodeGraph, type CodeGraphNode } from './queries';
 
 export const NOT_FOUND = 'No folder in the map matches.';
-const INSET = 16;
-const SEARCH_MAX = 200;
 
 type FolderNode = CodeGraphNode & { key: string };
 
@@ -31,10 +30,10 @@ const LOOK: NodeLook<FolderNode> = {
   content: (node) => (
     <>
       <rect className="cm-graph-stripe" width={4} height={NODE_HEIGHT - 16} y={8} rx={2} />
-      <text className="cm-graph-path" x={INSET} y={28}>
+      <text className="cm-graph-path" x={NODE_INSET} y={28}>
         {shortFolder(node.folder)}
       </text>
-      <text className="cm-graph-meta" x={INSET} y={49}>
+      <text className="cm-graph-meta" x={NODE_INSET} y={49}>
         {`${count(node.files, 'file')}, ${count(node.symbols, 'symbol')}`}
       </text>
     </>
@@ -83,8 +82,8 @@ function Legend() {
         <li className="legend-weight" title="Each step is about twice the references">
           More references
         </li>
-        <li className="legend-cycle" title="Two folders refer to each other">
-          Two-way reference
+        <li className="legend-cycle" title="A reference that leads back to a folder on the way">
+          Closes a cycle
         </li>
       </ul>
     </div>

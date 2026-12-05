@@ -6,10 +6,10 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { GraphZoom } from '../graph/GraphZoom';
 import { layoutGraph } from '../graph/layout';
 import { useGraphView } from '../graph/useGraphView';
+import { SEARCH_MAX } from '../graph/view';
 import { COLUMN_LABELS } from '../tickets/labels';
 import type { Column } from '../tickets/queries';
 import { findNode } from './graphView';
-import { SEARCH_MAX } from './picker';
 import {
   dependencyGraphQuery,
   scopeKey,

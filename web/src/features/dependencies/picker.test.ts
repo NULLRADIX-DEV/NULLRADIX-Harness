@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { SEARCH_MAX } from '../graph/view';
 import {
   CYCLE_REASON,
-  SEARCH_MAX,
   TYPED_REASON,
   canEditDependencies,
   matchesTicket,

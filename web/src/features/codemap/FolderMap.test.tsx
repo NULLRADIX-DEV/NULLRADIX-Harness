@@ -167,21 +167,21 @@ describe('the folder map', () => {
     expect(svg.querySelectorAll('.is-cycle')).toHaveLength(0);
   });
 
-  it('draws two-way references dashed and names them in the legend', async () => {
+  it('draws the reference closing a cycle of three folders dashed and names it in the legend', async () => {
     serve(
       graph({
-        nodes: [graphNode({ folder: 'a' }), graphNode({ folder: 'b' })],
-        edges: [edge('a', 'b', 5)],
-        cycleEdges: [edge('b', 'a', 2)],
+        nodes: [graphNode({ folder: 'a' }), graphNode({ folder: 'b' }), graphNode({ folder: 'c' })],
+        edges: [edge('a', 'b', 5), edge('b', 'c', 3)],
+        cycleEdges: [edge('c', 'a', 2)],
       }),
     );
     const { svg } = await openMap();
 
     expect(svg.querySelectorAll('path.graph-edge.is-cycle')).toHaveLength(1);
     expect(svg.querySelectorAll('path.graph-arrow.is-cycle')).toHaveLength(1);
-    expect(screen.getByText('2 links')).toBeInTheDocument();
+    expect(screen.getByText('3 links')).toBeInTheDocument();
     const legend = screen.getByRole('group', { name: 'Legend' });
-    expect(within(legend).getByText('Two-way reference')).toBeInTheDocument();
+    expect(within(legend).getByText('Closes a cycle')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Legend' }));
     expect(screen.queryByRole('group', { name: 'Legend' })).not.toBeInTheDocument();
   });

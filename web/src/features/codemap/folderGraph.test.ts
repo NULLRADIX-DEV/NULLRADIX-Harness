@@ -55,7 +55,7 @@ describe('widthLook', () => {
 });
 
 describe('drawnEdges', () => {
-  it('marks the two-way references as cycles and gives each edge its width', () => {
+  it('marks the references closing a cycle and gives each edge its width', () => {
     const edges = drawnEdges(
       graph({
         edges: [{ from: 'a', to: 'b', references: 4 }],

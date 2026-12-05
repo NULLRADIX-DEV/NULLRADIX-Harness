@@ -3318,13 +3318,13 @@ export interface components {
         };
         /** @description The folders of one repository and how they refer to each other. */
         CodeGraphDto: {
-            /** @description References closing a cycle, so two folders refer to each other; missing in `edges`. */
+            /** @description References each closing a cycle of folders; missing in `edges`. */
             cycleEdges: components["schemas"]["CodeGraphEdgeDto"][];
             /** @description Free of cycles, by the folder referring and then the one referred to. */
             edges: components["schemas"]["CodeGraphEdgeDto"][];
             /**
              * Format: int64
-             * @description References between shown folders left out beyond the 16 most referred to per folder.
+             * @description Links between shown folders left out beyond the 16 most referred to per folder.
              */
             edgesLeftOut: number;
             /**

@@ -21,7 +21,7 @@ pub(crate) fn sorted<E: Link>(mut edges: Vec<E>) -> Vec<E> {
     edges
 }
 
-/// Splits off every edge leading back to a node on the current path of a depth-first walk.
+/// Splits off every edge leading back into the path of a depth-first walk; both come sorted.
 pub(crate) fn break_cycles<E>(nodes: &[E::Node], edges: Vec<E>) -> (Vec<E>, Vec<E>)
 where
     E: Link + Clone + Eq + Hash,

@@ -29,7 +29,7 @@ export function widthLook(references: number): string {
   return `is-w${String(Math.min(WIDTH_LOOKS, 1 + doublings))}`;
 }
 
-// Edges as the canvas draws them; the two-way ones are the ones closing a cycle.
+// Edges as the canvas draws them; the dashed ones are those closing a reference cycle.
 export function drawnEdges(graph: CodeGraph): DrawnEdge[] {
   return [
     ...graph.edges.map((edge) => ({

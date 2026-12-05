@@ -1,8 +1,6 @@
 //! The folders of a repository as a graph: who refers to whom, cycles split off, bounded.
 
-use std::collections::HashSet;
-
-use crate::cycles::{Link, break_cycles, sorted};
+use crate::cycles::{Link, break_cycles};
 use crate::{ModuleCount, ModuleLinks};
 
 /// Folders one graph shows at most; the rest is counted.
@@ -33,6 +31,17 @@ impl Link for FolderEdge {
     }
 }
 
+/// What one read of the map holds about its folders, as the read cut it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FolderRead {
+    /// The first folders by name, [`GRAPH_FOLDERS_MAX`] at most.
+    pub counts: Vec<ModuleCount>,
+    /// How many folders the map has.
+    pub total: u64,
+    /// Links between the folders of `counts` only, [`GRAPH_LINKS_PER_FOLDER`] per folder at most.
+    pub links: ModuleLinks,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderGraph {
     /// By folder name.
@@ -48,21 +57,17 @@ pub struct FolderGraph {
 }
 
 impl FolderGraph {
-    /// The graph of `counts`, the first folders by name; `total` is how many folders the map has.
+    /// Turns the links around to lead from the folder referred to and splits off the cycles.
     #[must_use]
-    pub fn build(mut counts: Vec<ModuleCount>, total: u64, links: ModuleLinks) -> Self {
-        counts.sort_by(|a, b| a.folder.cmp(&b.folder));
-        counts.dedup_by(|a, b| a.folder == b.folder);
-        counts.truncate(GRAPH_FOLDERS_MAX as usize);
-        let shown: HashSet<&str> = counts.iter().map(|count| count.folder.as_str()).collect();
+    pub fn build(read: FolderRead) -> Self {
+        let FolderRead {
+            counts,
+            total,
+            links,
+        } = read;
         let raw: Vec<FolderEdge> = links
             .links
             .into_iter()
-            .filter(|link| {
-                link.from != link.to
-                    && shown.contains(link.from.as_str())
-                    && shown.contains(link.to.as_str())
-            })
             .map(|link| FolderEdge {
                 from: link.to,
                 to: link.from,
@@ -74,8 +79,8 @@ impl FolderGraph {
         Self {
             folders_left_out: total.saturating_sub(u64::try_from(counts.len()).unwrap_or(u64::MAX)),
             nodes: counts,
-            edges: sorted(edges),
-            cycle_edges: sorted(cycle_edges),
+            edges,
+            cycle_edges,
             edges_left_out: links.left_out,
         }
     }
@@ -117,13 +122,21 @@ mod tests {
             .collect()
     }
 
+    fn read(counts: Vec<ModuleCount>, total: u64, links: ModuleLinks) -> FolderRead {
+        FolderRead {
+            counts,
+            total,
+            links,
+        }
+    }
+
     #[test]
     fn an_edge_leads_from_the_folder_referred_to_to_the_one_referring() {
-        let graph = FolderGraph::build(
-            vec![count("b"), count("a")],
+        let graph = FolderGraph::build(read(
+            vec![count("a"), count("b")],
             2,
             links(vec![link("a", "b", 3)]),
-        );
+        ));
         let names: Vec<&str> = graph
             .nodes
             .iter()
@@ -136,11 +149,11 @@ mod tests {
 
     #[test]
     fn a_two_way_reference_leaves_one_edge_and_splits_off_the_other() {
-        let graph = FolderGraph::build(
+        let graph = FolderGraph::build(read(
             vec![count("a"), count("b")],
             2,
             links(vec![link("a", "b", 1), link("b", "a", 5)]),
-        );
+        ));
         assert_eq!(graph.edges.len(), 1);
         assert_eq!(graph.cycle_edges.len(), 1);
         // the walk starts at "a" and follows a -> b first
@@ -151,7 +164,7 @@ mod tests {
     #[test]
     fn a_longer_cycle_is_cut_once_and_the_rest_stays_acyclic() {
         // c refers to b refers to a refers to c
-        let graph = FolderGraph::build(
+        let graph = FolderGraph::build(read(
             vec![count("a"), count("b"), count("c")],
             3,
             links(vec![
@@ -159,39 +172,21 @@ mod tests {
                 link("b", "a", 1),
                 link("a", "c", 1),
             ]),
-        );
+        ));
         assert_eq!(graph.edges.len(), 2);
         assert_eq!(graph.cycle_edges.len(), 1);
     }
 
     #[test]
-    fn edges_to_folders_left_out_and_to_themselves_are_dropped() {
-        let graph = FolderGraph::build(
+    fn the_folders_the_read_did_not_return_are_counted() {
+        let graph = FolderGraph::build(read(
             vec![count("a"), count("b")],
             5,
-            links(vec![
-                link("a", "a", 9),
-                link("a", "gone", 1),
-                link("gone", "b", 1),
-                link("a", "b", 2),
-            ]),
-        );
-        assert_eq!(pairs(&graph.edges), [("b", "a", 2)]);
+            links(vec![link("a", "b", 2)]),
+        ));
         assert_eq!(graph.folders_left_out, 3);
-    }
-
-    #[test]
-    fn folders_beyond_the_cap_are_cut_and_counted() {
-        let many: Vec<ModuleCount> = (0..GRAPH_FOLDERS_MAX + 5)
-            .map(|at| count(&format!("f{at:05}")))
-            .collect();
-        let graph = FolderGraph::build(many, u64::from(GRAPH_FOLDERS_MAX) + 7, links(Vec::new()));
-        assert_eq!(graph.nodes.len(), GRAPH_FOLDERS_MAX as usize);
-        assert_eq!(graph.folders_left_out, 7);
-        assert_eq!(
-            graph.nodes.last().map(|node| node.folder.as_str()),
-            Some("f01999")
-        );
+        let whole = FolderGraph::build(read(vec![count("a")], 1, ModuleLinks::default()));
+        assert_eq!(whole.folders_left_out, 0);
     }
 
     #[test]
@@ -204,23 +199,23 @@ mod tests {
         ];
         let mut b = a.clone();
         b.reverse();
-        let nodes = || vec![count("d"), count("c"), count("b"), count("a")];
-        let first = FolderGraph::build(
+        let nodes = || vec![count("a"), count("b"), count("c"), count("d")];
+        let first = FolderGraph::build(read(
             nodes(),
             4,
             ModuleLinks {
                 links: a,
                 left_out: 6,
             },
-        );
-        let second = FolderGraph::build(
+        ));
+        let second = FolderGraph::build(read(
             nodes(),
             4,
             ModuleLinks {
                 links: b,
                 left_out: 6,
             },
-        );
+        ));
         assert_eq!(first, second);
         assert_eq!(first.edges_left_out, 6);
         let order: Vec<(&str, &str)> = first

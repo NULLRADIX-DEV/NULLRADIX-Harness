@@ -1,3 +1,4 @@
+import { SEARCH_MAX } from '../graph/view';
 import { COLUMNS, COLUMN_LABELS } from '../tickets/labels';
 import type { Column, TicketStatus } from '../tickets/queries';
 
@@ -50,9 +51,6 @@ export interface PickerResult {
 export function canEditDependencies(ticket: { status: TicketStatus }): boolean {
   return !CLOSED_STATUSES.includes(ticket.status);
 }
-
-// Longer searches are cut; no key or title needs more.
-export const SEARCH_MAX = 100;
 
 // `arc-7`, `ARC-0007` and `7` all name ARC-0007.
 const KEY_QUERY = /^(?:([a-z][a-z0-9]*)-)?(\d+)$/i;
