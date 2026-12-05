@@ -71,7 +71,7 @@ export function ResizeHandle({
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     const { min, max } = bounds();
-    const start = value ?? measure();
+    const start = clamp(value ?? measure(), min, max);
     drag.current = {
       pointerId: event.pointerId,
       x: event.clientX,
@@ -116,9 +116,11 @@ export function ResizeHandle({
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const step = event.shiftKey ? BIG_STEP : STEP;
     const { min, max } = bounds();
+    // a stored width beyond the bounds shows at the bound, so the keys step from there
+    const from = clamp(value ?? measure(), min, max);
     let next: number | null;
-    if (event.key === 'ArrowRight') next = clamp((value ?? measure()) + grow * step, min, max);
-    else if (event.key === 'ArrowLeft') next = clamp((value ?? measure()) - grow * step, min, max);
+    if (event.key === 'ArrowRight') next = clamp(from + grow * step, min, max);
+    else if (event.key === 'ArrowLeft') next = clamp(from - grow * step, min, max);
     else if (event.key === 'Home') next = min;
     else if (event.key === 'End') next = max;
     else if (event.key === 'Enter') next = null;
@@ -136,7 +138,7 @@ export function ResizeHandle({
       aria-label={label}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={value ?? undefined}
+      aria-valuenow={value === null ? undefined : clamp(value, min, max)}
       aria-valuetext={value === null ? 'Automatic width' : undefined}
       tabIndex={0}
       className={className ? `resize-handle ${className}` : 'resize-handle'}

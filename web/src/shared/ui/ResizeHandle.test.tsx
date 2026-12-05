@@ -80,6 +80,18 @@ describe('ResizeHandle keys', () => {
     expect(onCommit).toHaveBeenLastCalledWith(266);
   });
 
+  it('steps from the bound when the stored width is wider than the bounds allow', () => {
+    const { handle, onCommit } = setup({ value: 2000, grow: -1 });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(onCommit).toHaveBeenLastCalledWith(484);
+  });
+
+  it('steps from the bound when the stored width is narrower than the bounds allow', () => {
+    const { handle, onCommit } = setup({ value: 40 });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(onCommit).toHaveBeenLastCalledWith(116);
+  });
+
   it('jumps to the bounds with Home and End', () => {
     const { handle, onCommit } = setup();
     fireEvent.keyDown(handle, { key: 'Home' });
@@ -119,6 +131,12 @@ describe('ResizeHandle keys', () => {
     expect(handle).toHaveAttribute('aria-valuemax', '500');
     expect(handle).toHaveAttribute('aria-valuenow', '300');
     expect(handle).not.toHaveAttribute('aria-valuetext');
+  });
+
+  it('keeps the reported width inside the reported range', () => {
+    const { handle } = setup({ value: 2000 });
+    expect(handle).toHaveAttribute('aria-valuemax', '500');
+    expect(handle).toHaveAttribute('aria-valuenow', '500');
   });
 
   it('names the automatic width', () => {
@@ -179,6 +197,25 @@ describe('ResizeHandle pointer', () => {
     fireEvent.pointerDown(handle, { pointerId: 1, button: 0, isPrimary: true, clientX: 400 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 410 });
     expect(onLive).toHaveBeenLastCalledWith(260);
+  });
+
+  it('drags from the bound when the stored width is wider than the bounds allow', () => {
+    const { handle, onLive, onCommit } = setup({ value: 2000, grow: -1 });
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, isPrimary: true, clientX: 400 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 430 });
+    expect(onLive).toHaveBeenLastCalledWith(470);
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 430 });
+    expect(onCommit).toHaveBeenCalledWith(470);
+  });
+
+  it('puts the stored width back when a drag from a too wide width ends where it began', () => {
+    const { handle, onLive, onCommit } = setup({ value: 2000, grow: -1 });
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, isPrimary: true, clientX: 400 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 430 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 400 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 400 });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onLive).toHaveBeenLastCalledWith(2000);
   });
 
   it('puts the stored width back when the drag ends where it began', () => {
