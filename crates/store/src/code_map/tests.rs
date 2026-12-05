@@ -997,7 +997,7 @@ async fn mapped() -> (Store, CodeIndexId) {
 
 mod views {
     use nullradix_app::code_query::CodeViewRepository;
-    use nullradix_domain::{EdgeEnd, EntryKind, ModuleLink, SymbolLookup};
+    use nullradix_domain::{EdgeEnd, EntryKind, ModuleLink, ModuleLinks, SymbolLookup};
 
     use super::*;
 
@@ -1414,21 +1414,26 @@ mod views {
             "src/app".to_owned(),
             "src0".to_owned(),
         ];
-        let links = store.module_links(index, &folders, 8).await.unwrap();
+        let links = store.module_links(index, &folders, None, 8).await.unwrap();
         // calls from src/api into src/app and from src/app into its store; the rest lead nowhere
         assert_eq!(
-            links,
+            links.links,
             vec![
                 link("src/api", "src/app", 2),
                 link("src/app", "src/app/store", 1)
             ]
         );
-        assert!(store.module_links(index, &[], 8).await.unwrap().is_empty());
+        assert_eq!(links.left_out, 0);
+        assert_eq!(
+            store.module_links(index, &[], None, 8).await.unwrap(),
+            ModuleLinks::default()
+        );
         assert!(
             store
-                .module_links(index, &["src/app/store".to_owned()], 8)
+                .module_links(index, &["src/app/store".to_owned()], None, 8)
                 .await
                 .unwrap()
+                .links
                 .is_empty()
         );
     }
@@ -1467,10 +1472,10 @@ mod views {
             "app::app::store::db::get"
         );
         let links = store
-            .module_links(index, &["src/api".to_owned()], 8)
+            .module_links(index, &["src/api".to_owned()], None, 8)
             .await
             .unwrap();
-        assert_eq!(links, vec![link("src/api", "src/app", 2)]);
+        assert_eq!(links.links, vec![link("src/api", "src/app", 2)]);
     }
 
     #[tokio::test]
@@ -1493,16 +1498,44 @@ mod views {
         store.replace_files(index, &[], &[reach]).await.unwrap();
         resolve(&store, index).await;
         let folders = vec!["src/api".to_owned()];
-        let both = store.module_links(index, &folders, 8).await.unwrap();
+        let both = store.module_links(index, &folders, None, 8).await.unwrap();
         assert_eq!(
-            both,
+            both.links,
             vec![
                 link("src/api", "src/app", 2),
                 link("src/api", "src/app/store", 1)
             ]
         );
-        let top = store.module_links(index, &folders, 1).await.unwrap();
-        assert_eq!(top, vec![link("src/api", "src/app", 2)]);
+        assert_eq!(both.left_out, 0);
+        let top = store.module_links(index, &folders, None, 1).await.unwrap();
+        assert_eq!(top.links, vec![link("src/api", "src/app", 2)]);
+        // the one link beyond the limit is counted
+        assert_eq!(top.left_out, 1);
+    }
+
+    #[tokio::test]
+    async fn module_links_can_be_cut_to_the_folders_they_lead_into() {
+        let (store, index) = mapped().await;
+        let from = vec!["src/api".to_owned(), "src/app".to_owned()];
+        let only_store = vec!["src/app/store".to_owned()];
+        let cut = store
+            .module_links(index, &from, Some(&only_store), 8)
+            .await
+            .unwrap();
+        assert_eq!(cut.links, vec![link("src/app", "src/app/store", 1)]);
+        // a link into a folder left out neither shows nor counts as left out
+        assert_eq!(cut.left_out, 0);
+        let none = store
+            .module_links(index, &from, Some(&[]), 8)
+            .await
+            .unwrap();
+        assert_eq!(none, ModuleLinks::default());
+    }
+
+    #[tokio::test]
+    async fn the_folders_of_a_map_are_counted() {
+        let (store, index) = mapped().await;
+        assert_eq!(store.folder_total(index).await.unwrap(), 6);
     }
 
     #[tokio::test]

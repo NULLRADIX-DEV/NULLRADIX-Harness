@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    CodeIndex, CodeIndexId, Dependency, DepsQuery, Direction, EdgeKind, FolderEntry, FoundSymbol,
-    Id, IndexState, MODULE_LINKS_MAX, Module, ModuleCount, ModuleDependency, ModuleLink,
-    ModulesQuery, OutlineSymbol, Project, Repository, Run, SymbolId, SymbolKind, SymbolLookup,
-    SymbolQuery, normalize_path,
+    CodeIndex, CodeIndexId, Dependency, DepsQuery, Direction, EdgeKind, FolderEntry, FolderGraph,
+    FoundSymbol, GRAPH_FOLDERS_MAX, GRAPH_LINKS_PER_FOLDER, Id, IndexState, MODULE_LINKS_MAX,
+    Module, ModuleCount, ModuleDependency, ModuleLinks, ModulesQuery, OutlineSymbol, Project,
+    Repository, Run, SymbolId, SymbolKind, SymbolLookup, SymbolQuery, normalize_path,
 };
 
 use crate::boards::BoardService;
@@ -53,13 +53,16 @@ pub trait CodeViewRepository: Send + Sync {
         after: Option<&str>,
         limit: u32,
     ) -> Result<Vec<ModuleCount>, AppError>;
-    /// Where the files of `folders` refer to by exact matches, most first, `per_folder` at most.
+    /// How many folders the map has.
+    async fn folder_total(&self, index: CodeIndexId) -> Result<u64, AppError>;
+    /// Exact references out of `from`, most first, `per_folder` at most; `to` narrows the targets.
     async fn module_links(
         &self,
         index: CodeIndexId,
-        folders: &[String],
+        from: &[String],
+        to: Option<&[String]>,
         per_folder: u32,
-    ) -> Result<Vec<ModuleLink>, AppError>;
+    ) -> Result<ModuleLinks, AppError>;
     /// The symbols of a file by position, at most `limit`; none when the file is not in the map.
     async fn file_symbols(
         &self,
@@ -260,6 +263,15 @@ pub fn repository_unknown(name: &str, known: &[ScopedRepository]) -> AppError {
 pub fn after_needs_repository() -> AppError {
     let message = "the project has several repositories: name the one the cursor belongs to";
     AppError::invalid("code-after-needs-repository", message).with_fields(vec![FieldProblem {
+        field: "repository".to_owned(),
+        message: message.to_owned(),
+    }])
+}
+
+#[must_use]
+pub fn graph_needs_repository() -> AppError {
+    let message = "the project has several repositories: name the one to draw";
+    AppError::invalid("code-graph-needs-repository", message).with_fields(vec![FieldProblem {
         field: "repository".to_owned(),
         message: message.to_owned(),
     }])
@@ -604,6 +616,34 @@ impl CodeQueryService {
         Ok(answers)
     }
 
+    /// The folder graph of the one repository the scope holds; none while it has no map.
+    pub async fn graph(&self, scope: &CodeScope) -> Result<Mapped<FolderGraph>, AppError> {
+        let [repository] = scope.repositories.as_slice() else {
+            return Err(graph_needs_repository());
+        };
+        let index = self.indexes.find(repository.id).await?;
+        let found = match &index {
+            Some(index) => Some(self.folder_graph(index.id()).await?),
+            None => None,
+        };
+        Ok(Mapped {
+            repository: repository.clone(),
+            index,
+            found,
+        })
+    }
+
+    async fn folder_graph(&self, index: CodeIndexId) -> Result<FolderGraph, AppError> {
+        let counts = self.views.modules(index, None, GRAPH_FOLDERS_MAX).await?;
+        let total = self.views.folder_total(index).await?;
+        let folders: Vec<String> = counts.iter().map(|count| count.folder.clone()).collect();
+        let links = self
+            .views
+            .module_links(index, &folders, Some(&folders), GRAPH_LINKS_PER_FOLDER)
+            .await?;
+        Ok(FolderGraph::build(counts, total, links))
+    }
+
     async fn modules(
         &self,
         index: CodeIndexId,
@@ -619,8 +659,9 @@ impl CodeQueryService {
         let folders: Vec<String> = counts.iter().map(|count| count.folder.clone()).collect();
         let links = self
             .views
-            .module_links(index, &folders, MODULE_LINKS_MAX)
-            .await?;
+            .module_links(index, &folders, None, MODULE_LINKS_MAX)
+            .await?
+            .links;
         let modules = counts
             .into_iter()
             .map(|count| Module {

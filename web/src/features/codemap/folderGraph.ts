@@ -1,0 +1,63 @@
+import type { DrawnEdge } from '../graph/view';
+import type { CodeGraph, CodeGraphNode } from './queries';
+
+const PATH_CHARS = 26;
+const ROOT = '.';
+// the widest edge look: references double from one look to the next
+export const WIDTH_LOOKS = 5;
+
+// The folder as a box shows it: the last segments stay, the front gives way.
+export function shortFolder(folder: string): string {
+  if (folder === ROOT) return '. (root)';
+  if (folder.length <= PATH_CHARS) return folder;
+  const room = PATH_CHARS - '.../'.length;
+  const kept: string[] = [];
+  let length = 0;
+  for (const segment of folder.split('/').reverse()) {
+    const next = length + segment.length + (kept.length > 0 ? 1 : 0);
+    if (next > room) break;
+    kept.unshift(segment);
+    length = next;
+  }
+  if (kept.length === 0) return `...${folder.slice(-(PATH_CHARS - '...'.length))}`;
+  return `.../${kept.join('/')}`;
+}
+
+// Edge width grows with the references, one look per doubling and no further than the last.
+export function widthLook(references: number): string {
+  const doublings = Math.floor(Math.log2(Math.max(1, references)));
+  return `is-w${String(Math.min(WIDTH_LOOKS, 1 + doublings))}`;
+}
+
+// Edges as the canvas draws them; the two-way ones are the ones closing a cycle.
+export function drawnEdges(graph: CodeGraph): DrawnEdge[] {
+  return [
+    ...graph.edges.map((edge) => ({
+      from: edge.from,
+      to: edge.to,
+      kind: 'normal' as const,
+      look: widthLook(edge.references),
+    })),
+    ...graph.cycleEdges.map((edge) => ({
+      from: edge.from,
+      to: edge.to,
+      kind: 'cycle' as const,
+      look: widthLook(edge.references),
+    })),
+  ];
+}
+
+// The folder a search means: the exact path, then the end of a path, then the start, then any part.
+export function findFolder(nodes: readonly CodeGraphNode[], query: string): string | null {
+  const asked = query.trim().toLowerCase();
+  if (asked === '') return null;
+  const folders = nodes.map((node) => node.folder);
+  const lower = (folder: string) => folder.toLowerCase();
+  return (
+    folders.find((folder) => lower(folder) === asked) ??
+    folders.find((folder) => lower(folder).endsWith(`/${asked}`)) ??
+    folders.find((folder) => lower(folder).startsWith(asked)) ??
+    folders.find((folder) => lower(folder).includes(asked)) ??
+    null
+  );
+}

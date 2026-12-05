@@ -28,6 +28,7 @@ import { crumbs, depthsOf, joinPath } from './OutlineTab';
 import { WATCH_MS } from './queries';
 
 const CODE = '/memory?project=ARC&view=code';
+const FOLDERS = `${CODE}&ct=modules`;
 // three rounds of reading the state, with a little room
 const SETTLE = WATCH_MS * 3 + 500;
 
@@ -117,7 +118,7 @@ describe('the code map state', () => {
 
   it('shows an indexing map with the older answers and a note that they may be old', async () => {
     codeMapServer({ [STATE_ROUTE]: () => mapOf(index({ state: 'indexing' })) });
-    renderApp(CODE);
+    renderApp(FOLDERS);
 
     expect(await screen.findByText('Indexing')).toBeInTheDocument();
     expect(screen.getByText('The map is being rebuilt.')).toBeInTheDocument();
@@ -221,7 +222,7 @@ describe('the code map state', () => {
         });
       },
     });
-    const { router } = renderApp(`${CODE}&cs=src/lib.rs:10&cq=run`);
+    const { router } = renderApp(`${FOLDERS}&cs=src/lib.rs:10&cq=run`);
 
     expect(await screen.findByText('src')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'arches' })).toBeChecked();
@@ -253,7 +254,7 @@ describe('the modules', () => {
           next: null,
         }),
     });
-    renderApp(CODE);
+    renderApp(FOLDERS);
 
     const list = await screen.findByRole('list', { name: 'Folders' });
     expect(within(list).getByText('1 file, 12 symbols')).toBeInTheDocument();
@@ -268,7 +269,7 @@ describe('the modules', () => {
           ? answer({ modules: [module({ folder: 'zeta' })], more: false, next: null })
           : answer({ modules: [module({ folder: 'alpha' })], more: true, next: 'cursor-1' }),
     });
-    renderApp(CODE);
+    renderApp(FOLDERS);
 
     expect(await screen.findByText('alpha')).toBeInTheDocument();
     expect(screen.queryByText('zeta')).not.toBeInTheDocument();
@@ -293,7 +294,7 @@ describe('the modules', () => {
           : answer({ modules: [module({ folder: 'zeta' })], more: false, next: null });
       },
     });
-    renderApp(CODE);
+    renderApp(FOLDERS);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
     const alert = await screen.findByRole('alert');
@@ -311,7 +312,7 @@ describe('the modules', () => {
       [MODULES_ROUTE]: () =>
         fail ? problem(500, 'internal', 'boom') : answer({ modules: [], more: false, next: null }),
     });
-    renderApp(CODE);
+    renderApp(FOLDERS);
 
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('Could not load the folders.')).toBeInTheDocument();
@@ -333,7 +334,7 @@ describe('the modules', () => {
           ),
         }),
     });
-    const { router } = renderApp(CODE);
+    const { router } = renderApp(FOLDERS);
 
     await userEvent.click(await screen.findByRole('button', { name: /^src/ }));
 
@@ -351,7 +352,7 @@ describe('the symbol search', () => {
       [SYMBOLS_ROUTE]: () =>
         answer({ symbols: [symbol({ qualifiedName: 'arches::run', line: 30 })], more: false }),
     });
-    const { router } = renderApp(CODE);
+    const { router } = renderApp(FOLDERS);
 
     await userEvent.click(await screen.findByRole('tab', { name: 'Search' }));
     expect(screen.getByText('Search the symbols of this repository.')).toBeInTheDocument();
@@ -1022,7 +1023,7 @@ describe('long lists', () => {
           next: null,
         }),
     });
-    renderApp(CODE);
+    renderApp(FOLDERS);
 
     const list = await screen.findByRole('list', { name: 'Folders' });
     const drawn = await within(list).findAllByRole('listitem');
@@ -1040,7 +1041,7 @@ describe('long lists', () => {
           next: null,
         }),
     });
-    renderApp(CODE);
+    renderApp(FOLDERS);
 
     const list = await screen.findByRole('list', { name: 'Folders' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(10);
