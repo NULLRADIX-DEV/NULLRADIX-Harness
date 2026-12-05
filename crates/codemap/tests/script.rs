@@ -9,7 +9,7 @@
 mod support;
 
 use nullradix_domain::{CodeWorkspace, EdgeKind, NpmPackage, Resolution, SymbolKind};
-use support::{edge, edges, map, map_with, parse, parse_with, position, python_packages, symbol};
+use support::{edge, edges, map, map_with, parse, parse_with, position, symbol};
 
 const CARD: &str = r#"import React, { useState as pick, type Foo } from './x';
 import * as ns from "../y";
@@ -387,7 +387,7 @@ fn sdk() -> CodeWorkspace {
 #[test]
 fn imports_of_an_npm_workspace_package_lead_to_its_source() {
     let file = parse_with(
-        &python_packages(),
+        &[],
         &sdk(),
         "web/src/a.tsx",
         "import { useThing } from '@nullradix/theme-sdk';\nimport { Part } from '@nullradix/theme-sdk/parts';\nimport { Hidden } from '@nullradix/theme-sdk/hidden';\nimport React from 'react';\nexport const A = () => { useThing(); return <Part />; };\n",
@@ -413,7 +413,7 @@ fn imports_of_an_npm_workspace_package_lead_to_its_source() {
 #[test]
 fn a_workspace_package_import_is_proven_exact_against_its_source() {
     let mapped = map_with(
-        &python_packages(),
+        &[],
         &sdk(),
         &[
             ("sdk/theme/src/index.ts", "export function useThing() {}\n"),

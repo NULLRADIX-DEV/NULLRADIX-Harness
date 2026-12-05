@@ -15,7 +15,7 @@ use nullradix_codemap::TreeSitterParser;
 use nullradix_domain::{
     CodeLanguage, CodeRename, CodeWorkspace, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind,
 };
-use support::{edge, edges, map, map_with, parse, parse_with, position, python_packages, symbol};
+use support::{edge, edges, map, map_with, parse, parse_with, position, symbol};
 
 const STORE: &str = r#"//! Memory rows.
 use std::collections::HashMap;
@@ -740,7 +740,7 @@ fn renames() -> CodeWorkspace {
 #[test]
 fn a_renamed_dependency_leads_to_the_crate_of_the_repository_behind_it() {
     let file = parse_with(
-        &python_packages(),
+        &[],
         &renames(),
         "crates/store/src/x.rs",
         "use app_alias::memory::list;\nuse app_alias as other;\nfn f() { app_alias::run(); list(); ext::go(); other::run(); }\n",
@@ -765,7 +765,7 @@ fn a_renamed_dependency_leads_to_the_crate_of_the_repository_behind_it() {
 #[test]
 fn a_rename_holds_for_the_package_that_declares_it_only() {
     let file = parse_with(
-        &python_packages(),
+        &[],
         &renames(),
         "crates/app/src/y.rs",
         "fn f() { app_alias::run(); }\n",
@@ -779,7 +779,7 @@ fn a_rename_holds_for_the_package_that_declares_it_only() {
 #[test]
 fn a_renamed_call_is_proven_exact_against_the_crate_it_names() {
     let mapped = map_with(
-        &python_packages(),
+        &[],
         &renames(),
         &[
             ("crates/app/src/lib.rs", "pub fn run() {}\n"),
@@ -789,5 +789,118 @@ fn a_renamed_call_is_proven_exact_against_the_crate_it_names() {
     assert_eq!(
         mapped.target("nullradix_store::x::f", EdgeKind::Calls, "run"),
         Some(("nullradix_app::run".to_owned(), Resolution::Exact))
+    );
+}
+
+#[test]
+fn the_pattern_of_matches_holds_no_calls_but_its_guard_and_subject_do() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "struct W(u8);\nenum E { A(u8) }\nfn run(p: u8) {\n    matches!(p.get(), W(_));\n    matches!(p, E::A(_));\n    matches!(p, Some(W(_)) | None if p.check());\n    assert!(matches!(p, W(1)), \"{}\", p.render());\n    assert_matches!(p, W(_), \"{}\", p.show());\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::run", EdgeKind::Calls),
+        vec![
+            edge("get", None),
+            edge("check", None),
+            edge("render", None),
+            edge("show", None)
+        ]
+    );
+}
+
+#[test]
+fn patterns_nested_in_a_macro_arm_hold_no_calls() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "struct W(u8);\nfn run() { select! { Some(W(x)) = rx.recv() => {} S { f: W(x) } => {} (W(a), b) => {} W(y) if rx.ok() => {} } }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::run", EdgeKind::Calls),
+        vec![edge("recv", None), edge("ok", None)]
+    );
+}
+
+#[test]
+fn a_definition_with_parentheses_and_a_quoted_value_are_no_calls() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "fn inner() {}\nfn name() {}\nfn other() {}\nfn run() { outer! { macro_rules! inner ( () => {} ); } quote! { #name(1) other(2) } }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::run", EdgeKind::Calls),
+        vec![edge("other", Some("nullradix_app::m::other"))]
+    );
+}
+
+#[test]
+fn a_use_in_a_constant_or_a_static_stays_in_its_block() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "static X: Lazy<u8> = Lazy::new(|| { use crate::a::build; build() });\nconst Y: u8 = { use crate::b::make; make() };\nfn other() { build(); make(); }\n",
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::X", EdgeKind::Calls),
+        vec![edge("build", Some("nullradix_app::a::build"))]
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::Y", EdgeKind::Calls),
+        vec![edge("make", Some("nullradix_app::b::make"))]
+    );
+    assert_eq!(
+        edges(&file, "nullradix_app::m::other", EdgeKind::Calls),
+        Vec::new()
+    );
+}
+
+#[test]
+fn blocks_past_the_scope_limit_give_their_imports_back_at_their_end() {
+    let mut code = String::from("fn f() ");
+    for level in 0..16 {
+        write!(code, "{{ use crate::x::L{level}; ").unwrap();
+    }
+    code.push_str("use crate::x::Name; ");
+    code.push_str("{ use crate::y::Name; use crate::y::Only; Name::go(); Only::first(); } ");
+    code.push_str("{ use crate::z::Other; Name::after(); Only::second(); Other::third(); } ");
+    code.push_str(&"}".repeat(16));
+    code.push('\n');
+    let file = parse("crates/app/src/m.rs", &code);
+    assert_eq!(
+        edges(&file, "nullradix_app::m::f", EdgeKind::Calls),
+        vec![
+            edge("go", Some("nullradix_app::y::Name::go")),
+            edge("first", Some("nullradix_app::y::Only::first")),
+            edge("after", Some("nullradix_app::x::Name::after")),
+            edge("third", Some("nullradix_app::z::Other::third")),
+        ],
+        "the override ends with its block, and so does a name only it brought in"
+    );
+}
+
+#[test]
+fn a_block_import_may_start_at_a_name_another_import_brought_in() {
+    let file = parse(
+        "crates/app/src/m.rs",
+        "use crate::p;\nfn first() { use crate::x; use x::Y; Y::go(); }\nfn second() { use x::Y; use crate::x; Y::go(); }\nfn third() { use crate::x; { use x::Y; Y::go(); } }\nfn fourth() { use p::Q; Q::go(); }\nfn fifth() { use log::log; log::info(); }\n",
+    );
+    let go = |owner: &str, target: &str| {
+        assert_eq!(
+            edges(
+                &file,
+                &format!("nullradix_app::m::{owner}"),
+                EdgeKind::Calls
+            ),
+            vec![edge("go", Some(target))],
+            "{owner}"
+        );
+    };
+    go("first", "nullradix_app::x::Y::go");
+    go("second", "nullradix_app::x::Y::go");
+    go("third", "nullradix_app::x::Y::go");
+    go("fourth", "nullradix_app::p::Q::go");
+    assert_eq!(
+        edges(&file, "nullradix_app::m::fifth", EdgeKind::Calls),
+        vec![edge("log::log::info", None)],
+        "a name does not start its own path"
     );
 }

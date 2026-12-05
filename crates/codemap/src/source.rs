@@ -35,6 +35,8 @@ const WORKSPACE_PATTERNS_MAX: usize = 200;
 const WORKSPACE_PATTERN_MAX: usize = 256;
 /// Manifests with a `workspaces` list that count.
 const WORKSPACE_ROOTS_MAX: usize = 20;
+/// Characters all `workspaces` patterns of a repository may be compared against folder names.
+const GLOB_STEPS_MAX: usize = 1_000_000;
 /// Bytes at the start of a file that tell whether a tool wrote it.
 const GENERATED_SCAN: usize = 1024;
 const GENERATED_MARKERS: [&str; 7] = [
@@ -160,13 +162,18 @@ fn join_dir(dir: &str, rest: &str) -> String {
     }
 }
 
-/// Whether `inner` is `outer` or lies below it.
-fn is_within(outer: &str, inner: &str) -> bool {
-    outer.is_empty()
-        || inner == outer
-        || inner
-            .strip_prefix(outer)
-            .is_some_and(|rest| rest.starts_with('/'))
+/// The entry of the folder `dir` or of the nearest folder above it.
+fn nearest<'a, T>(entries: &'a HashMap<&str, T>, dir: &str) -> Option<&'a T> {
+    let mut at = dir;
+    loop {
+        if let Some(found) = entries.get(at) {
+            return Some(found);
+        }
+        if at.is_empty() {
+            return None;
+        }
+        at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
 }
 
 /// What a Cargo.toml says that the code map uses.
@@ -193,7 +200,10 @@ fn renamed_package(entry: &toml::Value) -> Option<&str> {
 
 fn read_cargo(root: &Path, relative: &str) -> Option<CargoManifest> {
     let text = read_plain(&root.join(relative), MANIFEST_MAX)?;
-    let table: toml::Table = text.parse().ok()?;
+    let table: toml::Table = text
+        .parse()
+        .inspect_err(|error| tracing::debug!(path = relative, %error, "cannot read the manifest"))
+        .ok()?;
     let name = table
         .get("package")
         .and_then(|package| package.get("name"))
@@ -242,7 +252,7 @@ fn read_cargo(root: &Path, relative: &str) -> Option<CargoManifest> {
 /// The dependencies the packages rename, those inherited from a workspace included.
 fn cargo_renames(manifests: &[CargoManifest]) -> Vec<CodeRename> {
     let mut renames = Vec::new();
-    let roots: Vec<(&str, &HashMap<String, String>)> = manifests
+    let roots: HashMap<&str, &HashMap<String, String>> = manifests
         .iter()
         .filter_map(|manifest| Some((manifest.dir.as_str(), manifest.shared.as_ref()?)))
         .collect();
@@ -250,11 +260,7 @@ fn cargo_renames(manifests: &[CargoManifest]) -> Vec<CodeRename> {
         if manifest.dependencies.is_empty() {
             continue;
         }
-        let shared = roots
-            .iter()
-            .filter(|(dir, _)| is_within(dir, &manifest.dir))
-            .max_by_key(|(dir, _)| dir.len())
-            .map(|(_, shared)| *shared);
+        let shared = nearest(&roots, &manifest.dir).copied();
         for (key, package) in &manifest.dependencies {
             let package = match package {
                 Some(package) => package,
@@ -335,7 +341,9 @@ fn strings(value: Option<&serde_json::Value>) -> Vec<String> {
 
 fn read_npm(root: &Path, relative: &str) -> Option<NpmManifest> {
     let text = read_plain(&root.join(relative), MANIFEST_MAX)?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .inspect_err(|error| tracing::debug!(path = relative, %error, "cannot read the manifest"))
+        .ok()?;
     let object = value.as_object()?;
     let workspaces = match object.get("workspaces") {
         Some(serde_json::Value::Object(map)) => strings(map.get("packages")),
@@ -376,35 +384,83 @@ fn read_npm(root: &Path, relative: &str) -> Option<NpmManifest> {
     })
 }
 
-/// Whether `pattern` of a `workspaces` list, with `*` and `**`, names the folder `path`.
-fn workspace_glob(pattern: &str, path: &str) -> bool {
-    let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
-    let segments: Vec<&str> = path.split('/').collect();
-    // `reach[at]` says the segments before `at` are matched by the pattern read so far
-    let mut reach = vec![false; segments.len() + 1];
-    reach[0] = true;
-    for part in pattern.split('/') {
-        let mut next = vec![false; segments.len() + 1];
-        if part == "**" {
-            let mut any = false;
-            for (at, reached) in reach.iter().enumerate() {
-                any |= reached;
-                next[at] = any;
-            }
-        } else {
-            for (at, segment) in segments.iter().enumerate() {
-                next[at + 1] = reach[at] && segment_glob(part, segment);
-            }
-        }
-        reach = next;
+/// Characters left to compare; a repository gets a fixed amount for all its patterns.
+struct Budget(usize);
+
+impl Budget {
+    /// Whether the work fit; when it did not, nothing is left.
+    fn spend(&mut self, cost: usize) -> bool {
+        let left = self.0.checked_sub(cost);
+        self.0 = left.unwrap_or(0);
+        left.is_some()
     }
-    reach[segments.len()]
 }
 
-/// `*` stands for any run of characters and `?` for one, within one path segment.
-fn segment_glob(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
+/// One segment of a `workspaces` pattern.
+enum Part {
+    /// `**`, any number of folders.
+    Any,
+    /// Characters with `*` for any run of them and `?` for one.
+    Segment(Vec<char>),
+}
+
+/// A `workspaces` pattern, read once.
+struct Pattern(Vec<Part>);
+
+impl Pattern {
+    fn new(pattern: &str) -> Self {
+        let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
+        Self(
+            pattern
+                .split('/')
+                .map(|part| {
+                    if part == "**" {
+                        Part::Any
+                    } else {
+                        Part::Segment(part.chars().collect())
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether the pattern names the folder made of `segments`; false once the budget is spent.
+    fn matches(&self, segments: &[Vec<char>], budget: &mut Budget) -> bool {
+        // `reach[at]` says the segments before `at` are matched by the parts read so far
+        let mut reach = vec![false; segments.len() + 1];
+        reach[0] = true;
+        for part in &self.0 {
+            if !budget.spend(segments.len() + 1) {
+                return false;
+            }
+            let mut next = vec![false; segments.len() + 1];
+            match part {
+                Part::Any => {
+                    let mut any = false;
+                    for (at, reached) in reach.iter().enumerate() {
+                        any |= reached;
+                        next[at] = any;
+                    }
+                }
+                Part::Segment(glob) => {
+                    for (at, segment) in segments.iter().enumerate() {
+                        if !reach[at] {
+                            continue;
+                        }
+                        if !budget.spend((glob.len() + 1) * (segment.len() + 1)) {
+                            return false;
+                        }
+                        next[at + 1] = segment_glob(glob, segment);
+                    }
+                }
+            }
+            reach = next;
+        }
+        reach[segments.len()]
+    }
+}
+
+fn segment_glob(pattern: &[char], text: &[char]) -> bool {
     let (mut at, mut read) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while read < text.len() {
@@ -425,29 +481,66 @@ fn segment_glob(pattern: &str, text: &str) -> bool {
     pattern[at..].iter().all(|symbol| *symbol == '*')
 }
 
-/// Whether the manifests of `workspace` list the folder `dir` as a member.
-fn is_member(workspace: &NpmManifest, dir: &str) -> bool {
-    if workspace.dir == dir || !is_within(&workspace.dir, dir) {
-        return false;
-    }
-    let relative = if workspace.dir.is_empty() {
-        dir
-    } else {
-        &dir[workspace.dir.len() + 1..]
-    };
-    let mut member = false;
-    for pattern in workspace
-        .workspaces
-        .iter()
-        .filter(|pattern| pattern.len() <= WORKSPACE_PATTERN_MAX)
-    {
-        match pattern.strip_prefix('!') {
-            Some(excluded) if workspace_glob(excluded, relative) => return false,
-            Some(_) => {}
-            None => member |= workspace_glob(pattern, relative),
+/// The members a package.json with a `workspaces` list names, by folder pattern.
+struct WorkspaceRoot {
+    /// Folders the root lies below.
+    depth: usize,
+    includes: Vec<Pattern>,
+    excludes: Vec<Pattern>,
+}
+
+impl WorkspaceRoot {
+    fn new(manifest: &NpmManifest) -> Self {
+        let (excludes, includes): (Vec<&String>, Vec<&String>) = manifest
+            .workspaces
+            .iter()
+            .filter(|pattern| pattern.len() <= WORKSPACE_PATTERN_MAX)
+            .partition(|pattern| pattern.starts_with('!'));
+        Self {
+            depth: if manifest.dir.is_empty() {
+                0
+            } else {
+                manifest.dir.matches('/').count() + 1
+            },
+            includes: includes
+                .into_iter()
+                .map(|pattern| Pattern::new(pattern))
+                .collect(),
+            excludes: excludes
+                .into_iter()
+                .map(|pattern| Pattern::new(&pattern[1..]))
+                .collect(),
         }
     }
-    member
+
+    /// Whether the folder, as its segments, is a member.
+    fn admits(&self, segments: &[Vec<char>], budget: &mut Budget) -> bool {
+        let below = &segments[self.depth.min(segments.len())..];
+        !self
+            .excludes
+            .iter()
+            .any(|pattern| pattern.matches(below, budget))
+            && self
+                .includes
+                .iter()
+                .any(|pattern| pattern.matches(below, budget))
+    }
+}
+
+/// Whether a root above the folder `dir` lists it as a member.
+fn is_member(roots: &HashMap<&str, WorkspaceRoot>, dir: &str, budget: &mut Budget) -> bool {
+    let segments: Vec<Vec<char>> = dir.split('/').map(|part| part.chars().collect()).collect();
+    let mut above = dir;
+    while !above.is_empty() {
+        above = above.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if roots
+            .get(above)
+            .is_some_and(|root| root.admits(&segments, budget))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Build output folders a package may point its entry at.
@@ -458,12 +551,6 @@ const DEFAULT_ENTRIES: [&str; 2] = ["src/index", "index"];
 /// The module of a scanned file that `target`, a path of a manifest in `dir`, stands for.
 fn source_module(dir: &str, target: &str, modules: &HashSet<String>) -> Option<String> {
     let target = target.strip_prefix("./").unwrap_or(target);
-    if target.is_empty()
-        || target.starts_with('/')
-        || target.split('/').any(|part| part == ".." || part == ".")
-    {
-        return None;
-    }
     let mut candidates = vec![join_dir(dir, target)];
     // a build folder holds what the sources below `src` make
     for folder in BUILD_FOLDERS {
@@ -489,20 +576,19 @@ fn npm_packages(manifests: &[NpmManifest], files: &[SourceFile]) -> Vec<NpmPacka
         .filter(|file| file.language.family() == CodeFamily::Script)
         .map(|file| script_module(&file.path))
         .collect();
-    let workspaces: Vec<&NpmManifest> = manifests
+    let roots: HashMap<&str, WorkspaceRoot> = manifests
         .iter()
         .filter(|manifest| !manifest.workspaces.is_empty())
         .take(WORKSPACE_ROOTS_MAX)
+        .map(|manifest| (manifest.dir.as_str(), WorkspaceRoot::new(manifest)))
         .collect();
+    let mut budget = Budget(GLOB_STEPS_MAX);
     let mut packages = Vec::new();
     for manifest in manifests {
         let Some(name) = manifest.name.as_ref().filter(|name| !name.is_empty()) else {
             continue;
         };
-        if !workspaces
-            .iter()
-            .any(|workspace| is_member(workspace, &manifest.dir))
-        {
+        if !is_member(&roots, &manifest.dir, &mut budget) {
             continue;
         }
         let defaults = DEFAULT_ENTRIES.iter().map(|entry| (*entry).to_owned());
@@ -787,7 +873,12 @@ fn commit_of(git: &Path, common: Option<&Path>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain_drive_path, workspace_glob};
+    use super::{Budget, Pattern, plain_drive_path};
+
+    fn workspace_glob(pattern: &str, path: &str) -> bool {
+        let segments: Vec<Vec<char>> = path.split('/').map(|part| part.chars().collect()).collect();
+        Pattern::new(pattern).matches(&segments, &mut Budget(usize::MAX))
+    }
 
     #[test]
     fn workspace_globs_match_whole_segments_with_star_and_double_star() {

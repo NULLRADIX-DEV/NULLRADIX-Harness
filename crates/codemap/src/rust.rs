@@ -57,6 +57,15 @@ struct Scope {
     glob: bool,
 }
 
+/// Names a block that shares the scope of an outer block put there, to take back at its end.
+struct Undo {
+    /// Byte offset at which the block ends.
+    end: usize,
+    scope: usize,
+    previous: Vec<(String, Option<String>)>,
+    glob: bool,
+}
+
 struct Extractor<'s> {
     sink: Sink<'s>,
     crate_name: String,
@@ -69,6 +78,7 @@ struct Extractor<'s> {
     containers: Vec<Container>,
     types: HashMap<String, usize>,
     scopes: Vec<Scope>,
+    undo: Vec<Undo>,
     /// Crates the code of this package writes under another name, by that name.
     renames: HashMap<String, String>,
     deadline: Instant,
@@ -115,6 +125,7 @@ pub(crate) fn extract(
         containers: Vec::new(),
         types: HashMap::new(),
         scopes: Vec::new(),
+        undo: Vec::new(),
         renames,
         deadline,
         timed_out: false,
@@ -192,6 +203,12 @@ fn without_self(mut path: Vec<String>) -> Vec<String> {
     path
 }
 
+/// The name a `use` item is known by.
+fn local_name(item: &UseItem) -> Option<String> {
+    let local = item.alias.clone().or_else(|| item.path.last().cloned());
+    local.filter(|local| local != "_")
+}
+
 fn parent_path(path: &str) -> &str {
     path.rsplit_once("::").map_or(path, |(parent, _)| parent)
 }
@@ -261,6 +278,8 @@ impl<'s> Extractor<'s> {
                         continue;
                     }
                 }
+                // a block imports for itself, whether in a function or a constant
+                "block" => continue,
                 "use_declaration" => {
                     let module = modules[current].clone();
                     let (names, glob) = self.use_bindings(node, &module);
@@ -290,12 +309,31 @@ impl<'s> Extractor<'s> {
             let Some(path) = self.absolute(&item.path, module) else {
                 continue;
             };
-            let local = item.alias.clone().or_else(|| item.path.last().cloned());
-            if let Some(local) = local.filter(|local| local != "_") {
+            if let Some(local) = local_name(&item) {
                 names.push((local, path));
             }
         }
         (names, glob)
+    }
+
+    /// The path of a `use` in a block; its first name may come from another import.
+    fn expand(
+        &self,
+        path: &[String],
+        place: Place<'_>,
+        local: Option<&HashMap<String, String>>,
+        own: Option<&str>,
+    ) -> Option<String> {
+        let first = path.first()?;
+        if !matches!(first.as_str(), "crate" | "self" | "super") && own != Some(first.as_str()) {
+            let bound = local
+                .and_then(|names| names.get(first))
+                .or_else(|| self.visible(place.module, place.scope, first));
+            if let Some(bound) = bound {
+                return Some(join(bound, &path[1..]));
+            }
+        }
+        self.absolute(path, place.module)
     }
 
     /// The path a name of `module` was brought in as.
@@ -822,6 +860,7 @@ impl<'t> Visit<'t> for Extractor<'_> {
     type Ctx = Ctx;
 
     fn visit(&mut self, node: Node<'t>, ctx: Ctx, parent: Option<Node<'t>>) -> Next<'t, Ctx> {
+        self.close_blocks(node.start_byte());
         match node.kind() {
             "use_declaration" => {
                 self.use_declaration(node, ctx);
@@ -892,14 +931,51 @@ enum Head {
     SelfMethod,
 }
 
+/// Whether the tokens of a macro body are a pattern; patterns hold no calls.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Code,
+    /// The first argument of `matches!` and its kin.
+    Subject,
+    /// The pattern of `matches!` and its kin, up to a guard or the next argument.
+    Pattern,
+}
+
+impl Stage {
+    /// The stage a token of kind `kind` starts, if it changes it.
+    fn after(stage: Self, kind: &str) -> Option<Self> {
+        match stage {
+            Self::Code => None,
+            Self::Subject => (kind == ",").then_some(Self::Pattern),
+            Self::Pattern if matches!(kind, "," | "if") => Some(Self::Code),
+            Self::Pattern => Some(Self::Pattern),
+        }
+    }
+}
+
+/// What was read just before a token.
+#[derive(Clone, Copy)]
+struct Before {
+    last: Last,
+    attribute: u8,
+    matching: bool,
+}
+
+/// Macros whose second argument is a pattern.
+const PATTERN_MACROS: [&str; 3] = ["matches", "assert_matches", "debug_assert_matches"];
+
 /// What the tokens of a macro body read so far say about a call.
 #[derive(Default)]
 struct Reading<'t> {
+    stage: Stage,
+    /// The `!` read last follows the name of a macro with a pattern.
+    matching: bool,
     /// The names of the path read last, outermost first.
     path: Vec<Node<'t>>,
     last: Last,
     head: Head,
-    /// The path names something declared, not called.
+    /// The path names something declared or interpolated, not called.
     declares: bool,
     /// Depth of the generic arguments after `::<`.
     generics: usize,
@@ -918,8 +994,20 @@ impl Extractor<'_> {
         else {
             return;
         };
+        let stage = match invocation
+            .child_by_field_name("macro")
+            .and_then(|name| self.segments(name))
+            .and_then(|mut segments| segments.pop())
+        {
+            Some(name) if PATTERN_MACROS.contains(&name.as_str()) => Stage::Subject,
+            _ => Stage::Code,
+        };
         // a stack of open token trees: the tokens, how many were read and what they said
-        let mut open = vec![(children(body), 0_usize, Reading::default())];
+        let first = Reading {
+            stage,
+            ..Reading::default()
+        };
+        let mut open = vec![(children(body), 0_usize, first)];
         let mut handled = 0_usize;
         while let Some((tokens, read, reading)) = open.last_mut() {
             let Some(&token) = tokens.get(*read) else {
@@ -933,20 +1021,24 @@ impl Extractor<'_> {
                 self.timed_out = true;
                 return;
             }
-            if let Some(inner) = self.read_token(token, following, reading, ctx) {
-                open.push((children(inner), 0, Reading::default()));
+            if let Some((inner, stage)) = self.read_token(token, following, reading, ctx) {
+                let inside = Reading {
+                    stage,
+                    ..Reading::default()
+                };
+                open.push((children(inner), 0, inside));
             }
         }
     }
 
-    /// Takes one token of a macro body in; the token tree to read next, if one is.
+    /// Takes one token of a macro body in; gives the token tree to read next and its stage.
     fn read_token<'t>(
         &mut self,
         token: Node<'t>,
         following: Option<Node<'t>>,
         reading: &mut Reading<'t>,
         ctx: Ctx,
-    ) -> Option<Node<'t>> {
+    ) -> Option<(Node<'t>, Stage)> {
         let kind = token.kind();
         if reading.generics > 0 {
             reading.generics = match kind {
@@ -958,8 +1050,20 @@ impl Extractor<'_> {
             };
             return None;
         }
-        let attribute = std::mem::take(&mut reading.attribute);
-        let last = std::mem::take(&mut reading.last);
+        if let Some(stage) = Stage::after(reading.stage, kind) {
+            // a pattern holds no calls, and neither does a group inside it
+            *reading = Reading {
+                stage,
+                ..Reading::default()
+            };
+            return None;
+        }
+        let before = Before {
+            last: std::mem::take(&mut reading.last),
+            attribute: std::mem::take(&mut reading.attribute),
+            matching: std::mem::take(&mut reading.matching),
+        };
+        let (last, attribute) = (before.last, before.attribute);
         if !matches!(kind, "identifier" | "!" | "token_tree") {
             reading.definition = false;
         }
@@ -976,7 +1080,8 @@ impl Extractor<'_> {
                         Last::DotOnSelf => Head::SelfMethod,
                         _ => Head::Plain,
                     };
-                    reading.declares = last == Last::Keyword;
+                    // `#name` in a quote is a value to put in
+                    reading.declares = last == Last::Keyword || attribute == 1;
                 }
             }
             "::" if !reading.path.is_empty() => reading.last = Last::Separator,
@@ -989,6 +1094,11 @@ impl Extractor<'_> {
                 reading.path.clear();
             }
             "!" => {
+                reading.matching = attribute == 0
+                    && reading
+                        .path
+                        .last()
+                        .is_some_and(|name| PATTERN_MACROS.contains(&self.text(*name)));
                 reading.path.clear();
                 if attribute == 1 {
                     reading.attribute = 2;
@@ -998,23 +1108,7 @@ impl Extractor<'_> {
                 reading.path.clear();
                 reading.attribute = 1;
             }
-            "token_tree" => {
-                let opens = token.child(0).map_or("", |opening| opening.kind());
-                let path = std::mem::take(&mut reading.path);
-                let named = !path.is_empty() && last != Last::Separator && !reading.declares;
-                // `Name(x) =>` patterns look like calls in tokens, skip them
-                let pattern = path
-                    .last()
-                    .is_some_and(|last| self.text(*last).starts_with(char::is_uppercase))
-                    && following.is_some_and(|next| matches!(next.kind(), "=>" | "=" | "|"));
-                if opens == "(" && named && !pattern {
-                    self.macro_call(&path, reading.head, ctx);
-                }
-                reading.declares = false;
-                let skipped =
-                    std::mem::take(&mut reading.definition) || (attribute > 0 && opens == "[");
-                return (!skipped).then_some(token);
-            }
+            "token_tree" => return self.read_group(token, following, reading, before, ctx),
             _ => {
                 reading.path.clear();
                 if matches!(kind, "fn" | "struct" | "enum" | "trait" | "type" | "mod") {
@@ -1023,6 +1117,44 @@ impl Extractor<'_> {
             }
         }
         None
+    }
+
+    /// Takes a group of a macro body in; the group to read next and its stage, if it holds calls.
+    fn read_group<'t>(
+        &mut self,
+        group: Node<'t>,
+        following: Option<Node<'t>>,
+        reading: &mut Reading<'t>,
+        before: Before,
+        ctx: Ctx,
+    ) -> Option<(Node<'t>, Stage)> {
+        let opens = group.child(0).map_or("", |opening| opening.kind());
+        let path = std::mem::take(&mut reading.path);
+        let definition = std::mem::take(&mut reading.definition);
+        let declares = std::mem::take(&mut reading.declares);
+        let named = !path.is_empty() && before.last != Last::Separator && !declares;
+        // `Name(x) =>`, `Name(x) =`, `Name(x) |` and `(a, b) =>` are patterns
+        let capitalized = path
+            .last()
+            .is_some_and(|last| self.text(*last).starts_with(char::is_uppercase));
+        let pattern = following.is_some_and(|next| match next.kind() {
+            "=>" => path.is_empty() || capitalized,
+            "=" | "|" | "if" => capitalized,
+            _ => false,
+        });
+        if pattern {
+            return None;
+        }
+        if opens == "(" && named && !definition {
+            self.macro_call(&path, reading.head, ctx);
+        }
+        let skipped = definition || (before.attribute > 0 && opens == "[");
+        let inside = if before.matching {
+            Stage::Subject
+        } else {
+            Stage::Code
+        };
+        (!skipped).then_some((group, inside))
     }
 
     /// A call found among the tokens of a macro body, by the rules of a call in code.
@@ -1054,19 +1186,28 @@ impl Extractor<'_> {
             return Next::Children(ctx);
         }
         let module = self.module_path(ctx);
-        let mut bindings = HashMap::new();
-        let mut glob = false;
-        for declaration in uses {
-            let (names, globbed) = self.use_bindings(declaration, &module);
-            bindings.extend(names);
-            glob |= globbed;
-        }
+        let place = Place {
+            module: &module,
+            scope: ctx.scope,
+        };
+        let (bindings, glob) = self.block_bindings(&uses, place);
         let parent = ctx.scope;
         let depth = parent.map_or(0, |parent| self.scopes[parent].depth + 1);
         if let Some(parent) = parent.filter(|_| depth >= SCOPE_DEPTH_MAX) {
             let shared = &mut self.scopes[parent];
-            shared.bindings.extend(bindings);
+            let mut previous = Vec::with_capacity(bindings.len());
+            for (name, path) in bindings {
+                let before = shared.bindings.insert(name.clone(), path);
+                previous.push((name, before));
+            }
+            let was_globbed = shared.glob;
             shared.glob |= glob;
+            self.undo.push(Undo {
+                end: node.end_byte(),
+                scope: parent,
+                previous,
+                glob: was_globbed,
+            });
             return Next::Children(ctx);
         }
         self.scopes.push(Scope {
@@ -1079,6 +1220,61 @@ impl Extractor<'_> {
             scope: Some(self.scopes.len() - 1),
             ..ctx
         })
+    }
+
+    /// The names the `use` declarations of one block bring in, and whether one is a glob.
+    fn block_bindings(
+        &self,
+        declarations: &[Node<'_>],
+        place: Place<'_>,
+    ) -> (HashMap<String, String>, bool) {
+        let mut items = Vec::new();
+        let mut glob = false;
+        for declaration in declarations {
+            for item in self.use_items(*declaration) {
+                if item.glob {
+                    glob = true;
+                } else {
+                    items.push(item);
+                }
+            }
+        }
+        // a second look lets a path start at a name another `use` of the block brought in
+        let mut first = HashMap::new();
+        for item in &items {
+            if let (Some(local), Some(path)) =
+                (local_name(item), self.expand(&item.path, place, None, None))
+            {
+                first.insert(local, path);
+            }
+        }
+        let mut bindings = HashMap::new();
+        for item in &items {
+            let Some(local) = local_name(item) else {
+                continue;
+            };
+            if let Some(path) = self.expand(&item.path, place, Some(&first), Some(&local)) {
+                bindings.insert(local, path);
+            }
+        }
+        (bindings, glob)
+    }
+
+    /// Takes back what blocks past the scope limit put into a shared scope, once they ended.
+    fn close_blocks(&mut self, at: usize) {
+        while self.undo.last().is_some_and(|open| open.end <= at) {
+            let Some(open) = self.undo.pop() else {
+                break;
+            };
+            let scope = &mut self.scopes[open.scope];
+            for (name, before) in open.previous.into_iter().rev() {
+                match before {
+                    Some(path) => scope.bindings.insert(name, path),
+                    None => scope.bindings.remove(&name),
+                };
+            }
+            scope.glob = open.glob;
+        }
     }
 
     /// A definition whose references belong to it.

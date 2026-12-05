@@ -728,3 +728,182 @@ fn a_linked_worktree_reads_its_branch_from_the_common_folder() {
         .unwrap();
     assert_eq!(head.commit, None);
 }
+
+fn npm_names(dir: &tempfile::TempDir) -> Vec<String> {
+    FsCodeSource::default()
+        .scan(dir.path())
+        .unwrap()
+        .workspace
+        .npm_packages()
+        .iter()
+        .map(|package| package.name.clone())
+        .collect()
+}
+
+#[test]
+fn all_patterns_of_a_repository_share_a_budget_of_comparisons() {
+    let members = |count: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "package.json",
+            &format!("{{ \"workspaces\": [\"{}\"] }}", "?".repeat(60)),
+        );
+        for number in 0..count {
+            let folder = format!("m{number:04}{}", "x".repeat(55));
+            write(
+                dir.path(),
+                &format!("{folder}/package.json"),
+                &format!("{{ \"name\": \"p{number}\" }}"),
+            );
+            write(
+                dir.path(),
+                &format!("{folder}/src/index.ts"),
+                "export const a = 1;",
+            );
+        }
+        npm_names(&dir).len()
+    };
+    assert_eq!(members(268), 268);
+    assert_eq!(members(269), 268);
+}
+
+#[test]
+fn a_workspace_pattern_is_read_up_to_a_length() {
+    let members = |stars: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "package.json",
+            &format!("{{ \"workspaces\": [\"{}a\"] }}", "*".repeat(stars)),
+        );
+        write(dir.path(), "a/package.json", r#"{ "name": "a" }"#);
+        write(dir.path(), "a/src/index.ts", "export const a = 1;");
+        npm_names(&dir)
+    };
+    assert_eq!(members(255), ["a"]);
+    assert!(members(256).is_empty());
+}
+
+#[test]
+fn only_so_many_manifests_count_as_workspace_roots() {
+    let dir = tempfile::tempdir().unwrap();
+    for number in 0..=20 {
+        write(
+            dir.path(),
+            &format!("r{number:02}/package.json"),
+            r#"{ "workspaces": ["pkg"] }"#,
+        );
+        write(
+            dir.path(),
+            &format!("r{number:02}/pkg/package.json"),
+            &format!("{{ \"name\": \"p{number:02}\" }}"),
+        );
+        write(
+            dir.path(),
+            &format!("r{number:02}/pkg/src/index.ts"),
+            "export const a = 1;",
+        );
+    }
+    let names = npm_names(&dir);
+    assert_eq!(names.len(), 20);
+    assert!(!names.contains(&"p20".to_owned()));
+}
+
+#[test]
+fn only_so_many_package_manifests_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", r#"{ "workspaces": ["z/*"] }"#);
+    for number in 0..2000 {
+        write(
+            dir.path(),
+            &format!("z/{number:04}/package.json"),
+            &format!("{{ \"name\": \"p{number:04}\", \"main\": \"i.ts\" }}"),
+        );
+        write(
+            dir.path(),
+            &format!("z/{number:04}/i.ts"),
+            "export const a = 1;",
+        );
+    }
+    let names = npm_names(&dir);
+    assert_eq!(names.len(), 1999, "the root took one of the 2000");
+    assert!(!names.contains(&"p1999".to_owned()));
+}
+
+#[test]
+fn an_export_names_at_most_so_many_files() {
+    let entry = |missing: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "package.json", r#"{ "workspaces": ["p"] }"#);
+        let mut files: Vec<String> = (0..missing).map(|n| format!("\"./gone{n}.ts\"")).collect();
+        files.push("\"./real.ts\"".to_owned());
+        write(
+            dir.path(),
+            "p/package.json",
+            &format!(
+                "{{ \"name\": \"p\", \"exports\": {{ \".\": [{}] }} }}",
+                files.join(", ")
+            ),
+        );
+        write(dir.path(), "p/real.ts", "export const a = 1;");
+        FsCodeSource::default()
+            .scan(dir.path())
+            .unwrap()
+            .workspace
+            .npm_import("p")
+            .map(str::to_owned)
+    };
+    assert_eq!(entry(63).as_deref(), Some("p/real"));
+    assert_eq!(entry(64), None);
+}
+
+#[test]
+fn an_entry_outside_the_package_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", r#"{ "workspaces": ["p"] }"#);
+    write(
+        dir.path(),
+        "p/package.json",
+        r#"{ "name": "p", "main": "../other/src/index.ts" }"#,
+    );
+    write(dir.path(), "other/src/index.ts", "export const a = 1;");
+    assert!(npm_names(&dir).is_empty());
+}
+
+#[test]
+fn export_conditions_are_tried_in_their_order_not_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", r#"{ "workspaces": ["p"] }"#);
+    write(
+        dir.path(),
+        "p/package.json",
+        r#"{ "name": "p", "exports": { ".": { "default": "./by_default.ts", "import": "./by_import.ts", "custom": "./by_custom.ts" } } }"#,
+    );
+    for file in ["by_default", "by_import", "by_custom"] {
+        write(dir.path(), &format!("p/{file}.ts"), "export const a = 1;");
+    }
+    let scan = FsCodeSource::default().scan(dir.path()).unwrap();
+    assert_eq!(scan.workspace.npm_import("p"), Some("p/by_import"));
+}
+
+#[test]
+fn wildcard_exports_take_no_subpath_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", r#"{ "workspaces": ["p"] }"#);
+    let wildcards: Vec<String> = (0..1000)
+        .map(|n| format!("\"./a{n:04}/*\": \"./src/*.ts\""))
+        .collect();
+    write(
+        dir.path(),
+        "p/package.json",
+        &format!(
+            "{{ \"name\": \"p\", \"exports\": {{ \".\": \"./src/index.ts\", {}, \"./real\": \"./src/real.ts\" }} }}",
+            wildcards.join(", ")
+        ),
+    );
+    write(dir.path(), "p/src/index.ts", "export const a = 1;");
+    write(dir.path(), "p/src/real.ts", "export const b = 1;");
+    let scan = FsCodeSource::default().scan(dir.path()).unwrap();
+    assert_eq!(scan.workspace.npm_import("p/real"), Some("p/src/real"));
+}
