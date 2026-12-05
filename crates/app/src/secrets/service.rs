@@ -162,6 +162,16 @@ enum Published {
     Orphaned,
 }
 
+/// The shared last-known status; an observation that began earlier never replaces a later one.
+#[derive(Default)]
+struct LastStatus {
+    /// Tickets handed out so far, one per observation, in the order they began.
+    started: u64,
+    /// The ticket of the observation whose status is stored.
+    noted: u64,
+    status: Option<VaultStatus>,
+}
+
 /// Creates the key on first seal and caches it; build one per daemon runtime, not per process.
 pub struct SecretVault {
     repository: Arc<dyn SecretRepository>,
@@ -169,7 +179,7 @@ pub struct SecretVault {
     clock: Arc<dyn Clock>,
     loaded: Mutex<Option<Arc<Loaded>>>,
     /// What the last check, seal, open or reset found; read without any I/O.
-    last: Mutex<Option<VaultStatus>>,
+    last: Mutex<LastStatus>,
 }
 
 impl SecretVault {
@@ -184,7 +194,7 @@ impl SecretVault {
             keys,
             clock,
             loaded: Mutex::new(None),
-            last: Mutex::new(None),
+            last: Mutex::new(LastStatus::default()),
         }
     }
 
@@ -299,11 +309,23 @@ impl SecretVault {
     /// What the last check, seal, open or reset found; none before the first one. Does no I/O.
     #[must_use]
     pub fn last_known(&self) -> Option<VaultStatus> {
-        *self.last.lock()
+        self.last.lock().status
     }
 
-    fn note(&self, status: VaultStatus) {
-        *self.last.lock() = Some(status);
+    /// Starts an observation; its status is noted with the ticket it gets here.
+    fn ticket(&self) -> u64 {
+        let mut last = self.last.lock();
+        last.started += 1;
+        last.started
+    }
+
+    /// Stores `status` unless an observation that began later already noted its own.
+    fn note(&self, ticket: u64, status: VaultStatus) {
+        let mut last = self.last.lock();
+        if ticket > last.noted {
+            last.noted = ticket;
+            last.status = Some(status);
+        }
     }
 
     /// The name of the place the data key is kept in.
@@ -331,7 +353,7 @@ impl SecretVault {
                     key_version: record.key_version,
                     key,
                 });
-                self.note(VaultStatus::Ready);
+                self.note(self.ticket(), VaultStatus::Ready);
                 Ok(Some(changes))
             }
             Ok(VaultReset::Stale) => {
@@ -368,8 +390,9 @@ impl SecretVault {
 
     /// The key of the vault row as it is now, noted as the last known state; none without a row.
     async fn standing(&self) -> Result<Option<Arc<Loaded>>, Fault> {
+        let ticket = self.ticket();
         let found = self.read_standing().await;
-        self.note(status_of(&found));
+        self.note(ticket, status_of(&found));
         found
     }
 
@@ -395,7 +418,7 @@ impl SecretVault {
             return Ok(loaded);
         }
         let loaded = self.create_first().await?;
-        self.note(VaultStatus::Ready);
+        self.note(self.ticket(), VaultStatus::Ready);
         Ok(loaded)
     }
 
