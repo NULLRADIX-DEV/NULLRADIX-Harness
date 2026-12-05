@@ -95,15 +95,16 @@ for (const size of Object.keys(legacy).filter((key) => /^\d+$/.test(key))) {
     table(
       `Runs and logs (big run of ${String(a.bigRun.lines)} / ${String(b.bigRun.lines)} lines returned)`,
       [
-        ['log, first page', a.bigRun.logFirstPage, b.bigRun.logFirstPage, ' ms'],
+        ['log, first page (1000 lines)', a.bigRun.logFirstPage, b.bigRun.logFirstPage, ' ms'],
         [
-          `log, all of it (${String(a.bigRun.kb)} KB / ${String(b.bigRun.kb)} KB)`,
+          `log, all of it as the web reads it (${String(a.bigRun.kb)} KB / ${String(b.bigRun.kb)} KB)`,
           a.bigRun.logFull,
           b.bigRun.logFull,
           ' ms',
         ],
+        ['log as events, all of it', a.bigRun.logEvents, b.bigRun.logEvents, ' ms'],
         [
-          'transcript, first page',
+          'transcript, first page (1000 lines)',
           a.bigRun.transcriptFirstPage,
           b.bigRun.transcriptFirstPage,
           ' ms',
