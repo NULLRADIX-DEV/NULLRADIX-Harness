@@ -766,8 +766,8 @@ fn all_patterns_of_a_repository_share_a_budget_of_comparisons() {
         (scan.workspace.npm_packages().len(), scan.skipped)
     };
     assert_eq!(members(268), (268, 0));
-    assert_eq!(members(269), (268, 1), "the one past the budget is counted");
-    assert_eq!(members(271), (268, 3));
+    assert_eq!(members(269), (268, 0), "no source file is left out");
+    assert_eq!(members(271), (268, 0));
 }
 
 #[test]

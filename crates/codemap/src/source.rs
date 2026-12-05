@@ -747,7 +747,6 @@ impl CodeSource for FsCodeSource {
                 unchecked,
                 "the workspace patterns ran past their budget, so some packages are not matched"
             );
-            scan.skipped = scan.skipped.saturating_add(unchecked);
         }
         scan.workspace = CodeWorkspace::new(cargo_renames(&cargo), npm_packages);
         Ok(scan)
@@ -912,11 +911,47 @@ fn commit_of(git: &Path, common: Option<&Path>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Budget, Pattern, plain_drive_path};
+    use nullradix_domain::CodeLanguage;
+
+    use super::{Budget, NpmManifest, Pattern, SourceFile, npm_packages, plain_drive_path};
 
     fn workspace_glob(pattern: &str, path: &str) -> bool {
         let segments: Vec<Vec<char>> = path.split('/').map(|part| part.chars().collect()).collect();
         Pattern::new(pattern).matches(&segments, &mut Budget::new(usize::MAX))
+    }
+
+    #[test]
+    fn manifests_past_the_pattern_budget_are_counted_as_unchecked() {
+        let packages = |count: usize| {
+            let mut manifests = vec![NpmManifest {
+                dir: String::new(),
+                name: None,
+                workspaces: vec!["?".repeat(60)],
+                entries: Vec::new(),
+                subpaths: Vec::new(),
+            }];
+            let mut files = Vec::new();
+            for number in 0..count {
+                let dir = format!("m{number:04}{}", "x".repeat(55));
+                files.push(SourceFile {
+                    path: format!("{dir}/src/index.ts"),
+                    language: CodeLanguage::TypeScript,
+                    size: 1,
+                });
+                manifests.push(NpmManifest {
+                    dir,
+                    name: Some(format!("p{number}")),
+                    workspaces: Vec::new(),
+                    entries: Vec::new(),
+                    subpaths: Vec::new(),
+                });
+            }
+            let (found, unchecked) = npm_packages(&manifests, &files);
+            (found.len(), unchecked)
+        };
+        assert_eq!(packages(268), (268, 0));
+        assert_eq!(packages(269), (268, 1));
+        assert_eq!(packages(271), (268, 3));
     }
 
     #[test]

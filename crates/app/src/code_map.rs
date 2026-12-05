@@ -121,7 +121,7 @@ pub struct SourceScan {
     pub packages: Vec<CodePackage>,
     /// What the Cargo and npm manifests say about names the code uses.
     pub workspace: CodeWorkspace,
-    /// Files left out (too big, generated, past the file limit) and package manifests not matched.
+    /// Files of a known language left out: too big, generated or beyond the file limit.
     pub skipped: u64,
 }
 
