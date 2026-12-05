@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use nullradix_domain::{
-    CodePackage, EdgeKind, ParsedFile, SymbolKind, python_absolute, python_import, python_module,
+    CodePackage, EdgeKind, PATH_CHAIN_LINKS_MAX, ParsedFile, SymbolKind, python_absolute,
+    python_import, python_module,
 };
 use tree_sitter::{Node, Tree};
 
 use crate::common::{
-    ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, children, line_at, named_children,
-    walk,
+    ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, chain_path, children, line_at,
+    named_children, walk,
 };
 
 /// What an import binds a local name to.
@@ -137,6 +138,9 @@ const BUILTIN_CLASSES: [&str; 31] = [
     "PermissionError",
 ];
 
+/// Calls that make a type variable instead of a value.
+const TYPE_VARIABLES: [&str; 3] = ["TypeVar", "ParamSpec", "TypeVarTuple"];
+
 /// Whether a name is written like a constant: capitals, digits and underscores.
 fn is_constant_name(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_uppercase())
@@ -162,37 +166,24 @@ fn path_suffix(parts: &[&str]) -> String {
     })
 }
 
-/// The paths of `name` when the first names of `rest` may be modules below `module`, one by one.
-fn module_splits<'a>(
-    module: &'a str,
-    rest: &'a [&'a str],
-    name: &'a str,
-) -> impl Iterator<Item = String> + 'a {
-    // the longest module first, then what is left of the chain as members of it
-    (0..=rest.len()).rev().map(move |modules| {
-        let (inside, members) = rest.split_at(modules);
-        let owner = std::iter::once(module)
-            .chain(inside.iter().copied())
-            .collect::<Vec<_>>()
-            .join(".");
-        format!("{owner}{}::{name}", path_suffix(members))
-    })
-}
-
 /// `name` reached through `rest` below what an import bound.
 fn member_of_import(binding: &Binding, rest: &[&str], name: &str) -> (String, Option<String>) {
+    // a chain too long for a path names none, and nothing below is built from it
+    if binding.local && rest.len() > PATH_CHAIN_LINKS_MAX {
+        return (name.to_owned(), None);
+    }
     let inner = path_suffix(rest);
     match (&binding.imported, binding.local) {
         (Imported::Module, true) => (
             name.to_owned(),
-            alternatives(module_splits(&binding.module, rest, name)),
+            alternatives(chain_path(&binding.module, rest, name)),
         ),
         (Imported::Named(item), true) => {
             // an item of a package is something it defines or one of its modules
             let defined = format!("{}::{item}{inner}::{name}", binding.module);
             let module = format!("{}.{item}", binding.module);
-            let paths = std::iter::once(defined).chain(module_splits(&module, rest, name));
-            (name.to_owned(), alternatives(paths))
+            let paths = [Some(defined), chain_path(&module, rest, name)];
+            (name.to_owned(), alternatives(paths.into_iter().flatten()))
         }
         (Imported::Module, false) => (format!("{}{inner}::{name}", binding.module), None),
         (Imported::Named(item), false) => {
@@ -258,13 +249,10 @@ impl<'s> Extractor<'s> {
                     stack.extend(node.child_by_field_name("definition"));
                 }
                 "expression_statement" => {
-                    if let Some(name) = node
+                    if let Some((name, _)) = node
                         .named_child(0)
                         .filter(|assignment| assignment.kind() == "assignment")
-                        .and_then(|assignment| assignment.child_by_field_name("left"))
-                        .filter(|left| left.kind() == "identifier")
-                        .map(|left| self.text(left))
-                        .filter(|name| is_constant_name(name))
+                        .and_then(|assignment| self.assigned(assignment))
                     {
                         self.declared.insert(name.to_owned());
                     }
@@ -638,19 +626,45 @@ impl<'s> Extractor<'s> {
         )
     }
 
-    /// An assignment of a constant: a symbol that owns what its value refers to.
-    fn constant<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
-        let Some(name) = node
+    /// Whether an assignment makes a type variable, as `T = TypeVar("T")` does.
+    fn declares_type_variable(&self, assignment: Node<'_>) -> bool {
+        let Some(function) = assignment
+            .child_by_field_name("right")
+            .filter(|value| value.kind() == "call")
+            .and_then(|call| call.child_by_field_name("function"))
+        else {
+            return false;
+        };
+        let called = match function.kind() {
+            "attribute" => function.child_by_field_name("attribute"),
+            _ => Some(function),
+        };
+        called.is_some_and(|called| TYPE_VARIABLES.contains(&self.text(called)))
+    }
+
+    /// The name an assignment defines, and whether it is a type variable or a constant.
+    fn assigned(&self, assignment: Node<'_>) -> Option<(&'s str, SymbolKind)> {
+        let name = assignment
             .child_by_field_name("left")
             .filter(|left| left.kind() == "identifier")
-            .map(|left| self.text(left))
-            .filter(|name| is_constant_name(name))
-        else {
+            .map(|left| self.text(left))?;
+        if name.starts_with(char::is_uppercase) && self.declares_type_variable(assignment) {
+            Some((name, SymbolKind::Type))
+        } else if is_constant_name(name) {
+            Some((name, SymbolKind::Const))
+        } else {
+            None
+        }
+    }
+
+    /// An assignment of a constant or a type variable: a symbol that owns what its value refers to.
+    fn constant<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
+        let Some((name, kind)) = self.assigned(node) else {
             return Next::Children(ctx);
         };
         let qualified = format!("{}::{name}", self.sink.qualified(ctx.scope));
         let symbol = self.sink.add_symbol(NewSymbol {
-            kind: SymbolKind::Const,
+            kind,
             name,
             qualified,
             parent: Some(ctx.scope),

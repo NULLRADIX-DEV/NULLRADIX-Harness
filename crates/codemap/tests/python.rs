@@ -8,12 +8,14 @@
 
 mod support;
 
+use std::fmt::Write;
 use std::time::Duration;
 
 use nullradix_app::code_map::{CodeParser, ParseError, ParseInput};
 use nullradix_codemap::TreeSitterParser;
 use nullradix_domain::{
-    CodeLanguage, CodePackage, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind,
+    CodeLanguage, CodePackage, EdgeKind, PATH_CHAIN_LINKS_MAX, Resolution, SYMBOLS_PER_FILE_MAX,
+    SymbolKind, python_roots,
 };
 use support::{edge, edges, map, map_in, parse, position, symbol};
 
@@ -265,7 +267,7 @@ fn calls_cover_self_imports_modules_classes_and_unknown_receivers() {
             edge("Invoice", Some("acme.billing::Invoice")),
             edge("os::path::join", None),
             edge("sys::exit", None),
-            edge("run", Some("|acme.util::run|acme::util::run")),
+            edge("run", Some("|~acme::util::run")),
             edge("make", Some("acme.billing.invoice::make")),
             edge("call", None),
             edge(
@@ -769,9 +771,191 @@ fn a_pipe_in_a_file_name_does_not_split_a_path() {
             "tools/c|d.py",
             "def local(): pass\ndef go():\n    local()\n",
         ),
+        ("tools/e|f/sibling.py", "def go(): pass\n"),
+        (
+            "tools/e|f/user.py",
+            "from . import sibling\ndef run():\n    sibling.go()\n",
+        ),
     ]);
     assert_eq!(
-        mapped.target("tools.c|d::go", EdgeKind::Calls, "local"),
-        Some(("tools.c|d::local".to_owned(), Resolution::Exact))
+        mapped.target("tools.c%7Cd::go", EdgeKind::Calls, "local"),
+        Some(("tools.c%7Cd::local".to_owned(), Resolution::Exact))
     );
+    assert_eq!(
+        mapped.target("tools.e%7Cf.user::run", EdgeKind::Calls, "go"),
+        Some(("tools.e%7Cf.sibling::go".to_owned(), Resolution::Exact)),
+        "a name with a pipe is one of several alternatives"
+    );
+}
+
+#[test]
+fn a_folder_whose_name_starts_with_a_pipe_is_no_list_of_alternatives() {
+    let mapped = map(&[
+        ("|odd/helper.py", "def helper(): pass\n"),
+        (
+            "|odd/user.py",
+            "from .helper import helper as h\nfrom . import helper\ndef go():\n    h()\n    helper.helper()\n",
+        ),
+        ("~odd/helper.py", "def helper(): pass\n"),
+        (
+            "~odd/user.py",
+            "from .helper import helper as h\ndef go():\n    h()\n",
+        ),
+    ]);
+    for (folder, from) in [("%7Codd", "%7Codd.user"), ("%7Eodd", "%7Eodd.user")] {
+        assert_eq!(
+            mapped.target(&format!("{from}::go"), EdgeKind::Calls, "helper"),
+            Some((format!("{folder}.helper::helper"), Resolution::Exact)),
+            "{folder}"
+        );
+    }
+    assert_eq!(
+        mapped.target("%7Codd.user", EdgeKind::Imports, "helper"),
+        Some(("%7Codd.helper::helper".to_owned(), Resolution::Exact)),
+        "an import of the folder is found by its path"
+    );
+}
+
+/// A package whose `__init__` nests `depth` classes, the innermost with a method `run`.
+fn nested_classes(depth: usize) -> String {
+    let mut code = String::new();
+    for level in 1..=depth {
+        let _ = writeln!(code, "{}class C{level}:", "    ".repeat(level - 1));
+    }
+    let _ = writeln!(code, "{}def run(): pass", "    ".repeat(depth));
+    code
+}
+
+fn chain_call(links: usize) -> String {
+    let names: Vec<String> = (1..=links).map(|level| format!("C{level}")).collect();
+    format!(
+        "import acme\ndef f():\n    acme.{}.run()\n",
+        names.join(".")
+    )
+}
+
+#[test]
+fn an_import_chain_is_matched_at_every_split_up_to_the_limit() {
+    let at = |links: usize| {
+        let mapped = map(&[
+            ("src/acme/__init__.py", &nested_classes(links)),
+            ("tools/use.py", &chain_call(links)),
+        ]);
+        mapped.target("tools.use::f", EdgeKind::Calls, "run")
+    };
+    let inner = |links: usize| {
+        let classes: Vec<String> = (1..=links).map(|level| format!("C{level}")).collect();
+        format!("acme::{}::run", classes.join("::"))
+    };
+    for links in [1, 5, 11, 12, 13, 30, PATH_CHAIN_LINKS_MAX] {
+        assert_eq!(
+            at(links),
+            Some((inner(links), Resolution::Exact)),
+            "{links} links"
+        );
+    }
+    assert_eq!(
+        at(PATH_CHAIN_LINKS_MAX + 1),
+        None,
+        "past the limit the chain names no path"
+    );
+    let over = parse("tools/use.py", &chain_call(PATH_CHAIN_LINKS_MAX + 1));
+    let call = over.edges.iter().find(|e| e.target_name == "run").unwrap();
+    assert_eq!(call.target_path, None);
+    let within = parse("tools/use.py", &chain_call(PATH_CHAIN_LINKS_MAX));
+    let call = within
+        .edges
+        .iter()
+        .find(|e| e.target_name == "run")
+        .unwrap();
+    assert!(
+        call.target_path
+            .as_deref()
+            .unwrap()
+            .starts_with("|~acme::C1::C2")
+    );
+}
+
+#[test]
+fn a_namespace_package_without_an_init_file_is_local() {
+    let files = [
+        ("src/acme/__init__.py", ""),
+        (
+            "src/ns/sub/mod.py",
+            "def func(): pass\nclass Thing:\n    pass\n",
+        ),
+        ("lib/util/helpers.py", "def helper(): pass\n"),
+        (
+            "app/main.py",
+            "from ns.sub.mod import func, Thing\nimport lib.util.helpers as h\nfrom lib.util import helpers\nfrom django.db import models\ndef run():\n    func()\n    Thing()\n    h.helper()\n    models.Model()\n",
+        ),
+        (
+            "app/again.py",
+            "from lib.util import helpers\ndef run():\n    helpers.helper()\n",
+        ),
+    ];
+    let roots = python_roots(files.iter().map(|(path, _)| *path));
+    let mapped = map_in(&roots, &files);
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    let run = "app.main::run";
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "func"),
+        exact("ns.sub.mod::func")
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "Thing"),
+        exact("ns.sub.mod::Thing")
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "helper"),
+        exact("lib.util.helpers::helper")
+    );
+    assert_eq!(
+        mapped.target("app.again::run", EdgeKind::Calls, "helper"),
+        exact("lib.util.helpers::helper")
+    );
+    assert_eq!(
+        mapped.target("app.main", EdgeKind::Imports, "func"),
+        exact("ns.sub.mod::func")
+    );
+    assert_eq!(
+        mapped.target("app.main", EdgeKind::Imports, "helpers"),
+        exact("lib.util.helpers"),
+        "a module of a namespace package is found through its package"
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "django.db::models::Model"),
+        None,
+        "a package that is none of ours stays outside"
+    );
+}
+
+#[test]
+fn a_type_variable_is_a_type_and_a_constant_stays_one() {
+    let source = "from typing import TypeVar\nimport typing as t\nT = TypeVar(\"T\")\nKT = t.TypeVar(\"KT\")\nP = ParamSpec(\"P\")\nKeyT = TypeVar(\"KeyT\")\nItem = typing.TypeVar(\"Item\")\nLIMIT = limit(\"T\")\nMAX = 5\nlower = TypeVar(\"lower\")\n\n\ndef first(items: list[T], key: KT, name: KeyT, item: Item) -> T:\n    pass\n";
+    let file = parse("src/acme/generic.py", source);
+    for (name, kind) in [
+        ("T", SymbolKind::Type),
+        ("KT", SymbolKind::Type),
+        ("P", SymbolKind::Type),
+        ("KeyT", SymbolKind::Type),
+        ("Item", SymbolKind::Type),
+        ("LIMIT", SymbolKind::Const),
+        ("MAX", SymbolKind::Const),
+    ] {
+        assert_eq!(
+            symbol(&file, &format!("acme.generic::{name}")).kind,
+            kind,
+            "{name}"
+        );
+    }
+    assert!(!file.symbols.iter().any(|symbol| symbol.name == "lower"));
+    let mapped = map(&[("src/acme/generic.py", source)]);
+    for name in ["T", "KeyT", "Item"] {
+        assert_eq!(
+            mapped.target("acme.generic::first", EdgeKind::UsesType, name),
+            Some((format!("acme.generic::{name}"), Resolution::Exact)),
+            "an annotation reaches its type variable {name}"
+        );
+    }
 }

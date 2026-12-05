@@ -9,6 +9,12 @@ use crate::{
 /// Starts and separates the paths a reference may stand for when its file cannot tell which.
 pub const PATH_ALTERNATIVES_SEPARATOR: char = '|';
 
+/// In front of an alternative that stands for every split of a chain.
+pub const PATH_CHAIN_MARK: char = '~';
+
+/// Names after the module in a chain, more than a path may carry.
+pub const PATH_CHAIN_LINKS_MAX: usize = 64;
+
 /// A reference waiting for its target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EdgeToResolve {
@@ -91,6 +97,44 @@ impl<'a> Resolver<'a> {
             .min()
     }
 
+    /// The first fitting symbol of a chain `module::link::...::name`, longest module first.
+    fn in_chain(
+        &self,
+        family: CodeFamily,
+        chain: &str,
+        fits: impl Fn(&SymbolRef) -> bool,
+    ) -> Option<SymbolId> {
+        let parts: Vec<&str> = chain.split("::").collect();
+        let (name, rest) = parts.split_last()?;
+        let (module, links) = rest.split_first()?;
+        if links.len() > PATH_CHAIN_LINKS_MAX {
+            return None;
+        }
+        let mut candidate = String::with_capacity(chain.len());
+        for modules in (0..=links.len()).rev() {
+            candidate.clear();
+            candidate.push_str(module);
+            for link in &links[..modules] {
+                candidate.push('.');
+                candidate.push_str(link);
+            }
+            // a symbol lies in a module, so an owner that is none holds nothing
+            if !self.modules.contains(&(family, candidate.as_str())) {
+                continue;
+            }
+            for link in &links[modules..] {
+                candidate.push_str("::");
+                candidate.push_str(link);
+            }
+            candidate.push_str("::");
+            candidate.push_str(name);
+            if let Some(found) = self.at(&candidate, &fits) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     /// The symbol at the path of a reference, else the only fitting one; no path on a call, none.
     #[must_use]
     pub fn resolve(
@@ -111,7 +155,12 @@ impl<'a> Resolver<'a> {
             if let Some(marked) = marked {
                 return marked
                     .split(PATH_ALTERNATIVES_SEPARATOR)
-                    .find_map(|alternative| self.at(alternative, fits))
+                    .find_map(
+                        |alternative| match alternative.strip_prefix(PATH_CHAIN_MARK) {
+                            Some(chain) => self.in_chain(family, chain, fits),
+                            None => self.at(alternative, fits),
+                        },
+                    )
                     .map(|found| (found, Resolution::Exact));
             }
             if let Some(found) = self.at(path, fits) {
@@ -442,6 +491,77 @@ mod tests {
             "a class of the name in another namespace is not one of the alternatives"
         );
         assert_eq!(task("|Acme.Domain::Task|Acme::Task"), exact(52));
+    }
+
+    #[test]
+    fn a_chain_is_split_into_a_module_and_members_the_longest_module_first() {
+        let python = CodeLanguage::Python;
+        let symbols = vec![
+            in_language(80, SymbolKind::Module, "acme", python),
+            in_language(81, SymbolKind::Class, "acme::a::b::C", python),
+            in_language(82, SymbolKind::Module, "acme.a", python),
+            in_language(83, SymbolKind::Class, "acme.a::b::C", python),
+            in_language(84, SymbolKind::Module, "acme.a.b", python),
+            in_language(85, SymbolKind::Class, "acme.a.b::C", python),
+            in_language(86, SymbolKind::Module, "other", python),
+            in_language(87, SymbolKind::Class, "other::x::y::C", python),
+        ];
+        let find = |symbols: &[SymbolRef], path: &str| {
+            Resolver::new(symbols).resolve(python, EdgeKind::Calls, "C", Some(path))
+        };
+        let exact = |id| Some((SymbolId::new(id), Resolution::Exact));
+        assert_eq!(find(&symbols, "|~acme::a::b::C"), exact(85));
+        assert_eq!(find(&symbols[..4], "|~acme::a::b::C"), exact(83));
+        assert_eq!(find(&symbols[..2], "|~acme::a::b::C"), exact(81));
+        assert_eq!(find(&symbols[..1], "|~acme::a::b::C"), None);
+        assert_eq!(
+            find(&symbols, "|~other::x::y::C"),
+            exact(87),
+            "no module in between leaves the members of the first"
+        );
+        assert_eq!(
+            find(&symbols, "|acme::nothing::C|~acme::a::b::C"),
+            exact(85),
+            "a chain is one alternative among others"
+        );
+        assert_eq!(find(&symbols, "|~acme::C"), None);
+        assert_eq!(find(&symbols, "|~acme"), None);
+    }
+
+    #[test]
+    fn a_chain_beyond_the_limit_matches_nothing() {
+        let python = CodeLanguage::Python;
+        let symbols = vec![
+            in_language(90, SymbolKind::Module, "acme", python),
+            in_language(91, SymbolKind::Class, "acme::C", python),
+        ];
+        let resolver = Resolver::new(&symbols);
+        let chain = |links: usize| format!("|~acme{}::C", "::l".repeat(links));
+        let find = |path: &str| resolver.resolve(python, EdgeKind::Calls, "C", Some(path));
+        assert_eq!(find(&chain(PATH_CHAIN_LINKS_MAX)), None);
+        assert_eq!(find(&chain(PATH_CHAIN_LINKS_MAX + 1)), None);
+        let deep = vec![
+            in_language(92, SymbolKind::Module, "acme", python),
+            in_language(
+                93,
+                SymbolKind::Class,
+                &format!("acme{}::C", "::l".repeat(PATH_CHAIN_LINKS_MAX)),
+                python,
+            ),
+            in_language(
+                94,
+                SymbolKind::Class,
+                &format!("acme{}::C", "::l".repeat(PATH_CHAIN_LINKS_MAX + 1)),
+                python,
+            ),
+        ];
+        let resolver = Resolver::new(&deep);
+        let find = |path: &str| resolver.resolve(python, EdgeKind::Calls, "C", Some(path));
+        assert_eq!(
+            find(&chain(PATH_CHAIN_LINKS_MAX)),
+            Some((SymbolId::new(93), Resolution::Exact))
+        );
+        assert_eq!(find(&chain(PATH_CHAIN_LINKS_MAX + 1)), None);
     }
 
     #[test]
