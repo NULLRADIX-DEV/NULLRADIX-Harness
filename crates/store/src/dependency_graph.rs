@@ -104,7 +104,7 @@ async fn near(connection: &mut SqliteConnection, seed: &str) -> Result<String, S
 }
 
 /// Dependencies of the given tickets in order, each with its status.
-async fn dependencies(
+pub(crate) async fn dependencies(
     connection: &mut SqliteConnection,
     rids: &str,
 ) -> Result<HashMap<Uuid, Vec<(TicketKey, TicketStatus)>>, StoreError> {

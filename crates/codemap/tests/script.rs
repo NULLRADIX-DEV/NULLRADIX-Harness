@@ -8,8 +8,8 @@
 
 mod support;
 
-use nullradix_domain::{EdgeKind, Resolution, SymbolKind};
-use support::{edge, edges, map, parse, position, symbol};
+use nullradix_domain::{CodeWorkspace, EdgeKind, NpmPackage, Resolution, SymbolKind};
+use support::{edge, edges, map, map_with, parse, parse_with, position, symbol};
 
 const CARD: &str = r#"import React, { useState as pick, type Foo } from './x';
 import * as ns from "../y";
@@ -341,4 +341,103 @@ fn plain_typescript_uses_the_typescript_grammar() {
     );
     assert_eq!(symbol(&file, "src/a::f").kind, SymbolKind::Function);
     assert_eq!(symbol(&file, "src/a::Base").kind, SymbolKind::Class);
+}
+
+#[test]
+fn calls_inside_template_substitutions_are_seen_also_in_tagged_templates() {
+    let file = parse(
+        "web/src/t.ts",
+        "import { fmt, css } from './u';\nexport function a(x: number) { return `n ${fmt(x)} and ${`${fmt(1)}`} ${other.go()} fmt(0)`; }\nexport const b = () => css`color: ${fmt(2)}; ${pick()}`;\nfunction pick() {}\n",
+    );
+    assert_eq!(
+        edges(&file, "web/src/t::a", EdgeKind::Calls),
+        vec![edge("fmt", Some("web/src/u::fmt")), edge("go", None)]
+    );
+    assert_eq!(
+        edges(&file, "web/src/t::b", EdgeKind::Calls),
+        vec![
+            edge("css", Some("web/src/u::css")),
+            edge("fmt", Some("web/src/u::fmt")),
+            edge("pick", Some("web/src/t::pick"))
+        ]
+    );
+}
+
+#[test]
+fn text_of_a_template_outside_its_substitutions_names_nothing() {
+    let file = parse(
+        "web/src/t.ts",
+        "import { fmt } from './u';\nexport function a() { return `fmt(1) ${1}`; }\nexport function b() { return 'fmt(1)'; }\n",
+    );
+    assert_eq!(edges(&file, "web/src/t::a", EdgeKind::Calls), Vec::new());
+    assert_eq!(edges(&file, "web/src/t::b", EdgeKind::Calls), Vec::new());
+}
+
+fn sdk() -> CodeWorkspace {
+    CodeWorkspace::new(
+        Vec::new(),
+        vec![NpmPackage {
+            name: "@nullradix/theme-sdk".to_owned(),
+            entry: "sdk/theme/src".to_owned(),
+            subpaths: vec![("parts".to_owned(), "sdk/theme/src/parts".to_owned())],
+        }],
+    )
+}
+
+#[test]
+fn imports_of_an_npm_workspace_package_lead_to_its_source() {
+    let file = parse_with(
+        &[],
+        &sdk(),
+        "web/src/a.tsx",
+        "import { useThing } from '@nullradix/theme-sdk';\nimport { Part } from '@nullradix/theme-sdk/parts';\nimport { Hidden } from '@nullradix/theme-sdk/hidden';\nimport React from 'react';\nexport const A = () => { useThing(); return <Part />; };\n",
+    );
+    assert_eq!(
+        edges(&file, "web/src/a", EdgeKind::Imports),
+        vec![
+            edge("useThing", Some("sdk/theme/src::useThing")),
+            edge("Part", Some("sdk/theme/src/parts::Part")),
+            edge("@nullradix/theme-sdk/hidden::Hidden", None),
+            edge("react", None),
+        ]
+    );
+    assert_eq!(
+        edges(&file, "web/src/a::A", EdgeKind::Calls),
+        vec![
+            edge("useThing", Some("sdk/theme/src::useThing")),
+            edge("Part", Some("sdk/theme/src/parts::Part")),
+        ]
+    );
+}
+
+#[test]
+fn a_workspace_package_import_is_proven_exact_against_its_source() {
+    let mapped = map_with(
+        &[],
+        &sdk(),
+        &[
+            ("sdk/theme/src/index.ts", "export function useThing() {}\n"),
+            (
+                "sdk/theme/src/parts.tsx",
+                "export function Part() { return null; }\n",
+            ),
+            (
+                "web/src/a.tsx",
+                "import { useThing } from '@nullradix/theme-sdk';\nimport { Part } from '@nullradix/theme-sdk/parts';\nexport const A = () => { useThing(); return <Part />; };\n",
+            ),
+        ],
+    );
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    assert_eq!(
+        mapped.target("web/src/a::A", EdgeKind::Calls, "useThing"),
+        exact("sdk/theme/src::useThing")
+    );
+    assert_eq!(
+        mapped.target("web/src/a::A", EdgeKind::Calls, "Part"),
+        exact("sdk/theme/src/parts::Part")
+    );
+    assert_eq!(
+        mapped.target("web/src/a", EdgeKind::Imports, "useThing"),
+        exact("sdk/theme/src::useThing")
+    );
 }

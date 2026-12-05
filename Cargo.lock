@@ -1736,6 +1736,7 @@ dependencies = [
  "ignore",
  "nullradix-app",
  "nullradix-domain",
+ "serde_json",
  "tempfile",
  "thiserror",
  "toml",
