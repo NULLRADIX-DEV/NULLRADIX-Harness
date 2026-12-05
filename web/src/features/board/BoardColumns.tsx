@@ -34,8 +34,10 @@ import { useShortcut } from '../palette/shortcuts';
 import { QuickAdd, canQuickAdd } from './QuickAdd';
 import { TicketCard } from './TicketCard';
 import { compileFilter, filterCards, isFiltering, type BoardFilter } from './boardFilter';
+import { groupStepTarget, stepTarget } from './dragRules';
 import { dragStore } from './dragStore';
 import { useFoldedColumns } from './foldedColumns';
+import { holdOf, holdingRun } from './hold';
 import { BulkBar } from './BulkBar';
 import { selection, useClearSelectionOn } from './selectionStore';
 import { useBulk } from './useBulk';
@@ -65,7 +67,7 @@ interface CardsProps {
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
   fresh: string | null;
-  onMove: (card: Card, target: Column) => void;
+  onStep: (card: Card, direction: 1 | -1) => void;
   onPick: (card: Card, mode: 'toggle' | 'range') => void;
   groupOf: (card: Card) => readonly Card[];
   edit: CardEdit;
@@ -110,7 +112,7 @@ function AllCards({
   onOpen,
   work,
   fresh,
-  onMove,
+  onStep,
   onPick,
   groupOf,
   edit,
@@ -126,7 +128,7 @@ function AllCards({
           onOpen={onOpen}
           work={work.get(card.key)}
           fresh={card.key === fresh}
-          onMove={onMove}
+          onStep={onStep}
           onPick={onPick}
           groupOf={groupOf}
           edit={edit}
@@ -146,7 +148,7 @@ function WindowedCards({
   onOpen,
   work,
   fresh,
-  onMove,
+  onStep,
   onPick,
   groupOf,
   edit,
@@ -227,7 +229,7 @@ function WindowedCards({
               onOpen={onOpen}
               work={work.get(card.key)}
               fresh={card.key === fresh}
-              onMove={onMove}
+              onStep={onStep}
               onPick={onPick}
               groupOf={groupOf}
               edit={edit}
@@ -257,7 +259,7 @@ function BoardColumn({
   fresh,
   onCreated,
   onMore,
-  onMove,
+  onStep,
   onDrop,
   groupOf,
   edit,
@@ -276,7 +278,7 @@ function BoardColumn({
   fresh: string | null;
   onCreated: (ticket: Ticket) => void;
   onMore: (prefill: TicketPrefill) => void;
-  onMove: (card: Card, target: Column) => void;
+  onStep: (card: Card, direction: 1 | -1) => void;
   onDrop: (card: Card, target: Column, group: readonly Card[]) => void;
   groupOf: (card: Card) => readonly Card[];
   edit: CardEdit;
@@ -413,7 +415,7 @@ function BoardColumn({
                 onOpen={onOpen}
                 work={work}
                 fresh={fresh}
-                onMove={onMove}
+                onStep={onStep}
                 onPick={onPick}
                 groupOf={groupOf}
                 edit={edit}
@@ -429,7 +431,7 @@ function BoardColumn({
               onOpen={onOpen}
               work={work}
               fresh={fresh}
-              onMove={onMove}
+              onStep={onStep}
               onPick={onPick}
               groupOf={groupOf}
               edit={edit}
@@ -479,7 +481,7 @@ export function BoardColumns({
   const density = useDensity();
   useShortcut({
     keys: '',
-    label: 'Move the focused card to the next or previous column',
+    label: 'Move the focused card, or the selection it is in, to the next or previous column',
     group: 'Board',
     shown: ['Shift', 'Left', 'Right'],
   });
@@ -494,11 +496,36 @@ export function BoardColumns({
     refocus.current = null;
     node.focus();
   });
-  function moveByKey(card: Card, target: Column) {
+  // a step waits for the one before: until its answer comes the card has the old version
+  const stepping = useRef(false);
+  async function moveFocused(card: Card, run: () => Promise<boolean>) {
+    stepping.current = true;
     refocus.current = card.key;
-    void move(card, target).then((moved) => {
-      if (!moved) refocus.current = null;
-    });
+    try {
+      if (!(await run())) refocus.current = null;
+    } finally {
+      stepping.current = false;
+    }
+  }
+  function step(card: Card, direction: 1 | -1) {
+    if (stepping.current) return;
+    const group = groupOf(card);
+    if (group.length > 1) {
+      const target = groupStepTarget(group, direction);
+      if (target === null) return;
+      const keys = group.map((each) => each.key);
+      void moveFocused(card, async () =>
+        (await bulk.moveTo(keys, target, { keep: 'moved' })).includes(card.key),
+      );
+      return;
+    }
+    const hold = holdOf(shownWork.get(card.key));
+    if (hold !== undefined) {
+      toast({ message: holdingRun(hold, card.key) });
+      return;
+    }
+    const target = stepTarget(card, direction);
+    if (target !== null) void moveFocused(card, () => move(card, target));
   }
   function drop(card: Card, target: Column, group: readonly Card[]) {
     if (group.length > 1) {
@@ -643,7 +670,7 @@ export function BoardColumns({
           fresh={fresh}
           onCreated={created}
           onMore={onMore}
-          onMove={moveByKey}
+          onStep={step}
           onDrop={drop}
           groupOf={groupOf}
           edit={edit}
