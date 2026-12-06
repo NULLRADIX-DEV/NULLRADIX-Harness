@@ -9,8 +9,9 @@ use async_trait::async_trait;
 use nullradix_domain::{
     CodeFamily, CodeIndex, CodeIndexId, CodeLanguage, CodeMapError, CodePackage, CodeWorkspace,
     Dependency, DepsQuery, EdgeId, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts,
-    IndexStamp, IndexState, IndexedFile, NewCodeIndex, ParsedFile, Repository, Resolver, Runner,
-    SymbolQuery, SymbolRef, TextError, Timestamp, Version, crate_ident, python_roots,
+    IndexStamp, IndexState, IndexedFile, NewCodeIndex, ParsedFile, PythonRoots, Repository,
+    Resolver, Runner, SymbolQuery, SymbolRef, TextError, Timestamp, Version, crate_ident,
+    python_roots,
 };
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -27,9 +28,9 @@ pub const RUST_EXTRACTOR_VERSION: u32 = 2;
 /// Version of what the TypeScript and JavaScript extraction makes of a file; bump it likewise.
 pub const SCRIPT_EXTRACTOR_VERSION: u32 = 2;
 /// Version of what the C# extraction makes of a file; bump it likewise.
-pub const CSHARP_EXTRACTOR_VERSION: u32 = 2;
+pub const CSHARP_EXTRACTOR_VERSION: u32 = 3;
 /// Version of what the Python extraction makes of a file; bump it likewise.
-pub const PYTHON_EXTRACTOR_VERSION: u32 = 2;
+pub const PYTHON_EXTRACTOR_VERSION: u32 = 3;
 
 /// Version of the rules that pick the files of a checkout; bump it with every change to them.
 pub const SCAN_RULES_VERSION: u32 = 1;
@@ -112,7 +113,7 @@ struct Layout {
     /// Cargo packages, for Rust files.
     packages: Vec<CodePackage>,
     /// Top-level Python packages, for Python files.
-    python_roots: Vec<CodePackage>,
+    python_roots: PythonRoots,
     /// Renamed Cargo dependencies and npm workspace packages.
     workspace: CodeWorkspace,
 }
@@ -184,7 +185,7 @@ pub struct ParseInput<'a> {
     pub source: &'a [u8],
     pub packages: &'a [CodePackage],
     /// The top-level Python packages of the checkout, with the folders they lie in.
-    pub python_roots: &'a [CodePackage],
+    pub python_roots: &'a PythonRoots,
     /// Renamed Cargo dependencies and npm workspace packages of the checkout.
     pub workspace: &'a CodeWorkspace,
 }
@@ -1264,7 +1265,7 @@ mod tests {
 
     fn python_keys(versions: ExtractorVersions, python_roots: &[CodePackage]) -> HashKeys {
         let layout = Layout {
-            python_roots: python_roots.to_vec(),
+            python_roots: PythonRoots::new(python_roots.to_vec()),
             ..Layout::default()
         };
         HashKeys::new(versions, &layout)
