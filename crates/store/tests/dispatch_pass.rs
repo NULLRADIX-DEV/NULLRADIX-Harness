@@ -16,7 +16,7 @@ use nullradix_app::accounts::{AccountFolders, AccountService};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::{Author, CommentService};
 use nullradix_app::commits::{
-    CommitRange, CommitRequest, CommitsRead, CommitsStatus, NO_BRANCH_NO_COMMIT,
+    CommitRange, CommitRequest, CommitsRead, CommitsStatus, KeptBranch, NO_BRANCH_NO_COMMIT,
 };
 use nullradix_app::dispatch::accounts::{
     AccountLimits, AccountPause, AccountPauseRepository, AccountPick, AccountRequest, PauseReason,
@@ -10449,13 +10449,32 @@ impl Fixture {
         *self.machine.commits.lock().unwrap() = Some(CommitsRead::Commits(commits));
     }
 
-    /// A ticket whose branch was merged but whose branch and worktree could not be cleaned up.
-    async fn merged_but_linked(&self) -> String {
+    /// A ticket for `target` that was merged while its branch and worktree stayed.
+    async fn merged_but_linked(&self, target: &str) -> String {
         *self.git.deletion.lock().unwrap() = Some(BranchDeletion::Kept(String::from(
             "branch b stays: it has new commits since the merge",
         )));
-        let key = self.finished_ticket().await;
+        self.enable().await;
+        let key = self.ready("Targeted", &["auto"]).await;
+        self.tickets
+            .update(
+                &key,
+                &TicketPatch {
+                    target_branch: Some(Some(target.to_owned())),
+                    ..TicketPatch::default()
+                },
+                &self.person,
+                self.record(&key).await.version,
+                FORCE,
+            )
+            .await
+            .unwrap();
         self.dispatcher.pass.run().await;
+        self.agent_changes(&key, "done", None).await;
+        self.finish_run(&key).await;
+        *self.git.created.lock().unwrap() = Some(format!("origin/{target}"));
+        let report = self.dispatcher.pass.run().await;
+        assert_eq!(report.merged, vec![key.clone()], "{report:?}");
         assert!(self.record(&key).await.branch.is_some());
         key
     }
@@ -10520,7 +10539,7 @@ async fn once_the_links_are_gone_the_commits_come_from_the_merge_commit_of_the_n
             root: ROOT.to_owned(),
             range: CommitRange::Merged {
                 commit: String::from("abc1234"),
-                branch: None,
+                kept: None,
             },
         }]
     );
@@ -10529,8 +10548,8 @@ async fn once_the_links_are_gone_the_commits_come_from_the_merge_commit_of_the_n
 #[tokio::test]
 async fn a_merged_ticket_that_keeps_its_links_reads_the_merge_and_what_its_branch_gained_since() {
     let f = fixture().await;
-    let key = f.merged_but_linked().await;
-    let branch = f.record(&key).await.branch.unwrap();
+    let key = f.merged_but_linked("release/1").await;
+    let name = f.record(&key).await.branch.unwrap();
     f.git_lists(&["Landed"]);
     f.reviews.commits(&key).await.unwrap();
     let asked = f.commits_asked();
@@ -10539,7 +10558,10 @@ async fn a_merged_ticket_that_keeps_its_links_reads_the_merge_and_what_its_branc
         asked[0].range,
         CommitRange::Merged {
             commit: String::from("abc1234"),
-            branch: Some(branch),
+            kept: Some(KeptBranch {
+                name,
+                target: Some(String::from("release/1")),
+            }),
         }
     );
 }

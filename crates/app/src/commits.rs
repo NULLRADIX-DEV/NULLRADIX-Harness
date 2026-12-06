@@ -25,11 +25,19 @@ pub enum CommitRange {
         branch: String,
         target: Option<String>,
     },
-    /// What a merge brought in, and what a branch that still exists gained after it.
+    /// What a merge brought in and its kept branch gained; a squash lists the branch, not itself.
     Merged {
         commit: String,
-        branch: Option<String>,
+        kept: Option<KeptBranch>,
     },
+}
+
+/// A branch the merge kept; unlike legacy, which read the merge alone, its newer commits count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptBranch {
+    pub name: String,
+    /// The branch the ticket merges into; what it holds is no news of the branch.
+    pub target: Option<String>,
 }
 
 /// Where a runner finds the commits: its main checkout and the range.
@@ -53,7 +61,7 @@ pub enum CommitsStatus {
     Ok,
     /// There is nothing to read: no branch, no merged commit or no checkout.
     Unavailable,
-    /// Git could not read the commits.
+    /// Git could not read the commits or a name looks like an option; legacy: unavailable.
     Failed,
 }
 

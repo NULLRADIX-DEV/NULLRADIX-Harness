@@ -9,7 +9,8 @@ use nullradix_domain::{
 };
 
 use crate::commits::{
-    BranchCommitsView, CommitRange, CommitRequest, CommitsRead, NO_BRANCH_NO_COMMIT, is_commit_id,
+    BranchCommitsView, CommitRange, CommitRequest, CommitsRead, KeptBranch, NO_BRANCH_NO_COMMIT,
+    is_commit_id,
 };
 use crate::dispatch::merge_jobs::MergeJobRepository;
 use crate::repositories::RunnerService;
@@ -247,23 +248,32 @@ struct Merged {
 const NO_CHECKOUT: &str = "the repository has no checkout on its runner";
 const NOT_A_COMMIT: &str = "the merged commit of the ticket is not a commit id";
 
-/// The branch since its target, once both names are fit for git.
-fn branch_range(request: &ReviewRequest) -> Result<CommitRange, AppError> {
+/// The branch and its target, once both names are fit for git.
+fn checked_branch(request: &ReviewRequest) -> Result<KeptBranch, AppError> {
     check_branch(&request.branch)?;
     if let Some(target) = &request.target {
         check_branch(target)?;
     }
-    Ok(CommitRange::Branch {
-        branch: request.branch.clone(),
+    Ok(KeptBranch {
+        name: request.branch.clone(),
         target: request.target.clone(),
     })
 }
 
+/// The branch since its target.
+fn branch_range(request: &ReviewRequest) -> Result<CommitRange, AppError> {
+    let KeptBranch { name, target } = checked_branch(request)?;
+    Ok(CommitRange::Branch {
+        branch: name,
+        target,
+    })
+}
+
 /// What the merge brought in; none when the stored commit is no commit id.
-fn merged_range(merged: &Merged, branch: Option<String>) -> Option<CommitRange> {
+fn merged_range(merged: &Merged, kept: Option<KeptBranch>) -> Option<CommitRange> {
     is_commit_id(&merged.commit).then(|| CommitRange::Merged {
         commit: merged.commit.clone(),
-        branch,
+        kept,
     })
 }
 
@@ -429,6 +439,7 @@ impl ReviewService {
         }
     }
 
+    /// A worktree started after the merge reads its own branch; legacy read the old merge.
     async fn read_commits(&self, ticket: &TicketRecord) -> Result<BranchCommitsView, AppError> {
         let merged = self.merged(ticket).await?;
         let (runner, request) = match self.find(ticket).await? {
@@ -437,8 +448,7 @@ impl ReviewService {
                 let range = match merged.filter(|merged| merged.worktree == worktree.id()) {
                     Some(merged) => {
                         // a kept branch may have gained commits after the merge
-                        check_branch(&place.request.branch)?;
-                        merged_range(&merged, Some(place.request.branch.clone()))
+                        merged_range(&merged, Some(checked_branch(&place.request)?))
                     }
                     None => Some(branch_range(&place.request)?),
                 };
