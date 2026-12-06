@@ -61,6 +61,11 @@ export function unwrapEmpty(result: FetchResult<unknown>): void {
   unwrap(result);
 }
 
+// The daemon refused a change made on an older version.
+export function isVersionConflict(error: unknown): error is ApiProblemError {
+  return error instanceof ApiProblemError && error.code === 'version-conflict';
+}
+
 export function isUnauthorized(error: unknown): error is ApiProblemError {
   return error instanceof ApiProblemError && error.status === 401;
 }

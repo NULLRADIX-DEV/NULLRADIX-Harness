@@ -1,0 +1,59 @@
+import type { ReactNode } from 'react';
+import { Button } from './Button';
+import './conflictChoice.css';
+
+// A save met a newer version: load it, or keep the change once the newer version is here.
+export function ConflictChoice({
+  label,
+  message,
+  reloadLabel,
+  busy,
+  loaded,
+  autoFocus = false,
+  onReload,
+  onKeep,
+}: {
+  label: string;
+  message: ReactNode;
+  reloadLabel: string;
+  busy: boolean;
+  loaded: boolean;
+  // Puts the focus on the reload button when the choice opens.
+  autoFocus?: boolean;
+  onReload: () => void;
+  onKeep: () => void;
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label={label}
+      className="conflict-choice"
+      onKeyDown={(event) => {
+        // an Escape in the choice must not close what holds it
+        if (event.key === 'Escape') event.stopPropagation();
+      }}
+    >
+      <p>{message}</p>
+      {!loaded && (
+        <p className="muted" role="status">
+          Waiting for the newer version...
+        </p>
+      )}
+      <div className="conflict-choice-actions">
+        <Button
+          type="button"
+          variant="primary"
+          className="small"
+          autoFocus={autoFocus}
+          disabled={busy}
+          onClick={onReload}
+        >
+          {reloadLabel}
+        </Button>
+        <Button type="button" className="small" disabled={busy || !loaded} onClick={onKeep}>
+          Keep mine
+        </Button>
+      </div>
+    </div>
+  );
+}

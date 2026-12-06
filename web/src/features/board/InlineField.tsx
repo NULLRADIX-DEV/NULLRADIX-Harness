@@ -1,7 +1,9 @@
 import { useId, type KeyboardEvent } from 'react';
 import { Combobox } from '../../shared/ui/Combobox';
 import type { Choices } from '../knownValues/queries';
-import { useDraft, useInlineDirty } from './useDraft';
+import type { TicketChange } from '../tickets/queries';
+import type { TicketActions } from './useTicketActions';
+import { useDraft, useInlineDirty, useResolved } from './useDraft';
 
 function trimmed(text: string): string {
   return text.trim();
@@ -12,20 +14,19 @@ export function InlineField({
   label,
   value,
   placeholder,
-  busy,
+  actions,
   wide = false,
   readOnly = false,
   hint,
   normalize = trimmed,
   choices,
   separator,
-  onSave,
-  onConflict,
+  change,
 }: {
   label: string;
   value: string;
   placeholder: string;
-  busy: boolean;
+  actions: TicketActions;
   wide?: boolean;
   readOnly?: boolean;
   // Shown on hover, e.g. why the field is read only.
@@ -34,28 +35,31 @@ export function InlineField({
   // Known values offered while typing; a field holding a list also names its separator.
   choices?: Choices | undefined;
   separator?: string;
-  onSave: (text: string) => void;
-  onConflict: (label: string) => void;
+  // The change that saves `text` as the value of this field.
+  change: (text: string) => TicketChange;
 }) {
-  const { draft, setDraft, behind, acknowledge } = useDraft(value, normalize);
+  const { draft, setDraft, behind, reset } = useDraft(value, normalize);
   const labelId = useId();
   const dirty = !readOnly && normalize(draft) !== normalize(value);
   useInlineDirty(dirty);
+  useResolved(actions.resolved, Object.keys(change(value)), (outcome) => {
+    if (outcome === 'reloaded') reset();
+  });
 
   function commit() {
-    if (busy || !dirty) return;
-    if (behind) {
-      acknowledge();
-      onConflict(label);
-      return;
-    }
-    onSave(draft);
+    if (!dirty) return;
+    if (behind) actions.conflict(change(draft));
+    else void actions.save(change(draft));
+  }
+
+  function onBlur() {
+    if (!actions.busy) commit();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    commit();
+    if (!actions.saving) commit();
   }
 
   return (
@@ -71,7 +75,7 @@ export function InlineField({
           onChange={(event) => {
             setDraft(event.target.value);
           }}
-          onBlur={commit}
+          onBlur={onBlur}
           onKeyDown={onKeyDown}
         />
       ) : (
@@ -85,7 +89,7 @@ export function InlineField({
           readOnly={readOnly}
           title={hint}
           onChange={setDraft}
-          onBlur={commit}
+          onBlur={onBlur}
           onKeyDown={onKeyDown}
         />
       )}

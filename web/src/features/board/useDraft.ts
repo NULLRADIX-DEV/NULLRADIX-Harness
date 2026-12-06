@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
+import type { Resolved } from './conflict';
 
 // Inline fields save on blur. They are tracked separately from drafts that need an explicit save.
 export const InlineDraftContext = createContext<(reporter: string, dirty: boolean) => void>(
@@ -25,7 +26,8 @@ export interface Draft {
   setDraft: (draft: string) => void;
   // The user typed and the saved value changed since typing started.
   behind: boolean;
-  acknowledge: () => void;
+  // Drops the draft and shows the saved value.
+  reset: () => void;
 }
 
 // A new saved value replaces the draft unless the user typed something else.
@@ -40,14 +42,26 @@ export function useDraft(value: string, normalize: (text: string) => string = sa
   const setDraft = useCallback((draft: string) => {
     setState((previous) => ({ ...previous, draft }));
   }, []);
-  const acknowledge = useCallback(() => {
-    setState((previous) => ({ ...previous, from: previous.base }));
-  }, []);
+  const reset = useCallback(() => {
+    setState({ base: value, from: value, draft: value });
+  }, [value]);
   const dirty = normalize(current.draft) !== normalize(current.base);
   return {
     draft: current.draft,
     setDraft,
     behind: dirty && normalize(current.base) !== normalize(current.from),
-    acknowledge,
+    reset,
   };
+}
+
+// Calls `apply` once for each conflict the person settled on one of `fields`.
+export function useResolved(
+  resolved: Resolved,
+  fields: readonly string[],
+  apply: (outcome: Resolved['outcome']) => void,
+): void {
+  const [seen, setSeen] = useState(resolved.epoch);
+  if (seen === resolved.epoch) return;
+  setSeen(resolved.epoch);
+  if (fields.some((field) => resolved.fields.includes(field))) apply(resolved.outcome);
 }

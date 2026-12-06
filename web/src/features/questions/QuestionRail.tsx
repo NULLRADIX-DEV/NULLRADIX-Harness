@@ -2,16 +2,17 @@ import { useState, type ReactNode, type SubmitEvent } from 'react';
 import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Link } from 'react-router';
+import { isVersionConflict } from '../../shared/api/errors';
 import { Button } from '../../shared/ui/Button';
 import { Combobox } from '../../shared/ui/Combobox';
+import { ConflictChoice } from '../../shared/ui/ConflictChoice';
 import { CopyCommand } from '../../shared/ui/CopyCommand';
 import { FormError } from '../../shared/ui/FormError';
 import { TICKET_PARAM } from '../board/BoardPage';
 import { useKeyChoices, type Choices } from '../knownValues/queries';
 import { COLUMN_LABELS } from '../tickets/labels';
-import { ConflictChoice } from './ConflictChoice';
 import type { OriginKind } from './filter';
-import { isConflict, questionProblem } from './messages';
+import { questionProblem } from './messages';
 import { useSetQuestionDependencies, useSetQuestionTickets, type QuestionDetail } from './queries';
 
 const QUESTION_KEY = /^[A-Za-z][A-Za-z0-9]*-Q\d+$/;
@@ -161,11 +162,12 @@ export function QuestionRail({
 
   // the error of one list, or the choice when a newer version met it
   function outcome(target: Target, error: unknown, reset: () => void): ReactNode {
-    if (pending?.target === target && isConflict(error)) {
+    if (pending?.target === target && isVersionConflict(error)) {
       return (
         <ConflictChoice
-          questionKey={question.key}
-          pending={PENDING_LABELS[target]}
+          label="Save conflict"
+          message={`${question.key} changed in the meantime, for example by a new research. ${PENDING_LABELS[target]} is not saved yet.`}
+          reloadLabel="Reload"
           busy={busy}
           loaded={question.version !== pending.version}
           onReload={() => {

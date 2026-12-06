@@ -1,12 +1,13 @@
 import { useId, useState, type SubmitEvent } from 'react';
+import { isVersionConflict } from '../../shared/api/errors';
 import { Button } from '../../shared/ui/Button';
+import { ConflictChoice } from '../../shared/ui/ConflictChoice';
 import { FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
 import { Combobox } from '../../shared/ui/Combobox';
 import { useQuestionTagChoices } from '../knownValues/queries';
 import { splitList } from '../tickets/labels';
-import { ConflictChoice } from './ConflictChoice';
-import { isConflict, problemField, questionProblem } from './messages';
+import { problemField, questionProblem } from './messages';
 import { useUpdateQuestion, type Question, type QuestionDetail } from './queries';
 
 const FIELDS: readonly string[] = ['title', 'description', 'occasion', 'tags'];
@@ -55,7 +56,7 @@ export function QuestionEditForm({
   }));
   const [fields, setFields] = useState(opened.fields);
   const update = useUpdateQuestion();
-  const conflict = isConflict(update.error);
+  const conflict = isVersionConflict(update.error);
   const error = conflict ? null : questionProblem(update.error, 'Could not save the question.');
   const field = problemField(update.error);
 
@@ -146,8 +147,9 @@ export function QuestionEditForm({
       {elsewhere && <FormError message={error} />}
       {conflict ? (
         <ConflictChoice
-          questionKey={question.key}
-          pending="Your edit"
+          label="Save conflict"
+          message={`${question.key} changed in the meantime, for example by a new research. Your edit is not saved yet.`}
+          reloadLabel="Reload"
           busy={update.isPending}
           loaded={question.version !== opened.version}
           onReload={reload}

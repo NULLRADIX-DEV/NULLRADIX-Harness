@@ -38,7 +38,3 @@ export function questionProblem(error: unknown, fallback: string): string | null
 export function problemField(error: unknown): string | null {
   return error instanceof ApiProblemError ? (error.fields[0]?.field ?? null) : null;
 }
-
-export function isConflict(error: unknown): boolean {
-  return error instanceof ApiProblemError && error.code === 'version-conflict';
-}

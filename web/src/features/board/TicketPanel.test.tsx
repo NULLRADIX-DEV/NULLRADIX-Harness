@@ -86,10 +86,6 @@ async function changeElsewhere(fake: ReturnType<typeof server>, change: Partial<
   await screen.findByText(/Version 2/);
 }
 
-function fieldConflict(label: string): string {
-  return `${label} changed in the meantime. Your text is kept; save again to replace it.`;
-}
-
 describe('TicketPanel', () => {
   it('opens a ticket from its card with fields, tabs and history', async () => {
     server();
@@ -645,32 +641,6 @@ describe('TicketPanel', () => {
     );
   });
 
-  it('reports a version conflict, refetches and saves on retry', async () => {
-    const fake = server();
-    const { api } = fake;
-    renderApp('/board');
-    const panel = await openTicket();
-    fake.bumpElsewhere(KEY, { description: 'Changed elsewhere' });
-    const reads = () => api.requests(`GET ${BASE}`).length;
-    const before = reads();
-
-    const title = panel.getByRole('textbox', { name: 'Title' });
-    await userEvent.clear(title);
-    await userEvent.type(title, 'Mine{Enter}');
-
-    expect(await panel.findByRole('alert')).toHaveTextContent(CONFLICT_MESSAGE);
-    await waitFor(() => {
-      expect(reads()).toBeGreaterThan(before);
-    });
-    expect(await panel.findByText('Changed elsewhere')).toBeInTheDocument();
-    expect(title).toHaveValue('Mine');
-
-    await userEvent.type(title, '{Enter}');
-    expect(await panel.findByText(/Version 3/)).toBeInTheDocument();
-    expect(panel.queryByRole('alert')).not.toBeInTheDocument();
-    expect(await lastBody(api.requests(`PATCH ${BASE}`))).toEqual({ title: 'Mine', version: 2 });
-  });
-
   it('edits the description in its tab', async () => {
     const { api } = server();
     renderApp('/board');
@@ -928,30 +898,6 @@ describe('TicketPanel', () => {
     });
   });
 
-  it('keeps a title typed over a change elsewhere and replaces it on the second save', async () => {
-    const fake = server();
-    renderApp('/board');
-    const panel = await openTicket();
-    const title = panel.getByRole('textbox', { name: 'Title' });
-    await userEvent.clear(title);
-    await userEvent.type(title, 'Mine');
-    await changeElsewhere(fake, { title: 'Theirs' });
-    expect(title).toHaveValue('Mine');
-
-    await userEvent.type(title, '{Enter}');
-    expect(await panel.findByRole('alert')).toHaveTextContent(fieldConflict('Title'));
-    expect(fake.api.requests(`PATCH ${BASE}`)).toHaveLength(0);
-    expect(title).toHaveValue('Mine');
-
-    await userEvent.type(title, '{Enter}');
-    expect(await panel.findByText(/Version 3/)).toBeInTheDocument();
-    expect(panel.queryByRole('alert')).not.toBeInTheDocument();
-    expect(await lastBody(fake.api.requests(`PATCH ${BASE}`))).toEqual({
-      title: 'Mine',
-      version: 2,
-    });
-  });
-
   it('saves a field when only another field changed elsewhere', async () => {
     const fake = server();
     renderApp('/board');
@@ -963,29 +909,6 @@ describe('TicketPanel', () => {
     expect(await panel.findByText(/Version 3/)).toBeInTheDocument();
     expect(await lastBody(fake.api.requests(`PATCH ${BASE}`))).toEqual({
       assignee: 'Ann',
-      version: 2,
-    });
-  });
-
-  it('keeps a description typed over a change elsewhere', async () => {
-    const fake = server();
-    renderApp('/board');
-    const panel = await openTicket();
-    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
-    const editor = await panel.findByRole('textbox', { name: 'Description' });
-    await userEvent.clear(editor);
-    await userEvent.type(editor, 'Mine');
-    await changeElsewhere(fake, { description: 'Theirs' });
-
-    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
-    expect(await panel.findByRole('alert')).toHaveTextContent(fieldConflict('Description'));
-    expect(fake.api.requests(`PATCH ${BASE}`)).toHaveLength(0);
-    expect(editor).toHaveValue('Mine');
-
-    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
-    expect(await panel.findByText('Mine')).toBeInTheDocument();
-    expect(await lastBody(fake.api.requests(`PATCH ${BASE}`))).toEqual({
-      description: 'Mine',
       version: 2,
     });
   });

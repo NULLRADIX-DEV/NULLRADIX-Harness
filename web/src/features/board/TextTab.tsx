@@ -6,6 +6,7 @@ import { MarkdownEditor, MarkdownView, MermaidBlock } from '../markdown/lazy';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { useUnsavedChanges } from '../settings/unsaved';
+import { useResolved } from './useDraft';
 
 export type TextField = 'description' | 'acceptance' | 'plan' | 'handbook' | 'diagram';
 
@@ -33,6 +34,10 @@ export function TextTab({
   const [uploads, setUploads] = useState(0);
   const text = ticket[field];
   useUnsavedChanges(edit !== null && edit.draft !== text);
+  // either choice leaves the editor with the saved text
+  useResolved(actions.resolved, [field], () => {
+    setEdit(null);
+  });
   const diagram = field === 'diagram';
   const title = `${ticket.key} ${label}`;
   // the board already holds this list; it only feeds the suggestions after `#`
@@ -42,15 +47,11 @@ export function TextTab({
   });
 
   async function save() {
-    if (edit === null || actions.busy || uploads > 0) return;
-    if (edit.draft !== text && text !== edit.from) {
-      setEdit({ ...edit, from: text });
-      actions.conflict(label);
-      return;
-    }
+    if (edit === null || actions.saving || uploads > 0) return;
     const change: Partial<Record<TextField, string>> = {};
     change[field] = edit.draft;
-    if (await actions.save(change)) setEdit(null);
+    if (edit.draft !== text && text !== edit.from) actions.conflict(change);
+    else if (await actions.save(change)) setEdit(null);
   }
 
   function tick(next: string) {

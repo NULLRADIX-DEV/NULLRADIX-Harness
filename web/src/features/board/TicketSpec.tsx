@@ -26,7 +26,6 @@ const LOCKED = (separator: string) =>
 
 // The spec a ticket comes from and the areas it touches, uses and delivers.
 export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: TicketActions }) {
-  const { busy } = actions;
   const specs = useBoardChoices(ticket.projectId, ticket.boardId, 'specs');
   return (
     <>
@@ -34,18 +33,16 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
         label="Spec"
         value={ticket.spec ?? ''}
         placeholder="e.g. 001-login"
-        busy={busy}
+        actions={actions}
         choices={specs}
-        onConflict={actions.conflict}
-        onSave={(text) => void actions.save({ spec: orNull(text) })}
+        change={(text) => ({ spec: orNull(text) })}
       />
       <InlineField
         label="Spec task"
         value={ticket.specTask ?? ''}
         placeholder="e.g. T012"
-        busy={busy}
-        onConflict={actions.conflict}
-        onSave={(text) => void actions.save({ specTask: orNull(text) })}
+        actions={actions}
+        change={(text) => ({ specTask: orNull(text) })}
       />
       <InlineField
         label="Touches"
@@ -57,11 +54,10 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
             : 'Tickets whose paths overlap get their own worktrees'
         }
         readOnly={holds(ticket.touches, ',')}
-        busy={busy}
+        actions={actions}
         wide
         normalize={PATHS}
-        onConflict={actions.conflict}
-        onSave={(text) => void actions.save({ touches: splitList(text) })}
+        change={(text) => ({ touches: splitList(text) })}
       />
       <InlineField
         label="Consumes"
@@ -69,11 +65,10 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
         placeholder="interfaces, semicolon separated"
         hint={holds(ticket.consumes, ';') ? LOCKED(';') : undefined}
         readOnly={holds(ticket.consumes, ';')}
-        busy={busy}
+        actions={actions}
         wide
         normalize={INTERFACES}
-        onConflict={actions.conflict}
-        onSave={(text) => void actions.save({ consumes: splitList(text, ';') })}
+        change={(text) => ({ consumes: splitList(text, ';') })}
       />
       <InlineField
         label="Produces"
@@ -81,11 +76,10 @@ export function TicketSpec({ ticket, actions }: { ticket: Ticket; actions: Ticke
         placeholder="interfaces, semicolon separated"
         hint={holds(ticket.produces, ';') ? LOCKED(';') : undefined}
         readOnly={holds(ticket.produces, ';')}
-        busy={busy}
+        actions={actions}
         wide
         normalize={INTERFACES}
-        onConflict={actions.conflict}
-        onSave={(text) => void actions.save({ produces: splitList(text, ';') })}
+        change={(text) => ({ produces: splitList(text, ';') })}
       />
     </>
   );

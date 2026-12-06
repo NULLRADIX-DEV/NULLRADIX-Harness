@@ -7,18 +7,10 @@ export const CONFLICT_MESSAGE =
   'This ticket changed in the meantime. It is up to date now; check it and try again.';
 export const STEP_CONFLICT_MESSAGE =
   'This step changed in the meantime. The steps are up to date now.';
+export const RESOLVE_FIRST = 'Resolve the conflict first.';
 export const GONE_MESSAGE = 'This ticket no longer exists.';
 export const DEPENDENCY_OPEN_MESSAGE =
   'An open dependency holds this ticket back; finish it first.';
-
-// The saved value of a field changed while the user typed over it.
-export class FieldConflict {
-  readonly label: string;
-
-  constructor(label: string) {
-    this.label = label;
-  }
-}
 
 // Refusals of a planning, by the Plan button and by a move into In planning.
 export const PLANNING_MESSAGES: ProblemMessages = {
@@ -69,9 +61,6 @@ export function ticketProblem(
   error: unknown,
   ticket: Pick<Ticket, 'key' | 'dependsOpen'>,
 ): string | null {
-  if (error instanceof FieldConflict) {
-    return `${error.label} changed in the meantime. Your text is kept; save again to replace it.`;
-  }
   if (error instanceof ApiProblemError && START_FAILED.has(error.code)) {
     return `The run could not start: ${error.detail}`;
   }
