@@ -67,14 +67,19 @@ export function writeCodeRoute(
   return next;
 }
 
+// Choosing a folder or a symbol is a step the back button undoes; typing, tabs and filters are not.
+export function isStep(change: Partial<CodeRoute>): boolean {
+  // another repository clears the folder and symbol of the one before without choosing any
+  if ('repository' in change) return false;
+  return 'path' in change || 'symbol' in change;
+}
+
 export function useCodeRoute(): CodeRouteControl {
   const [params, setParams] = useSearchParams();
   const route = useMemo(() => readCodeRoute(params), [params]);
   const set = useCallback(
     (change: Partial<CodeRoute>) => {
-      // choosing a folder or a symbol is a step the back button undoes; typing and tabs are not
-      const step = 'path' in change || 'symbol' in change;
-      setParams((prev) => writeCodeRoute(prev, change), { replace: !step });
+      setParams((prev) => writeCodeRoute(prev, change), { replace: !isStep(change) });
     },
     [setParams],
   );

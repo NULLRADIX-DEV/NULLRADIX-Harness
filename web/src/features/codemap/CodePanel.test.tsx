@@ -269,6 +269,8 @@ describe('the code map state', () => {
     expect(await screen.findByText('span')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(search(router).get('repo')).toBe('bridges');
+    // a switch is a filter of the view: it takes the place of the address before
+    expect(router.state.historyAction).toBe('REPLACE');
     expect(search(router).has('cs')).toBe(false);
     expect(search(router).has('cq')).toBe(false);
     // the repository is read once: its map did not change, so nothing is read again

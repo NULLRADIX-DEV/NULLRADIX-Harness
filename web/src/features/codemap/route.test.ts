@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readCodeRoute, writeCodeRoute } from './route';
+import { isStep, readCodeRoute, writeCodeRoute } from './route';
 
 describe('readCodeRoute', () => {
   it('reads every field of the code view from the address', () => {
@@ -60,5 +60,16 @@ describe('writeCodeRoute', () => {
 
   it('writes the folders as a tab of its own now that the map comes first', () => {
     expect(writeCodeRoute(new URLSearchParams(), { tab: 'modules' }).get('ct')).toBe('modules');
+  });
+});
+
+describe('isStep', () => {
+  it('counts choosing a folder or a symbol as a step and a repository switch as none', () => {
+    expect(isStep({ path: 'src' })).toBe(true);
+    expect(isStep({ symbol: 'src/a.rs:4', pick: '3' })).toBe(true);
+    expect(isStep({ tab: 'outline', path: 'src' })).toBe(true);
+    expect(isStep({ query: 'run' })).toBe(false);
+    expect(isStep({ tab: 'search' })).toBe(false);
+    expect(isStep({ repository: 'bridges', path: '', symbol: '', query: '' })).toBe(false);
   });
 });
