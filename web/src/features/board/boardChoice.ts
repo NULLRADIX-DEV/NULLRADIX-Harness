@@ -33,17 +33,62 @@ export function pickBoard(boards: readonly Board[], choice: string | null): Boar
   return boards.find((board) => board.id === choice) ?? boards[0];
 }
 
-export interface ProjectBoards {
-  projectKey: string;
-  boards: Board[];
+export interface ChoiceProject {
+  key: string;
+  name: string;
 }
 
-export function groupByProject(boards: readonly Board[]): ProjectBoards[] {
-  const groups: ProjectBoards[] = [];
+export interface ProjectMatch {
+  project: ChoiceProject;
+  // The boards the query leaves.
+  boards: Board[];
+  // All boards the project has.
+  total: number;
+}
+
+// The known projects in their order, then any project only a board names, which goes by its key.
+export function choiceProjects(
+  known: readonly ChoiceProject[],
+  boards: readonly Board[],
+): ChoiceProject[] {
+  const projects = known.map(({ key, name }) => ({ key, name }));
+  const seen = new Set(projects.map((project) => project.key));
   for (const board of boards) {
-    const group = groups.find((entry) => entry.projectKey === board.projectKey);
-    if (group) group.boards.push(board);
-    else groups.push({ projectKey: board.projectKey, boards: [board] });
+    if (seen.has(board.projectKey)) continue;
+    seen.add(board.projectKey);
+    projects.push({ key: board.projectKey, name: board.projectKey });
   }
-  return groups;
+  return projects;
+}
+
+function boardsByProject(boards: readonly Board[]): Map<string, Board[]> {
+  const byKey = new Map<string, Board[]>();
+  for (const board of boards) {
+    const own = byKey.get(board.projectKey);
+    if (own) own.push(board);
+    else byKey.set(board.projectKey, [board]);
+  }
+  return byKey;
+}
+
+// A project matching by key or name keeps all boards; else the boards matching by name or owner.
+export function matchBoards(
+  projects: readonly ChoiceProject[],
+  boards: readonly Board[],
+  query: string,
+): ProjectMatch[] {
+  const needle = query.trim().toLowerCase();
+  const byKey = boardsByProject(boards);
+  const holds = (text: string) => text.toLowerCase().includes(needle);
+  const matches: ProjectMatch[] = [];
+  for (const project of projects) {
+    const own = byKey.get(project.key) ?? [];
+    if (needle === '' || holds(project.key) || holds(project.name)) {
+      matches.push({ project, boards: own, total: own.length });
+      continue;
+    }
+    const hits = own.filter((board) => holds(board.name) || holds(board.ownerName));
+    if (hits.length > 0) matches.push({ project, boards: hits, total: own.length });
+  }
+  return matches;
 }

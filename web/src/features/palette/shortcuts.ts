@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { isModalOpen } from '../../shared/ui/Dialog';
+import { POPOVER_CLASS } from '../../shared/ui/popover';
 
 export type ShortcutGroup = 'General' | 'Go to' | 'Ticket panel' | 'Board' | 'Inbox';
 
@@ -41,11 +42,13 @@ const TEXT_FIELDS =
   'textarea, select, input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="range"], [type="color"]), [contenteditable]:not([contenteditable="false"])';
 const POPUPS =
   '[role="listbox"], [role="menu"], [role="combobox"], [role="option"], [role="menuitem"]';
+// A popover surface takes its own keys, also on its buttons.
+const POPOVER = `.${POPOVER_CLASS}`;
 const ACTIVATES = 'a[href], button, summary, [role="button"], [role="link"]';
 
 function blocked(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof Element)) return false;
-  if (target.closest(TEXT_FIELDS) || target.closest(POPUPS)) return true;
+  if (target.closest(TEXT_FIELDS) || target.closest(POPUPS) || target.closest(POPOVER)) return true;
   // Enter already acts on a focused link or button
   return key === 'enter' && target.closest(ACTIVATES) !== null;
 }

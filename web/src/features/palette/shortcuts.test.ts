@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POPOVER_CLASS } from '../../shared/ui/popover';
 import { SEQUENCE_MS, ShortcutRegistry } from './shortcuts';
 
 function press(registry: ShortcutRegistry, key: string, init: KeyboardEventInit = {}) {
@@ -89,6 +90,24 @@ describe('ShortcutRegistry', () => {
     expect(run).not.toHaveBeenCalled();
     expect(pressIn(registry, document.createElement('button'), 'c').defaultPrevented).toBe(true);
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the keys on the buttons of a popover to the popover', () => {
+    const registry = new ShortcutRegistry();
+    const run = vi.fn();
+    registry.register({ keys: 'c', label: 'New', group: 'General', run });
+    const surface = document.createElement('div');
+    surface.className = POPOVER_CLASS;
+    const item = document.createElement('button');
+    surface.append(item);
+    expect(pressIn(registry, surface, 'c').defaultPrevented).toBe(false);
+    document.body.append(surface);
+    const event = new KeyboardEvent('keydown', { key: 'c', cancelable: true });
+    Object.defineProperty(event, 'target', { value: item });
+    registry.handle(event);
+    surface.remove();
+    expect(event.defaultPrevented).toBe(false);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('ignores keys held with Ctrl, Cmd or Alt but not Shift', () => {

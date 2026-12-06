@@ -718,6 +718,20 @@ describe('TicketPanel', () => {
     expect(panel.getByRole('combobox', { name: 'Priority' })).toHaveTextContent('Urgent');
   });
 
+  it('stays open while the board switcher popover is used', async () => {
+    server();
+    renderApp('/board');
+    await openTicket();
+    act(() => {
+      screen.getByRole('button', { name: 'Board' }).focus();
+    });
+    await userEvent.keyboard('{Enter}');
+    const popover = await screen.findByRole('dialog', { name: 'Choose board' });
+    await userEvent.click(within(popover).getByText('Projects'));
+    await userEvent.click(within(popover).getByRole('searchbox'));
+    expect(screen.getByRole('dialog', { name: `Ticket ${KEY}` })).toBeInTheDocument();
+  });
+
   it('moves the card on the answer to the move, before the cards come again', async () => {
     const { api } = server();
     renderApp('/board');

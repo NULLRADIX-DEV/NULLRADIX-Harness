@@ -108,7 +108,7 @@ test('a theme replaces the shell and the dashboard, and safe mode brings the app
   const night = page.getByLabel('Night board');
   await expect(night.locator('option:checked')).toHaveText('ARC / Main');
   await night.selectOption({ label: 'ARC / Side' });
-  await expect(shell.getByRole('combobox', { name: 'Board', exact: true })).toHaveText('Side');
+  await expect(shell.getByRole('button', { name: 'Board', exact: true })).toHaveText('ARC / Side');
   await page.reload();
   await expect(page.getByLabel('Night board').locator('option:checked')).toHaveText('ARC / Side');
 

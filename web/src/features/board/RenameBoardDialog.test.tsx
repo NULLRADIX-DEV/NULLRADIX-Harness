@@ -32,7 +32,7 @@ describe('RenameBoardDialog', () => {
     const [request] = server.api.requests(RENAME);
     expect(await request?.clone().json()).toEqual({ name: 'Roadmap', version: 1 });
     expect(await screen.findByText('Board renamed to Roadmap.')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Roadmap');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Roadmap');
   });
 
   it('offers no rename while the name is empty or unchanged', async () => {

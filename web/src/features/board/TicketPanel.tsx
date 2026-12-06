@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { ConflictChoice } from '../../shared/ui/ConflictChoice';
 import { FormError } from '../../shared/ui/FormError';
+import { inPopover } from '../../shared/ui/popover';
 import { inSelectList } from '../../shared/ui/Select';
 import { inToast, useToast } from '../../shared/ui/Toast';
 import { LeaveDialog } from '../settings/LeaveDialog';
@@ -520,6 +521,7 @@ export function TicketPanel({
       !event.composedPath().includes(node) &&
       !isModalOpen() &&
       !inSelectList(event) &&
+      !inPopover(event) &&
       !inToast(event);
     const press = (event: PointerEvent) => {
       pressedOutside = event.isPrimary && event.button === 0 && outside(event);
