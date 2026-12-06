@@ -6,7 +6,7 @@
     reason = "integration tests fail loudly"
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,8 +15,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::code_map::{
-    CodeIndexRepository, CodeMapParts, CodeMapService, CodeSource, ExtractorVersions, HeadState,
-    IndexOutcome, IndexReport, SourceError, SourceFile, SourceScan, StoredFile,
+    CodeIndexRepository, CodeMapParts, CodeMapService, CodeSource, ExtractorVersions, FORGET_BATCH,
+    HeadState, IndexOutcome, IndexReport, SourceError, SourceFile, SourceScan, StoredFile,
 };
 use nullradix_app::repositories::{CheckoutRepository, RunnerRepository};
 use nullradix_app::{ChangeSignal, ErrorKind, SystemClock};
@@ -43,6 +43,8 @@ struct ScriptedSource {
     active: AtomicUsize,
     most_active: AtomicUsize,
     failing: Mutex<bool>,
+    /// Paths whose reading fails, as a file another program holds open does.
+    unreadable: Mutex<HashSet<String>>,
     packages: Mutex<Vec<CodePackage>>,
 }
 
@@ -59,6 +61,7 @@ impl ScriptedSource {
             active: AtomicUsize::new(0),
             most_active: AtomicUsize::new(0),
             failing: Mutex::new(false),
+            unreadable: Mutex::new(HashSet::new()),
             packages: Mutex::new(vec![CodePackage {
                 dir: String::new(),
                 name: "arches".to_owned(),
@@ -148,6 +151,12 @@ impl CodeSource for ScriptedSource {
     }
 
     fn read(&self, root: &Path, path: &str) -> Result<Option<Vec<u8>>, SourceError> {
+        if self.unreadable.lock().unwrap().contains(path) {
+            return Err(SourceError {
+                what: path.to_owned(),
+                message: "the file is in use".to_owned(),
+            });
+        }
         let files = self.files.lock().unwrap();
         Ok(files
             .get(&root_text(root))
@@ -201,7 +210,10 @@ async fn harness() -> Harness {
 }
 
 async fn harness_checking(check_every: Duration) -> Harness {
-    let store = Arc::new(Store::in_memory().await.unwrap());
+    harness_over(Arc::new(Store::in_memory().await.unwrap()), check_every).await
+}
+
+async fn harness_over(store: Arc<Store>, check_every: Duration) -> Harness {
     let runner = local_runner(&store).await;
     let (source, entered) = ScriptedSource::new();
     let shutdown = CancellationToken::new();
@@ -529,6 +541,10 @@ struct Flaky {
     fail_finish: Mutex<bool>,
     largest_removal: AtomicUsize,
     matching_threads: Mutex<Vec<std::thread::ThreadId>>,
+    /// The limit of every forgetting call.
+    forgets: Mutex<Vec<u32>>,
+    /// Stops the service once the first batch of files is gone.
+    stop_after_forget: Mutex<Option<CancellationToken>>,
 }
 
 impl Flaky {
@@ -539,6 +555,8 @@ impl Flaky {
             fail_finish: Mutex::new(false),
             largest_removal: AtomicUsize::new(0),
             matching_threads: Mutex::new(Vec::new()),
+            forgets: Mutex::new(Vec::new()),
+            stop_after_forget: Mutex::new(None),
         })
     }
 }
@@ -560,8 +578,13 @@ impl CodeIndexRepository for Flaky {
         self.inner.save(next, expected).await
     }
 
-    async fn forget_files(&self, index: CodeIndexId) -> Result<(), AppError> {
-        self.inner.forget_files(index).await
+    async fn forget_files(&self, index: CodeIndexId, limit: u32) -> Result<u64, AppError> {
+        self.forgets.lock().unwrap().push(limit);
+        let gone = self.inner.forget_files(index, limit).await?;
+        if let Some(stop) = self.stop_after_forget.lock().unwrap().as_ref() {
+            stop.cancel();
+        }
+        Ok(gone)
     }
 
     async fn files(&self, index: CodeIndexId) -> Result<Vec<StoredFile>, AppError> {
@@ -1357,4 +1380,261 @@ async fn python_packages_of_one_name_in_two_services_are_matched_each_within_its
             ))
         );
     }
+}
+
+/// A service over the same store and source, as a restarted daemon builds it.
+fn restarted(h: &mut Harness, extractors: ExtractorVersions) {
+    h.shutdown = CancellationToken::new();
+    h.service = Arc::new(CodeMapService::new(CodeMapParts {
+        indexes: h.store.clone(),
+        checkouts: h.store.clone(),
+        source: h.source.clone(),
+        parser: Arc::new(TreeSitterParser::default()),
+        clock: Arc::new(SystemClock),
+        local: h.runner,
+        shutdown: h.shutdown.clone(),
+        check_every: Duration::from_hours(1),
+        extractors,
+    }));
+}
+
+/// The roots a worker scans at start, up to a fresh repository it always scans.
+async fn scans_at_start(h: &mut Harness) -> Vec<String> {
+    let probe = format!("/work/probe{}", h.source.scans().len());
+    h.source.set(&probe, "src/p.rs", "pub fn p() {}\n");
+    h.repository(&probe[6..], &probe).await;
+    while h.entered.try_recv().is_ok() {}
+    let worker = spawn_worker(h);
+    let mut scans = Vec::new();
+    loop {
+        let root = h.next_scan().await;
+        if root == probe {
+            break;
+        }
+        // probes of earlier starts were stopped midway and are scanned again
+        if !root.starts_with("/work/probe") {
+            scans.push(root);
+        }
+    }
+    h.shutdown.cancel();
+    worker.await.unwrap();
+    scans
+}
+
+async fn move_checkout(database: &Path, to: &str) {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(database)
+        .foreign_keys(true);
+    let mut connection = sqlx::ConnectOptions::connect(&options).await.unwrap();
+    sqlx::query("UPDATE checkouts SET path = ?1, path_key = ?1")
+        .bind(to)
+        .execute(&mut connection)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_restart_with_nothing_moved_skips_the_walk() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    restarted(&mut h, ExtractorVersions::default());
+    assert!(scans_at_start(&mut h).await.is_empty());
+    // the state is remembered; a check sees a move and only a move
+    assert!(!h.service.queue_moved().await.contains(&repository));
+    h.source.move_head(ROOT, "second");
+    assert!(h.service.queue_moved().await.contains(&repository));
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_when_the_checkout_moved_meanwhile() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    h.source.move_head(ROOT, "second");
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Idle));
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_when_an_extractor_or_the_scan_rules_changed() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    let base = ExtractorVersions::default();
+    for bumped in [
+        ExtractorVersions {
+            rust: base.rust + 1,
+            ..base
+        },
+        ExtractorVersions {
+            script: base.script + 1,
+            ..base
+        },
+        ExtractorVersions {
+            csharp: base.csharp + 1,
+            ..base
+        },
+        ExtractorVersions {
+            python: base.python + 1,
+            ..base
+        },
+        ExtractorVersions {
+            scan: base.scan + 1,
+            ..base
+        },
+    ] {
+        restarted(&mut h, bumped);
+        assert_eq!(
+            scans_at_start(&mut h).await,
+            vec![ROOT.to_owned()],
+            "{}",
+            bumped.key()
+        );
+        // the walk stamped the index with the new versions
+        restarted(&mut h, bumped);
+        assert!(scans_at_start(&mut h).await.is_empty(), "{}", bumped.key());
+        assert!(h.service.state(repository).await.unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_while_a_file_could_not_be_read() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.source
+        .unreadable
+        .lock()
+        .unwrap()
+        .insert("src/b.rs".into());
+    let report = h.indexed(repository).await;
+    assert_eq!((report.unreadable, report.counts.files), (1, 1));
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Idle));
+    // the same trouble leaves the index unstamped, and a start that finds it gone repairs it
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
+    h.source.unreadable.lock().unwrap().clear();
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
+    restarted(&mut h, ExtractorVersions::default());
+    assert!(scans_at_start(&mut h).await.is_empty());
+    let index = h.service.state(repository).await.unwrap().unwrap();
+    assert_eq!(index.counts().files, 2);
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_when_the_checkout_moved_during_the_run() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.source.hold_scans();
+    let run = tokio::spawn({
+        let service = h.service.clone();
+        async move { service.index(repository).await.unwrap() }
+    });
+    assert_eq!(h.next_scan().await, ROOT);
+    // a commit lands after the run read the state it stands on
+    h.source.move_head(ROOT, "second");
+    h.source.release_scans();
+    assert!(matches!(run.await.unwrap(), IndexOutcome::Indexed(_)));
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_after_a_failed_run() {
+    let mut h = harness().await;
+    let repository = arches(&h).await;
+    h.indexed(repository).await;
+    *h.source.failing.lock().unwrap() = true;
+    h.service.index(repository).await.unwrap_err();
+    *h.source.failing.lock().unwrap() = false;
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Failed));
+    restarted(&mut h, ExtractorVersions::default());
+    assert_eq!(scans_at_start(&mut h).await, vec![ROOT.to_owned()]);
+}
+
+#[tokio::test]
+async fn a_restart_walks_again_when_the_checkout_lies_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("nullradix.db");
+    let store = Arc::new(Store::open(&database).await.unwrap());
+    let mut h = harness_over(store, Duration::from_hours(1)).await;
+    let repository = arches(&h).await;
+    h.source.set("/work/new", "src/a.rs", A);
+    h.indexed(repository).await;
+    move_checkout(&database, "/work/new").await;
+    restarted(&mut h, ExtractorVersions::default());
+    // the scripted state is the same for every root; only the folder differs
+    assert_eq!(scans_at_start(&mut h).await, vec!["/work/new".to_owned()]);
+    h.store.close().await;
+}
+
+/// Files under `ROOT`, enough for a move to drop them in several parts.
+const MANY: u32 = 250;
+
+async fn many_files(h: &Harness) -> Id<Repository> {
+    for number in 0..MANY {
+        let source = format!("pub fn f{number}() {{}}\n");
+        h.source.set(ROOT, &format!("src/f{number}.rs"), &source);
+    }
+    h.source.set("/work/new", "src/f0.rs", "pub fn f0() {}\n");
+    h.source
+        .set("/work/new", "src/n.rs", "pub fn only_new() {}\n");
+    h.repository("arches", ROOT).await
+}
+
+async fn file_harness(dir: &Path) -> (Harness, std::path::PathBuf) {
+    let database = dir.join("nullradix.db");
+    let store = Arc::new(Store::open(&database).await.unwrap());
+    (harness_over(store, Duration::from_hours(1)).await, database)
+}
+
+#[tokio::test]
+async fn an_index_moved_to_another_folder_drops_its_files_in_bounded_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, database) = file_harness(dir.path()).await;
+    let flaky = with_flaky(&mut h);
+    let repository = many_files(&h).await;
+    assert_eq!(h.indexed(repository).await.counts.files, u64::from(MANY));
+    assert!(flaky.forgets.lock().unwrap().is_empty());
+    move_checkout(&database, "/work/new").await;
+    let report = h.indexed(repository).await;
+    assert_eq!((report.parsed, report.counts.files), (2, 2));
+    let forgets = flaky.forgets.lock().unwrap().clone();
+    assert!(forgets.len() >= 3, "{forgets:?}");
+    assert!(
+        forgets.iter().all(|limit| *limit <= FORGET_BATCH),
+        "{forgets:?}"
+    );
+    h.store.close().await;
+}
+
+#[tokio::test]
+async fn a_stop_while_an_index_is_emptied_leaves_it_unfinished_and_the_next_run_completes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, database) = file_harness(dir.path()).await;
+    let flaky = with_flaky(&mut h);
+    let repository = many_files(&h).await;
+    h.indexed(repository).await;
+    move_checkout(&database, "/work/new").await;
+    *flaky.stop_after_forget.lock().unwrap() = Some(h.shutdown.clone());
+    let error = h.service.index(repository).await.unwrap_err();
+    assert_eq!(error.code(), "code-index-stopped");
+    let index = h.service.state(repository).await.unwrap().unwrap();
+    assert_eq!(index.state(), IndexState::Failed);
+    assert_eq!(index.record().commit, None);
+    assert_eq!(index.record().stamp, None);
+    let left = h.store.counts(index.id()).await.unwrap().files;
+    assert!(left > 0 && left < u64::from(MANY), "{left}");
+    // the next daemon finishes what the stopped one began
+    restarted(&mut h, ExtractorVersions::default());
+    let report = h.indexed(repository).await;
+    assert_eq!(report.counts.files, 2);
+    assert_eq!(h.state_of(repository).await, Some(IndexState::Idle));
+    h.symbol(repository, "arches::n::only_new").await;
+    let query = SymbolQuery::parse("f7", Vec::new(), None).unwrap();
+    let stale = h.service.find_symbols(repository, &query).await.unwrap();
+    assert!(stale.is_empty(), "{stale:?}");
+    h.store.close().await;
 }

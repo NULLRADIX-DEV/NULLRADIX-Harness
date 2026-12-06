@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE code_indexes\n         SET root = ?, indexed_commit = ?, state = ?, last_error = ?, indexed_at = ?,\n             file_count = ?, symbol_count = ?, edge_count = ?, skipped_count = ?,\n             stamp_fingerprint = ?, stamp_extractors = ?, updated_at = ?, version = ?\n         WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "9fa4b84b0646d3528c67b3002ad0cf5dd1dad4b6cd56d5a6c1a71081253ed832"
+}

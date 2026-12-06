@@ -1,6 +1,7 @@
 //! The files of a checkout: what is walked, what is left out and where `HEAD` stands.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -13,7 +14,7 @@ use nullradix_domain::{
     CodeWorkspace, NetworkShares, NpmPackage, crate_ident, script_module,
 };
 
-/// Folders that never hold source worth mapping.
+/// Folders that never hold source worth mapping; a change needs a new `SCAN_RULES_VERSION`.
 const SKIPPED_FOLDERS: [&str; 8] = [
     "node_modules",
     "target",
@@ -39,6 +40,7 @@ const WORKSPACE_ROOTS_MAX: usize = 20;
 const GLOB_STEPS_MAX: usize = 1_000_000;
 /// Bytes at the start of a file that tell whether a tool wrote it.
 const GENERATED_SCAN: usize = 1024;
+// a change needs a new SCAN_RULES_VERSION in the app
 const GENERATED_MARKERS: [&str; 7] = [
     "@generated",
     "auto-generated",
@@ -828,16 +830,6 @@ fn stays_inside(path: &str) -> bool {
         && !path.contains(['\\', ':'])
 }
 
-/// `path` made real, without the `\\?\` of a verbatim path on Windows.
-fn real_local(path: &Path) -> Option<PathBuf> {
-    let real = fs::canonicalize(path).ok()?;
-    let text = real.to_string_lossy().into_owned();
-    match plain_drive_path(&text) {
-        Some(plain) => Some(PathBuf::from(plain)),
-        None => Some(real),
-    }
-}
-
 /// The path of a verbatim `\\?\X:\...` path without its prefix; other verbatim paths stay.
 fn plain_drive_path(text: &str) -> Option<&str> {
     let rest = text.strip_prefix(r"\\?\")?;
@@ -848,14 +840,114 @@ fn plain_drive_path(text: &str) -> Option<&str> {
     drive.then_some(rest)
 }
 
+/// Links followed on the way to one folder before the walk gives up.
+const LINKS_MAX: usize = 40;
+
+/// What making a path real asks of the disk; tests replace it to see what is touched.
+trait Links {
+    /// Where `path` points when it is a link, none for anything else.
+    fn link_target(&self, path: &Path) -> std::io::Result<Option<PathBuf>>;
+    /// `path` made real; only asked for a path without links.
+    fn real(&self, path: &Path) -> std::io::Result<PathBuf>;
+}
+
+struct OnDisk;
+
+impl Links for OnDisk {
+    fn link_target(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
+        if fs::symlink_metadata(path)?.file_type().is_symlink() {
+            return fs::read_link(path).map(Some);
+        }
+        Ok(None)
+    }
+
+    fn real(&self, path: &Path) -> std::io::Result<PathBuf> {
+        fs::canonicalize(path)
+    }
+}
+
+/// One piece of a path, owned: a link target takes the place of the piece it replaces.
+enum Step {
+    Prefix(OsString),
+    Root,
+    Current,
+    Parent,
+    Name(OsString),
+}
+
+fn steps(path: &Path) -> Vec<Step> {
+    path.components()
+        .map(|component| match component {
+            Component::Prefix(prefix) => Step::Prefix(prefix.as_os_str().to_owned()),
+            Component::RootDir => Step::Root,
+            Component::CurDir => Step::Current,
+            Component::ParentDir => Step::Parent,
+            Component::Normal(name) => Step::Name(name.to_owned()),
+        })
+        .collect()
+}
+
+/// A link target in the spelling of a normal path; Windows names a long one `\\?\C:\...`.
+fn local_target(target: PathBuf) -> PathBuf {
+    let text = target.to_string_lossy().into_owned();
+    plain_drive_path(&text).map_or(target, PathBuf::from)
+}
+
 impl FsCodeSource {
     /// A folder a git file names, made real and kept off other machines and devices.
     fn followed(&self, base: &Path, target: &str) -> Option<PathBuf> {
-        if self.shares.refuses(target) {
+        self.followed_on(&OnDisk, base, target)
+    }
+
+    fn followed_on(&self, links: &dyn Links, base: &Path, target: &str) -> Option<PathBuf> {
+        let wanted = base.join(target);
+        if self.shares.refuses(target) || self.shares.refuses(&wanted.to_string_lossy()) {
             return None;
         }
-        let real = real_local(&base.join(target))?;
+        let real = self.without_links(links, &wanted)?;
+        // only this call can tell a mapped network drive, so its answer is checked again
+        let real = local_target(links.real(&real).ok()?);
         (!self.shares.refuses(&real.to_string_lossy())).then_some(real)
+    }
+
+    /// `path` with every link followed by hand, each target checked before it is touched.
+    fn without_links(&self, links: &dyn Links, path: &Path) -> Option<PathBuf> {
+        let mut todo: VecDeque<Step> = steps(path).into();
+        let mut current = PathBuf::new();
+        let mut followed = 0;
+        while let Some(step) = todo.pop_front() {
+            match step {
+                Step::Prefix(prefix) => current = PathBuf::from(prefix),
+                Step::Root => {
+                    let prefix = current.components().next().and_then(|first| match first {
+                        Component::Prefix(prefix) => Some(prefix.as_os_str().to_owned()),
+                        _ => None,
+                    });
+                    current = PathBuf::from(prefix.unwrap_or_default());
+                    current.push(Component::RootDir);
+                }
+                Step::Current => {}
+                Step::Parent => {
+                    current.pop();
+                }
+                Step::Name(name) => {
+                    current.push(name);
+                    let Some(target) = links.link_target(&current).ok()? else {
+                        continue;
+                    };
+                    followed += 1;
+                    let target = local_target(target);
+                    if followed > LINKS_MAX || self.shares.refuses(&target.to_string_lossy()) {
+                        return None;
+                    }
+                    current.pop();
+                    for step in steps(&target).into_iter().rev() {
+                        todo.push_front(step);
+                    }
+                }
+            }
+        }
+        Some(current)
     }
 
     /// The folder the git data of a checkout lives in.
@@ -911,9 +1003,16 @@ fn commit_of(git: &Path, common: Option<&Path>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use nullradix_domain::CodeLanguage;
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+    use std::path::{Path, PathBuf};
 
-    use super::{Budget, NpmManifest, Pattern, SourceFile, npm_packages, plain_drive_path};
+    use nullradix_domain::{CodeLanguage, NetworkShares};
+
+    use super::{
+        Budget, FsCodeSource, Links, NpmManifest, Pattern, SourceFile, local_target, npm_packages,
+        plain_drive_path,
+    };
 
     fn workspace_glob(pattern: &str, path: &str) -> bool {
         let segments: Vec<Vec<char>> = path.split('/').map(|part| part.chars().collect()).collect();
@@ -981,6 +1080,158 @@ mod tests {
         ] {
             assert!(!workspace_glob(pattern, path), "{pattern} on {path}");
         }
+    }
+
+    /// Named folders and links, remembering every path asked about.
+    #[derive(Default)]
+    struct Fake {
+        folders: HashSet<PathBuf>,
+        links: HashMap<PathBuf, PathBuf>,
+        asked: RefCell<Vec<PathBuf>>,
+    }
+
+    impl Fake {
+        fn with(folders: &[&str], links: &[(&str, &str)]) -> Self {
+            Self {
+                folders: folders.iter().map(PathBuf::from).collect(),
+                links: links
+                    .iter()
+                    .map(|(at, to)| (PathBuf::from(at), PathBuf::from(to)))
+                    .collect(),
+                asked: RefCell::default(),
+            }
+        }
+
+        /// Whether any path asked about is on another machine.
+        fn reached_a_share(&self) -> bool {
+            let none = NetworkShares::default();
+            self.asked
+                .borrow()
+                .iter()
+                .any(|path| none.refuses(&path.to_string_lossy()))
+        }
+    }
+
+    impl Links for Fake {
+        fn link_target(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
+            self.asked.borrow_mut().push(path.to_path_buf());
+            if let Some(target) = self.links.get(path) {
+                return Ok(Some(target.clone()));
+            }
+            if self.folders.contains(path) {
+                return Ok(None);
+            }
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+
+        fn real(&self, path: &Path) -> std::io::Result<PathBuf> {
+            self.asked.borrow_mut().push(path.to_path_buf());
+            Ok(path.to_path_buf())
+        }
+    }
+
+    const FOLDERS: [&str; 6] = [
+        "/repo",
+        "/repo/meta",
+        "/repo/meta/inner",
+        "/store",
+        "/store/real",
+        "/store/real/inner",
+    ];
+
+    #[test]
+    fn a_link_to_another_machine_is_refused_before_anything_there_is_touched() {
+        let disk = Fake::with(
+            &FOLDERS,
+            &[
+                ("/repo/share", "//server/share/meta"),
+                ("/repo/device", "//./pipe/meta"),
+            ],
+        );
+        let source = FsCodeSource::default();
+        for target in ["share", "share/inner", "device", "./share/../meta"] {
+            let found = source.followed_on(&disk, Path::new("/repo"), target);
+            assert_eq!(found, None, "{target}");
+            assert!(!disk.reached_a_share(), "{target}: {:?}", disk.asked);
+        }
+        // a link further down the path is held back just the same
+        let deep = Fake::with(&FOLDERS, &[("/repo/meta/inner", "//server/share/x")]);
+        assert_eq!(
+            source.followed_on(&deep, Path::new("/repo"), "meta/inner/x"),
+            None
+        );
+        assert!(!deep.reached_a_share(), "{:?}", deep.asked);
+    }
+
+    #[test]
+    fn a_target_on_a_share_is_refused_without_a_single_ask() {
+        let disk = Fake::with(&FOLDERS, &[]);
+        let source = FsCodeSource::default();
+        for target in ["//server/share/meta", r"\\server\share\meta", "//./pipe/x"] {
+            assert_eq!(source.followed_on(&disk, Path::new("/repo"), target), None);
+        }
+        assert!(disk.asked.borrow().is_empty(), "{:?}", disk.asked);
+    }
+
+    #[test]
+    fn a_listed_machine_may_be_followed() {
+        let mut disk = Fake::with(&FOLDERS, &[("/repo/share", "//server/share/meta")]);
+        // Windows walks this target as one share, Unix as folders below /server
+        for folder in ["//server/share/meta", "/server", "/server/share"] {
+            disk.folders.insert(PathBuf::from(folder));
+        }
+        let source = FsCodeSource::default().with_shares(NetworkShares::new(["server"]));
+        let found = source.followed_on(&disk, Path::new("/repo"), "share");
+        assert_eq!(found, Some(PathBuf::from("//server/share/meta")));
+    }
+
+    #[test]
+    fn local_links_are_followed_absolute_or_relative() {
+        let disk = Fake::with(
+            &FOLDERS,
+            &[
+                ("/repo/meta", "/store/real"),
+                ("/repo/up", "../store/real/inner"),
+                ("/repo/chain", "meta"),
+            ],
+        );
+        let source = FsCodeSource::default();
+        let at = |target: &str| source.followed_on(&disk, Path::new("/repo"), target);
+        assert_eq!(at("meta"), Some(PathBuf::from("/store/real")));
+        assert_eq!(at("meta/inner"), Some(PathBuf::from("/store/real/inner")));
+        assert_eq!(at("up"), Some(PathBuf::from("/store/real/inner")));
+        assert_eq!(at("chain/inner"), Some(PathBuf::from("/store/real/inner")));
+        assert_eq!(at("missing"), None);
+        assert_eq!(at("../store/real"), Some(PathBuf::from("/store/real")));
+    }
+
+    #[test]
+    fn a_loop_of_links_ends_in_nothing() {
+        let disk = Fake::with(&FOLDERS, &[("/repo/a", "b"), ("/repo/b", "a")]);
+        let source = FsCodeSource::default();
+        assert_eq!(source.followed_on(&disk, Path::new("/repo"), "a"), None);
+    }
+
+    #[test]
+    fn a_long_link_target_loses_its_verbatim_drive_prefix_only() {
+        let plain = |text: &str| local_target(PathBuf::from(text));
+        assert_eq!(plain(r"\\?\C:\work\x"), PathBuf::from(r"C:\work\x"));
+        for kept in [r"\\?\UNC\server\share\x", r"C:\work\x", "/work/x"] {
+            assert_eq!(plain(kept), PathBuf::from(kept), "{kept}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_a_long_local_path_is_followed() {
+        // std names a target over 260 units `\\?\C:\...`, which reads as a device
+        let mut disk = Fake::with(&[], &[(r"C:\repo\meta", r"\\?\C:\store\real")]);
+        for folder in [r"C:\repo", r"C:\store", r"C:\store\real"] {
+            disk.folders.insert(PathBuf::from(folder));
+        }
+        let source = FsCodeSource::default();
+        let found = source.followed_on(&disk, Path::new(r"C:\repo"), "meta");
+        assert_eq!(found, Some(PathBuf::from(r"C:\store\real")));
     }
 
     #[test]

@@ -2,9 +2,9 @@
 
 use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_domain::{
-    CodeIndex, CodeIndexId, CodeLanguage, DepsQuery, Direction, EdgeKind, Id, IndexState,
-    IndexedFile, ParsedEdge, ParsedFile, ParsedSymbol, Repository, Resolution, Resolver, SymbolId,
-    SymbolKind, SymbolQuery, Timestamp, Version,
+    CodeIndex, CodeIndexId, CodeLanguage, DepsQuery, Direction, EdgeKind, Id, IndexCounts,
+    IndexStamp, IndexState, IndexedFile, ParsedEdge, ParsedFile, ParsedSymbol, Repository,
+    Resolution, Resolver, SymbolId, SymbolKind, SymbolQuery, Timestamp, Version,
 };
 use uuid::Uuid;
 
@@ -172,6 +172,62 @@ async fn an_index_is_created_once_and_saves_are_guarded_by_version() {
     assert_eq!(stored.version(), Version::from_stored(2));
 }
 
+fn stamp() -> IndexStamp {
+    IndexStamp::new("c1|10|99", "rust=1").unwrap()
+}
+
+#[tokio::test]
+async fn a_stamp_is_kept_with_the_finished_index_and_dropped_by_the_next_claim() {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let first = index(&store, repository).await;
+    let now = Timestamp::from_millis(2);
+    let claimed = first.claimed("/work/arches", now).unwrap();
+    assert!(store.save(&claimed, first.version()).await.unwrap());
+    let finished = claimed.finished(Some("abcd"), IndexCounts::default(), Some(stamp()), now);
+    assert!(store.save(&finished, claimed.version()).await.unwrap());
+    let stored = store.find(repository).await.unwrap().unwrap();
+    assert_eq!(stored.record().stamp, Some(stamp()));
+    assert!(stored.is_unchanged("/work/arches", &stamp()));
+    let again = stored.claimed("/work/arches", now).unwrap();
+    assert!(store.save(&again, stored.version()).await.unwrap());
+    assert_eq!(
+        store
+            .find(repository)
+            .await
+            .unwrap()
+            .unwrap()
+            .record()
+            .stamp,
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_stamp_is_stored_whole_or_not_at_all() {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let first = index(&store, repository).await;
+    for half in [
+        "UPDATE code_indexes SET stamp_fingerprint = 'c1|10|99' WHERE id = ?",
+        "UPDATE code_indexes SET stamp_extractors = 'rust=1' WHERE id = ?",
+    ] {
+        let refused = sqlx::query(half)
+            .bind(first.id().value())
+            .execute(&store.writer)
+            .await;
+        assert!(refused.is_err(), "{half}");
+    }
+    let whole = sqlx::query(
+        "UPDATE code_indexes SET stamp_fingerprint = 'c1|10|99', stamp_extractors = 'rust=1'
+         WHERE id = ?",
+    )
+    .bind(first.id().value())
+    .execute(&store.writer)
+    .await;
+    assert!(whole.is_ok());
+}
+
 #[tokio::test]
 async fn files_symbols_and_references_are_stored_and_counted() {
     let (store, index) = loaded().await;
@@ -276,10 +332,24 @@ async fn deleting_an_index_takes_everything_below_it() {
 #[tokio::test]
 async fn forgetting_the_files_empties_the_index_but_keeps_it() {
     let (store, index) = loaded().await;
-    store.forget_files(index).await.unwrap();
+    assert_eq!(store.forget_files(index, 10).await.unwrap(), 3);
     let counts = store.counts(index).await.unwrap();
     assert_eq!((counts.files, counts.symbols, counts.edges), (0, 0, 0));
     assert!(store.files(index).await.unwrap().is_empty());
+    assert_eq!(store.forget_files(index, 10).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn forgetting_files_stops_at_the_limit_and_takes_only_what_it_counts() {
+    let (store, index) = loaded().await;
+    assert_eq!(store.forget_files(index, 2).await.unwrap(), 2);
+    let left = store.files(index).await.unwrap();
+    assert_eq!(left.len(), 1);
+    // what remains is whole: its symbols and references are still there
+    let counts = store.counts(index).await.unwrap();
+    assert!(counts.symbols > 0 && counts.edges > 0);
+    assert_eq!(store.forget_files(index, 2).await.unwrap(), 1);
+    assert_eq!(store.counts(index).await.unwrap().symbols, 0);
 }
 
 #[tokio::test]
