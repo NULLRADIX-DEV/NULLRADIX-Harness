@@ -1,5 +1,6 @@
 import { findNode } from '../graph/find';
 import type { LayoutEdge } from '../graph/layout';
+import { charCount, lastChars } from './folderGraph';
 import type { DrawnEdge } from '../graph/view';
 import type { CodeDependency, CodeDeps, CodeSite } from './queries';
 
@@ -34,8 +35,8 @@ interface Link {
 
 // The name as a box shows it: the end stays, the front gives way.
 export function shortName(name: string): string {
-  if (name.length <= NAME_CHARS) return name;
-  return `...${name.slice(-(NAME_CHARS - '...'.length))}`;
+  if (charCount(name) <= NAME_CHARS) return name;
+  return `...${lastChars(name, NAME_CHARS - '...'.length)}`;
 }
 
 function keyOf(site: CodeSite): string {

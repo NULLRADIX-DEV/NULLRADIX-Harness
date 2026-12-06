@@ -147,6 +147,15 @@ describe('shortName', () => {
     expect(shortName(long)).toBe(`...${long.slice(-23)}`);
     expect(shortName(long)).toHaveLength(26);
   });
+
+  it('cuts between characters, never inside one of two UTF-16 units', () => {
+    const wide = '\u{1D4B3}';
+    expect(shortName(wide.repeat(26))).toBe(wide.repeat(26));
+    const shown = shortName(`a${wide.repeat(30)}`);
+    expect(shown).toBe(`...${wide.repeat(23)}`);
+    // with the u flag only a lone half of a pair falls in this class
+    expect(/[\uD800-\uDFFF]/u.test(shown)).toBe(false);
+  });
 });
 
 describe('findSymbol', () => {
