@@ -86,6 +86,12 @@ class Joiner {
     return finish(current, stderr);
   }
 
+  // The seq of the oldest line still being written, if there is one.
+  oldestOpen(): number | null {
+    const seqs = [this.open.stdout?.seq, this.open.stderr?.seq].filter((seq) => seq !== undefined);
+    return seqs.length === 0 ? null : Math.min(...seqs);
+  }
+
   // The lines still being written, as far as they got.
   rest(): Whole[] {
     const lines: Whole[] = [];
@@ -102,16 +108,30 @@ function bySeq(left: Whole, right: Whole): number {
   return left.seq - right.seq;
 }
 
+// A line waits while an older one is open, so a feed page by page equals a fresh build.
+class Sequencer {
+  private readonly joiner = new Joiner();
+  private waiting: Whole[] = [];
+
+  // The lines that may go on now, by seq; all of them when the run is over.
+  take(entries: readonly LogEntry[], over: boolean): Whole[] {
+    for (const entry of entries) {
+      const whole = this.joiner.add(entry);
+      if (whole) this.waiting.push(whole);
+    }
+    if (over) this.waiting.push(...this.joiner.rest());
+    const below = this.joiner.oldestOpen() ?? Number.POSITIVE_INFINITY;
+    const ready: Whole[] = [];
+    const kept: Whole[] = [];
+    for (const line of this.waiting) (line.seq < below ? ready : kept).push(line);
+    this.waiting = kept;
+    return ready.sort(bySeq);
+  }
+}
+
 // Whole lines out of the pieces; lines still being written wait, unless the run is over.
 export function joinPieces(entries: readonly LogEntry[], over: boolean): Whole[] {
-  const joiner = new Joiner();
-  const lines: Whole[] = [];
-  for (const entry of entries) {
-    const whole = joiner.add(entry);
-    if (whole) lines.push(whole);
-  }
-  if (over) for (const line of joiner.rest()) lines.push(line);
-  return lines.sort(bySeq);
+  return new Sequencer().take(entries, over);
 }
 
 type Fields = Record<string, unknown>;
@@ -446,35 +466,25 @@ class Builder {
 
 // The timeline of a run, taken up where it ended as the log grows; open lines wait for the end.
 export class TimelineBuilder {
-  private joiner = new Joiner();
+  private sequencer = new Sequencer();
   private builder = new Builder();
   private view: Timeline | null = null;
   private source: readonly LogEntry[] | null = null;
   private used = 0;
-  private over = false;
 
   // The timeline of the first `count` entries of `lines`; the same one while nothing is new.
   update(lines: readonly LogEntry[], count: number, over: boolean): Timeline {
     if (lines !== this.source || count < this.used) {
-      this.joiner = new Joiner();
+      this.sequencer = new Sequencer();
       this.builder = new Builder();
       this.view = null;
       this.source = lines;
       this.used = 0;
-      this.over = false;
     }
-    const wholes: Whole[] = [];
-    for (const entry of lines.slice(this.used, count)) {
-      const whole = this.joiner.add(entry);
-      if (whole) wholes.push(whole);
-    }
+    const wholes = this.sequencer.take(lines.slice(this.used, count), over);
     this.used = count;
-    if (over && !this.over) {
-      this.over = true;
-      for (const line of this.joiner.rest()) wholes.push(line);
-    }
     if (wholes.length === 0 && this.view) return this.view;
-    for (const line of wholes.sort(bySeq)) this.builder.add(line);
+    for (const line of wholes) this.builder.add(line);
     this.view = this.builder.timeline();
     return this.view;
   }
