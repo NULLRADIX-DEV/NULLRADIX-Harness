@@ -62,7 +62,11 @@ pub struct ModulesQuery {
 impl ModulesQuery {
     pub fn parse(after: Option<&str>, limit: Option<u32>) -> Result<Self, CodeMapError> {
         let after = match after {
-            Some(folder) => Some(normalize_path(folder)?),
+            Some(folder) => Some(normalize_path(folder).map_err(|error| match error {
+                CodeMapError::Path(problem) => CodeMapError::After(problem),
+                CodeMapError::PathControl => CodeMapError::AfterControl,
+                other => other,
+            })?),
             None => None,
         };
         Ok(Self {
@@ -101,7 +105,7 @@ pub struct FolderEntry {
     pub symbols: u64,
 }
 
-/// A folder or file as a request writes it: forward slashes, no leading `./` or trailing `/`.
+/// A folder or file as a request writes it: forward slashes, no frame, no control characters.
 pub fn normalize_path(text: &str) -> Result<String, CodeMapError> {
     // the spaces of a name are part of it, so the text is only checked, never trimmed
     if text.trim().is_empty() {
@@ -252,7 +256,15 @@ mod tests {
         );
         assert_eq!(
             ModulesQuery::parse(Some(&"p".repeat(1001)), None),
-            Err(CodeMapError::Path(TextError::TooLong(1000)))
+            Err(CodeMapError::After(TextError::TooLong(1000)))
+        );
+        assert_eq!(
+            ModulesQuery::parse(Some(" "), None),
+            Err(CodeMapError::After(TextError::Empty))
+        );
+        assert_eq!(
+            ModulesQuery::parse(Some("a\0"), None),
+            Err(CodeMapError::AfterControl)
         );
     }
 }

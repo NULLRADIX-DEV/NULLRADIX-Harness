@@ -37,6 +37,10 @@ pub enum CodeMapError {
     Path(TextError),
     #[error("the path has control characters")]
     PathControl,
+    #[error("the folder to continue after {0}")]
+    After(TextError),
+    #[error("the folder to continue after has control characters")]
+    AfterControl,
     #[error("the limit is a number from 1 to {CODE_LIMIT_MAX}")]
     Limit,
     #[error("the depth is a number from 1 to {CODE_DEPTH_MAX}")]
