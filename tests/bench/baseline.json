@@ -1,15 +1,19 @@
 {
   "runner": "Linux-X64-ubuntu26",
   "benchmarks": {
-    "api/board_list": 331728,
-    "api/dispatcher_readiness": 10171919,
-    "api/event_feed": 4662392,
-    "api/health": 135626,
-    "api/ticket_detail": 851011,
-    "api/ticket_list": 10782918,
-    "api/ticket_write": 9783917,
-    "calibration/workload": 13984479,
-    "startup/first_health_new_home": 77154254,
-    "startup/first_health_seeded_home": 31304097
+    "api/board_list": 320827,
+    "api/card_list": 5003424,
+    "api/dispatcher_readiness": 10475221,
+    "api/event_feed": 4692349,
+    "api/health": 137528,
+    "api/run_log": 14693506,
+    "api/run_log_raw": 16089842,
+    "api/run_transcript": 25582336,
+    "api/ticket_detail": 820107,
+    "api/ticket_list": 10949090,
+    "api/ticket_write": 9862098,
+    "calibration/workload": 13711876,
+    "startup/first_health_new_home": 81803591,
+    "startup/first_health_seeded_home": 32161823
   }
 }
