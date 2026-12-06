@@ -13,69 +13,35 @@ import {
 } from '../../test/boardView';
 import { json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import {
+  FINGER,
+  boardNode,
+  ghost,
+  hitTest,
+  installHitTest,
+  lift,
+  moveOver,
+  pickUp,
+  pressOn,
+  removeHitTest,
+  toasted,
+  wait,
+} from '../../test/touchDrag';
 import { dragStore } from './dragStore';
-import { TOUCH_HOLD_MS, TOUCH_SLOP_PX } from './touchGesture';
+import { TOUCH_SLOP_PX } from './touchGesture';
 
-const FINGER = { pointerType: 'touch', pointerId: 1, isPrimary: true };
 const MOVE = `POST /api/v1/tickets/${key(1)}/move`;
 const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
 
-// What the page has under the finger; jsdom has no hit testing of its own.
-let under: Element | null = null;
-
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  under = null;
-  Object.defineProperty(document, 'elementFromPoint', {
-    configurable: true,
-    writable: true,
-    value: () => under,
-  });
+  installHitTest();
 });
 
 afterEach(() => {
-  Reflect.deleteProperty(document, 'elementFromPoint');
+  removeHitTest();
   vi.useRealTimers();
 });
-
-function pressOn(target: Element, x = 20, y = 20) {
-  fireEvent.pointerDown(target, { ...FINGER, clientX: x, clientY: y });
-}
-
-function wait() {
-  act(() => {
-    vi.advanceTimersByTime(TOUCH_HOLD_MS);
-  });
-}
-
-function moveOver(target: Element | null, x = 300, y = 40) {
-  under = target;
-  fireEvent.pointerMove(document.body, { ...FINGER, clientX: x, clientY: y });
-}
-
-function lift(x = 300, y = 40) {
-  fireEvent.pointerUp(document.body, { ...FINGER, clientX: x, clientY: y });
-}
-
-// A long press on the card of this title, which picks it up.
-function pickUp(title: string) {
-  pressOn(opener(title));
-  wait();
-}
-
-function boardNode() {
-  const node = document.querySelector<HTMLElement>('.db-columns');
-  if (node === null) throw new Error('no board');
-  return node;
-}
-
-function ghost() {
-  return document.querySelector<HTMLElement>('.db-drag-ghost');
-}
-
-async function toasted(text: string | RegExp) {
-  expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
-}
 
 async function inColumn(name: string, title: string) {
   await waitFor(() => {
@@ -210,7 +176,7 @@ describe('a touch that is not a long press', () => {
     wait();
     nothingMarked();
     expect(dragStore.current()).toBeNull();
-    under = region('Planned');
+    hitTest(region('Planned'));
     lift();
     expect(server.api.requests(MOVE)).toHaveLength(0);
     nothingMarked();
@@ -265,7 +231,7 @@ describe('a touch that is not a long press', () => {
     moveOver(region('Planned'));
     const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
     fireEvent.pointerDown(opener('Card 2'), { ...second, clientX: 50, clientY: 50 });
-    under = region('Blocked');
+    hitTest(region('Blocked'));
     fireEvent.pointerMove(document.body, { ...second, clientX: 60, clientY: 60 });
     fireEvent.pointerUp(document.body, { ...second, clientX: 60, clientY: 60 });
     expect(dragStore.current()?.key).toBe(key(1));
@@ -348,7 +314,7 @@ describe('a drag that ends without a drop', () => {
     fireEvent.pointerCancel(document.body, { ...FINGER });
     nothingMarked();
     expect(dragStore.current()).toBeNull();
-    under = region('Planned');
+    hitTest(region('Planned'));
     lift();
     expect(server.api.requests(MOVE)).toHaveLength(0);
   });
@@ -387,7 +353,7 @@ describe('a card held by a run', () => {
     );
     expect(dragStore.current()).toBeNull();
     nothingMarked();
-    under = region('Planned');
+    hitTest(region('Planned'));
     lift();
     expect(server.api.requests(MOVE)).toHaveLength(0);
   });
