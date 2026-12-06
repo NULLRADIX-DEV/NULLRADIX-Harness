@@ -535,7 +535,7 @@ mod tests {
         let pieces: Vec<Piece> = vec![
             stdout(&event("first")),
             ("stdout", String::from(r#"{"a":"#), true),
-            ("stdout", String::from(r#"1}"#), false),
+            ("stdout", String::from("1}"), false),
             ("stderr", String::from("warn"), false),
             stdout("no time"),
         ];
