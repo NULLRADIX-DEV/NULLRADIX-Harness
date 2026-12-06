@@ -23276,6 +23276,14 @@
           "stream"
         ],
         "properties": {
+          "at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds the runner read the line; absent on raw pages and in older runs."
+          },
           "continues": {
             "type": "boolean",
             "description": "The line goes on in the next piece of its stream, as it was too long for one."

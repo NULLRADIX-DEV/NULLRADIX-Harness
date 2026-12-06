@@ -5,7 +5,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use nullradix_app::AppError;
 use nullradix_app::runs::{OutputLine, OutputStream, RunProgress};
-use nullradix_domain::Id;
+use nullradix_domain::{Id, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use utoipa::{IntoParams, ToSchema};
@@ -32,12 +32,15 @@ pub struct RunLogLineDto {
     /// The line goes on in the next piece of its stream, as it was too long for one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub continues: bool,
+    /// Unix milliseconds the runner read the line; absent on raw pages and in older runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 impl RunLogLineDto {
-    /// The line as text, or as an event when it is a whole JSON object and `text` does not insist.
-    fn new(line: OutputLine, text: bool) -> Self {
-        let event = (!text && !line.continues && line.text.trim_start().starts_with('{'))
+    /// The line as text, or as an event when it is a whole JSON object and `as_text` allows it.
+    fn new(line: OutputLine, as_text: bool, raw: bool) -> Self {
+        let event = (!as_text && !line.continues && line.text.trim_start().starts_with('{'))
             .then(|| serde_json::from_str::<Box<RawValue>>(&line.text).ok())
             .flatten();
         let text = event.is_none().then_some(line.text);
@@ -47,16 +50,13 @@ impl RunLogLineDto {
             text,
             event,
             continues: line.continues,
+            at: line.at.filter(|_| !raw).map(Timestamp::as_millis),
         }
     }
 }
 
 /// The lines of a page; the tail of a split line is text; `before` is the line ahead of the page.
-fn log_lines(
-    lines: Vec<OutputLine>,
-    text: bool,
-    before: Option<&OutputLine>,
-) -> Vec<RunLogLineDto> {
+fn log_lines(lines: Vec<OutputLine>, raw: bool, before: Option<&OutputLine>) -> Vec<RunLogLineDto> {
     let pipe = |stream: OutputStream| usize::from(stream == OutputStream::Stderr);
     // per pipe: whether the last piece seen goes on in the next one
     let mut open = [false; 2];
@@ -67,7 +67,7 @@ fn log_lines(
         .into_iter()
         .map(|line| {
             let tail = std::mem::replace(&mut open[pipe(line.stream)], line.continues);
-            RunLogLineDto::new(line, text || tail)
+            RunLogLineDto::new(line, raw || tail, raw)
         })
         .collect()
 }
@@ -197,6 +197,17 @@ mod tests {
 
     /// Writes the output files of a run as the supervisor does, a half written line last if asked.
     fn write_output(api: &TestApi, id: &str, pieces: &[Piece], torn: bool) {
+        write_output_at(api, id, pieces, |_| None, torn);
+    }
+
+    /// Like `write_output`, with the read time `at` gives for each sequence number.
+    fn write_output_at(
+        api: &TestApi,
+        id: &str,
+        pieces: &[Piece],
+        at: impl Fn(i64) -> Option<i64>,
+        torn: bool,
+    ) {
         fs::create_dir_all(folder(api, id)).unwrap();
         let mut output = File::create(folder(api, id).join("output.jsonl")).unwrap();
         let mut index = File::create(folder(api, id).join("output.idx")).unwrap();
@@ -205,6 +216,9 @@ mod tests {
             let mut record = json!({ "seq": seq, "stream": stream, "text": text });
             if *continues {
                 record["continues"] = json!(true);
+            }
+            if let Some(millis) = at(seq) {
+                record["at"] = json!(millis);
             }
             let mut line = record.to_string().into_bytes();
             line.push(b'\n');
@@ -512,6 +526,50 @@ mod tests {
         let (_, events) = get(&api, &format!("/api/v1/runs/{id}/log?limit=2")).await;
         assert_eq!(events["lines"][1]["event"]["10"], "a");
         assert_eq!(events["lines"][1].get("text"), None);
+    }
+
+    #[tokio::test]
+    async fn event_pages_give_the_read_time_of_each_line_and_raw_pages_do_not() {
+        let api = test_api().await;
+        let id = ended_run(&api).await;
+        let pieces: Vec<Piece> = vec![
+            stdout(&event("first")),
+            ("stdout", String::from(r#"{"a":"#), true),
+            ("stdout", String::from(r#"1}"#), false),
+            ("stderr", String::from("warn"), false),
+            stdout("no time"),
+        ];
+        // the last line was written by a runner that did not know the field
+        let at = |seq: i64| (seq < 5).then_some(1_764_000_000_000 + seq);
+        write_output_at(&api, &id, &pieces, at, false);
+
+        let (_, page) = get(&api, &format!("/api/v1/runs/{id}/log")).await;
+        let times: Vec<Option<i64>> = page["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line["at"].as_i64())
+            .collect();
+        assert_eq!(
+            times,
+            [
+                Some(1_764_000_000_001),
+                Some(1_764_000_000_002),
+                Some(1_764_000_000_003),
+                Some(1_764_000_000_004),
+                None
+            ]
+        );
+        assert_eq!(page["lines"][4].get("at"), None);
+
+        let (_, raw) = get(&api, &format!("/api/v1/runs/{id}/log?raw=true")).await;
+        assert!(
+            raw["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|line| line.get("at").is_none())
+        );
     }
 
     #[tokio::test]
