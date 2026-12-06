@@ -7,6 +7,7 @@ import { createQueryClient } from '../../app/queryClient';
 import { board } from '../../test/boardServer';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import type { Board } from '../boards/queries';
+import { shortcuts, useShortcutListener } from '../palette/shortcuts';
 import { BoardPicker } from './BoardPicker';
 
 const MAIN = board({ id: 'main', name: 'Main', ownerName: 'Ben', openTickets: 3 });
@@ -68,6 +69,11 @@ function Choice({
       <input aria-label="Elsewhere" />
     </>
   );
+}
+
+function Keys() {
+  useShortcutListener();
+  return null;
 }
 
 function renderPicker(ui: ReactNode) {
@@ -318,6 +324,34 @@ describe('BoardPicker keyboard', () => {
     expect(projectNamed(/^NEW/)).toHaveFocus();
     await userEvent.keyboard('{ArrowUp}');
     expect(projectNamed(/^OPS/)).toHaveFocus();
+  });
+
+  it('keeps the single-key shortcuts off the project and board buttons', async () => {
+    serve();
+    const run = vi.fn();
+    const remove = shortcuts.register({ keys: 'c', label: 'New', group: 'General', run });
+    try {
+      renderPicker(
+        <>
+          <Keys />
+          <Choice boards={ALL} />
+        </>,
+      );
+      await openNamed();
+      await userEvent.keyboard('{ArrowDown}');
+      expect(projectNamed(/^ARC/)).toHaveFocus();
+      await userEvent.keyboard('c');
+      await userEvent.keyboard('{ArrowRight}');
+      expect(boardNamed('Main')).toHaveFocus();
+      await userEvent.keyboard('c');
+      expect(run).not.toHaveBeenCalled();
+      expect(popover()).toBeInTheDocument();
+      await userEvent.keyboard('{Escape}');
+      await userEvent.keyboard('c');
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      remove();
+    }
   });
 
   it('goes into the boards with ArrowRight, moves there and goes back with ArrowLeft', async () => {
