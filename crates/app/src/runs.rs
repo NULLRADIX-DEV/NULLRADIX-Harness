@@ -189,7 +189,7 @@ pub trait RunnerPort: Send + Sync {
         branch: &str,
         path: &str,
     ) -> Result<BranchFile, AppError>;
-    /// The commits of a branch or of a merge, newest first; a branch or commit that is gone is `Missing`.
+    /// The commits of a branch or merge, newest first; one that is gone is `Missing`.
     async fn branch_commits(&self, request: &CommitRequest) -> Result<CommitsRead, AppError>;
     /// Branches of the checkout at `root`, sorted, at most [`crate::repositories::MAX_BRANCHES`].
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError>;

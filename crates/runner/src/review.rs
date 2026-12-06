@@ -384,7 +384,7 @@ async fn commits_within(request: &CommitRequest, cap: usize) -> Result<CommitsRe
     Ok(CommitsRead::Commits(commits))
 }
 
-/// One record of the log: hash, author, author time in seconds and the subject, which may hold separators.
+/// One log record: hash, author, author time in seconds and a subject that may hold separators.
 fn commit_of(record: &str, args: &[&str]) -> Result<BranchCommit, AppError> {
     let mut parts = record.splitn(4, UNIT_SEPARATOR);
     let (Some(hash), Some(author), Some(seconds), Some(subject)) =
@@ -519,16 +519,22 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::atomic::{AtomicI64, Ordering};
 
     use super::*;
 
     const CAP: usize = 3;
 
     fn git_in(dir: &Path, args: &[&str]) -> String {
+        git_with(dir, args, &[])
+    }
+
+    fn git_with(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
         let output = Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
             .args(args)
+            .envs(envs.iter().copied())
             .current_dir(dir)
             .output()
             .unwrap();
@@ -540,6 +546,9 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
+    /// Every commit is one minute later than the one before, so "newest first" never ties.
+    static CLOCK: AtomicI64 = AtomicI64::new(1_700_000_000);
+
     fn commit(dir: &Path, files: &[(&str, &[u8])], message: &str) {
         for (name, content) in files {
             let path = dir.join(name);
@@ -549,7 +558,12 @@ mod tests {
             fs::write(path, content).unwrap();
         }
         git_in(dir, &["add", "-A"]);
-        git_in(dir, &["commit", "-q", "-m", message]);
+        let stamp = format!("{} +0000", CLOCK.fetch_add(60, Ordering::SeqCst));
+        let dates = [
+            ("GIT_AUTHOR_DATE", &*stamp),
+            ("GIT_COMMITTER_DATE", &*stamp),
+        ];
+        git_with(dir, &["commit", "-q", "-m", message], &dates);
     }
 
     /// A base commit, a branch with change, new, binary, deleted, renamed files, a commit on main.

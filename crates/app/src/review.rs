@@ -417,7 +417,7 @@ impl ReviewService {
             .await
     }
 
-    /// The commits of the ticket's branch, or of its merge; a problem with git is a view, not an error.
+    /// The commits of the ticket's branch or merge; a problem with git is a view, not an error.
     pub async fn commits(&self, key: &str) -> Result<BranchCommitsView, AppError> {
         let ticket = self.ticket(key).await?;
         match self.read_commits(&ticket).await {
