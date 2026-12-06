@@ -13,7 +13,7 @@ function isWidth(value: unknown): value is number {
   return Number.isInteger(value) && Number(value) >= COLUMN_MIN && Number(value) <= COLUMN_MAX;
 }
 
-// Kept per viewer in this browser, the same on every board; a column without an entry stays flexible.
+// Per viewer and browser, the same on every board; a column without an entry is flexible.
 export const columnWidthsSetting = localValue<ColumnWidths>('nullradix-column-widths', {
   parse: (raw) => {
     if (raw === null) return {};
