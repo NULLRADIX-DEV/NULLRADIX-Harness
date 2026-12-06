@@ -25,8 +25,11 @@ pub enum CommitRange {
         branch: String,
         target: Option<String>,
     },
-    /// What a merge brought in: the commits behind a merge commit, or a squash commit alone.
-    Merged { commit: String },
+    /// What a merge brought in, and what a branch that still exists gained after it.
+    Merged {
+        commit: String,
+        branch: Option<String>,
+    },
 }
 
 /// Where a runner finds the commits: its main checkout and the range.

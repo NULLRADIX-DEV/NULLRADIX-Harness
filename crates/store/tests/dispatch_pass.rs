@@ -10520,15 +10520,17 @@ async fn once_the_links_are_gone_the_commits_come_from_the_merge_commit_of_the_n
             root: ROOT.to_owned(),
             range: CommitRange::Merged {
                 commit: String::from("abc1234"),
+                branch: None,
             },
         }]
     );
 }
 
 #[tokio::test]
-async fn a_merged_ticket_that_keeps_its_links_reads_the_merge_not_the_branch() {
+async fn a_merged_ticket_that_keeps_its_links_reads_the_merge_and_what_its_branch_gained_since() {
     let f = fixture().await;
     let key = f.merged_but_linked().await;
+    let branch = f.record(&key).await.branch.unwrap();
     f.git_lists(&["Landed"]);
     f.reviews.commits(&key).await.unwrap();
     let asked = f.commits_asked();
@@ -10536,7 +10538,8 @@ async fn a_merged_ticket_that_keeps_its_links_reads_the_merge_not_the_branch() {
     assert_eq!(
         asked[0].range,
         CommitRange::Merged {
-            commit: String::from("abc1234")
+            commit: String::from("abc1234"),
+            branch: Some(branch),
         }
     );
 }

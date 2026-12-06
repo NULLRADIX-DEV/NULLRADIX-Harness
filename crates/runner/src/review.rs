@@ -328,7 +328,7 @@ async fn commit_revisions(
                 MAX_BRANCH_COMMITS,
             )))
         }
-        CommitRange::Merged { commit } => {
+        CommitRange::Merged { commit, branch } => {
             if !is_commit_id(commit) {
                 return Ok(None);
             }
@@ -338,10 +338,19 @@ async fn commit_revisions(
             let listed = git(root, &["rev-list", "--parents", "-n1", &merge]).await?;
             // the line holds the commit and then its parents
             let parents = listed.split_whitespace().count().saturating_sub(1);
-            Ok(Some(if parents >= 2 {
-                (vec![format!("{merge}^1..{merge}^2")], MAX_BRANCH_COMMITS)
-            } else {
-                (vec![merge], 1)
+            let head = match branch {
+                Some(branch) => {
+                    check_branch(branch)?;
+                    resolved(root, &format!("refs/heads/{branch}")).await?
+                }
+                None => None,
+            };
+            Ok(Some(match (head, parents) {
+                // a branch still there: all of it since the target stood before the merge
+                (Some(head), 0) => (vec![head], MAX_BRANCH_COMMITS),
+                (Some(head), _) => (vec![format!("{merge}^1..{head}")], MAX_BRANCH_COMMITS),
+                (None, 2..) => (vec![format!("{merge}^1..{merge}^2")], MAX_BRANCH_COMMITS),
+                (None, _) => (vec![merge], 1),
             }))
         }
     }
@@ -923,10 +932,15 @@ mod tests {
     }
 
     fn merged_request(root: &Path, commit: &str) -> CommitRequest {
+        merged_branch_request(root, commit, None)
+    }
+
+    fn merged_branch_request(root: &Path, commit: &str, branch: Option<&str>) -> CommitRequest {
         CommitRequest {
             root: root_text(root),
             range: CommitRange::Merged {
                 commit: commit.to_owned(),
+                branch: branch.map(str::to_owned),
             },
         }
     }
@@ -1019,6 +1033,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn adds_the_commits_a_kept_branch_gained_after_a_merge_commit() {
+        let (_dir, root) = commit_repository();
+        git_in(
+            &root,
+            &["merge", "--no-ff", "-q", "-m", "Merge", "ticket/x"],
+        );
+        let merge = git_in(&root, &["rev-parse", "HEAD"]);
+        let kept = merged_branch_request(&root, &merge, Some("ticket/x"));
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit b", "Commit a"],
+            "a branch without new commits lists what the merge brought in"
+        );
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        commit(
+            &root,
+            &[(
+                "c.txt", b"x
+",
+            )],
+            "Commit c",
+        );
+        git_in(&root, &["checkout", "-q", "main"]);
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit c", "Commit b", "Commit a"]
+        );
+        let gone = merged_branch_request(&root, &merge, Some("ticket/none"));
+        assert_eq!(subjects(&found(&gone).await), ["Commit b", "Commit a"]);
+    }
+
+    #[tokio::test]
+    async fn adds_the_commits_a_kept_branch_gained_after_a_squash_merge() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["merge", "--squash", "-q", "ticket/x"]);
+        git_in(&root, &["commit", "-q", "-m", "Squash ARC-0001"]);
+        let squash = git_in(&root, &["rev-parse", "HEAD"]);
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        commit(
+            &root,
+            &[(
+                "c.txt", b"x
+",
+            )],
+            "Commit c",
+        );
+        git_in(&root, &["checkout", "-q", "main"]);
+        let kept = merged_branch_request(&root, &squash, Some("ticket/x"));
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit c", "Commit b", "Commit a"]
+        );
+        let gone = merged_branch_request(&root, &squash, None);
+        assert_eq!(subjects(&found(&gone).await), ["Squash ARC-0001"]);
+    }
+
+    #[tokio::test]
+    async fn a_kept_branch_after_a_merge_without_parent_lists_the_whole_branch() {
+        let (_dir, root) = commit_repository();
+        let base = git_in(&root, &["rev-list", "--max-parents=0", "ticket/x"]);
+        let listed = found(&merged_branch_request(&root, &base, Some("ticket/x"))).await;
+        assert_eq!(subjects(&listed), ["Commit b", "Commit a", "base"]);
+    }
+
+    #[tokio::test]
     async fn lists_at_most_fifty_commits_the_newest_ones() {
         let (_dir, root) = commit_repository();
         git_in(&root, &["checkout", "-q", "ticket/x"]);
@@ -1081,9 +1160,11 @@ mod tests {
     #[tokio::test]
     async fn names_git_would_read_as_options_are_refused() {
         let (_dir, root) = commit_repository();
+        let head = git_in(&root, &["rev-parse", "HEAD"]);
         for request in [
             branch_request(&root, "--output=x", None),
             branch_request(&root, "ticket/x", Some("--output=x")),
+            merged_branch_request(&root, &head, Some("--output=x")),
         ] {
             let error = commits(&request).await.unwrap_err();
             assert_eq!(error.code(), "review-branch-invalid", "{request:?}");

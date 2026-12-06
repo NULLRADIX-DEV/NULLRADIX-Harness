@@ -260,9 +260,10 @@ fn branch_range(request: &ReviewRequest) -> Result<CommitRange, AppError> {
 }
 
 /// What the merge brought in; none when the stored commit is no commit id.
-fn merged_range(merged: &Merged) -> Option<CommitRange> {
+fn merged_range(merged: &Merged, branch: Option<String>) -> Option<CommitRange> {
     is_commit_id(&merged.commit).then(|| CommitRange::Merged {
         commit: merged.commit.clone(),
+        branch,
     })
 }
 
@@ -434,7 +435,11 @@ impl ReviewService {
             Found::Place(place) => {
                 let worktree = &place.worktree.worktree;
                 let range = match merged.filter(|merged| merged.worktree == worktree.id()) {
-                    Some(merged) => merged_range(&merged),
+                    Some(merged) => {
+                        // a kept branch may have gained commits after the merge
+                        check_branch(&place.request.branch)?;
+                        merged_range(&merged, Some(place.request.branch.clone()))
+                    }
                     None => Some(branch_range(&place.request)?),
                 };
                 let Some(range) = range else {
@@ -451,7 +456,7 @@ impl ReviewService {
                         format!("{reason} and no merged commit")
                     }));
                 };
-                let Some(range) = merged_range(&merged) else {
+                let Some(range) = merged_range(&merged, None) else {
                     return Ok(BranchCommitsView::unavailable(NOT_A_COMMIT));
                 };
                 let Some(entry) = self.worktrees.get(merged.worktree).await? else {
