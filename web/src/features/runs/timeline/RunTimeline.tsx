@@ -1,4 +1,4 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
   useCallback,
   useEffect,
@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type RefObject,
 } from 'react';
@@ -43,6 +44,21 @@ function TimelineList({ items, open, onToggle, following, active }: ListProps) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const windowed = items.length > WINDOW_FROM;
   const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items]);
+  // the step that holds focus stays drawn, however far the reader scrolls from it
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const focusedIndex = useMemo(
+    () => (focusedKey === null ? -1 : items.findIndex((item) => item.key === focusedKey)),
+    [items, focusedKey],
+  );
+  const pendingFocus = useRef<string | null>(null);
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const drawn = defaultRangeExtractor(range);
+      if (focusedIndex < 0 || drawn.includes(focusedIndex)) return drawn;
+      return [...drawn, focusedIndex].sort((left, right) => left - right);
+    },
+    [focusedIndex],
+  );
   // eslint-disable-next-line react-hooks/incompatible-library -- no React Compiler in this build
   const virtualizer = useVirtualizer({
     count: windowed ? items.length : 0,
@@ -50,6 +66,7 @@ function TimelineList({ items, open, onToggle, following, active }: ListProps) {
     estimateSize: () => STEP_ESTIMATE,
     overscan: OVERSCAN,
     getItemKey,
+    rangeExtractor,
   });
 
   // a run that goes on is followed to its newest step, unless the reader scrolled away
@@ -65,17 +82,44 @@ function TimelineList({ items, open, onToggle, following, active }: ListProps) {
     following.current = away < FOLLOW_SLACK;
   }
 
+  // Focuses the step asked for once its row is drawn; drops the ask when the step is gone.
+  function focusPending() {
+    const key = pendingFocus.current;
+    if (key === null) return;
+    const index = items.findIndex((item) => item.key === key);
+    const row = scroller?.querySelector<HTMLElement>(`[data-index="${String(index)}"]`);
+    if (index >= 0 && !row) return;
+    pendingFocus.current = null;
+    (row?.querySelector<HTMLElement>('.rt-head') ?? row)?.focus({ preventScroll: true });
+  }
+
+  // the drawn row may come one render after the scroll, so a render ends in the focus
+  useLayoutEffect(() => {
+    focusPending();
+  });
+
   function focusRow(index: number) {
-    const focus = () => {
+    if (!windowed) {
       const row = scroller?.querySelector<HTMLElement>(`[data-index="${String(index)}"]`);
       (row?.querySelector<HTMLElement>('.rt-head') ?? row)?.focus();
-    };
-    if (!windowed) {
-      focus();
       return;
     }
+    const key = items[index]?.key;
+    if (key === undefined) return;
+    setFocusedKey(key);
+    pendingFocus.current = key;
     virtualizer.scrollToIndex(index);
-    requestAnimationFrame(focus);
+    focusPending();
+  }
+
+  function onFocus(event: FocusEvent<HTMLDivElement>) {
+    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
+    const key = items[Number(row?.dataset['index'])]?.key;
+    if (key !== undefined) setFocusedKey(key);
+  }
+
+  function onBlur(event: FocusEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget)) setFocusedKey(null);
   }
 
   // Arrows move between steps, as a window may not hold the next one for Tab to find.
@@ -104,6 +148,8 @@ function TimelineList({ items, open, onToggle, following, active }: ListProps) {
       tabIndex={0}
       onScroll={onScroll}
       onKeyDown={onKeyDown}
+      onFocus={onFocus}
+      onBlur={onBlur}
     >
       {windowed ? (
         <ol
