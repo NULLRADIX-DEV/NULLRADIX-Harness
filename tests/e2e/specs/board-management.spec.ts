@@ -18,7 +18,16 @@ async function boardsMenu(page: Page, item: string): Promise<void> {
 }
 
 function shownBoard(page: Page) {
-  return page.getByRole('combobox', { name: 'Board' });
+  return page.getByRole('button', { name: 'Board', exact: true });
+}
+
+// Opens the board switcher, searches for the board and picks it.
+async function switchTo(page: Page, name: string): Promise<void> {
+  await shownBoard(page).click();
+  const popover = page.getByRole('dialog', { name: 'Choose board' });
+  await popover.getByRole('searchbox', { name: 'Search projects and boards' }).fill(name);
+  await popover.getByRole('button', { name: new RegExp(`^${name} `) }).click();
+  await expect(popover).toBeHidden();
 }
 
 test('boards are created, renamed and deleted in the app', async ({ page, daemon }) => {
@@ -33,23 +42,29 @@ test('boards are created, renamed and deleted in the app', async ({ page, daemon
   await create.getByLabel('Board name').fill('Main');
   await create.getByRole('button', { name: 'Create board' }).click();
   await expect(page.getByText(/^Board Main created\./)).toBeVisible();
-  await expect(shownBoard(page)).toHaveText('Main');
+  await expect(shownBoard(page)).toHaveText('ARC / Main');
 
   // a later board joins the project of the shown one and takes over the page
   await boardsMenu(page, 'New board');
   await expect(create.getByRole('combobox', { name: 'Project' })).toHaveText('ARC - Arches');
   await create.getByLabel('Board name').fill('Roadmap');
   await create.getByRole('button', { name: 'Create board' }).click();
-  await expect(shownBoard(page)).toHaveText('Roadmap');
+  await expect(shownBoard(page)).toHaveText('ARC / Roadmap');
   const roadmap = (await boards(daemon)).find((entry) => entry['name'] === 'Roadmap');
   expect(roadmap?.['projectKey']).toBe('ARC');
+
+  // the switcher picks any board of any project by search
+  await switchTo(page, 'Main');
+  await expect(shownBoard(page)).toHaveText('ARC / Main');
+  await switchTo(page, 'Roadmap');
+  await expect(shownBoard(page)).toHaveText('ARC / Roadmap');
 
   await boardsMenu(page, 'Rename board');
   const rename = page.getByRole('dialog', { name: 'Rename Roadmap' });
   await rename.getByLabel('Name').fill('Plan');
   await rename.getByRole('button', { name: 'Rename' }).click();
   await expect(page.getByText('Board renamed to Plan.')).toBeVisible();
-  await expect(shownBoard(page)).toHaveText('Plan');
+  await expect(shownBoard(page)).toHaveText('ARC / Plan');
 
   const projectId = text(roadmap, 'projectId');
   const boardId = text(roadmap, 'id');
@@ -67,7 +82,7 @@ test('boards are created, renamed and deleted in the app', async ({ page, daemon
   await confirm.click();
 
   await expect(page.getByText('Board Plan deleted with 1 ticket.')).toBeVisible();
-  await expect(shownBoard(page)).toHaveText('Main');
+  await expect(shownBoard(page)).toHaveText('ARC / Main');
   const left = await boards(daemon);
   expect(left.map((entry) => entry['name'])).toEqual(['Main']);
   expect(list(await daemon.api('GET', '/api/v1/tickets'), 'items')).toHaveLength(0);

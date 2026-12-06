@@ -307,7 +307,7 @@ describe('BoardColumns', () => {
         chooseBoardId(OTHER_BOARD);
       });
       await waitFor(() => {
-        expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
+        expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Ops');
       });
       const backlog = await column('Backlog');
       expect(template(backlog.parentElement)).toBe(
@@ -682,7 +682,7 @@ describe('BoardColumns scroll', () => {
         chooseBoardId(id);
       });
       await waitFor(() => {
-        expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent(name);
+        expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent(name);
       });
       const planned = await column('Planned');
       await within(planned).findByText(id === OTHER_BOARD ? 'Other 1' : 'Ticket 1');

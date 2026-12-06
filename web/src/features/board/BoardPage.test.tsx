@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { BOARD_ID, board, boardServer, cardOf, entry, ticket } from '../../test/boardServer';
+import { chooseBoard } from '../../test/boardPick';
 import { choose } from '../../test/select';
 import { FakeEventSource } from '../../test/eventSource';
 import { statusDto } from '../../test/dispatcherFixture';
@@ -69,7 +70,7 @@ describe('BoardPage', () => {
     boardServer({ boards: [board(), other], entries: [entry(ticket())] });
     renderApp('/board');
     await screen.findByRole('heading', { level: 1, name: 'ARC board' });
-    await choose(screen.getByRole('combobox', { name: 'Board' }), 'Ops');
+    await chooseBoard(screen.getByRole('button', { name: 'Board' }), 'Ops');
     expect(await screen.findByRole('heading', { level: 1, name: 'OPS board' })).toBeInTheDocument();
   });
 
@@ -82,12 +83,12 @@ describe('BoardPage', () => {
     });
     boardServer({ boards: [board(), other], entries: [entry(ticket())] });
     renderApp('/board');
-    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveTextContent('Main');
+    expect(await screen.findByRole('button', { name: 'Board' })).toHaveTextContent('Main');
     act(() => {
       chooseBoardId(OTHER_BOARD);
     });
     await waitFor(() => {
-      expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
+      expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Ops');
     });
   });
 
@@ -100,7 +101,7 @@ describe('BoardPage', () => {
     });
     boardServer({ boards: [board(), other], entries: [entry(ticket())] });
     renderApp('/board?ticket=ARC-0001');
-    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveTextContent('Main');
+    expect(await screen.findByRole('button', { name: 'Board' })).toHaveTextContent('Main');
     await userEvent.click(screen.getByRole('button', { name: 'New ticket' }));
     expect(screen.getByRole('dialog', { name: /New ticket/ })).toBeInTheDocument();
     act(() => {
@@ -109,7 +110,7 @@ describe('BoardPage', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Ops');
   });
 
   it('shows the eight columns with the cards of each', async () => {
@@ -238,13 +239,10 @@ describe('BoardPage', () => {
       ],
     });
     const view = renderApp('/board');
-    const picker = await screen.findByRole('combobox', { name: 'Board' });
+    const picker = await screen.findByRole('button', { name: 'Board' });
     expect(await screen.findByText('Show the board')).toBeInTheDocument();
 
-    await userEvent.click(picker);
-    expect(screen.getByRole('group', { name: 'NX' })).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'ARC' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('option', { name: 'Nexus' }));
+    await chooseBoard(picker, 'Nexus');
     expect(await screen.findByText('Elsewhere')).toBeInTheDocument();
     expect(screen.queryByText('Show the board')).not.toBeInTheDocument();
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(OTHER_BOARD);
@@ -254,7 +252,7 @@ describe('BoardPage', () => {
     view.unmount();
     renderApp('/board');
     expect(await screen.findByText('Elsewhere')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Nexus');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Nexus');
   });
 
   it('opens the board and the notes dialog an inbox link names, then clears the address', async () => {
@@ -267,7 +265,7 @@ describe('BoardPage', () => {
     boardServer({ boards: [board(), other], entries: [entry(ticket())] });
     renderApp(`/board?board=${OTHER_BOARD}&notes=1`);
     expect(await screen.findByRole('dialog', { name: 'Notes on Nexus' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Nexus');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Nexus');
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(OTHER_BOARD);
     await userEvent.click(screen.getByRole('button', { name: 'Close notes' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -347,7 +345,7 @@ describe('BoardPage', () => {
     // a board appears afterwards
     api.set('GET /api/v1/boards', () => json(200, { items: [board()] }));
     await act(() => queryClient.invalidateQueries({ queryKey: boardKeys.all }));
-    expect(await screen.findByRole('combobox', { name: 'Board' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Board' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

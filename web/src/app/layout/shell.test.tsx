@@ -120,7 +120,7 @@ describe('the slot Shell', () => {
       expect(shell).toHaveAttribute('data-pid', 'ARC');
     });
     const header = within(screen.getByLabelText('Theme header'));
-    expect(await header.findByRole('combobox', { name: 'Board' })).toBeInTheDocument();
+    expect(await header.findByRole('button', { name: 'Board' })).toBeInTheDocument();
     expect(await header.findByRole('progressbar')).toHaveValue(42);
     expect(header.getByRole('button', { name: /Daemon status/ })).toBeInTheDocument();
   });

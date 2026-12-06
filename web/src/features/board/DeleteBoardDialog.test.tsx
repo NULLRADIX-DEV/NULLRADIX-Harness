@@ -47,7 +47,7 @@ describe('DeleteBoardDialog', () => {
     expect(queryOf(request, 'version')).toBe('1');
     expect(queryOf(request, 'deleteOpenTickets')).toBe('false');
     expect(await screen.findByText('Board Main deleted with 2 tickets.')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Roadmap');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Roadmap');
   });
 
   it('counts a single ticket in the singular', async () => {

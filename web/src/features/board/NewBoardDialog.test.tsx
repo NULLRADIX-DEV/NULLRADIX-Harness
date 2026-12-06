@@ -39,7 +39,7 @@ describe('NewBoardDialog', () => {
     expect(await screen.findByText(/^Board Roadmap created./)).toBeInTheDocument();
     const created = server.boards().find((entry) => entry.name === 'Roadmap');
     expect(created?.projectKey).toBe('OPS');
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Roadmap');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Roadmap');
   });
 
   it('makes the project first when none exists', async () => {
@@ -63,7 +63,7 @@ describe('NewBoardDialog', () => {
     const [made] = server.api.requests('POST /api/v1/projects');
     expect(await made?.clone().json()).toEqual({ key: 'ARC', name: 'Arches' });
     expect(server.boards()).toHaveLength(1);
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Main');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Main');
   });
 
   it('asks for a valid key, a project name and a board name before it sends anything', async () => {

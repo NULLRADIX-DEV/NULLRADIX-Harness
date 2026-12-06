@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { choose } from '../../test/select';
+import { chooseBoard } from '../../test/boardPick';
 import { board, boardServer, entry, ticket } from '../../test/boardServer';
 import { problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
@@ -24,7 +24,7 @@ describe('OpenLinkPage', () => {
     });
     window.localStorage.setItem(BOARD_STORAGE_KEY, board().id);
     const view = renderApp('/open/ticket/OPS-0007', { history: 'browser' });
-    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
+    expect(await screen.findByRole('button', { name: 'Board' })).toHaveTextContent('Ops');
     expect(await screen.findByRole('dialog', { name: 'Ticket OPS-0007' })).toBeInTheDocument();
     await waitFor(() => {
       expect(window.location.search).toBe('?ticket=OPS-0007');
@@ -33,10 +33,10 @@ describe('OpenLinkPage', () => {
     // the link only visits; the board chosen before stays chosen
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(board().id);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
+    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Ops');
     view.unmount();
     renderApp('/board');
-    expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveTextContent('Main');
+    expect(await screen.findByRole('button', { name: 'Board' })).toHaveTextContent('Main');
   });
 
   it('ends the visit when a board is chosen', async () => {
@@ -51,12 +51,12 @@ describe('OpenLinkPage', () => {
       entries: [entry(ticket()), entry(ticket({ boardId: OTHER_BOARD, key: 'OPS-0007' }))],
     });
     renderApp('/open/ticket/OPS-0007', { history: 'browser' });
-    const picker = await screen.findByRole('combobox', { name: 'Board' });
+    const picker = await screen.findByRole('button', { name: 'Board' });
     await waitFor(() => {
       expect(picker).toHaveTextContent('Ops');
     });
     // the board chosen is the one already saved; the choice itself stays
-    await choose(picker, 'Main');
+    await chooseBoard(picker, 'Main');
     expect(picker).toHaveTextContent('Main');
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(board().id);
   });

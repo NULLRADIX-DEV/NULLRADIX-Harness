@@ -1,0 +1,176 @@
+/* Board switcher: the trigger shows project and board, the popover searches and picks */
+.select.board-pick {
+  max-width: min(100%, 420px);
+}
+
+.board-pick .select-trigger {
+  min-width: 220px;
+}
+
+.board-switcher .board-pick .select-trigger {
+  min-width: 0;
+}
+
+.board-pick-key {
+  font-weight: 600;
+}
+
+.board-pop {
+  --board-pop-row: 48px;
+  position: fixed;
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--elevation-3);
+  color: var(--text);
+  font-size: var(--text-ui);
+  animation: board-pop-in var(--duration-fast) var(--ease-out);
+}
+
+.board-pop-search {
+  flex: none;
+  width: 100%;
+}
+
+.board-pop-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.board-pop-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.board-pop-title {
+  padding: var(--space-1) var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.board-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* As high as the project with the most boards, so the popover does not jump */
+.board-pop-boards {
+  min-height: calc(
+    var(--board-rows) * var(--board-pop-row) + (var(--board-rows) - 1) * var(--space-half)
+  );
+}
+
+.board-pop-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-pop-item:hover,
+.board-pop-item.is-previewed {
+  background: var(--accent-soft);
+}
+
+.board-pop-item[aria-current='true'] {
+  font-weight: 600;
+}
+
+.board-pop-board {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  height: var(--board-pop-row);
+}
+
+.board-pop-key {
+  flex: none;
+  font-weight: 600;
+}
+
+.board-pop-name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-pop-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.board-pop-meta {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-pop-empty,
+.board-pop-none {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--muted);
+}
+
+/* Below this width the popover is narrower than 480px, so the columns stack */
+@media (max-width: 511px) {
+  .board-pop-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .board-pop-boards {
+    min-height: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .board-pop-item.is-previewed {
+    outline: 1px solid Highlight;
+  }
+}
+
+@keyframes board-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
