@@ -58,10 +58,11 @@ export function useDraft(value: string, normalize: (text: string) => string = sa
 export function useResolved(
   resolved: Resolved,
   fields: readonly string[],
-  apply: (outcome: Resolved['outcome']) => void,
+  apply: (outcome: Resolved['outcome'], kept: Resolved['kept']) => void,
 ): void {
   const [seen, setSeen] = useState(resolved.epoch);
   if (seen === resolved.epoch) return;
   setSeen(resolved.epoch);
-  if (fields.some((field) => resolved.fields.includes(field))) apply(resolved.outcome);
+  if (fields.some((field) => resolved.fields.includes(field)))
+    apply(resolved.outcome, resolved.kept);
 }

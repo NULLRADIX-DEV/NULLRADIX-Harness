@@ -164,6 +164,7 @@ describe('the conflict choice of the ticket panel', () => {
 
     expect(choice()).not.toBeInTheDocument();
     expect(panel.getByRole('textbox', { name: 'Title' })).toHaveValue('Theirs');
+    expect(panel.getByRole('textbox', { name: 'Title' })).toHaveFocus();
     expect(panel.getByRole('textbox', { name: 'Description' })).toHaveValue(
       'Columns and cards more',
     );
@@ -254,7 +255,37 @@ describe('the conflict choice of the ticket panel', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Keep mine' }));
     expect(await panel.findByText('Mine')).toBeInTheDocument();
     expect(panel.queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Edit' })).toHaveFocus();
     expect(await bodies(fake.api, `PATCH ${BASE}`)).toEqual([{ description: 'Mine', version: 2 }]);
+  });
+
+  it('keeps editing the text typed while the choice was open on Keep mine', async () => {
+    const fake = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    const editor = await panel.findByRole('textbox', { name: 'Description' });
+    await userEvent.clear(editor);
+    await userEvent.type(editor, 'Mine');
+    await changeElsewhere(fake, { description: 'Theirs' }, 2);
+    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
+    const dialog = await openChoice();
+
+    await userEvent.type(editor, ' and more');
+    await userEvent.click(dialog.getByRole('button', { name: 'Keep mine' }));
+
+    expect(await panel.findByText(/Version 3/)).toBeInTheDocument();
+    expect(choice()).not.toBeInTheDocument();
+    expect(await bodies(fake.api, `PATCH ${BASE}`)).toEqual([{ description: 'Mine', version: 2 }]);
+    expect(panel.getByRole('textbox', { name: 'Description' })).toHaveValue('Mine and more');
+
+    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
+    expect(choice()).not.toBeInTheDocument();
+    expect(await panel.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(await bodies(fake.api, `PATCH ${BASE}`)).toEqual([
+      { description: 'Mine', version: 2 },
+      { description: 'Mine and more', version: 3 },
+    ]);
   });
 
   it('leaves the editor with the saved text on Load current of a refused text save', async () => {
@@ -277,6 +308,7 @@ describe('the conflict choice of the ticket panel', () => {
     expect(await panel.findByText('Theirs')).toBeInTheDocument();
     expect(panel.queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
     expect(choice()).not.toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Edit' })).toHaveFocus();
   });
 
   it('retries a refused move with Keep mine', async () => {

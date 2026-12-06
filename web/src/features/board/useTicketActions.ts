@@ -22,6 +22,7 @@ import { movedToast } from './dragRules';
 import { notUndone, undoBlock } from './lateUndo';
 import {
   conflictFields,
+  conflictValues,
   isLoaded,
   NO_RESOLUTION,
   type Resolved,
@@ -162,6 +163,7 @@ export function useTicketActions(
       epoch: before.epoch + 1,
       fields: conflictFields(settled),
       outcome,
+      kept: outcome === 'kept' ? conflictValues(settled) : {},
     }));
   }
 

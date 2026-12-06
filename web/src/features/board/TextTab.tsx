@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { cardsQuery, type Ticket } from '../tickets/queries';
 import type { TicketActions } from './useTicketActions';
 import { MarkdownEditor, MarkdownView, MermaidBlock } from '../markdown/lazy';
@@ -32,12 +32,26 @@ export function TextTab({
 }) {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [uploads, setUploads] = useState(0);
+  // set when a settled conflict ended the edit, so the focus can go back to the tab
+  const [returnFocus, setReturnFocus] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
   const text = ticket[field];
   useUnsavedChanges(edit !== null && edit.draft !== text);
-  // either choice leaves the editor with the saved text
-  useResolved(actions.resolved, [field], () => {
-    setEdit(null);
+  // Keep mine leaves the editor only if nothing more was typed while the choice was open
+  useResolved(actions.resolved, [field], (outcome, kept) => {
+    const saved = kept[field];
+    if (outcome === 'kept' && edit !== null && typeof saved === 'string' && edit.draft !== saved) {
+      setEdit({ draft: edit.draft, from: saved });
+    } else {
+      setEdit(null);
+      setReturnFocus(edit !== null);
+    }
   });
+  // the focus went with the editor: it goes to the Edit button unless it found its place already
+  useEffect(() => {
+    if (!returnFocus || edit !== null || document.activeElement !== document.body) return;
+    bar.current?.querySelector('button')?.focus();
+  }, [returnFocus, edit]);
   const diagram = field === 'diagram';
   const title = `${ticket.key} ${label}`;
   // the board already holds this list; it only feeds the suggestions after `#`
@@ -112,12 +126,13 @@ export function TextTab({
   }
   return (
     <>
-      <div className="actions">
+      <div ref={bar} className="actions">
         <IconButton
           icon="edit"
           label="Edit"
           type="button"
           onClick={() => {
+            setReturnFocus(false);
             setEdit({ draft: text, from: text });
           }}
         />

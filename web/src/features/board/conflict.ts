@@ -11,9 +11,11 @@ export interface Resolved {
   epoch: number;
   fields: readonly string[];
   outcome: 'reloaded' | 'kept';
+  // What a kept change wrote, by field; empty after a reload.
+  kept: Readonly<Record<string, unknown>>;
 }
 
-export const NO_RESOLUTION: Resolved = { epoch: 0, fields: [], outcome: 'reloaded' };
+export const NO_RESOLUTION: Resolved = { epoch: 0, fields: [], outcome: 'reloaded', kept: {} };
 
 // The daemon names a dependency change by its direction; the person sees one field.
 const FIELD_OF: Readonly<Record<string, string>> = {
@@ -33,6 +35,15 @@ export function conflictFields(conflict: TicketConflict): string[] {
       ? Object.keys(conflict.change)
       : ['status', ...(conflict.acceptance === undefined ? [] : ['acceptance'])];
   return [...new Set(names.map((name) => FIELD_OF[name] ?? name))];
+}
+
+// The values a conflicting change would write, by the name of the field.
+export function conflictValues(conflict: TicketConflict): Record<string, unknown> {
+  if (conflict.kind === 'save') return { ...conflict.change };
+  return {
+    status: conflict.status,
+    ...(conflict.acceptance === undefined ? {} : { acceptance: conflict.acceptance }),
+  };
 }
 
 // The fields as the person knows them, for the line that says what is not saved.

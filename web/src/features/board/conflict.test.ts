@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { TicketChange } from '../tickets/queries';
-import { conflictFields, conflictLabels, isLoaded, type TicketConflict } from './conflict';
+import {
+  conflictFields,
+  conflictLabels,
+  conflictValues,
+  isLoaded,
+  type TicketConflict,
+} from './conflict';
 
 function save(change: TicketChange): TicketConflict {
   return { kind: 'save', change, version: 1 };
@@ -32,6 +38,20 @@ describe('ticket conflict', () => {
 
     expect(conflictLabels(plain)).toBe('Status');
     expect(conflictLabels(done)).toBe('Status, Acceptance');
+  });
+
+  it('names what a save or a move would write by field', () => {
+    const done: TicketConflict = {
+      kind: 'move',
+      status: 'done',
+      acceptance: 'It renders',
+      version: 1,
+    };
+    const plain: TicketConflict = { kind: 'move', status: 'planned', version: 1 };
+
+    expect(conflictValues(save({ title: 'Mine' }))).toEqual({ title: 'Mine' });
+    expect(conflictValues(done)).toEqual({ status: 'done', acceptance: 'It renders' });
+    expect(conflictValues(plain)).toEqual({ status: 'planned' });
   });
 
   it('is loaded once a version newer than the sent one is here', () => {
