@@ -280,6 +280,22 @@
       "http": { "method": "GET", "path": "/api/v1/tickets/ARC-2/review/files/src/price.ts" }
     },
     {
+      "name": "the commits of the branch",
+      "http": { "method": "GET", "path": "/api/v1/tickets/ARC-1/commits" }
+    },
+    {
+      "name": "the commits with a lower case key",
+      "http": { "method": "GET", "path": "/api/v1/tickets/arc-1/commits" }
+    },
+    {
+      "name": "the commits of a ticket without a branch",
+      "http": { "method": "GET", "path": "/api/v1/tickets/ARC-2/commits" }
+    },
+    {
+      "name": "the commits of an unknown ticket",
+      "http": { "method": "GET", "path": "/api/v1/tickets/ARC-99/commits" }
+    },
+    {
       "name": "the review of an unknown ticket",
       "http": { "method": "GET", "path": "/api/v1/tickets/ARC-99/review" }
     },

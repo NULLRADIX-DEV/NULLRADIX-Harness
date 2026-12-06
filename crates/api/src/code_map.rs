@@ -191,6 +191,8 @@ pub struct CodeIndexDto {
     /// The commit the map was last built at.
     pub commit: Option<String>,
     pub indexed_at: Option<i64>,
+    /// When the state last changed, also on a failure like the one before; none while missing.
+    pub updated_at: Option<i64>,
     /// Why the last indexing failed.
     pub last_error: Option<String>,
     pub files: u64,
@@ -207,6 +209,7 @@ impl From<Option<&CodeIndex>> for CodeIndexDto {
                 state: CodeMapStateKind::Missing,
                 commit: None,
                 indexed_at: None,
+                updated_at: None,
                 last_error: None,
                 files: 0,
                 symbols: 0,
@@ -223,6 +226,7 @@ impl From<Option<&CodeIndex>> for CodeIndexDto {
             },
             commit: record.commit.clone(),
             indexed_at: record.indexed_at.map(Timestamp::as_millis),
+            updated_at: Some(record.updated_at.as_millis()),
             last_error: record.last_error.clone(),
             files: record.counts.files,
             symbols: record.counts.symbols,
@@ -783,6 +787,8 @@ pub(crate) struct OutlineParams {
 pub(crate) struct DepsParams {
     /// A name, a qualified name or `path:line`.
     symbol: String,
+    /// Id of the symbol to take when `symbol` names several, as an answer gave it.
+    id: Option<i64>,
     /// `in` for what refers to it, `out` for what it refers to, `both` when left out.
     #[param(value_type = Option<CodeDirectionDto>)]
     direction: Option<String>,
@@ -1018,6 +1024,7 @@ pub(crate) async fn code_dependencies(
     let scope = scope_of(&state, &path.id).await?;
     let request = DepsRequest {
         symbol: &params.symbol,
+        pick: params.id.map(SymbolId::new),
         direction: direction_of(params.direction.as_deref())?,
         kinds: edge_kinds_of(params.kinds.as_deref())?,
         depth: params.depth,

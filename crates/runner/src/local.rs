@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_app::AppError;
+use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::dispatch::runs::RunFilesPort;
 use nullradix_app::repositories::{Located, network_path_refused};
 use nullradix_app::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
@@ -268,6 +269,11 @@ impl RunnerPort for LocalRunner {
     ) -> Result<BranchFile, AppError> {
         self.refuse_networks(&[root])?;
         crate::review::file(root, branch, path).await
+    }
+
+    async fn branch_commits(&self, request: &CommitRequest) -> Result<CommitsRead, AppError> {
+        self.refuse_networks(&[&request.root])?;
+        crate::review::commits(request).await
     }
 
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {

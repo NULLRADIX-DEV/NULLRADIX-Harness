@@ -223,8 +223,8 @@ pub use repositories::{
     CheckoutDto, RepositoryDto, RepositoryList, RunnerDto, RunnerList, RunnerOsDto,
 };
 pub use review::{
-    AcceptReview, ReturnReview, ReviewDto, ReviewFileContentDto, ReviewFileDto, ReviewPatchDto,
-    ReviewStateDto, TestRunDto,
+    AcceptReview, BranchCommitDto, BranchCommitsDto, CommitsStatusDto, ReturnReview, ReviewDto,
+    ReviewFileContentDto, ReviewFileDto, ReviewPatchDto, ReviewStateDto, TestRunDto,
 };
 pub use run_log::{RunLogLineDto, RunLogPage};
 pub use runs::{
@@ -510,6 +510,7 @@ fn review_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(review::get_review))
         .routes(routes!(review::get_review_diff))
         .routes(routes!(review::get_review_file))
+        .routes(routes!(review::get_commits))
         .routes(routes!(review::accept_review))
         .routes(routes!(review::return_review))
 }
@@ -1220,6 +1221,7 @@ pub(crate) mod tests {
             worktrees: store.clone(),
             runners: runners.clone(),
             reviews: store.clone(),
+            merge_jobs: store.clone(),
             clock: Arc::new(SystemClock),
             ids: Arc::new(UuidV7Generator),
             signal: signal.clone(),

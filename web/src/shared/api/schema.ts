@@ -2347,6 +2347,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_commits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/done": {
         parameters: {
             query?: never;
@@ -2982,6 +2998,26 @@ export interface components {
         BoardList: {
             items: components["schemas"]["BoardDto"][];
         };
+        /** @description One commit of the ticket's branch. */
+        BranchCommitDto: {
+            /**
+             * Format: int64
+             * @description When the commit was written, in Unix milliseconds.
+             */
+            at: number;
+            author: string;
+            /** @description The full commit id. */
+            hash: string;
+            subject: string;
+        };
+        /** @description The commits of a ticket's branch, newest first, or of its merge once the branch is gone. */
+        BranchCommitsDto: {
+            /** @description At most 50 commits. */
+            commits: components["schemas"]["BranchCommitDto"][];
+            /** @description Why the commits cannot be read; absent when they were. */
+            reason?: string | null;
+            status: components["schemas"]["CommitsStatusDto"];
+        };
         /** @description Branch names of the board's repository on the local runner, sorted. */
         BranchList: {
             items: string[];
@@ -3378,6 +3414,11 @@ export interface components {
             state: components["schemas"]["CodeMapStateKind"];
             /** Format: int64 */
             symbols: number;
+            /**
+             * Format: int64
+             * @description When the state last changed, also on a failure like the one before; none while missing.
+             */
+            updatedAt?: number | null;
         };
         /** @description Repositories asked to be indexed again. */
         CodeIndexRequestedDto: {
@@ -3517,6 +3558,8 @@ export interface components {
             /** @description Oldest first. */
             items: components["schemas"]["CommentDto"][];
         };
+        /** @enum {string} */
+        CommitsStatusDto: "ok" | "unavailable" | "failed";
         /** @description Code, domains and Claude part of a theme package to confirm, and what an update adds. */
         ConfirmationDto: {
             /** @description What the package adds to the installed version; everything risky for a new install. */
@@ -5390,6 +5433,11 @@ export interface components {
         };
         /** @description One line of the run log: the text, or the event when asked for and the line is a JSON object. */
         RunLogLineDto: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds the runner read the line; absent on raw pages and in older runs.
+             */
+            at?: number | null;
             /** @description The line goes on in the next piece of its stream, as it was too long for one. */
             continues?: boolean;
             /** @description The line as a JSON value, trimmed and not byte for byte; for readers of events only. */
@@ -11178,6 +11226,8 @@ export interface operations {
             query: {
                 /** @description A name, a qualified name or `path:line`. */
                 symbol: string;
+                /** @description Id of the symbol to take when `symbol` names several, as an answer gave it. */
+                id?: number;
                 /** @description `in` for what refers to it, `out` for what it refers to, `both` when left out. */
                 direction?: components["schemas"]["CodeDirectionDto"];
                 /** @description Only references of these kinds, separated by commas. */
@@ -16320,6 +16370,64 @@ export interface operations {
             };
             /** @description Empty body or an invalid author name */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_commits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Also when the commits cannot be read: the status says so */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchCommitsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown ticket */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A malformed ticket key */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The runner is not connected */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

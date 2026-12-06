@@ -49,6 +49,11 @@
   font-weight: 600;
 }
 
+/* Snapping would fight the scroll at the edge; the board snaps again once the drag is over */
+.db-columns[data-pointer-drag] {
+  scroll-snap-type: none;
+}
+
 /* A finger cannot select text or open the callout of a card it is about to drag */
 @media (pointer: coarse) {
   .db-card {

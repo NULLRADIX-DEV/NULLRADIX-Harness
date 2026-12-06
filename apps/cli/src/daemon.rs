@@ -1188,6 +1188,7 @@ async fn start_board(
         worktrees: Arc::new(store.clone()),
         runners: Arc::clone(runners),
         reviews: Arc::new(store.clone()),
+        merge_jobs: Arc::new(store.clone()),
         clock: Arc::new(SystemClock),
         ids: Arc::new(UuidV7Generator),
         signal: signal.clone(),

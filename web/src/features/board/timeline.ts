@@ -1,6 +1,7 @@
 import { STATUS_LABELS } from '../runs/format';
 import { isActive, type Run } from '../runs/queries';
 import type { Comment, HistoryLine } from '../tickets/queries';
+import { NO_BRANCH_REASON, type BranchCommit, type BranchCommits } from './commitQueries';
 import { historyView, type HistoryView, type Tone } from './history';
 
 export type TimelineKind =
@@ -173,11 +174,28 @@ function runEvents(run: Run): TimelineEvent[] {
   return events;
 }
 
-// History, comments and runs of one ticket as one list, oldest first; equal times keep that order.
+const COMMIT_ID_LENGTH = 9;
+
+function commitEvent(commit: BranchCommit): TimelineEvent {
+  return {
+    key: `g-${commit.hash}`,
+    at: commit.at,
+    kind: 'git',
+    view: {
+      tone: 'plain',
+      title: commit.subject,
+      meta: [`Commit ${commit.hash.slice(0, COMMIT_ID_LENGTH)}`, commit.author],
+      highlight: false,
+    },
+  };
+}
+
+// One list, oldest first; equal times keep the order history, comments, runs, commits.
 export function buildTimeline(
   history: readonly HistoryLine[],
   comments: readonly Comment[],
   runs: readonly Run[],
+  commits: readonly BranchCommit[] = [],
 ): TimelineEvent[] {
   const events: TimelineEvent[] = [
     ...history.map((line, index): TimelineEvent => ({
@@ -193,8 +211,20 @@ export function buildTimeline(
       view: commentView(comment),
     })),
     ...runs.flatMap(runEvents),
+    ...commits.map(commitEvent),
   ];
   return events.sort((a, b) => a.at - b.at);
+}
+
+// The note under the bar when commits could not be read; a ticket that never had a branch has none.
+export function commitsNote(
+  commits: BranchCommits | undefined,
+  requestFailed: boolean,
+): string | undefined {
+  if (requestFailed) return 'Commits cannot be read: the request failed';
+  if (commits === undefined || commits.status === 'ok') return undefined;
+  if (commits.status === 'unavailable' && commits.reason === NO_BRANCH_REASON) return undefined;
+  return `Commits cannot be read: ${commits.reason ?? 'no reason was given'}`;
 }
 
 export function countKinds(events: readonly TimelineEvent[]): ReadonlyMap<TimelineKind, number> {

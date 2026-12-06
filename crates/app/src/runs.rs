@@ -13,6 +13,7 @@ use nullradix_domain::{
 use strum::{EnumString, IntoStaticStr};
 use uuid::Uuid;
 
+use crate::commits::{CommitRequest, CommitsRead};
 use crate::dispatch::stream::{ClaudeOutput, Ending, classify};
 
 use crate::repositories::Located;
@@ -106,6 +107,8 @@ pub struct OutputLine {
     pub text: String,
     /// The line goes on in the next piece, as it was too long for one.
     pub continues: bool,
+    /// When the runner read the piece; absent in runs written before.
+    pub at: Option<Timestamp>,
 }
 
 /// What the runner read from the output of a Claude run.
@@ -188,6 +191,8 @@ pub trait RunnerPort: Send + Sync {
         branch: &str,
         path: &str,
     ) -> Result<BranchFile, AppError>;
+    /// The commits of a branch or merge, newest first; one that is gone is `Missing`.
+    async fn branch_commits(&self, request: &CommitRequest) -> Result<CommitsRead, AppError>;
     /// Branches of the checkout at `root`, sorted, at most [`crate::repositories::MAX_BRANCHES`].
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError>;
 }

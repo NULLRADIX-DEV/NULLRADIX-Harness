@@ -14,6 +14,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::accounts::{AccountFolders, AccountService};
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::dispatch::runs::{DispatchRuns, RunFilesPort, RunSubject, StartDispatchRun};
 use nullradix_app::dispatch::stream::{ClaudeStream, Pipe};
 use nullradix_app::dispatcher_config::DispatcherConfigService;
@@ -170,6 +171,10 @@ impl RunnerPort for ScriptedRunner {
         path: &str,
     ) -> Result<BranchFile, AppError> {
         common::FolderRunner.review_file(root, branch, path).await
+    }
+
+    async fn branch_commits(&self, request: &CommitRequest) -> Result<CommitsRead, AppError> {
+        common::FolderRunner.branch_commits(request).await
     }
 
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {
@@ -362,6 +367,7 @@ fn line(seq: i64, stream: OutputStream, text: &str) -> OutputLine {
         stream,
         text: text.to_owned(),
         continues: false,
+        at: None,
     }
 }
 

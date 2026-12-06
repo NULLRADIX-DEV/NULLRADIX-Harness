@@ -195,7 +195,8 @@
               "lastError": null,
               "skipped": 0,
               "state": "idle",
-              "symbols": 6
+              "symbols": 6,
+              "updatedAt": "<TIME>"
             },
             "modules": [
               {
@@ -237,7 +238,8 @@
           "lastError": null,
           "skipped": 0,
           "state": "idle",
-          "symbols": 6
+          "symbols": 6,
+          "updatedAt": "<TIME>"
         },
         "nodes": [
           {
@@ -272,7 +274,8 @@
               "lastError": null,
               "skipped": 0,
               "state": "idle",
-              "symbols": 6
+              "symbols": 6,
+              "updatedAt": "<TIME>"
             },
             "more": false,
             "repository": {
@@ -316,7 +319,8 @@
               "lastError": null,
               "skipped": 0,
               "state": "idle",
-              "symbols": 6
+              "symbols": 6,
+              "updatedAt": "<TIME>"
             },
             "outline": {
               "entries": [],
@@ -393,7 +397,8 @@
               "lastError": null,
               "skipped": 0,
               "state": "idle",
-              "symbols": 6
+              "symbols": 6,
+              "updatedAt": "<TIME>"
             },
             "outline": {
               "entries": [
@@ -448,7 +453,8 @@
               "lastError": null,
               "skipped": 0,
               "state": "idle",
-              "symbols": 6
+              "symbols": 6,
+              "updatedAt": "<TIME>"
             },
             "repository": {
               "id": "<ID-6>",

@@ -1,5 +1,6 @@
 import { accountsLive } from '../features/accounts/queries';
 import { machinesLive } from '../features/boards/manage';
+import { commitsLive } from '../features/board/commitQueries';
 import { boardsLive } from '../features/boards/queries';
 import { dispatcherLive } from '../features/dispatcher/queries';
 import { inboxLive } from '../features/inbox/queries';
@@ -40,6 +41,7 @@ export const liveRegistry = defineChangeRegistry(
   knownValuesLive,
   runsLive,
   mergeLive,
+  commitsLive,
   reviewLive,
   sessionsLive,
   favoritesLive,

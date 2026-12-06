@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { dispatchRun } from '../../test/runFixtures';
 import type { Comment, HistoryLine } from '../tickets/queries';
+import { NO_BRANCH_REASON, type BranchCommit, type BranchCommits } from './commitQueries';
 import {
   TIMELINE_KINDS,
   buildTimeline,
   byDay,
+  commitsNote,
   countKinds,
   dayLabel,
   fieldKind,
@@ -276,6 +278,91 @@ describe('buildTimeline', () => {
       kind: 'question',
       view: { title: `Question Open ${ARROW} Answered`, questionKey: 'ARC-Q0001' },
     });
+  });
+});
+
+const HASH = '0123456789abcdef0123456789abcdef01234567';
+
+function commit(at: number, overrides: Partial<BranchCommit> = {}): BranchCommit {
+  return { hash: HASH, author: 'Ann', at, subject: 'Fix the login', ...overrides };
+}
+
+describe('commits in the timeline', () => {
+  it('shows a commit under Git with its short id and author', () => {
+    const [event] = buildTimeline([], [], [], [commit(7)]);
+    expect(event).toEqual({
+      key: `g-${HASH}`,
+      at: 7,
+      kind: 'git',
+      view: {
+        tone: 'plain',
+        title: 'Fix the login',
+        meta: ['Commit 012345678', 'Ann'],
+        highlight: false,
+      },
+    });
+  });
+
+  it('puts commits among the other events by time and after them on the same time', () => {
+    const events = buildTimeline(
+      [line(5, 'status', 'backlog'), line(30, 'status', 'done', 'backlog')],
+      [comment(5, 'one')],
+      [dispatchRun({ id: 'r1', startedAt: 5, finishedAt: null, status: 'running' })],
+      [commit(5), commit(10, { hash: 'abcdef012345' })],
+    );
+    expect(events.map((event) => event.key)).toEqual([
+      'h-0',
+      'c-c5',
+      'r-r1-start',
+      `g-${HASH}`,
+      'g-abcdef012345',
+      'h-1',
+    ]);
+  });
+
+  it('keeps the timeline without commits as it was', () => {
+    expect(buildTimeline([line(1, 'status', 'a')], [], [])).toEqual(
+      buildTimeline([line(1, 'status', 'a')], [], [], []),
+    );
+  });
+});
+
+describe('commitsNote', () => {
+  const unreadable = (status: 'unavailable' | 'failed', reason?: string): BranchCommits => ({
+    status,
+    commits: [],
+    ...(reason === undefined ? {} : { reason }),
+  });
+
+  it('says nothing while the commits are not loaded or were read', () => {
+    expect(commitsNote(undefined, false)).toBeUndefined();
+    expect(commitsNote({ status: 'ok', commits: [] }, false)).toBeUndefined();
+  });
+
+  it.each(['unavailable', 'failed'] as const)(
+    'says why a %s read cannot show commits',
+    (status) => {
+      expect(commitsNote(unreadable(status, 'the branch is gone'), false)).toBe(
+        'Commits cannot be read: the branch is gone',
+      );
+    },
+  );
+
+  it('says nothing for a ticket that never had a branch', () => {
+    expect(commitsNote(unreadable('unavailable', NO_BRANCH_REASON), false)).toBeUndefined();
+  });
+
+  it('still tells a failure that carries the words of a ticket without a branch', () => {
+    expect(commitsNote(unreadable('failed', NO_BRANCH_REASON), false)).toBe(
+      `Commits cannot be read: ${NO_BRANCH_REASON}`,
+    );
+  });
+
+  it('names a missing reason and a failed request', () => {
+    expect(commitsNote(unreadable('failed'), false)).toBe(
+      'Commits cannot be read: no reason was given',
+    );
+    expect(commitsNote(undefined, true)).toBe('Commits cannot be read: the request failed');
   });
 });
 

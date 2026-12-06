@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOARD_ID, board, boardServer, cardOf, entry, ticket } from '../../test/boardServer';
+import { CARD_HEIGHT, COLUMN_HEIGHT, layOut } from '../../test/boardLayout';
 import { json } from '../../test/fakeApi';
 import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
@@ -9,9 +10,6 @@ import type { Ticket } from '../tickets/queries';
 import { WINDOWED_FROM } from './BoardColumns';
 import { scrollKey } from './boardScroll';
 import { chooseBoardId } from './useBoardChoice';
-
-const COLUMN_HEIGHT = 600;
-const CARD_HEIGHT = 100;
 
 function key(number: number): string {
   return `ARC-${String(number).padStart(4, '0')}`;
@@ -44,20 +42,6 @@ function measureBacklog() {
     return this.getAttribute('aria-label') === 'Backlog'
       ? new DOMRect(0, 0, 300, 600)
       : new DOMRect();
-  });
-}
-
-// jsdom lays nothing out: a column is a window of fixed height, a card a fixed slot
-function layOut() {
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.classList.contains('db-column') ? COLUMN_HEIGHT : 0;
-  });
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.classList.contains('db-card') ? CARD_HEIGHT : 0;
   });
 }
 

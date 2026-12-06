@@ -7,6 +7,7 @@ import { TicketRuns } from '../runs/TicketRuns';
 import { waitsForReview } from '../review/reason';
 import { TicketReview } from '../review/TicketReview';
 import type { TicketDetail } from '../tickets/queries';
+import { ticketCommitsQuery } from './commitQueries';
 import { TextTab, type TextField } from './TextTab';
 import { TicketComments } from './TicketComments';
 import { TicketSteps } from './TicketSteps';
@@ -49,6 +50,11 @@ export function TicketTabs({
   const { ticket, steps, history, comments } = detail;
   const { data: runs = [] } = useQuery(ticketRunsQuery(ticket.key));
   const [activity, setActivity] = useState<ActivityKey>('runs');
+  // The commits are read from git only while the history is shown.
+  const { data: commits, isError: commitsFailed } = useQuery({
+    ...ticketCommitsQuery(ticket.key),
+    enabled: active === 'activity' && activity === 'history',
+  });
 
   const textTab = (field: TextField): Tab<TabKey> => ({
     key: field,
@@ -96,6 +102,8 @@ export function TicketTabs({
           history={history}
           comments={comments}
           runs={runs}
+          commits={commits}
+          commitsFailed={commitsFailed}
           actions={actions}
           boardId={ticket.boardId}
         />

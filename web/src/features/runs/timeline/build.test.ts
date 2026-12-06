@@ -302,6 +302,91 @@ describe('buildTimeline', () => {
     expect(items[0]).toMatchObject({ at: null, durationMs: null });
   });
 
+  describe('durations from the time the runner read the lines', () => {
+    const call = assistantEvent([toolUse('c1', 'Bash', { command: 'ls' })]);
+
+    it('is the time between the call line and its result line', () => {
+      const { items } = build(
+        logEvent(1, call, 'stdout', 1000),
+        logEvent(2, toolResultEvent('c1', ''), 'stdout', 3500),
+      );
+      expect(items[0]).toMatchObject({ at: 1000, durationMs: 2500 });
+    });
+
+    it('is none when the call line or the result line has no time', () => {
+      const result = toolResultEvent('c1', '');
+      const noCall = build(logEvent(1, call), logEvent(2, result, 'stdout', 3500));
+      const noResult = build(logEvent(1, call, 'stdout', 1000), logEvent(2, result));
+      expect(noCall.items[0]).toMatchObject({ at: null, durationMs: null });
+      expect(noResult.items[0]).toMatchObject({ at: 1000, durationMs: null });
+    });
+
+    it('is overruled by the timestamp of the event', () => {
+      const stamped = (stamp: string) => ({ timestamp: stamp });
+      const { items } = build(
+        logEvent(
+          1,
+          assistantEvent([toolUse('c1', 'Bash', {})], 'm', stamped('2026-01-01T10:00:00.000Z')),
+          'stdout',
+          5,
+        ),
+        logEvent(
+          2,
+          toolResultEvent('c1', '', false, stamped('2026-01-01T10:00:02.000Z')),
+          'stdout',
+          9,
+        ),
+      );
+      expect(items[0]).toMatchObject({
+        at: Date.parse('2026-01-01T10:00:00.000Z'),
+        durationMs: 2000,
+      });
+    });
+
+    it('takes the time of the last piece of a call line split in two', () => {
+      const text = JSON.stringify(call);
+      const half = Math.floor(text.length / 2);
+      const { items } = build(
+        { seq: 1, stream: 'stdout', text: text.slice(0, half), continues: true, at: 900 },
+        { seq: 2, stream: 'stdout', text: text.slice(half), at: 1000 },
+        logEvent(3, toolResultEvent('c1', ''), 'stdout', 1800),
+      );
+      expect(items[0]).toMatchObject({ at: 1000, durationMs: 800 });
+    });
+
+    it('is none for a result whose call is not in the log', () => {
+      const { items } = build(logEvent(1, toolResultEvent('lost', 'x'), 'stdout', 3500));
+      expect(items[0]).toMatchObject({ kind: 'tool', at: 3500, durationMs: null });
+    });
+
+    it('gives a sub-agent call the time up to its own result', () => {
+      const { items } = build(
+        logEvent(
+          1,
+          assistantEvent([toolUse('task1', 'Task', { description: 'Look' })]),
+          'stdout',
+          1000,
+        ),
+        logEvent(
+          2,
+          assistantEvent([textBlock('searching')], 'b', { parent_tool_use_id: 'task1' }),
+          'stdout',
+          2000,
+        ),
+        logEvent(3, toolResultEvent('task1', 'found'), 'stdout', 6000),
+      );
+      expect(items[0]).toMatchObject({ name: 'Task', durationMs: 5000 });
+    });
+
+    it('never goes below zero when the clock went back', () => {
+      const { items } = build(
+        logEvent(1, call, 'stdout', 3000),
+        logEvent(2, toolResultEvent('c1', ''), 'stdout', 1000),
+      );
+      expect(items[0]).toMatchObject({ durationMs: 0 });
+    });
+  });
+
   it('is empty for an empty log', () => {
     expect(build()).toEqual({
       agents: [{ id: MAIN_AGENT, label: 'Main agent', parent: null }],
