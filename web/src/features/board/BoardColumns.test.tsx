@@ -421,20 +421,16 @@ describe('BoardColumns scroll', () => {
 
     it('keeps the stored card of a long column below a taller head', async () => {
       const total = WINDOWED_FROM * 5;
-      async function restoredTop(): Promise<number> {
-        store(BOARD_ID, { left: 0, columns: { planned: { key: key(150), top: 14_900 } } });
-        boardServer({ entries: many(total, PLANNED) });
-        const view = renderApp('/board');
-        const planned = await column('Planned');
-        await within(planned).findByText('Ticket 150');
-        const top = planned.scrollTop;
-        view.unmount();
-        return top;
-      }
-      const low = await restoredTop();
       headHeight = HEAD + 50;
-      // the card stops 50 px earlier, so it still starts right below the taller head
-      expect(await restoredTop()).toBe(low - 50);
+      store(BOARD_ID, { left: 0, columns: { planned: { key: key(150), top: 14_900 } } });
+      boardServer({ entries: many(total, PLANNED) });
+      renderApp('/board');
+      const planned = await column('Planned');
+      // the scroll follows the card until the cards in view are measured
+      await waitFor(() => {
+        const card = within(planned).getByText('Ticket 150').closest<HTMLElement>('[data-key]');
+        expect(planned.scrollTop).toBe(Number.parseFloat(card?.style.top ?? 'NaN') - headHeight);
+      });
     });
 
     it('puts the stored card of a short column right below the head', async () => {
