@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use nullradix_domain::{
-    CodePackage, EdgeKind, ParsedFile, SymbolKind, python_absolute, python_import, python_module,
+    EdgeKind, PATH_CHAIN_LINKS_MAX, ParsedFile, PythonRoots, SymbolKind, python_absolute,
+    python_import, python_module,
 };
 use tree_sitter::{Node, Tree};
 
 use crate::common::{
-    ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, children, line_at, named_children,
-    walk,
+    CLOCK_EVERY, ImportTarget, NewSymbol, Next, Sink, Visit, alternatives, chain_path, children,
+    line_at, named_children, walk,
 };
 
 /// What an import binds a local name to.
@@ -25,6 +26,17 @@ struct Binding {
     module: String,
     local: bool,
     imported: Imported,
+    /// The modules the dotted `import`s of a name that is no root wrote in full, by that text.
+    spelled: HashMap<String, String>,
+    /// Whether the import wrote the bound name and nothing below it.
+    plain: bool,
+}
+
+impl Binding {
+    /// Whether the name stands for the first name of such `import`s.
+    fn is_spelled(&self) -> bool {
+        self.local && matches!(self.imported, Imported::Module) && !self.spelled.is_empty()
+    }
 }
 
 /// One name an import statement brings in, or a whole module for `import *`.
@@ -51,7 +63,7 @@ struct Ctx {
 struct Extractor<'s> {
     sink: Sink<'s>,
     path: &'s str,
-    roots: &'s [CodePackage],
+    roots: &'s PythonRoots,
     module: String,
     bindings: HashMap<String, Binding>,
     declared: HashSet<String>,
@@ -62,7 +74,7 @@ pub(crate) fn extract(
     source: &str,
     tree: &Tree,
     path: &str,
-    roots: &[CodePackage],
+    roots: &PythonRoots,
     deadline: Instant,
 ) -> Option<ParsedFile> {
     let module = python_module(path, roots);
@@ -89,7 +101,9 @@ pub(crate) fn extract(
     }) else {
         return Some(extractor.sink.finish());
     };
-    extractor.scan(root);
+    if !extractor.scan(root, deadline) {
+        return None;
+    }
     let ctx = Ctx {
         owner: file_module,
         scope: file_module,
@@ -137,6 +151,9 @@ const BUILTIN_CLASSES: [&str; 31] = [
     "PermissionError",
 ];
 
+/// Calls that make a type variable instead of a value.
+const TYPE_VARIABLES: [&str; 3] = ["TypeVar", "ParamSpec", "TypeVarTuple"];
+
 /// Whether a name is written like a constant: capitals, digits and underscores.
 fn is_constant_name(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_uppercase())
@@ -162,37 +179,42 @@ fn path_suffix(parts: &[&str]) -> String {
     })
 }
 
-/// The paths of `name` when the first names of `rest` may be modules below `module`, one by one.
-fn module_splits<'a>(
-    module: &'a str,
-    rest: &'a [&'a str],
-    name: &'a str,
-) -> impl Iterator<Item = String> + 'a {
-    // the longest module first, then what is left of the chain as members of it
-    (0..=rest.len()).rev().map(move |modules| {
-        let (inside, members) = rest.split_at(modules);
-        let owner = std::iter::once(module)
-            .chain(inside.iter().copied())
-            .collect::<Vec<_>>()
-            .join(".");
-        format!("{owner}{}::{name}", path_suffix(members))
-    })
-}
-
-/// `name` reached through `rest` below what an import bound.
-fn member_of_import(binding: &Binding, rest: &[&str], name: &str) -> (String, Option<String>) {
+/// `name` reached through `rest` below `root`, the name an import bound.
+fn member_of_import(
+    binding: &Binding,
+    root: &str,
+    rest: &[&str],
+    name: &str,
+) -> (String, Option<String>) {
+    // a chain too long for a path names none, and nothing below is built from it
+    if binding.local && rest.len() > PATH_CHAIN_LINKS_MAX {
+        return (name.to_owned(), None);
+    }
+    if !binding.spelled.is_empty() {
+        let chain: Vec<&str> = std::iter::once(root).chain(rest.iter().copied()).collect();
+        let text = chain.join(".");
+        // the longest written module that starts the chain; what follows is a chain below it
+        let mut end = text.len();
+        for length in (1..=chain.len()).rev() {
+            if let Some(module) = binding.spelled.get(&text[..end]) {
+                return (name.to_owned(), chain_path(module, &chain[length..], name));
+            }
+            end -= chain[length - 1].len() + usize::from(length > 1);
+        }
+        return (name.to_owned(), None);
+    }
     let inner = path_suffix(rest);
     match (&binding.imported, binding.local) {
         (Imported::Module, true) => (
             name.to_owned(),
-            alternatives(module_splits(&binding.module, rest, name)),
+            alternatives(chain_path(&binding.module, rest, name)),
         ),
         (Imported::Named(item), true) => {
             // an item of a package is something it defines or one of its modules
             let defined = format!("{}::{item}{inner}::{name}", binding.module);
             let module = format!("{}.{item}", binding.module);
-            let paths = std::iter::once(defined).chain(module_splits(&module, rest, name));
-            (name.to_owned(), alternatives(paths))
+            let paths = [Some(defined), chain_path(&module, rest, name)];
+            (name.to_owned(), alternatives(paths.into_iter().flatten()))
         }
         (Imported::Module, false) => (format!("{}{inner}::{name}", binding.module), None),
         (Imported::Named(item), false) => {
@@ -237,15 +259,38 @@ impl<'s> Extractor<'s> {
             .to_owned()
     }
 
-    /// The names bound at the top of the file by imports, and the names it defines.
-    fn scan(&mut self, root: Node<'_>) {
+    /// Binds a name; dotted imports that start alike all stay spelled for it.
+    fn bind(&mut self, name: String, binding: Binding) {
+        if let Some(earlier) = self
+            .bindings
+            .get_mut(&name)
+            .filter(|earlier| earlier.is_spelled())
+        {
+            if binding.is_spelled() {
+                earlier.spelled.extend(binding.spelled);
+                return;
+            }
+            // the bare `import google` binds the package that the dotted ones went below
+            if binding.plain && matches!(binding.imported, Imported::Module) {
+                return;
+            }
+        }
+        self.bindings.insert(name, binding);
+    }
+
+    /// Binds the names imports bring in and records the ones defined; false past the deadline.
+    fn scan(&mut self, root: Node<'_>, deadline: Instant) -> bool {
         let mut stack = vec![root];
+        let mut handled = 0_usize;
         while let Some(node) = stack.pop() {
             match node.kind() {
                 "import_statement" | "import_from_statement" => {
-                    for item in self.import_items(node) {
+                    let items = self.import_items(node);
+                    // each name counts; one statement is handled whole, as far as a file reaches
+                    handled += items.len();
+                    for item in items {
                         if let Some((local, binding)) = item.bound {
-                            self.bindings.insert(local, binding);
+                            self.bind(local, binding);
                         }
                     }
                 }
@@ -258,13 +303,10 @@ impl<'s> Extractor<'s> {
                     stack.extend(node.child_by_field_name("definition"));
                 }
                 "expression_statement" => {
-                    if let Some(name) = node
+                    if let Some((name, _)) = node
                         .named_child(0)
                         .filter(|assignment| assignment.kind() == "assignment")
-                        .and_then(|assignment| assignment.child_by_field_name("left"))
-                        .filter(|left| left.kind() == "identifier")
-                        .map(|left| self.text(left))
-                        .filter(|name| is_constant_name(name))
+                        .and_then(|assignment| self.assigned(assignment))
                     {
                         self.declared.insert(name.to_owned());
                     }
@@ -285,7 +327,15 @@ impl<'s> Extractor<'s> {
                 | "case_clause" => stack.extend(named_children(node).into_iter().rev()),
                 _ => {}
             }
+            handled += 1;
+            if handled >= CLOCK_EVERY {
+                handled = 0;
+                if Instant::now() >= deadline {
+                    return false;
+                }
+            }
         }
+        true
     }
 
     /// The module a `from` import names and whether it is one of the repository.
@@ -332,9 +382,15 @@ impl<'s> Extractor<'s> {
             let (qualified, local) = self.absolute(module);
             // `import a.b` binds `a`, `import a.b as c` binds `c` to the whole module
             let first = module.split('.').next().unwrap_or(module);
-            let (bound, bound_module) = match alias {
-                Some(alias) => (self.text(alias), qualified.clone()),
-                None => (first, self.absolute(first).0),
+            let (bound, (bound_module, first_local)) = match alias {
+                Some(alias) => (self.text(alias), (qualified.clone(), local)),
+                None => (first, self.absolute(first)),
+            };
+            // a module of the repository that its first name is no root of: written in full
+            let spelled = if alias.is_none() && local && !first_local {
+                HashMap::from([(module.to_owned(), qualified.clone())])
+            } else {
+                HashMap::new()
             };
             items.push(ImportItem {
                 bound: Some((
@@ -343,6 +399,8 @@ impl<'s> Extractor<'s> {
                         module: bound_module,
                         local,
                         imported: Imported::Module,
+                        spelled,
+                        plain: module == bound,
                     },
                 )),
                 module: qualified,
@@ -387,6 +445,31 @@ impl<'s> Extractor<'s> {
             let Some(item) = item else {
                 continue;
             };
+            // `from google.cloud import storage` names a module when the package lies there
+            let submodule = if local {
+                None
+            } else {
+                python_absolute(self.path, self.roots, &format!("{module}.{item}"))
+            };
+            if let Some(submodule) = submodule {
+                items.push(ImportItem {
+                    bound: Some((
+                        alias.unwrap_or(item).to_owned(),
+                        Binding {
+                            module: submodule.clone(),
+                            local: true,
+                            imported: Imported::Module,
+                            spelled: HashMap::new(),
+                            plain: false,
+                        },
+                    )),
+                    module: submodule,
+                    item: None,
+                    local: true,
+                    line,
+                });
+                continue;
+            }
             items.push(ImportItem {
                 bound: Some((
                     alias.unwrap_or(item).to_owned(),
@@ -394,6 +477,8 @@ impl<'s> Extractor<'s> {
                         module: module.clone(),
                         local,
                         imported: Imported::Named(item.to_owned()),
+                        spelled: HashMap::new(),
+                        plain: false,
                     },
                 )),
                 module: module.clone(),
@@ -466,7 +551,7 @@ impl<'s> Extractor<'s> {
             return Some((name.to_owned(), path));
         }
         if let Some(binding) = self.bindings.get(*root) {
-            return Some(member_of_import(binding, rest, name));
+            return Some(member_of_import(binding, root, rest, name));
         }
         if self.declared.contains(*root) {
             let path = format!("{}::{root}{}::{name}", self.module, path_suffix(rest));
@@ -638,19 +723,45 @@ impl<'s> Extractor<'s> {
         )
     }
 
-    /// An assignment of a constant: a symbol that owns what its value refers to.
-    fn constant<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
-        let Some(name) = node
+    /// Whether an assignment makes a type variable, as `T = TypeVar("T")` does.
+    fn declares_type_variable(&self, assignment: Node<'_>) -> bool {
+        let Some(function) = assignment
+            .child_by_field_name("right")
+            .filter(|value| value.kind() == "call")
+            .and_then(|call| call.child_by_field_name("function"))
+        else {
+            return false;
+        };
+        let called = match function.kind() {
+            "attribute" => function.child_by_field_name("attribute"),
+            _ => Some(function),
+        };
+        called.is_some_and(|called| TYPE_VARIABLES.contains(&self.text(called)))
+    }
+
+    /// The name an assignment defines, and whether it is a type variable or a constant.
+    fn assigned(&self, assignment: Node<'_>) -> Option<(&'s str, SymbolKind)> {
+        let name = assignment
             .child_by_field_name("left")
             .filter(|left| left.kind() == "identifier")
-            .map(|left| self.text(left))
-            .filter(|name| is_constant_name(name))
-        else {
+            .map(|left| self.text(left))?;
+        if self.declares_type_variable(assignment) {
+            Some((name, SymbolKind::Type))
+        } else if is_constant_name(name) {
+            Some((name, SymbolKind::Const))
+        } else {
+            None
+        }
+    }
+
+    /// An assignment of a constant or a type variable: a symbol that owns what its value refers to.
+    fn constant<'t>(&mut self, node: Node<'t>, ctx: Ctx) -> Next<'t, Ctx> {
+        let Some((name, kind)) = self.assigned(node) else {
             return Next::Children(ctx);
         };
         let qualified = format!("{}::{name}", self.sink.qualified(ctx.scope));
         let symbol = self.sink.add_symbol(NewSymbol {
-            kind: SymbolKind::Const,
+            kind,
             name,
             qualified,
             parent: Some(ctx.scope),
@@ -741,5 +852,34 @@ impl<'t> Visit<'t> for Extractor<'_> {
             }
             _ => Next::Children(ctx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tree_sitter::Parser;
+
+    use super::*;
+
+    fn read(code: &str, deadline: Instant) -> Option<ParsedFile> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_python::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(code, None).unwrap();
+        extract(code, &tree, "a.py", &PythonRoots::default(), deadline)
+    }
+
+    #[test]
+    fn the_scan_of_imports_answers_to_the_deadline_like_the_walk() {
+        // one statement holds every name, so the walk has hardly a node to look at the clock at
+        let names: Vec<String> = (0..CLOCK_EVERY * 2)
+            .map(|number| format!("a.m{number}"))
+            .collect();
+        let code = format!("import {}\n", names.join(", "));
+        assert!(read(&code, Instant::now()).is_none());
+        assert!(read(&code, Instant::now() + Duration::from_secs(600)).is_some());
     }
 }
