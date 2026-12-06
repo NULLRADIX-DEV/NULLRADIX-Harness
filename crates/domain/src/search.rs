@@ -1021,6 +1021,9 @@ mod tests {
             snippet.starts_with(&format!("...{}", mark("[needle]"))),
             "{snippet}"
         );
+        let spaced = format!("{}needle{}", " ".repeat(60), " x".repeat(100));
+        let snippet = found(&spaced, "needle");
+        assert!(snippet.starts_with(&mark("[needle]")), "{snippet}");
     }
 
     #[test]
