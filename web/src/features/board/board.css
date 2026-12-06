@@ -1738,9 +1738,14 @@ button.card-prio:focus-visible {
 
 /* Narrow screens: one column at a time, snapping into place */
 @media (max-width: 700px) {
+  /* every column is one screen wide here, so a stored width never applies and the handle goes */
   .db-columns {
     grid-template-columns: repeat(8, 85vw);
     scroll-snap-type: x mandatory;
+  }
+
+  .db-column-resize {
+    display: none;
   }
 
   .db-column {

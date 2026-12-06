@@ -88,3 +88,30 @@ test('a board column width is dragged, remembered and leaves the card drag worki
     page.getByRole('region', { name: 'Planned' }).getByRole('button', { name: /Drag me/ }),
   ).toBeVisible();
 });
+
+test('a narrow window hides the column handle and shows every column one screen wide', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await seedProject(daemon);
+  await page.goto('/board');
+
+  const backlog = page.getByRole('region', { name: 'Backlog' });
+  const box = await backlog
+    .getByRole('separator', { name: 'Resize the Backlog column' })
+    .boundingBox();
+  if (!box) throw new Error('the handle has no box');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 120, y, { steps: 10 });
+  await page.mouse.up();
+
+  await page.setViewportSize({ width: 600, height: 800 });
+  await expect(backlog.getByRole('separator', { name: 'Resize the Backlog column' })).toHaveCount(
+    0,
+  );
+  expect(Math.abs((await width(backlog)) - 600 * 0.85)).toBeLessThanOrEqual(2);
+});
