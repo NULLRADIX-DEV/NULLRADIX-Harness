@@ -1209,6 +1209,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/code-map/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["code_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/code-map/index": {
         parameters: {
             query?: never;
@@ -3297,6 +3313,48 @@ export interface components {
             folder: boolean;
             language?: components["schemas"]["CodeLanguageDto"] | null;
             name: string;
+            /** Format: int64 */
+            symbols: number;
+        };
+        /** @description The folders of one repository and how they refer to each other. */
+        CodeGraphDto: {
+            /** @description References each closing a cycle of folders; missing in `edges`. */
+            cycleEdges: components["schemas"]["CodeGraphEdgeDto"][];
+            /** @description Free of cycles, by the folder referring and then the one referred to. */
+            edges: components["schemas"]["CodeGraphEdgeDto"][];
+            /**
+             * Format: int64
+             * @description Links between shown folders left out beyond the 16 most referred to per folder.
+             */
+            edgesLeftOut: number;
+            /**
+             * Format: int64
+             * @description Folders left out beyond the first 2000.
+             */
+            foldersLeftOut: number;
+            map: components["schemas"]["CodeIndexDto"];
+            /** @description By folder name, the first 2000 at most. */
+            nodes: components["schemas"]["CodeGraphNodeDto"][];
+            repository: components["schemas"]["CodeRepositoryDto"];
+        };
+        /** @description The folder `to` refers to the folder `from`, so `to` depends on `from`. */
+        CodeGraphEdgeDto: {
+            /** @description The folder referred to. */
+            from: string;
+            /**
+             * Format: int64
+             * @description Exact references from the files of `to` into `from`.
+             */
+            references: number;
+            /** @description The folder whose files refer to it. */
+            to: string;
+        };
+        /** @description A folder of the graph with the files directly in it. */
+        CodeGraphNodeDto: {
+            /** Format: int64 */
+            files: number;
+            /** @description Relative to the repository root; `.` is the root. */
+            folder: string;
             /** Format: int64 */
             symbols: number;
         };
@@ -11165,6 +11223,58 @@ export interface operations {
                 };
             };
             /** @description `query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    code_graph: {
+        parameters: {
+            query?: {
+                /** @description Name or id of the repository to draw; needed when the project has several. */
+                repository?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folders of one repository and the exact references between them, cycles split off */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeGraphDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `code-repository-missing` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `code-repository-unknown` or `code-graph-needs-repository` */
             422: {
                 headers: {
                     [name: string]: unknown;

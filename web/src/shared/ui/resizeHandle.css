@@ -1,0 +1,13 @@
+.resize-handle {
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resize-handle:hover,
+.resize-handle:focus-visible {
+  background: var(--accent-soft);
+}
+
+.resize-handle:focus-visible {
+  outline-offset: -2px;
+}

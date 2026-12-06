@@ -9,7 +9,7 @@ import {
   layoutGraph,
   type GraphLayout,
   type LayoutEdge,
-} from './graphLayout';
+} from './layout';
 
 // Crossings between edges of neighbouring layers, to check the order.
 function crossings(layout: GraphLayout, edges: readonly LayoutEdge[]): number {

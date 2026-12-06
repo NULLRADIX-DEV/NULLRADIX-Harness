@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -31,6 +32,8 @@ import { TicketWork } from './TicketWork';
 import { InlineDraftContext, useDraft, useInlineDirty } from './useDraft';
 import { useTicketActions, type TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
+import { ResizeHandle } from '../../shared/ui/ResizeHandle';
+import { PANEL_MIN, panelWidthSetting } from './panelWidth';
 import { useShortcut } from '../palette/shortcuts';
 import type { Neighbours } from './columnNeighbours';
 
@@ -314,6 +317,7 @@ export function TicketPanel({
 }) {
   const { status, data, error } = useQuery(ticketQuery(ticketKey));
   const ref = useRef<HTMLElement>(null);
+  const width = panelWidthSetting.use();
   const pendingSave = useRef<Promise<boolean> | null>(null);
   const drafts = useRef(new Set<string>());
   const inlineDrafts = useRef(new Set<string>());
@@ -506,8 +510,24 @@ export function TicketPanel({
       role="dialog"
       aria-modal="false"
       aria-label={`Ticket ${ticketKey}`}
+      style={
+        width === null ? undefined : ({ '--db-panel-width': `${String(width)}px` } as CSSProperties)
+      }
       onKeyDown={onKeyDown}
     >
+      <ResizeHandle
+        className="db-panel-resize"
+        label="Resize the ticket panel"
+        grow={-1}
+        value={width}
+        bounds={() => ({ min: PANEL_MIN, max: Math.max(PANEL_MIN, window.innerWidth - 24) })}
+        measure={() => ref.current?.getBoundingClientRect().width ?? PANEL_MIN}
+        onLive={(px) => {
+          if (px === null) ref.current?.style.removeProperty('--db-panel-width');
+          else ref.current?.style.setProperty('--db-panel-width', `${String(px)}px`);
+        }}
+        onCommit={panelWidthSetting.set}
+      />
       <UnsavedContext value={unsaved}>
         <InlineDraftContext value={reportInlineDraft}>
           {data ? (

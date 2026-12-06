@@ -82,7 +82,10 @@ test('a ticket is created, dispatched, reviewed and merged', async ({ page, daem
   await card('Done').click();
   await ticket.getByRole('tab', { name: 'Activity' }).click();
   await ticket.getByRole('tab', { name: 'Merges' }).click();
-  await expect(ticket.getByText('Merged', { exact: true })).toBeVisible();
+  // every tab panel stays mounted, so the History timeline holds a "Merged" entry too
+  await expect(
+    ticket.getByRole('tabpanel', { name: 'Merges' }).getByText('Merged', { exact: true }),
+  ).toBeVisible();
   const merged = await daemon.git(seed.repository, ['show', 'main:src/price.ts']);
   expect(merged).toContain('0.9');
 });

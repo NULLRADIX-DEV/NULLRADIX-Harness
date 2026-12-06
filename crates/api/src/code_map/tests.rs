@@ -116,6 +116,7 @@ async fn an_unknown_project_or_one_without_a_repository_is_refused() {
     for tail in [
         "",
         "/modules",
+        "/graph",
         "/symbols?q=x",
         "/outline?path=a",
         "/dependencies?symbol=a",
@@ -859,6 +860,7 @@ async fn reading_never_writes() {
     for tail in [
         "",
         "/modules",
+        "/graph",
         "/symbols?q=run",
         "/outline?path=src",
         "/outline?path=src/app/service.rs",
@@ -1080,4 +1082,244 @@ async fn a_path_in_a_url_keeps_the_spaces_of_its_names() {
         (status, problem["code"].as_str()),
         (404, Some("code-path-unknown"))
     );
+}
+
+/// What a graph answer holds as `(from, to, references)`.
+fn edges_of(list: &Value) -> Vec<(&str, &str, u64)> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| {
+            (
+                edge["from"].as_str().unwrap(),
+                edge["to"].as_str().unwrap(),
+                edge["references"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_graph_leads_from_the_folder_referred_to_to_the_one_referring() {
+    let m = mapped().await;
+    let (status, graph) = get(&m, &url(&m, "/graph")).await;
+    assert_eq!(status, 200, "{graph}");
+    assert_eq!(graph["repository"]["name"], "Arches");
+    assert_eq!(graph["map"]["state"], "idle");
+    let nodes: Vec<(&str, u64, u64)> = graph["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| {
+            (
+                node["folder"].as_str().unwrap(),
+                node["files"].as_u64().unwrap(),
+                node["symbols"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        nodes,
+        vec![
+            ("src/api", 2, 4),
+            ("src/app", 3, 7),
+            ("src/app/store", 1, 2)
+        ]
+    );
+    // src/api calls into src/app twice and src/app into its store once
+    assert_eq!(
+        edges_of(&graph["edges"]),
+        vec![("src/app", "src/api", 2), ("src/app/store", "src/app", 1)]
+    );
+    assert_eq!(graph["cycleEdges"], json!([]));
+    assert_eq!(graph["foldersLeftOut"], 0);
+    assert_eq!(graph["edgesLeftOut"], 0);
+    // one repository: the name is optional and the same answer comes by id or name
+    for query in [
+        "?repository=Arches",
+        "?repository=arches",
+        &format!("?repository={}", m.repository.as_uuid()),
+    ] {
+        let (status, named) = get(&m, &url(&m, &format!("/graph{query}"))).await;
+        assert_eq!(status, 200, "{query}");
+        assert_eq!(named, graph, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn a_repository_without_a_map_has_an_empty_graph() {
+    let m = mapped().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (other, _, _) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
+    let (status, graph) = get(&m, &format!("/api/v1/projects/{other}/code-map/graph")).await;
+    assert_eq!(status, 200, "{graph}");
+    assert_eq!(graph["map"]["state"], "missing");
+    assert_eq!(graph["nodes"], json!([]));
+    assert_eq!(graph["edges"], json!([]));
+    assert_eq!(graph["cycleEdges"], json!([]));
+    assert_eq!(
+        (
+            graph["foldersLeftOut"].as_u64(),
+            graph["edgesLeftOut"].as_u64()
+        ),
+        (Some(0), Some(0))
+    );
+}
+
+#[tokio::test]
+async fn two_folders_referring_to_each_other_split_off_one_edge() {
+    let back = rust_file(
+        "src/app/store/back.rs",
+        vec![
+            sym(
+                SymbolKind::Module,
+                "back",
+                "app::app::store::back",
+                None,
+                (1, 9),
+            ),
+            sym(
+                SymbolKind::Function,
+                "again",
+                "app::app::store::back::again",
+                Some(0),
+                (2, 8),
+            ),
+        ],
+        vec![call(1, "run", Some("app::app::service::Service::run"), 5)],
+    );
+    let m = mapped_with(vec![back]).await;
+    let (_, graph) = get(&m, &url(&m, "/graph")).await;
+    assert_eq!(
+        edges_of(&graph["edges"]),
+        vec![("src/app", "src/api", 2), ("src/app", "src/app/store", 1)]
+    );
+    assert_eq!(
+        edges_of(&graph["cycleEdges"]),
+        vec![("src/app/store", "src/app", 1)]
+    );
+}
+
+/// Files `t00/f.rs` and so on with one function each, and a caller of the nth one n + 1 times.
+fn fan_out(targets: usize) -> Vec<nullradix_domain::IndexedFile> {
+    let mut files: Vec<_> = (0..targets)
+        .map(|at| {
+            rust_file(
+                &format!("t{at:02}/f.rs"),
+                vec![
+                    sym(
+                        SymbolKind::Module,
+                        "f",
+                        &format!("app::t{at:02}::f"),
+                        None,
+                        (1, 9),
+                    ),
+                    sym(
+                        SymbolKind::Function,
+                        &format!("go{at:02}"),
+                        &format!("app::t{at:02}::f::go{at:02}"),
+                        Some(0),
+                        (2, 8),
+                    ),
+                ],
+                Vec::new(),
+            )
+        })
+        .collect();
+    let calls = (0..targets)
+        .flat_map(|at| {
+            (0..=at).map(move |time| {
+                call(
+                    1,
+                    &format!("go{at:02}"),
+                    Some(&format!("app::t{at:02}::f::go{at:02}")),
+                    u32::try_from(time).unwrap() + 3,
+                )
+            })
+        })
+        .collect();
+    files.push(rust_file(
+        "caller/c.rs",
+        vec![
+            sym(SymbolKind::Module, "c", "app::caller::c", None, (1, 99)),
+            sym(
+                SymbolKind::Function,
+                "all",
+                "app::caller::c::all",
+                Some(0),
+                (2, 98),
+            ),
+        ],
+        calls,
+    ));
+    files
+}
+
+#[tokio::test]
+async fn a_folder_keeps_its_sixteen_most_referred_to_folders_and_counts_the_rest() {
+    let m = mapped_with(fan_out(20)).await;
+    let (_, graph) = get(&m, &url(&m, "/graph")).await;
+    let edges = edges_of(&graph["edges"]);
+    let caller: Vec<_> = edges
+        .iter()
+        .filter(|(_, to, _)| *to == "caller")
+        .copied()
+        .collect();
+    assert_eq!(caller.len(), 16);
+    // t04 to t19 are referred to 5 to 20 times; t00 to t03 are left out
+    assert_eq!(caller.iter().map(|edge| edge.2).min(), Some(5));
+    assert_eq!(caller.iter().map(|edge| edge.2).max(), Some(20));
+    assert!(caller.iter().all(|(from, _, _)| *from >= "t04"));
+    assert_eq!(graph["edgesLeftOut"], 4);
+    assert_eq!(graph["foldersLeftOut"], 0);
+}
+
+/// `count` files in as many folders, named so they sort before the folders of the fixture.
+fn many_folders(count: usize) -> Vec<nullradix_domain::IndexedFile> {
+    (0..count)
+        .map(|at| {
+            rust_file(
+                &format!("d{at:04}/x.rs"),
+                vec![sym(SymbolKind::Module, "x", "app::x", None, (1, 1))],
+                Vec::new(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_graph_shows_the_first_two_thousand_folders_and_counts_the_rest() {
+    let m = mapped_with(many_folders(2005)).await;
+    let (status, graph) = get(&m, &url(&m, "/graph")).await;
+    assert_eq!(status, 200);
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2000);
+    assert_eq!(nodes[0]["folder"], "d0000");
+    assert_eq!(nodes[1999]["folder"], "d1999");
+    // five more of the bulk and the three folders of the fixture
+    assert_eq!(graph["foldersLeftOut"], 8);
+    // the references of the fixture lead between folders that are left out
+    assert_eq!(graph["edges"], json!([]));
+    assert_eq!(graph["edgesLeftOut"], 0);
+}
+
+#[tokio::test]
+async fn the_graph_names_the_repository_of_a_project_with_several() {
+    let m = two_repositories().await;
+    let (status, problem) = get(&m, &url(&m, "/graph")).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (422, Some("code-graph-needs-repository"))
+    );
+    assert_eq!(problem["errors"][0]["field"], "repository");
+    let (status, problem) = get(&m, &url(&m, "/graph?repository=Nope")).await;
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (422, Some("code-repository-unknown"))
+    );
+    let (status, graph) = get(&m, &url(&m, "/graph?repository=second")).await;
+    assert_eq!(status, 200, "{graph}");
+    assert_eq!(graph["repository"]["name"], "Second");
+    let folders: Vec<&str> = names(&graph["nodes"], "folder");
+    assert_eq!(folders, ["app", "lib"]);
 }

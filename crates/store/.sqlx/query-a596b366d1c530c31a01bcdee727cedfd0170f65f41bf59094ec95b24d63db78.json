@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT folder AS \"folder!: String\", count(*) AS \"files!: i64\",\n                  sum(symbols) AS \"symbols!: i64\"\n           FROM (SELECT CASE WHEN instr(f.path, '/') = 0 THEN '.'\n                             ELSE rtrim(rtrim(f.path, replace(f.path, '/', '')), '/') END\n                        AS folder,\n                        (SELECT count(*) FROM code_symbols s WHERE s.file_id = f.id)\n                        AS symbols\n                 FROM code_files f WHERE f.index_id = ?1)\n           WHERE ?2 IS NULL OR folder > ?2\n           GROUP BY folder ORDER BY folder LIMIT ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "folder!: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "files!: i64",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "symbols!: i64",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a596b366d1c530c31a01bcdee727cedfd0170f65f41bf59094ec95b24d63db78"
+}

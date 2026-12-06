@@ -163,6 +163,7 @@ export function useBulk(boardId: string) {
     outcomes: readonly Outcome[],
     undo?: () => Promise<void>,
     moved = '',
+    keep?: readonly string[],
   ) {
     const tally = tallyOf(outcomes);
     const clean = tally.failed.length === 0 && tally.skipped.length === 0;
@@ -181,7 +182,7 @@ export function useBulk(boardId: string) {
       ...(action ? { action } : {}),
     });
     // a retry starts from the tickets that failed
-    selection.replace(tally.failed);
+    selection.replace(keep ?? tally.failed);
   }
 
   async function run(
@@ -211,9 +212,14 @@ export function useBulk(boardId: string) {
   const undoLabels = undoer('Restored', (previous) => labelsOp(() => previous.labels));
 
   return {
-    async moveTo(keys: readonly string[], column: Column) {
+    // Resolves to the keys that moved; `keep: 'moved'` leaves them selected for the next step.
+    async moveTo(
+      keys: readonly string[],
+      column: Column,
+      options: { keep?: 'failed' | 'moved' } = {},
+    ): Promise<readonly string[]> {
       const status = statusOf(column);
-      if (status === null) return;
+      if (status === null) return [];
       const outcomes = await run(keys, async (key) => {
         const card = cardOf(key);
         if (card === undefined || !movable(card, column)) return null;
@@ -238,7 +244,9 @@ export function useBulk(boardId: string) {
         outcomes,
         undoable(status, previous) ? undoMove(outcomes) : undefined,
         started,
+        options.keep === 'moved' ? moved.map((outcome) => outcome.key) : undefined,
       );
+      return moved.map((outcome) => outcome.key);
     },
 
     async setPriority(keys: readonly string[], priority: Priority) {

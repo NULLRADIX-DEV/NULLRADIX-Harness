@@ -24,15 +24,22 @@ export function allowedTargets(card: Dragged): Column[] {
   return COLUMNS.filter((column) => canDrop(card, column));
 }
 
-// The next column in a direction that takes the card; it never stops in a run column.
-export function stepTarget(card: Dragged, direction: 1 | -1): Column | null {
-  const from = COLUMNS.indexOf(card.column);
+// The next column in a direction that takes a card of the group; it never stops in a run column.
+export function groupStepTarget(cards: readonly Dragged[], direction: 1 | -1): Column | null {
+  const first = cards[0];
+  if (first === undefined) return null;
+  const from = COLUMNS.indexOf(first.column);
   for (let at = from + direction; at >= 0 && at < COLUMNS.length; at += direction) {
     const column = COLUMNS[at];
     if (column === undefined || startsRun(column)) continue;
-    if (canDrop(card, column)) return column;
+    if (cards.some((card) => canDrop(card, column))) return column;
   }
   return null;
+}
+
+// The next column in a direction that takes the card; it never stops in a run column.
+export function stepTarget(card: Dragged, direction: 1 | -1): Column | null {
+  return groupStepTarget([card], direction);
 }
 
 // What a move says; no Undo into or out of a run column, it would start or leave a run.
