@@ -815,6 +815,8 @@ describe('the references of a symbol', () => {
     );
 
     expect(search(router).get('cs')).toBe('src/lib.rs:30');
+    // the id opens it directly, also when another symbol starts on its line
+    expect(search(router).get('ci')).toBe('2');
   });
 
   it('offers more references when the answer was cut, up to the limit', async () => {
@@ -875,18 +877,6 @@ describe('the references of a symbol', () => {
     expect(screen.queryByRole('list', { name: 'Candidates' })).not.toBeInTheDocument();
     const asked = params(api.requests(DEPS_ROUTE).at(-1));
     expect([asked.get('symbol'), asked.get('id')]).toEqual(['src/a.rs:2', '2']);
-  });
-
-  it('drops the pick of a symbol once another one is chosen', async () => {
-    everything();
-    const { router } = renderApp(`${SELECTED.replace('src/lib.rs:10', 'src/a.rs:2')}&ci=2`);
-
-    await userEvent.click(
-      found((await screen.findAllByRole('button', { name: 'arches::run' }))[0]),
-    );
-
-    expect(search(router).get('cs')).toBe('src/lib.rs:30');
-    expect(search(router).has('ci')).toBe(false);
   });
 
   it('puts a step behind a by-name step into a section of unproven references', async () => {

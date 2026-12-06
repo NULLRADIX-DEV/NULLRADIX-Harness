@@ -243,7 +243,7 @@ export function CodePanel({ project }: { project: Project }) {
               route.set({ references });
             }}
             onSelect={(symbol, id) => {
-              route.set({ symbol, pick: id === undefined ? '' : String(id) });
+              route.set({ symbol, pick: String(id) });
             }}
             onClose={() => {
               route.set({ symbol: '' });

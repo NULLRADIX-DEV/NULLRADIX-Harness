@@ -55,7 +55,7 @@ function SiteButton({
   site: CodeSite | null | undefined;
   // the name shown when the reference leads to no symbol of the repository
   fallback: string;
-  onSelect: (ref: string) => void;
+  onSelect: (ref: string, id: number) => void;
 }) {
   if (site == null) return <span className="cm-target">{fallback}</span>;
   return (
@@ -64,7 +64,7 @@ function SiteButton({
       className="cm-link"
       title={siteRef(site)}
       onClick={() => {
-        onSelect(siteRef(site));
+        onSelect(siteRef(site), site.id);
       }}
     >
       {site.qualifiedName}
@@ -79,7 +79,7 @@ function Reference({
 }: {
   dependency: CodeDependency;
   section: SectionId;
-  onSelect: (ref: string) => void;
+  onSelect: (ref: string, id: number) => void;
 }) {
   const unproven =
     section === 'by-name' ||
@@ -169,7 +169,7 @@ export function DependenciesPanel({
   view: ReferencesView;
   onView: (view: ReferencesView) => void;
   // `id` picks one of the symbols starting at `ref`
-  onSelect: (ref: string, id?: number) => void;
+  onSelect: (ref: string, id: number) => void;
   onClose: () => void;
 }) {
   const [direction, setDirection] = useState<CodeDirection>('both');
