@@ -35,6 +35,8 @@ pub enum CodeMapError {
     QueryControl,
     #[error("the path {0}")]
     Path(TextError),
+    #[error("the path has control characters")]
+    PathControl,
     #[error("the limit is a number from 1 to {CODE_LIMIT_MAX}")]
     Limit,
     #[error("the depth is a number from 1 to {CODE_DEPTH_MAX}")]

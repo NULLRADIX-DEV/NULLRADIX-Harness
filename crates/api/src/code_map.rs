@@ -974,7 +974,7 @@ fn symbols_dto(answer: &Mapped<SymbolsFound>) -> RepositorySymbolsDto {
         (status = 200, description = "Per repository the outline of the file, folder or symbol", body = CodeOutlineList),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found` or `code-repository-missing`, or `code-path-unknown` when no map holds the path", body = Problem),
-        (status = 422, description = "`path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`", body = Problem),
+        (status = 422, description = "`path-empty`, `path-control`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`", body = Problem),
     )
 )]
 pub(crate) async fn code_outline(

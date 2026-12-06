@@ -11487,7 +11487,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
+            /** @description `path-empty`, `path-control`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
             422: {
                 headers: {
                     [name: string]: unknown;

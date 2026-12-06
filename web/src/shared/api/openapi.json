@@ -6313,7 +6313,7 @@
             }
           },
           "422": {
-            "description": "`path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`",
+            "description": "`path-empty`, `path-control`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`",
             "content": {
               "application/json": {
                 "schema": {

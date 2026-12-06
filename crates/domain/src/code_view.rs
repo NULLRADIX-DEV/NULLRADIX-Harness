@@ -110,6 +110,9 @@ pub fn normalize_path(text: &str) -> Result<String, CodeMapError> {
     if text.encode_utf16().count() > CODE_PATH_MAX {
         return Err(CodeMapError::Path(TextError::TooLong(CODE_PATH_MAX)));
     }
+    if text.chars().any(char::is_control) {
+        return Err(CodeMapError::PathControl);
+    }
     let slashed = text.replace('\\', "/");
     let mut path = slashed.as_str();
     while let Some(rest) = path.strip_prefix("./").or_else(|| path.strip_prefix('/')) {
@@ -174,6 +177,13 @@ mod tests {
             Err(CodeMapError::Path(TextError::TooLong(1000)))
         );
         assert!(normalize_path(&"p".repeat(1000)).is_ok());
+        for text in ["abc\0def", "src/a\tb.rs", "src\n", "\u{7f}"] {
+            assert_eq!(
+                normalize_path(text),
+                Err(CodeMapError::PathControl),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]

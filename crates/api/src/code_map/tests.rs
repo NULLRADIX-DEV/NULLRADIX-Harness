@@ -297,6 +297,8 @@ async fn a_bad_search_names_the_field_that_is_wrong() {
         ("/dependencies?symbol=run&depth=0", "depth-invalid", "depth"),
         ("/dependencies?symbol=run&depth=4", "depth-invalid", "depth"),
         ("/outline?path=%20", "path-empty", "path"),
+        ("/outline?path=abc%00def", "path-control", "path"),
+        ("/modules?after=a%00", "path-control", "path"),
         ("/modules?after=%20", "path-empty", "path"),
     ] {
         let (status, problem) = get(&m, &url(&m, tail)).await;

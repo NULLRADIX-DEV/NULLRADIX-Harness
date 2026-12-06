@@ -664,14 +664,17 @@ async fn a_map_being_rebuilt_failed_or_missing_is_told_in_the_answer() {
 #[tokio::test]
 async fn a_control_character_in_a_query_is_a_tool_error_naming_the_field() {
     let m = mapped().await;
-    for (name, arguments) in [
-        ("code_find", json!({ "query": "abc\u{0}def" })),
-        ("code_find", json!({ "query": "a\u{0}" })),
-        ("code_deps", json!({ "symbol": "abc\u{0}def" })),
+    for (name, arguments, field) in [
+        ("code_find", json!({ "query": "abc\u{0}def" }), "query"),
+        ("code_find", json!({ "query": "a\u{0}" }), "query"),
+        ("code_deps", json!({ "symbol": "abc\u{0}def" }), "query"),
+        ("code_outline", json!({ "path": "abc\u{0}def" }), "path"),
     ] {
         let result = tool(&m, name, arguments.clone()).await;
-        assert_eq!(code_of(&result), "query-control", "{name} {arguments}");
-        assert!(text(&result).contains("- query:"), "{}", text(&result));
+        let code = format!("{field}-control");
+        assert_eq!(code_of(&result), code, "{name} {arguments}");
+        let line = format!("- {field}:");
+        assert!(text(&result).contains(&line), "{}", text(&result));
     }
 }
 
