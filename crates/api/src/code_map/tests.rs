@@ -280,6 +280,10 @@ async fn a_bad_search_names_the_field_that_is_wrong() {
         ("/symbols?q=%20", "query-empty", "query"),
         ("/symbols?q=x&kind=field", "code-kind-invalid", "kind"),
         ("/dependencies?symbol=%20", "query-empty", "query"),
+        ("/symbols?q=abc%00def", "query-control", "query"),
+        ("/symbols?q=a%00", "query-control", "query"),
+        ("/symbols?q=a%09b", "query-control", "query"),
+        ("/dependencies?symbol=abc%00def", "query-control", "query"),
         (
             "/dependencies?symbol=run&direction=up",
             "code-direction-invalid",

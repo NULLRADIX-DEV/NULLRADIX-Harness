@@ -937,7 +937,7 @@ pub(crate) async fn code_graph(
         (status = 200, description = "Per repository the symbols whose name or qualified name contains the text, exact names first", body = CodeSymbolList),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found` or `code-repository-missing`", body = Problem),
-        (status = 422, description = "`query-empty`, `limit-invalid`, `code-kind-invalid`", body = Problem),
+        (status = 422, description = "`query-empty`, `query-control`, `limit-invalid`, `code-kind-invalid`", body = Problem),
     )
 )]
 pub(crate) async fn find_code_symbols(
@@ -1013,7 +1013,7 @@ pub(crate) async fn code_outline(
         (status = 200, description = "Per repository what refers to the symbol and what it refers to; name-only callers are listed apart", body = CodeDepsList),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found` or `code-repository-missing`, or `code-symbol-unknown` when no map holds the symbol", body = Problem),
-        (status = 422, description = "`query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid`", body = Problem),
+        (status = 422, description = "`query-empty`, `query-control`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid`", body = Problem),
     )
 )]
 pub(crate) async fn code_dependencies(

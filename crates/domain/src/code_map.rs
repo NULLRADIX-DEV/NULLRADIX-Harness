@@ -31,6 +31,8 @@ pub enum CodeMapError {
     Root(TextError),
     #[error("the query {0}")]
     Query(TextError),
+    #[error("the query has control characters")]
+    QueryControl,
     #[error("the path {0}")]
     Path(TextError),
     #[error("the limit is a number from 1 to {CODE_LIMIT_MAX}")]
@@ -637,13 +639,22 @@ impl SymbolQuery {
         kinds: Vec<SymbolKind>,
         limit: Option<u32>,
     ) -> Result<Self, CodeMapError> {
-        let text = required_text(text, CODE_QUERY_MAX).map_err(CodeMapError::Query)?;
+        let text = query_text(text)?;
         Ok(Self {
             text: text.to_owned(),
             kinds,
             limit: checked_limit(limit)?,
         })
     }
+}
+
+/// The trimmed text of a symbol query; a name never holds a control character.
+pub(crate) fn query_text(text: &str) -> Result<&str, CodeMapError> {
+    let text = required_text(text, CODE_QUERY_MAX).map_err(CodeMapError::Query)?;
+    if text.chars().any(char::is_control) {
+        return Err(CodeMapError::QueryControl);
+    }
+    Ok(text)
 }
 
 pub(crate) fn checked_limit(limit: Option<u32>) -> Result<u32, CodeMapError> {
@@ -1032,6 +1043,20 @@ mod tests {
         assert!(bad.validate().is_err());
         bad.path = "p".repeat(1001);
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn a_query_with_a_control_character_is_refused() {
+        for text in ["abc\0def", "a\0", "a\tb", "a\nb", "x\u{7f}", "x\u{85}y"] {
+            assert_eq!(
+                SymbolQuery::parse(text, Vec::new(), None),
+                Err(CodeMapError::QueryControl),
+                "{text:?}"
+            );
+        }
+        // white space around the text is trimmed before the check
+        let query = SymbolQuery::parse("\t Card\n", Vec::new(), None).unwrap();
+        assert_eq!(query.text, "Card");
     }
 
     #[test]

@@ -1,10 +1,7 @@
 //! Views over the code map: modules, outlines and the lookup of one symbol.
 
-use crate::code_map::checked_limit;
-use crate::{
-    CODE_PATH_MAX, CODE_QUERY_MAX, CodeLanguage, CodeMapError, SymbolId, SymbolKind, TextError,
-    required_text,
-};
+use crate::code_map::{checked_limit, query_text};
+use crate::{CODE_PATH_MAX, CodeLanguage, CodeMapError, SymbolId, SymbolKind, TextError};
 
 /// Modules a module's dependency list names at most, the most referred to first.
 pub const MODULE_LINKS_MAX: u32 = 8;
@@ -133,7 +130,7 @@ pub enum SymbolLookup {
 
 impl SymbolLookup {
     pub fn parse(text: &str) -> Result<Self, CodeMapError> {
-        let text = required_text(text, CODE_QUERY_MAX).map_err(CodeMapError::Query)?;
+        let text = query_text(text)?;
         if let Some((path, tail)) = text.rsplit_once(':')
             && !path.is_empty()
             && !path.ends_with(':')
@@ -214,6 +211,21 @@ mod tests {
         assert_eq!(
             SymbolLookup::parse(&"q".repeat(201)),
             Err(CodeMapError::Query(TextError::TooLong(200)))
+        );
+    }
+
+    #[test]
+    fn a_lookup_with_a_control_character_is_refused() {
+        for text in ["abc\0def", "a\0", "a\tb", "a\nb", "src/a\0.rs:5"] {
+            assert_eq!(
+                SymbolLookup::parse(text),
+                Err(CodeMapError::QueryControl),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            SymbolLookup::parse(" Card\n").unwrap(),
+            SymbolLookup::Named("Card".to_owned())
         );
     }
 

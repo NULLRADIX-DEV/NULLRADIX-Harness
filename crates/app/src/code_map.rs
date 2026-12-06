@@ -266,6 +266,7 @@ pub fn invalid_query(error: &CodeMapError) -> AppError {
     let (code, field) = match error {
         CodeMapError::Query(TextError::Empty) => ("query-empty", "query"),
         CodeMapError::Query(TextError::TooLong(_)) => ("value-too-long", "query"),
+        CodeMapError::QueryControl => ("query-control", "query"),
         CodeMapError::Path(TextError::Empty) => ("path-empty", "path"),
         CodeMapError::Path(TextError::TooLong(_)) => ("value-too-long", "path"),
         CodeMapError::Limit => ("limit-invalid", "limit"),
@@ -1142,6 +1143,10 @@ mod tests {
             invalid_query(&CodeMapError::Query(TextError::TooLong(200))).code(),
             "value-too-long"
         );
+        let control = invalid_query(&CodeMapError::QueryControl);
+        assert_eq!(control.code(), "query-control");
+        assert_eq!(control.kind(), ErrorKind::Invalid);
+        assert_eq!(control.fields()[0].field, "query");
         let limit = invalid_query(&CodeMapError::Limit);
         assert_eq!(
             (limit.code(), limit.fields()[0].field.as_str()),
