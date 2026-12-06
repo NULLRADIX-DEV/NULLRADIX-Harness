@@ -55,6 +55,39 @@ fn bench_big_run(group: &mut BenchmarkGroup<'_, WallTime>, api: &Api, home: &Pat
         .measurement_time(Duration::from_secs(4));
 }
 
+/// Time to the first health answer of a daemon on a new home and on a seeded one.
+fn bench_startup(c: &mut Criterion, binary: &Path, snapshot: &Path) {
+    let mut group = c.benchmark_group("startup");
+    group
+        .sample_size(10)
+        .warm_up_time(Duration::from_millis(500))
+        .measurement_time(Duration::from_secs(5));
+    group.bench_function("first_health_new_home", |b| {
+        b.iter_custom(|runs| {
+            (0..runs)
+                .map(|_| {
+                    let fresh = tempfile::tempdir().unwrap();
+                    let (daemon, took) = Daemon::start(binary, fresh.path()).unwrap();
+                    daemon.stop().unwrap();
+                    took
+                })
+                .sum()
+        });
+    });
+    group.bench_function("first_health_seeded_home", |b| {
+        b.iter_custom(|runs| {
+            (0..runs)
+                .map(|_| {
+                    let (daemon, took) = Daemon::start(binary, snapshot).unwrap();
+                    daemon.stop().unwrap();
+                    took
+                })
+                .sum()
+        });
+    });
+    group.finish();
+}
+
 fn hot_paths(c: &mut Criterion) {
     let scratch = tempfile::tempdir().unwrap();
     let mut group = c.benchmark_group("calibration");
@@ -95,6 +128,10 @@ fn hot_paths(c: &mut Criterion) {
         let path = format!("/api/v1/tickets?boardId={board}");
         b.iter(|| black_box(api.get(&path).unwrap()));
     });
+    group.bench_function("card_list", |b| {
+        let path = format!("/api/v1/cards?boardId={board}");
+        b.iter(|| black_box(api.get(&path).unwrap()));
+    });
     group.bench_function("ticket_detail", |b| {
         let path = format!("/api/v1/tickets/{key}");
         b.iter(|| black_box(api.get(&path).unwrap()));
@@ -130,35 +167,7 @@ fn hot_paths(c: &mut Criterion) {
     group.finish();
     daemon.stop().unwrap();
 
-    let mut group = c.benchmark_group("startup");
-    group
-        .sample_size(10)
-        .warm_up_time(Duration::from_millis(500))
-        .measurement_time(Duration::from_secs(5));
-    group.bench_function("first_health_new_home", |b| {
-        b.iter_custom(|runs| {
-            (0..runs)
-                .map(|_| {
-                    let fresh = tempfile::tempdir().unwrap();
-                    let (daemon, took) = Daemon::start(&binary, fresh.path()).unwrap();
-                    daemon.stop().unwrap();
-                    took
-                })
-                .sum()
-        });
-    });
-    group.bench_function("first_health_seeded_home", |b| {
-        b.iter_custom(|runs| {
-            (0..runs)
-                .map(|_| {
-                    let (daemon, took) = Daemon::start(&binary, snapshot.path()).unwrap();
-                    daemon.stop().unwrap();
-                    took
-                })
-                .sum()
-        });
-    });
-    group.finish();
+    bench_startup(c, &binary, snapshot.path());
 }
 
 criterion_group!(benches, hot_paths);
