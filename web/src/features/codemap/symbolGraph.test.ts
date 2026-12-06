@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dependency, deps, site, symbol } from '../../test/codeMapServer';
-import { shortName, symbolGraph } from './symbolGraph';
+import { findSymbol, shortName, symbolGraph } from './symbolGraph';
 
 const asked = symbol({ id: 1, qualifiedName: 'app::build' });
 const run = site({ id: 2, qualifiedName: 'app::run', line: 30 });
@@ -146,5 +146,30 @@ describe('shortName', () => {
     const long = `crate::${'x'.repeat(40)}::run`;
     expect(shortName(long)).toBe(`...${long.slice(-23)}`);
     expect(shortName(long)).toHaveLength(26);
+  });
+});
+
+describe('findSymbol', () => {
+  const nodes = symbolGraph(
+    deps({
+      symbol: asked,
+      dependencies: [
+        dependency({ from: site({ id: 5, qualifiedName: 'app.models.Card' }), to: asked }),
+        dependency({ from: site({ id: 6, qualifiedName: 'app::cards::render' }), to: asked }),
+      ],
+    }),
+  ).nodes;
+
+  it('prefers the whole name, then its last parts, then its start, then any part', () => {
+    expect(findSymbol(nodes, 'APP::BUILD')).toBe('1');
+    expect(findSymbol(nodes, 'card')).toBe('5');
+    expect(findSymbol(nodes, 'cards::render')).toBe('6');
+    expect(findSymbol(nodes, 'app.mod')).toBe('5');
+    expect(findSymbol(nodes, 'rend')).toBe('6');
+  });
+
+  it('finds nothing for an empty or unknown text', () => {
+    expect(findSymbol(nodes, ' ')).toBeNull();
+    expect(findSymbol(nodes, 'nowhere')).toBeNull();
   });
 });

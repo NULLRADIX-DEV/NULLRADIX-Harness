@@ -1,17 +1,25 @@
 import { useMemo, useState } from 'react';
 import { IconButton } from '../../shared/ui/IconButton';
 import { GraphCanvas, type NodeLook } from '../graph/GraphCanvas';
+import { GraphSearch } from '../graph/GraphSearch';
 import { GraphZoom } from '../graph/GraphZoom';
 import { NODE_HEIGHT, NODE_INSET, layoutGraph } from '../graph/layout';
 import { useGraphView } from '../graph/useGraphView';
 import { siteRef } from './deps';
 import { count } from './parts';
 import type { CodeDeps } from './queries';
-import { shortName, symbolGraph, type SymbolNode } from './symbolGraph';
+import {
+  SYMBOL_SEARCH_MAX,
+  findSymbol,
+  shortName,
+  symbolGraph,
+  type SymbolNode,
+} from './symbolGraph';
 
 export const BEHIND_BY_NAME = 'behind a by-name step';
 // the folder map may stand beside it with a legend of its own
 const LEGEND = 'Legend of the references';
+export const NO_SYMBOL = 'No symbol in the graph matches.';
 
 function place(node: SymbolNode): string {
   return `${node.site.kind} at ${siteRef(node.site)}`;
@@ -79,6 +87,7 @@ export function SymbolGraphView({
   onSelect: (ref: string, id: number) => void;
 }) {
   const [showLegend, setShowLegend] = useState(true);
+  const [missed, setMissed] = useState(false);
   const graph = useMemo(() => symbolGraph(found), [found]);
   const layout = useMemo(
     () =>
@@ -108,6 +117,13 @@ export function SymbolGraphView({
           )}
         </div>
         <div className="graph-tools">
+          <GraphSearch
+            label="Find a symbol"
+            maxLength={SYMBOL_SEARCH_MAX}
+            find={(query) => findSymbol(graph.nodes, query)}
+            focusNode={focusNode}
+            onMissed={setMissed}
+          />
           <GraphZoom view={view} zoomCentered={zoomCentered} actualSize={actualSize} fit={fit} />
           <IconButton
             icon="legend"
@@ -122,6 +138,11 @@ export function SymbolGraphView({
         </div>
       </div>
       {showLegend && <Legend />}
+      {missed && (
+        <p className="muted graph-state" role="status">
+          {NO_SYMBOL}
+        </p>
+      )}
       <div
         tabIndex={0}
         className="diagram-viewer-stage graph-stage"

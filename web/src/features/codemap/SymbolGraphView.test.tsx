@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +12,7 @@ import {
   symbol,
 } from '../../test/codeMapServer';
 import { renderApp } from '../../test/renderApp';
+import { NO_SYMBOL } from './SymbolGraphView';
 
 const SELECTED = '/memory?project=ARC&view=code&ct=search&cq=build&cs=src/lib.rs:10';
 const GRAPH = `${SELECTED}&cv=graph`;
@@ -139,5 +140,32 @@ describe('the reference graph', () => {
 
     expect(search(router).get('cs')).toBe('src/lib.rs:10');
     expect(search(router).has('ci')).toBe(false);
+  });
+
+  it('finds a symbol a keyboard cannot reach in a graph too wide for boxes with text', async () => {
+    const callers = Array.from({ length: 20 }, (_, at) =>
+      dependency({
+        from: site({ id: 100 + at, qualifiedName: `app::caller${String(at)}`, line: 100 + at }),
+        to: asked,
+      }),
+    );
+    codeMapServer({
+      [DEPS_ROUTE]: () => answer({ result: deps({ symbol: asked, dependencies: callers }) }),
+    });
+    const { svg, router } = await openGraph();
+
+    // fitted, the boxes carry no text and take no focus
+    expect(within(svg).queryAllByRole('button')).toHaveLength(0);
+    const box = screen.getByRole('searchbox', { name: 'Find a symbol' });
+    await userEvent.type(box, 'nowhere{Enter}');
+    expect(await screen.findByText(NO_SYMBOL)).toBeInTheDocument();
+    await userEvent.clear(box);
+    await userEvent.type(box, 'caller7{Enter}');
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute('data-key')).toBe('107');
+    });
+    expect(screen.queryByText(NO_SYMBOL)).not.toBeInTheDocument();
+    await userEvent.keyboard('{Enter}');
+    expect(search(router).get('ci')).toBe('107');
   });
 });

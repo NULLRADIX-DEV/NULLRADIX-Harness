@@ -1,8 +1,11 @@
+import { findNode } from '../graph/find';
 import type { LayoutEdge } from '../graph/layout';
 import type { DrawnEdge } from '../graph/view';
 import type { CodeDependency, CodeDeps, CodeSite } from './queries';
 
 const NAME_CHARS = 26;
+// A qualified name has at most 1000 characters, each at most two UTF-16 units of an input length.
+export const SYMBOL_SEARCH_MAX = 2 * 1000;
 
 export interface SymbolNode {
   key: string;
@@ -118,4 +121,14 @@ export function symbolGraph(found: CodeDeps): SymbolGraph {
       .map((each) => ({ from: each.from, to: each.to })),
     outside,
   };
+}
+
+// The symbol a search means: the whole name, then its last parts, then its start, then any part.
+export function findSymbol(nodes: readonly SymbolNode[], query: string): string | null {
+  return findNode(
+    nodes.map((node) => node.key),
+    nodes.map((node) => node.site.qualifiedName),
+    query,
+    ['::', '.', '/'],
+  );
 }

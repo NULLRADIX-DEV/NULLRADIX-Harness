@@ -1,3 +1,4 @@
+import { findNode } from '../graph/find';
 import type { DrawnEdge } from '../graph/view';
 import type { CodeGraph, CodeGraphNode } from './queries';
 
@@ -51,15 +52,6 @@ export function drawnEdges(graph: CodeGraph): DrawnEdge[] {
 
 // The folder a search means: the exact path, then the end of a path, then the start, then any part.
 export function findFolder(nodes: readonly CodeGraphNode[], query: string): string | null {
-  const asked = query.trim().toLowerCase();
-  if (asked === '') return null;
   const folders = nodes.map((node) => node.folder);
-  const lower = (folder: string) => folder.toLowerCase();
-  return (
-    folders.find((folder) => lower(folder) === asked) ??
-    folders.find((folder) => lower(folder).endsWith(`/${asked}`)) ??
-    folders.find((folder) => lower(folder).startsWith(asked)) ??
-    folders.find((folder) => lower(folder).includes(asked)) ??
-    null
-  );
+  return findNode(folders, folders, query, ['/']);
 }
