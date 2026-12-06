@@ -474,7 +474,7 @@ impl Side {
     }
 }
 
-/// Whether a reference is matched exactly, so a path through it stays proven.
+/// Whether a reference is matched exactly; only such references keep a path proven.
 fn exact_step(dependency: &Dependency) -> bool {
     dependency.resolution != Some(Resolution::ByName) && dependency.end != EdgeEnd::NameOnly
 }

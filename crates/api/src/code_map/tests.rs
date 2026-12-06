@@ -864,7 +864,7 @@ async fn an_id_picks_one_of_the_symbols_on_one_line() {
         ],
         Vec::new(),
     );
-    // the qualified name of `a` stands elsewhere too, so it picks nothing either
+    // the qualified name of `a` stands elsewhere too and picks nothing either
     let again = rust_file(
         "src/app/again.rs",
         vec![
