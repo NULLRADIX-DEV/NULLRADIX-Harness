@@ -473,6 +473,77 @@ async fn words_under_three_characters_are_found_by_containment() {
 }
 
 #[tokio::test]
+async fn a_short_word_and_a_long_word_must_share_one_text_even_in_comments() {
+    let f = fixture().await;
+    let split = f
+        .ticket(&f.main, "UI colours", "tidy up the palette", &[])
+        .await;
+    f.comment(&split, "the walrus escaped").await;
+    let joined = f.ticket(&f.main, "Plain title", "nothing", &[]).await;
+    f.comment(&joined, "ui walrus together").await;
+    let own = f.ticket(&f.main, "UI walrus", "own text", &[]).await;
+
+    let both = f.find("ui walrus").await;
+    assert_eq!(
+        names(&both),
+        [own.clone(), joined.clone()],
+        "the short word in the ticket and the long one in its comment join nothing"
+    );
+    assert_eq!(both.items[0].field, SearchField::Title);
+    assert_eq!(both.items[1].field, SearchField::Comment);
+    assert_eq!(both.items[1].snippet, mark("[ui] [walrus] together"));
+    let short = f.find("ui").await;
+    assert_eq!(names(&short), [own, split.clone(), joined]);
+    assert_eq!(short.items[2].field, SearchField::Comment);
+    let reverse = f.find("ui escaped").await;
+    assert!(
+        reverse.items.is_empty(),
+        "the long word is in the comment, the short one in the ticket"
+    );
+}
+
+#[tokio::test]
+async fn a_title_hit_outranks_a_description_hit_in_a_much_shorter_row() {
+    let f = fixture().await;
+    // the long row is about three times the average length, the short one the average
+    let filler = |times: usize| "lorem ipsum dolor ".repeat(times);
+    let long = f
+        .ticket(&f.main, "Kraken in the title", &filler(15), &[])
+        .await;
+    let short = f
+        .ticket(&f.main, "Short", &format!("kraken {}", filler(5)), &[])
+        .await;
+    for n in 0..4 {
+        f.ticket(&f.main, &format!("Other {n}"), &filler(3), &[])
+            .await;
+    }
+    let found = f.find("kraken").await;
+    assert_eq!(
+        names(&found),
+        [long, short],
+        "title weighs more than length"
+    );
+    assert_eq!(found.items[0].field, SearchField::Title);
+
+    let note_long = f
+        .note(&f.main, "Octopus in the title", &filler(15), &[])
+        .await;
+    let note_short = f
+        .note(&f.main, "Brief", &format!("octopus {}", filler(5)), &[])
+        .await;
+    for n in 0..4 {
+        f.note(&f.main, &format!("Another {n}"), &filler(3), &[])
+            .await;
+    }
+    let notes = f.find("octopus").await;
+    assert_eq!(
+        names(&notes),
+        [format!("N{note_long}"), format!("N{note_short}")]
+    );
+    assert_eq!(notes.items[0].field, SearchField::Title);
+}
+
+#[tokio::test]
 async fn filters_narrow_the_hits() {
     let f = fixture().await;
     let main = f.ticket(&f.main, "Walrus main", "x", &["ui"]).await;
@@ -714,6 +785,14 @@ async fn a_scope_that_does_not_exist_or_does_not_fit_is_refused() {
         })
         .await;
     assert_eq!(error.code(), "search-query-empty");
+    let error = f
+        .refused(SearchInput {
+            request: request("abc\0def"),
+            ..SearchInput::default()
+        })
+        .await;
+    assert_eq!(error.code(), "search-query-invalid");
+    assert_eq!(error.fields()[0].field, "q");
 }
 
 #[tokio::test]

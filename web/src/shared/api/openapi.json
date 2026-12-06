@@ -9635,8 +9635,8 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Words every hit contains, at most 20 and 500 characters; required.",
-            "required": false,
+            "description": "Words every hit contains, at most 20 and 500 characters; a missing one is a 422.",
+            "required": true,
             "schema": {
               "type": "string"
             }

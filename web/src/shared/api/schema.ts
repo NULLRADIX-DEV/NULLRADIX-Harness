@@ -13947,9 +13947,9 @@ export interface operations {
     };
     search: {
         parameters: {
-            query?: {
-                /** @description Words every hit contains, at most 20 and 500 characters; required. */
-                q?: string;
+            query: {
+                /** @description Words every hit contains, at most 20 and 500 characters; a missing one is a 422. */
+                q: string;
                 /** @description Comma list of `ticket`, `question` and `note`; all when left out. */
                 kinds?: string;
                 /** @description Only this project. */

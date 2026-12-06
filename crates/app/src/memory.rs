@@ -346,7 +346,8 @@ pub fn memory_invalid(error: &MemoryError) -> AppError {
         }
         MemoryError::QueryTooLong
         | MemoryError::QueryTooManyTerms
-        | MemoryError::QueryTooManyShortTerms => field("memory-query-invalid", "q", message),
+        | MemoryError::QueryTooManyShortTerms
+        | MemoryError::QueryControl => field("memory-query-invalid", "q", message),
         MemoryError::ProposerUnknown => AppError::forbidden("memory-proposer-unknown", message),
         MemoryError::NotProposed(_)
         | MemoryError::NotActive(_)

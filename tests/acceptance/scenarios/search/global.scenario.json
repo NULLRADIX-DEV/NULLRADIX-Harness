@@ -434,6 +434,20 @@
       }
     },
     {
+      "name": "a control character",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=abc%00def"
+      }
+    },
+    {
+      "name": "a control character after a good word",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour+%02lights"
+      }
+    },
+    {
       "name": "an unknown project",
       "http": {
         "method": "GET",

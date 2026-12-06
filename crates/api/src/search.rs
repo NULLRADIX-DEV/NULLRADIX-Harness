@@ -174,7 +174,8 @@ impl From<SearchResults> for SearchAnswer {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query, rename_all = "camelCase")]
 pub(crate) struct SearchParams {
-    /// Words every hit contains, at most 20 and 500 characters; required.
+    /// Words every hit contains, at most 20 and 500 characters; a missing one is a 422.
+    #[param(required = true)]
     q: Option<String>,
     /// Comma list of `ticket`, `question` and `note`; all when left out.
     kinds: Option<String>,

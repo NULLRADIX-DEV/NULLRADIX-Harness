@@ -20,7 +20,7 @@ const SNIPPET_CHARS: usize = 160;
 const SNIPPET_BEFORE: usize = 40;
 const SNIPPET_CUT: &str = "...";
 
-/// Marks the start of a match in a snippet; no text holds this control character.
+/// Marks the start of a match in a snippet; the same character in a text becomes a space.
 pub const MATCH_START: char = '\u{2}';
 /// Marks the end of a match in a snippet.
 pub const MATCH_END: char = '\u{3}';
@@ -36,6 +36,8 @@ pub enum SearchQueryError {
     TooManyTerms,
     #[error("the search has more than {SEARCH_SHORT_TERMS_MAX} words under three characters")]
     TooManyShortTerms,
+    #[error("the search holds a control character")]
+    Control,
 }
 
 /// Words every hit must contain, in any case.
@@ -70,6 +72,9 @@ impl SearchQuery {
         }
         let mut terms: Vec<String> = Vec::new();
         for word in text.split_whitespace() {
+            if word.chars().any(char::is_control) {
+                return Err(SearchQueryError::Control);
+            }
             let word = word.to_lowercase();
             if !terms.contains(&word) {
                 terms.push(word);
@@ -360,8 +365,7 @@ impl SearchFilter {
         })
     }
 
-    /// The kinds a search reads: asked for, with a board only those that have one, and each
-    /// with a status listed when statuses are given.
+    /// The kinds a search reads once the board and the statuses are applied.
     #[must_use]
     pub fn kinds_in_play(&self) -> Vec<SearchKind> {
         self.kinds
@@ -518,8 +522,7 @@ struct Fit {
     text: Vec<char>,
 }
 
-/// The first field holding every word, else the one holding most; matches ignore case letter
-/// by letter, so a position in the folded text is a position in the field.
+/// The first field holding every word, else the one holding most.
 #[must_use]
 pub fn locate(query: &SearchQuery, fields: &[(SearchField, &str)]) -> Located {
     let patterns: Vec<Pattern> = query
@@ -568,18 +571,41 @@ pub fn locate(query: &SearchQuery, fields: &[(SearchField, &str)]) -> Located {
         .copied()
         .unwrap_or((SearchField::Title, ""));
     let letters: Vec<char> = text.chars().collect();
-    let end = SNIPPET_CHARS.min(letters.len());
+    let end = window_end(&letters, 0, 0);
     Located {
         field,
-        snippet: render(&letters, 0, end, &[], letters.len()),
+        snippet: render(&letters, 0, end, &[]),
     }
+}
+
+/// The end of a window from `start`, at a word boundary after `keep` letters.
+fn window_end(letters: &[char], start: usize, keep: usize) -> usize {
+    let total = letters.len();
+    let mut end = (start + SNIPPET_CHARS).min(total);
+    if end < total
+        && !letters[end].is_whitespace()
+        && let Some(gap) = letters[keep..end]
+            .iter()
+            .rposition(|letter| letter.is_whitespace())
+        && gap > 0
+    {
+        // cut at a word boundary unless the match itself reaches that far
+        end = keep + gap;
+    }
+    while end > start && letters[end - 1].is_whitespace() {
+        end -= 1;
+    }
+    end
 }
 
 /// The window of the text around the first match with every match in it marked.
 fn snippet(text: &str, fit: &Fit, patterns: &[Pattern]) -> String {
     let letters: Vec<char> = text.chars().collect();
     let total = letters.len();
-    let mut start = fit.first.saturating_sub(SNIPPET_BEFORE);
+    let mut start = fit
+        .first
+        .saturating_sub(SNIPPET_BEFORE)
+        .min(total.saturating_sub(SNIPPET_CHARS));
     if start > 0 && !letters[start - 1].is_whitespace() {
         start = match letters[start..fit.first]
             .iter()
@@ -595,20 +621,7 @@ fn snippet(text: &str, fit: &Fit, patterns: &[Pattern]) -> String {
             None => fit.first,
         };
     }
-    let mut end = (start + SNIPPET_CHARS).min(total);
-    if end < total && !letters[end].is_whitespace() {
-        // cut at a word boundary unless the match itself reaches that far
-        if let Some(gap) = letters[fit.first..end]
-            .iter()
-            .rposition(|letter| letter.is_whitespace())
-            && gap > 0
-        {
-            end = fit.first + gap;
-        }
-    }
-    while end > start && letters[end - 1].is_whitespace() {
-        end -= 1;
-    }
+    let end = window_end(&letters, start, fit.first);
     let window = &fit.text[start..end];
     let mut marked = vec![0_i32; window.len() + 1];
     for pattern in patterns {
@@ -618,18 +631,22 @@ fn snippet(text: &str, fit: &Fit, patterns: &[Pattern]) -> String {
             true
         });
     }
-    render(&letters, start, end, &marked, total)
+    render(&letters, start, end, &marked)
 }
 
 /// The letters `start..end` with the marked ones between the match marks and cuts as `...`.
-fn render(letters: &[char], start: usize, end: usize, marked: &[i32], total: usize) -> String {
+fn render(letters: &[char], start: usize, end: usize, marked: &[i32]) -> String {
     let mut out = String::new();
-    if start > 0 {
+    let text_before = letters[..start]
+        .iter()
+        .any(|letter| !letter.is_whitespace());
+    if text_before {
         out.push_str(SNIPPET_CUT);
     }
     let mut depth = 0;
     let mut open = false;
-    let mut spaced = false;
+    // a window never starts with a space
+    let mut spaced = true;
     for (at, letter) in letters[start..end].iter().enumerate() {
         depth += marked.get(at).copied().unwrap_or(0);
         let inside = depth > 0;
@@ -652,7 +669,7 @@ fn render(letters: &[char], start: usize, end: usize, marked: &[i32], total: usi
     if open {
         out.push(MATCH_END);
     }
-    if end < total {
+    if letters[end..].iter().any(|letter| !letter.is_whitespace()) {
         out.push_str(SNIPPET_CUT);
     }
     out
@@ -708,6 +725,22 @@ mod tests {
             SearchQuery::parse("a b c d e"),
             Err(SearchQueryError::TooManyShortTerms)
         );
+    }
+
+    #[test]
+    fn a_control_character_in_a_word_is_refused_but_white_space_splits() {
+        for bad in ["abc\0def", "\u{2}x", "ab\u{3}", "a\u{7f}", "ok \u{1b}[0m"] {
+            assert_eq!(
+                SearchQuery::parse(bad),
+                Err(SearchQueryError::Control),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            SearchFilter::parse(&request("abc\0def")),
+            Err(SearchError::Query(SearchQueryError::Control))
+        );
+        assert_eq!(query("one\ttwo\nthree").terms(), ["one", "two", "three"]);
     }
 
     fn request(q: &str) -> SearchRequest<'_> {
@@ -946,6 +979,50 @@ mod tests {
         assert!(near.ends_with("word..."), "{near}");
     }
 
+    fn visible(snippet: &str) -> String {
+        snippet.replace([MATCH_START, MATCH_END], "")
+    }
+
+    #[test]
+    fn a_match_near_the_end_still_shows_a_full_window() {
+        let text = format!("{}needle end", "word ".repeat(56));
+        let snippet = found(&text, "needle");
+        assert!(snippet.starts_with("...word"), "{snippet}");
+        assert!(snippet.ends_with(&format!("{} end", mark("[needle]"))));
+        assert!(snippet.contains(&mark("[needle]")));
+        // the window reaches back to fill the characters the text has after the match
+        assert_eq!(visible(&snippet).chars().count(), SNIPPET_CHARS + 3);
+        let just = format!("{}needle", "word ".repeat(40));
+        assert!(!found(&just, "needle").ends_with("..."));
+    }
+
+    #[test]
+    fn a_short_field_is_shown_whole_without_dots() {
+        let text = format!("{}needle {}", "word ".repeat(20), "tail ".repeat(8));
+        assert!(text.chars().count() < SNIPPET_CHARS);
+        let expected = text.trim_end().replace("needle", "[needle]");
+        assert_eq!(found(&text, "needle"), mark(&expected));
+        let almost = format!("{}needle{}", "w".repeat(100), "t".repeat(54));
+        let snippet = found(&almost, "needle");
+        assert!(!snippet.contains("..."), "{snippet}");
+    }
+
+    #[test]
+    fn a_window_never_starts_with_a_space() {
+        assert_eq!(found("   needle here", "needle"), mark("[needle] here"));
+        let text = format!(
+            "{}{}needle{}",
+            "b".repeat(10),
+            " ".repeat(60),
+            " x".repeat(100)
+        );
+        let snippet = found(&text, "needle");
+        assert!(
+            snippet.starts_with(&format!("...{}", mark("[needle]"))),
+            "{snippet}"
+        );
+    }
+
     #[test]
     fn a_match_inside_a_huge_word_still_shows() {
         let text = format!("{}needle{}", "a".repeat(400), "b".repeat(400));
@@ -1002,6 +1079,15 @@ mod tests {
         assert_eq!(hit.field, SearchField::Body);
         assert_eq!(hit.snippet, "nothing to see here");
         assert_eq!(locate(&query("zzz"), &[]).snippet, "");
+    }
+
+    #[test]
+    fn a_long_text_without_any_word_is_cut_at_a_word_boundary() {
+        let text = "word ".repeat(100);
+        let hit = locate(&query("zzz"), &[(SearchField::Body, text.as_str())]);
+        assert!(hit.snippet.starts_with("word word"), "{}", hit.snippet);
+        assert!(hit.snippet.ends_with("word..."), "{}", hit.snippet);
+        assert!(hit.snippet.chars().count() <= SNIPPET_CHARS + 3);
     }
 
     #[test]

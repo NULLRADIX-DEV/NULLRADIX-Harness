@@ -2058,6 +2058,52 @@
     }
   },
   {
+    "name": "a control character",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=abc%00def"
+    },
+    "response": {
+      "json": {
+        "code": "search-query-invalid",
+        "detail": "the search holds a control character",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search holds a control character"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a control character after a good word",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour+%02lights"
+    },
+    "response": {
+      "json": {
+        "code": "search-query-invalid",
+        "detail": "the search holds a control character",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search holds a control character"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
     "name": "an unknown project",
     "request": {
       "method": "GET",

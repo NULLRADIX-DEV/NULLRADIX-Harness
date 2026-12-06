@@ -137,6 +137,11 @@ mod tests {
                 "q",
             ),
             (
+                SearchError::Query(SearchQueryError::Control),
+                "search-query-invalid",
+                "q",
+            ),
+            (
                 SearchError::InvalidKind(String::from("x")),
                 "search-kind-invalid",
                 "kinds",

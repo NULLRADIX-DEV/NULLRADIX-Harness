@@ -1,7 +1,4 @@
--- Global search: FTS5 trigram indexes over the text of tickets, comments, notes and questions.
--- Triggers keep them, deletes of cascades included; a later rebuild of one of the four content
--- tables must create its triggers again. An update trigger fires only when an indexed column
--- changed, since a ticket save rewrites every text column.
+-- Global search: FTS5 trigram indexes kept by triggers; a rebuilt table needs its triggers again.
 
 CREATE VIRTUAL TABLE ticket_search USING fts5(
   title, description, acceptance, plan, handbook,

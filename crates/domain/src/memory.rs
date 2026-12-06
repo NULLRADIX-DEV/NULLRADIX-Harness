@@ -191,6 +191,8 @@ pub enum MemoryError {
     QueryTooManyTerms,
     #[error("the search has more than {SEARCH_SHORT_TERMS_MAX} words under three characters")]
     QueryTooManyShortTerms,
+    #[error("the search holds a control character")]
+    QueryControl,
     #[error("only a proposed entry can be confirmed or rejected; this one is {0}")]
     NotProposed(&'static str),
     #[error("only an active entry can be archived; this one is {0}")]
@@ -715,6 +717,7 @@ impl MemoryQuery {
                 SearchQueryError::TooLong => MemoryError::QueryTooLong,
                 SearchQueryError::TooManyTerms => MemoryError::QueryTooManyTerms,
                 SearchQueryError::TooManyShortTerms => MemoryError::QueryTooManyShortTerms,
+                SearchQueryError::Control => MemoryError::QueryControl,
             })
     }
 
@@ -1257,6 +1260,10 @@ mod tests {
         assert_eq!(
             MemoryQuery::parse("a b c d e"),
             Err(MemoryError::QueryTooManyShortTerms)
+        );
+        assert_eq!(
+            MemoryQuery::parse("abc\0def"),
+            Err(MemoryError::QueryControl)
         );
     }
 

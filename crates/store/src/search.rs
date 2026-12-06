@@ -165,8 +165,9 @@ fn push_conditions(
 fn candidates(kind: SearchKind, filter: &SearchFilter) -> QueryBuilder<Sqlite> {
     let shape = shape(kind);
     let expression = filter.query.fts_match();
-    let mut builder = QueryBuilder::<Sqlite>::new("WITH hit(rid, source, comment, score, at) AS (");
-    builder.push(format!("SELECT {}, 0, NULL, ", shape.rid));
+    let mut builder =
+        QueryBuilder::<Sqlite>::new("WITH hit(rid, iid, source, comment, score, at) AS (");
+    builder.push(format!("SELECT {}, {}, 0, NULL, ", shape.rid, shape.id));
     match &expression {
         Some(expression) => builder
             .push(format!(
@@ -187,7 +188,10 @@ fn candidates(kind: SearchKind, filter: &SearchFilter) -> QueryBuilder<Sqlite> {
     };
     push_conditions(&mut builder, shape, kind, filter, shape.text, shape.at);
     if let Some(comment_of) = shape.comment_of {
-        builder.push(format!(" UNION ALL SELECT {}, 1, c.rid, ", shape.rid));
+        builder.push(format!(
+            " UNION ALL SELECT {}, {}, 1, c.rid, ",
+            shape.rid, shape.id
+        ));
         match &expression {
             Some(expression) => builder
                 .push(format!(
@@ -207,13 +211,13 @@ fn candidates(kind: SearchKind, filter: &SearchFilter) -> QueryBuilder<Sqlite> {
     }
     builder.push(
         ") SELECT rid, comment, at FROM (
-           SELECT rid, source, comment, at,
+           SELECT rid, iid, source, comment, at,
                   MIN(score) OVER (PARTITION BY rid, source) AS rank,
                   ROW_NUMBER() OVER (PARTITION BY rid
                                      ORDER BY source, at DESC, comment DESC) AS place
            FROM hit)
          WHERE place = 1
-         ORDER BY source, rank, at DESC, rid DESC LIMIT ",
+         ORDER BY source, rank, at DESC, iid DESC LIMIT ",
     );
     builder.push_bind(i64::from(filter.limit) + 1);
     builder
