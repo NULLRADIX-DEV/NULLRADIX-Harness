@@ -1075,6 +1075,80 @@
     }
   },
   {
+    "name": "the commits of the branch",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-1/commits"
+    },
+    "response": {
+      "json": {
+        "commits": [
+          {
+            "at": "<TIME>",
+            "author": "fake",
+            "hash": "<COMMIT>",
+            "subject": "Work on the ticket"
+          }
+        ],
+        "status": "ok"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the commits with a lower case key",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/arc-1/commits"
+    },
+    "response": {
+      "json": {
+        "commits": [
+          {
+            "at": "<TIME>",
+            "author": "fake",
+            "hash": "<COMMIT>",
+            "subject": "Work on the ticket"
+          }
+        ],
+        "status": "ok"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the commits of a ticket without a branch",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-2/commits"
+    },
+    "response": {
+      "json": {
+        "commits": [],
+        "reason": "the ticket has no branch and no merged commit",
+        "status": "unavailable"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the commits of an unknown ticket",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-99/commits"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-not-found",
+        "detail": "ticket ARC-0099 does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:ticket-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
     "name": "the review of an unknown ticket",
     "request": {
       "method": "GET",

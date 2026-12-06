@@ -8,6 +8,7 @@ use nullradix_domain::{
     RunnerName, RunnerOs, classify_path,
 };
 
+use crate::commits::{CommitRequest, CommitsRead};
 use crate::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
 use crate::runs::RunnerPort;
 use crate::session_detail::{
@@ -311,6 +312,14 @@ impl RunnerService {
             .await?
             .review_file(root, branch, path)
             .await
+    }
+
+    pub(crate) async fn branch_commits(
+        &self,
+        runner: Id<Runner>,
+        request: &CommitRequest,
+    ) -> Result<CommitsRead, AppError> {
+        self.port(runner).await?.branch_commits(request).await
     }
 
     /// Root of the repository's checkout on the runner, if it has one.

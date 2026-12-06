@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::repositories::{
     Located, RunnerService, not_a_git_project, path_missing, path_relative,
 };
@@ -127,6 +128,10 @@ impl RunnerPort for FolderRunner {
         _branch: &str,
         _path: &str,
     ) -> Result<BranchFile, AppError> {
+        Err(review_not_available("this runner reads no branches"))
+    }
+
+    async fn branch_commits(&self, _request: &CommitRequest) -> Result<CommitsRead, AppError> {
         Err(review_not_available("this runner reads no branches"))
     }
 

@@ -15,6 +15,9 @@ use async_trait::async_trait;
 use nullradix_app::accounts::{AccountFolders, AccountService};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::comments::{Author, CommentService};
+use nullradix_app::commits::{
+    CommitRange, CommitRequest, CommitsRead, CommitsStatus, KeptBranch, NO_BRANCH_NO_COMMIT,
+};
 use nullradix_app::dispatch::accounts::{
     AccountLimits, AccountPause, AccountPauseRepository, AccountPick, AccountRequest, PauseReason,
     PickMode, UsageSampleRepository,
@@ -132,6 +135,12 @@ struct Machine {
     asked: Mutex<Vec<ReviewRequest>>,
     /// The checks kept beside each run.
     checks: Mutex<HashMap<Id<Run>, CheckReport>>,
+    /// What the runner answers to a commits request; a branch that is gone when unset.
+    commits: Mutex<Option<CommitsRead>>,
+    /// Fails the next commits request.
+    commits_error: Mutex<Option<AppError>>,
+    /// The commits requests the runner got.
+    commits_asked: Mutex<Vec<CommitRequest>>,
 }
 
 #[async_trait]
@@ -291,6 +300,19 @@ impl RunnerPort for Machine {
             .get(path)
             .cloned()
             .ok_or_else(|| review_file_unknown(path, "branch"))
+    }
+
+    async fn branch_commits(&self, request: &CommitRequest) -> Result<CommitsRead, AppError> {
+        self.commits_asked.lock().unwrap().push(request.clone());
+        if let Some(error) = self.commits_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        Ok(self
+            .commits
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(CommitsRead::Missing))
     }
 
     async fn branches(&self, _root: &str) -> Result<Vec<String>, AppError> {
@@ -1013,6 +1035,7 @@ async fn fixture() -> Fixture {
         worktrees: store.clone(),
         runners: runners.clone(),
         reviews: store.clone(),
+        merge_jobs: store.clone(),
         clock: clock.clone(),
         ids: ids.clone(),
         signal: signal.clone(),
@@ -10348,4 +10371,321 @@ async fn automatic_research_with_no_account_free_waits_without_pausing_itself() 
     assert_eq!(research.automation.retry_at, None);
     f.free_the_accounts(&accounts);
     assert_eq!(f.dispatcher.pass.run().await.research, [key]);
+}
+
+/// Checkouts that are none: the repository is known, its folder on the runner is not.
+struct NoCheckouts(Arc<Store>);
+
+#[async_trait]
+impl nullradix_app::repositories::CheckoutRepository for NoCheckouts {
+    async fn find(
+        &self,
+        runner: Id<Runner>,
+        key: &nullradix_domain::CheckoutPath,
+    ) -> Result<Option<(nullradix_domain::Repository, nullradix_domain::Checkout)>, AppError> {
+        nullradix_app::repositories::CheckoutRepository::find(self.0.as_ref(), runner, key).await
+    }
+
+    async fn insert(
+        &self,
+        repository: &nullradix_domain::Repository,
+        checkout: &nullradix_domain::Checkout,
+    ) -> Result<Change, AppError> {
+        nullradix_app::repositories::CheckoutRepository::insert(
+            self.0.as_ref(),
+            repository,
+            checkout,
+        )
+        .await
+    }
+
+    async fn list(&self) -> Result<Vec<nullradix_app::repositories::RepositorySummary>, AppError> {
+        Ok(Vec::new())
+    }
+}
+
+fn a_commit(subject: &str) -> nullradix_app::commits::BranchCommit {
+    nullradix_app::commits::BranchCommit {
+        hash: format!("{:0>40}", subject.len()),
+        author: String::from("Ann"),
+        at: Timestamp::from_millis(START),
+        subject: subject.to_owned(),
+    }
+}
+
+impl Fixture {
+    /// The review of the same store, whose runner knows no checkout folder.
+    async fn reviews_without_checkouts(&self) -> ReviewService {
+        let runners = Arc::new(
+            RunnerService::start(
+                self.store.clone(),
+                Arc::new(NoCheckouts(self.store.clone())),
+                self.machine.clone(),
+                self.clock.clone(),
+                Arc::new(UuidV7Generator),
+                ChangeSignal::new(),
+            )
+            .await
+            .unwrap(),
+        );
+        ReviewService::new(ReviewParts {
+            tickets: self.tickets.clone(),
+            worktrees: self.store.clone(),
+            runners,
+            reviews: self.store.clone(),
+            merge_jobs: self.store.clone(),
+            clock: self.clock.clone(),
+            ids: Arc::new(UuidV7Generator),
+            signal: ChangeSignal::new(),
+        })
+    }
+
+    fn commits_asked(&self) -> Vec<CommitRequest> {
+        self.machine.commits_asked.lock().unwrap().clone()
+    }
+
+    /// The runner finds these commits for the next requests.
+    fn git_lists(&self, subjects: &[&str]) {
+        let commits = subjects.iter().map(|subject| a_commit(subject)).collect();
+        *self.machine.commits.lock().unwrap() = Some(CommitsRead::Commits(commits));
+    }
+
+    /// A ticket for `target` that was merged while its branch and worktree stayed.
+    async fn merged_but_linked(&self, target: &str) -> String {
+        *self.git.deletion.lock().unwrap() = Some(BranchDeletion::Kept(String::from(
+            "branch b stays: it has new commits since the merge",
+        )));
+        self.enable().await;
+        let key = self.ready("Targeted", &["auto"]).await;
+        self.tickets
+            .update(
+                &key,
+                &TicketPatch {
+                    target_branch: Some(Some(target.to_owned())),
+                    ..TicketPatch::default()
+                },
+                &self.person,
+                self.record(&key).await.version,
+                FORCE,
+            )
+            .await
+            .unwrap();
+        self.dispatcher.pass.run().await;
+        self.agent_changes(&key, "done", None).await;
+        self.finish_run(&key).await;
+        *self.git.created.lock().unwrap() = Some(format!("origin/{target}"));
+        let report = self.dispatcher.pass.run().await;
+        assert_eq!(report.merged, vec![key.clone()], "{report:?}");
+        assert!(self.record(&key).await.branch.is_some());
+        key
+    }
+}
+
+#[tokio::test]
+async fn the_commits_of_a_started_ticket_are_read_from_its_branch_in_the_repository_checkout() {
+    let f = fixture().await;
+    f.enable().await;
+    let key = f.start_tickets(1).await.remove(0);
+    f.git_lists(&["Second", "First"]);
+    let view = f.reviews.commits(&key).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Ok, "{view:?}");
+    assert_eq!(view.reason, None);
+    let subjects: Vec<&str> = view
+        .commits
+        .iter()
+        .map(|commit| commit.subject.as_str())
+        .collect();
+    assert_eq!(subjects, ["Second", "First"]);
+    let record = f.record(&key).await;
+    assert_eq!(
+        f.commits_asked(),
+        [CommitRequest {
+            root: ROOT.to_owned(),
+            range: CommitRange::Branch {
+                branch: record.branch.unwrap(),
+                target: record
+                    .target_branch
+                    .map(|target| target.as_str().to_owned()),
+            },
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_ticket_without_branch_and_merge_has_no_commits_to_read() {
+    let f = fixture().await;
+    let idle = f.ready("Not started", &[]).await;
+    let view = f.reviews.commits(&idle).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Unavailable);
+    assert_eq!(view.reason.as_deref(), Some(NO_BRANCH_NO_COMMIT));
+    assert!(view.commits.is_empty());
+    assert!(f.commits_asked().is_empty());
+    let missing = f.reviews.commits("ARC-0099").await.unwrap_err();
+    assert_eq!(missing.code(), "ticket-not-found");
+}
+
+#[tokio::test]
+async fn once_the_links_are_gone_the_commits_come_from_the_merge_commit_of_the_newest_job() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.record(&key).await.branch, None);
+    f.git_lists(&["Landed"]);
+    let view = f.reviews.commits(&key).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Ok, "{view:?}");
+    assert_eq!(view.commits.len(), 1);
+    assert_eq!(
+        f.commits_asked(),
+        [CommitRequest {
+            root: ROOT.to_owned(),
+            range: CommitRange::Merged {
+                commit: String::from("abc1234"),
+                kept: None,
+            },
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_merged_ticket_that_keeps_its_links_reads_the_merge_and_what_its_branch_gained_since() {
+    let f = fixture().await;
+    let key = f.merged_but_linked("release/1").await;
+    let name = f.record(&key).await.branch.unwrap();
+    f.git_lists(&["Landed"]);
+    f.reviews.commits(&key).await.unwrap();
+    let asked = f.commits_asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].range,
+        CommitRange::Merged {
+            commit: String::from("abc1234"),
+            kept: Some(KeptBranch {
+                name,
+                target: Some(String::from("release/1")),
+            }),
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_merge_commit_that_is_no_commit_id_is_never_given_to_the_runner() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    f.dispatcher.pass.run().await;
+    f.rewrite_job(&key, |job| {
+        let mut record = job.record().clone();
+        record.merged_commit = Some(String::from("--all"));
+        nullradix_domain::MergeJob::restore(record)
+    })
+    .await;
+    let view = f.reviews.commits(&key).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Unavailable);
+    assert_eq!(
+        view.reason.as_deref(),
+        Some("the merged commit of the ticket is not a commit id")
+    );
+    assert!(f.commits_asked().is_empty());
+}
+
+#[tokio::test]
+async fn a_branch_or_merge_commit_the_runner_does_not_find_is_unavailable() {
+    let f = fixture().await;
+    f.enable().await;
+    let started = f.start_tickets(1).await.remove(0);
+    let view = f.reviews.commits(&started).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Unavailable);
+    assert_eq!(
+        view.reason.as_deref(),
+        Some("the branch is not in the repository")
+    );
+
+    let g = fixture().await;
+    let merged = g.finished_ticket().await;
+    g.dispatcher.pass.run().await;
+    let view = g.reviews.commits(&merged).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Unavailable);
+    assert_eq!(
+        view.reason.as_deref(),
+        Some("the merge commit is not in the repository")
+    );
+}
+
+#[tokio::test]
+async fn a_problem_with_git_is_a_failed_view_and_any_other_error_stays_an_error() {
+    let f = fixture().await;
+    f.enable().await;
+    let key = f.start_tickets(1).await.remove(0);
+    *f.machine.commits_error.lock().unwrap() =
+        Some(AppError::invalid("git-failed", "git is not installed"));
+    let view = f.reviews.commits(&key).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Failed);
+    assert_eq!(view.reason.as_deref(), Some("git is not installed"));
+    assert!(view.commits.is_empty());
+
+    *f.machine.commits_error.lock().unwrap() = Some(AppError::invalid(
+        "review-branch-invalid",
+        "\"-x\" is not a branch name a review can use",
+    ));
+    let view = f.reviews.commits(&key).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Failed);
+
+    *f.machine.commits_error.lock().unwrap() =
+        Some(AppError::unavailable("runner-failed", "the runner is gone"));
+    let error = f.reviews.commits(&key).await.unwrap_err();
+    assert_eq!(error.code(), "runner-failed");
+}
+
+#[tokio::test]
+async fn without_a_checkout_on_the_runner_there_is_nothing_to_read() {
+    let f = fixture().await;
+    f.enable().await;
+    let started = f.start_tickets(1).await.remove(0);
+    let reviews = f.reviews_without_checkouts().await;
+    let view = reviews.commits(&started).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Unavailable);
+    assert_eq!(
+        view.reason.as_deref(),
+        Some("the repository has no checkout on its runner and no merged commit")
+    );
+
+    let g = fixture().await;
+    let merged = g.finished_ticket().await;
+    g.dispatcher.pass.run().await;
+    let reviews = g.reviews_without_checkouts().await;
+    let view = reviews.commits(&merged).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Unavailable);
+    assert_eq!(
+        view.reason.as_deref(),
+        Some("the repository has no checkout on its runner")
+    );
+    assert!(f.commits_asked().is_empty() && g.commits_asked().is_empty());
+}
+
+#[tokio::test]
+async fn a_ticket_started_again_after_its_merge_reads_its_new_branch() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.record(&key).await.branch, None);
+    f.agent_changes(&key, "planned", None).await;
+    f.worktrees
+        .start(&key, f.local, ROOT, StartMode::New, false, false, &f.person)
+        .await
+        .unwrap();
+    let record = f.record(&key).await;
+    let branch = record.branch.clone().unwrap();
+    f.git_lists(&["Again"]);
+    let view = f.reviews.commits(&key).await.unwrap();
+    assert_eq!(view.status, CommitsStatus::Ok, "{view:?}");
+    let asked = f.commits_asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].range,
+        CommitRange::Branch {
+            branch,
+            target: record
+                .target_branch
+                .map(|target| target.as_str().to_owned()),
+        }
+    );
 }

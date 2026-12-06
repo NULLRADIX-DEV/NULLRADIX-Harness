@@ -5,11 +5,15 @@ use std::path::Path;
 use std::process::Stdio;
 
 use nullradix_app::AppError;
+use nullradix_app::commits::{
+    BranchCommit, CommitRange, CommitRequest, CommitsRead, MAX_BRANCH_COMMITS, is_commit_id,
+};
 use nullradix_app::review::{
     BranchChanges, BranchFile, ChangedFile, FilePatch, MAX_FILE_BYTES, MAX_PATCH_BYTES,
     MAX_REVIEW_FILES, ReviewRequest, check_branch, check_review_path, review_file_unknown,
 };
 use nullradix_app::worktrees::git_failed;
+use nullradix_domain::Timestamp;
 use tokio::io::AsyncReadExt;
 
 use crate::worktree::{attempt, git, has_ref};
@@ -301,6 +305,148 @@ pub(crate) async fn file(root: &str, branch: &str, path: &str) -> Result<BranchF
     })
 }
 
+/// Bytes of the commit list git writes; 50 commits fit in it with room to spare.
+const MAX_COMMIT_BYTES: usize = 1024 * 1024;
+/// Separates the fields of one commit in git's output.
+const UNIT_SEPARATOR: char = '\u{1f}';
+
+/// One `git log` call: the revisions to give it and how many commits it lists at most.
+struct LogRead {
+    revisions: Vec<String>,
+    limit: usize,
+}
+
+impl LogRead {
+    fn of(revisions: Vec<String>, limit: usize) -> Self {
+        Self { revisions, limit }
+    }
+}
+
+/// The log calls that list the range, newest commits first.
+async fn commit_reads(root: &Path, range: &CommitRange) -> Result<Option<Vec<LogRead>>, AppError> {
+    match range {
+        CommitRange::Branch { branch, target } => {
+            check_branch(branch)?;
+            let reference = format!("refs/heads/{branch}");
+            let Some(head) = resolved(root, &reference).await? else {
+                return Ok(None);
+            };
+            let base = base_of(root, target.as_deref()).await?;
+            Ok(Some(vec![LogRead::of(
+                vec![format!("{}..{head}", base.reference)],
+                MAX_BRANCH_COMMITS,
+            )]))
+        }
+        CommitRange::Merged { commit, kept } => {
+            if !is_commit_id(commit) {
+                return Ok(None);
+            }
+            let Some(merge) = resolved(root, &format!("{commit}^{{commit}}")).await? else {
+                return Ok(None);
+            };
+            let listed = git(root, &["rev-list", "--parents", "-n1", &merge]).await?;
+            // the line holds the commit and then its parents
+            let parents = listed.split_whitespace().count().saturating_sub(1);
+            let kept = match kept {
+                Some(kept) => {
+                    check_branch(&kept.name)?;
+                    let head = resolved(root, &format!("refs/heads/{}", kept.name)).await?;
+                    match head {
+                        Some(head) => Some((head, base_of(root, kept.target.as_deref()).await?)),
+                        None => None,
+                    }
+                }
+                None => None,
+            };
+            let brought = format!("{merge}^1..{merge}^2");
+            Ok(Some(match (kept, parents) {
+                // a branch still there: all of it, as no target stood before the merge
+                (Some((head, _)), 0) => vec![LogRead::of(vec![head], MAX_BRANCH_COMMITS)],
+                // a squash leaves its commits outside the target: list all the branch has beyond it
+                (Some((head, base)), 1) => vec![LogRead::of(
+                    vec![format!("{}..{head}", base.reference)],
+                    MAX_BRANCH_COMMITS,
+                )],
+                // newer commits first, minus the merge's own: the target may not hold the merge
+                (Some((head, base)), _) => vec![
+                    LogRead::of(
+                        vec![head, format!("^{}", base.reference), format!("^{merge}^2")],
+                        MAX_BRANCH_COMMITS,
+                    ),
+                    LogRead::of(vec![brought], MAX_BRANCH_COMMITS),
+                ],
+                (None, 2..) => vec![LogRead::of(vec![brought], MAX_BRANCH_COMMITS)],
+                (None, _) => vec![LogRead::of(vec![merge], 1)],
+            }))
+        }
+    }
+}
+
+/// The full id a reference resolves to, or none when it does not.
+async fn resolved(root: &Path, reference: &str) -> Result<Option<String>, AppError> {
+    let found = attempt(root, &["rev-parse", "--verify", "--quiet", reference]).await?;
+    Ok(found.filter(|id| !id.is_empty()))
+}
+
+/// The commits of a branch since its target, or of a merge; none when the branch or commit is gone.
+pub(crate) async fn commits(request: &CommitRequest) -> Result<CommitsRead, AppError> {
+    commits_within(request, MAX_COMMIT_BYTES).await
+}
+
+async fn commits_within(request: &CommitRequest, cap: usize) -> Result<CommitsRead, AppError> {
+    let root = Path::new(&request.root);
+    let Some(reads) = commit_reads(root, &request.range).await? else {
+        return Ok(CommitsRead::Missing);
+    };
+    let mut commits = Vec::new();
+    for read in reads {
+        // the reads together list as many commits as one read does at most
+        let free = MAX_BRANCH_COMMITS - commits.len();
+        if free == 0 {
+            break;
+        }
+        let limit = format!("-n{}", read.limit.min(free));
+        let args: Vec<&str> = [
+            "log",
+            "-z",
+            "--no-merges",
+            &limit,
+            "--format=%H%x1f%an%x1f%at%x1f%s",
+        ]
+        .into_iter()
+        .chain(read.revisions.iter().map(String::as_str))
+        .chain(["--"])
+        .collect();
+        let output = capped(root, &args, cap).await?;
+        let text = String::from_utf8_lossy(&output.bytes);
+        for record in fields(&text) {
+            commits.push(commit_of(record, &args)?);
+        }
+    }
+    Ok(CommitsRead::Commits(commits))
+}
+
+/// One log record: hash, author, author time in seconds and a subject that may hold separators.
+fn commit_of(record: &str, args: &[&str]) -> Result<BranchCommit, AppError> {
+    let mut parts = record.splitn(4, UNIT_SEPARATOR);
+    let (Some(hash), Some(author), Some(seconds), Some(subject)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(git_failed(args, "a commit has fewer fields than asked for"));
+    };
+    let at = seconds
+        .parse::<i64>()
+        .ok()
+        .and_then(|seconds| seconds.checked_mul(1000))
+        .ok_or_else(|| git_failed(args, "a commit has no author time"))?;
+    Ok(BranchCommit {
+        hash: hash.to_owned(),
+        author: author.to_owned(),
+        at: Timestamp::from_millis(at),
+        subject: subject.to_owned(),
+    })
+}
+
 /// The bytes as text; a character cut off at the end is dropped, others turn to U+FFFD.
 fn utf8_prefix(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
@@ -415,16 +561,24 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use nullradix_app::commits::KeptBranch;
 
     use super::*;
 
     const CAP: usize = 3;
 
     fn git_in(dir: &Path, args: &[&str]) -> String {
+        git_with(dir, args, &[])
+    }
+
+    fn git_with(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
         let output = Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
             .args(args)
+            .envs(envs.iter().copied())
             .current_dir(dir)
             .output()
             .unwrap();
@@ -436,6 +590,9 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
+    /// Every commit is one minute later than the one before, so "newest first" never ties.
+    static CLOCK: AtomicI64 = AtomicI64::new(1_700_000_000);
+
     fn commit(dir: &Path, files: &[(&str, &[u8])], message: &str) {
         for (name, content) in files {
             let path = dir.join(name);
@@ -445,7 +602,25 @@ mod tests {
             fs::write(path, content).unwrap();
         }
         git_in(dir, &["add", "-A"]);
-        git_in(dir, &["commit", "-q", "-m", message]);
+        stamped_commit(dir, &["-m", message]);
+    }
+
+    /// A commit without changes.
+    fn empty_commit(dir: &Path, message: &str) {
+        stamped_commit(dir, &["--allow-empty", "-m", message]);
+    }
+
+    fn stamped_commit(dir: &Path, options: &[&str]) {
+        let stamp = format!("{} +0000", CLOCK.fetch_add(60, Ordering::SeqCst));
+        let dates = [
+            ("GIT_AUTHOR_DATE", &*stamp),
+            ("GIT_COMMITTER_DATE", &*stamp),
+        ];
+        let args: Vec<&str> = ["commit", "-q"]
+            .into_iter()
+            .chain(options.iter().copied())
+            .collect();
+        git_with(dir, &args, &dates);
     }
 
     /// A base commit, a branch with change, new, binary, deleted, renamed files, a commit on main.
@@ -773,5 +948,396 @@ mod tests {
         assert_eq!(list[0].path, "a.txt");
         let stats = numstat_of("1\t0\ta.txt\0");
         assert_eq!(stats["a.txt"].additions, 1);
+    }
+
+    /// Main with a base commit; branch ticket/x with the commits "a" and "b"; main is checked out.
+    fn commit_repository() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        git_in(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, &[("base.txt", b"base\n")], "base");
+        git_in(&root, &["checkout", "-q", "-b", "ticket/x"]);
+        for name in ["a", "b"] {
+            commit(
+                &root,
+                &[(&format!("{name}.txt"), b"x\n")],
+                &format!("Commit {name}"),
+            );
+        }
+        git_in(&root, &["checkout", "-q", "main"]);
+        (dir, root)
+    }
+
+    fn branch_request(root: &Path, branch: &str, target: Option<&str>) -> CommitRequest {
+        CommitRequest {
+            root: root_text(root),
+            range: CommitRange::Branch {
+                branch: branch.to_owned(),
+                target: target.map(str::to_owned),
+            },
+        }
+    }
+
+    fn merged_request(root: &Path, commit: &str) -> CommitRequest {
+        CommitRequest {
+            root: root_text(root),
+            range: CommitRange::Merged {
+                commit: commit.to_owned(),
+                kept: None,
+            },
+        }
+    }
+
+    fn kept_request(
+        root: &Path,
+        commit: &str,
+        branch: &str,
+        target: Option<&str>,
+    ) -> CommitRequest {
+        CommitRequest {
+            root: root_text(root),
+            range: CommitRange::Merged {
+                commit: commit.to_owned(),
+                kept: Some(KeptBranch {
+                    name: branch.to_owned(),
+                    target: target.map(str::to_owned),
+                }),
+            },
+        }
+    }
+
+    /// A commit on the checked-out branch, then back on main.
+    fn commit_on(root: &Path, branch: &str, name: &str, message: &str) {
+        git_in(root, &["checkout", "-q", branch]);
+        commit(root, &[(name, b"x\n")], message);
+        git_in(root, &["checkout", "-q", "main"]);
+    }
+
+    async fn found(request: &CommitRequest) -> Vec<BranchCommit> {
+        match commits(request).await.unwrap() {
+            CommitsRead::Commits(commits) => commits,
+            CommitsRead::Missing => panic!("nothing was found for {request:?}"),
+        }
+    }
+
+    fn subjects(commits: &[BranchCommit]) -> Vec<&str> {
+        commits
+            .iter()
+            .map(|commit| commit.subject.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn lists_the_commits_of_a_branch_newest_first() {
+        let (_dir, root) = commit_repository();
+        let listed = found(&branch_request(&root, "ticket/x", None)).await;
+        assert_eq!(subjects(&listed), ["Commit b", "Commit a"]);
+        assert_eq!(listed[0].author, "t");
+        assert_eq!(listed[0].hash, git_in(&root, &["rev-parse", "ticket/x"]));
+        let seconds: i64 = git_in(&root, &["log", "-1", "--format=%at", "ticket/x"])
+            .parse()
+            .unwrap();
+        assert_eq!(listed[0].at, Timestamp::from_millis(seconds * 1000));
+    }
+
+    #[tokio::test]
+    async fn counts_from_the_target_branch_and_falls_back_to_head_without_it() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["checkout", "-q", "-b", "release/1"]);
+        commit(&root, &[("r.txt", b"x\n")], "Commit r");
+        git_in(&root, &["checkout", "-q", "-b", "ticket/y"]);
+        commit(&root, &[("t.txt", b"x\n")], "Commit t");
+        git_in(&root, &["checkout", "-q", "main"]);
+        let since_release = found(&branch_request(&root, "ticket/y", Some("release/1"))).await;
+        assert_eq!(subjects(&since_release), ["Commit t"]);
+        for target in [None, Some("release/2")] {
+            let since_head = found(&branch_request(&root, "ticket/y", target)).await;
+            assert_eq!(
+                subjects(&since_head),
+                ["Commit t", "Commit r"],
+                "{target:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn leaves_merge_commits_inside_the_branch_out() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["checkout", "-q", "-b", "side", "main"]);
+        commit(&root, &[("side.txt", b"x\n")], "Commit side");
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        git_in(
+            &root,
+            &["merge", "--no-ff", "-q", "-m", "Merge side", "side"],
+        );
+        git_in(&root, &["checkout", "-q", "main"]);
+        let listed = found(&branch_request(&root, "ticket/x", None)).await;
+        assert_eq!(subjects(&listed), ["Commit side", "Commit b", "Commit a"]);
+    }
+
+    #[tokio::test]
+    async fn lists_what_a_merge_commit_brought_in_also_when_the_branch_is_gone() {
+        let (_dir, root) = commit_repository();
+        git_in(
+            &root,
+            &["merge", "--no-ff", "-q", "-m", "Merge", "ticket/x"],
+        );
+        let merge = git_in(&root, &["rev-parse", "HEAD"]);
+        git_in(&root, &["branch", "-D", "ticket/x"]);
+        for commit in [merge.clone(), merge[..7].to_owned()] {
+            let listed = found(&merged_request(&root, &commit)).await;
+            assert_eq!(subjects(&listed), ["Commit b", "Commit a"], "{commit}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lists_only_the_squash_commit_of_a_squash_merge() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["merge", "--squash", "-q", "ticket/x"]);
+        git_in(&root, &["commit", "-q", "-m", "Squash ARC-0001"]);
+        let squash = git_in(&root, &["rev-parse", "HEAD"]);
+        let listed = found(&merged_request(&root, &squash)).await;
+        assert_eq!(subjects(&listed), ["Squash ARC-0001"]);
+    }
+
+    #[tokio::test]
+    async fn adds_the_commits_a_kept_branch_gained_after_a_merge_commit() {
+        let (_dir, root) = commit_repository();
+        git_in(
+            &root,
+            &["merge", "--no-ff", "-q", "-m", "Merge", "ticket/x"],
+        );
+        let merge = git_in(&root, &["rev-parse", "HEAD"]);
+        let kept = kept_request(&root, &merge, "ticket/x", Some("main"));
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit b", "Commit a"],
+            "a branch without new commits lists what the merge brought in"
+        );
+        commit_on(&root, "ticket/x", "c.txt", "Commit c");
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit c", "Commit b", "Commit a"]
+        );
+        let gone = kept_request(&root, &merge, "ticket/none", Some("main"));
+        assert_eq!(subjects(&found(&gone).await), ["Commit b", "Commit a"]);
+    }
+
+    #[tokio::test]
+    async fn a_kept_branch_that_took_the_target_in_lists_no_commit_of_other_tickets() {
+        let (_dir, root) = commit_repository();
+        git_in(
+            &root,
+            &["merge", "--no-ff", "-q", "-m", "Merge", "ticket/x"],
+        );
+        let merge = git_in(&root, &["rev-parse", "HEAD"]);
+        commit(&root, &[("other.txt", b"x\n")], "Other ticket work on main");
+        commit_on(&root, "ticket/x", "c.txt", "Commit c (after merge)");
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        git_in(&root, &["merge", "-q", "-m", "Merge main", "main"]);
+        git_in(&root, &["checkout", "-q", "main"]);
+        let kept = kept_request(&root, &merge, "ticket/x", Some("main"));
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit c (after merge)", "Commit b", "Commit a"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_kept_branch_that_took_the_target_in_after_a_squash_lists_its_own_commits() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["merge", "--squash", "-q", "ticket/x"]);
+        git_in(&root, &["commit", "-q", "-m", "Squash ARC-0001"]);
+        let squash = git_in(&root, &["rev-parse", "HEAD"]);
+        commit(&root, &[("other.txt", b"x\n")], "Other ticket work on main");
+        commit_on(&root, "ticket/x", "c.txt", "Commit c (after merge)");
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        git_in(&root, &["merge", "-q", "-m", "Merge main", "main"]);
+        git_in(&root, &["checkout", "-q", "main"]);
+        let kept = kept_request(&root, &squash, "ticket/x", Some("main"));
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit c (after merge)", "Commit b", "Commit a"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_kept_branch_lists_nothing_twice_when_the_target_lost_the_merge() {
+        let (_dir, root) = commit_repository();
+        git_in(
+            &root,
+            &["merge", "--no-ff", "-q", "-m", "Merge", "ticket/x"],
+        );
+        let merge = git_in(&root, &["rev-parse", "HEAD"]);
+        commit_on(&root, "ticket/x", "c.txt", "Commit c");
+        git_in(&root, &["reset", "-q", "--hard", "HEAD^1"]);
+        let kept = kept_request(&root, &merge, "ticket/x", Some("main"));
+        assert_eq!(
+            subjects(&found(&kept).await),
+            ["Commit c", "Commit b", "Commit a"]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_cap_holds_for_what_a_kept_branch_gained_and_what_the_merge_brought_in() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        for number in 0..MAX_BRANCH_COMMITS {
+            empty_commit(&root, &format!("Before {number}"));
+        }
+        git_in(&root, &["checkout", "-q", "main"]);
+        git_in(
+            &root,
+            &["merge", "--no-ff", "-q", "-m", "Merge", "ticket/x"],
+        );
+        let merge = git_in(&root, &["rev-parse", "HEAD"]);
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        for number in 0..3 {
+            empty_commit(&root, &format!("After {number}"));
+        }
+        git_in(&root, &["checkout", "-q", "main"]);
+        let kept = kept_request(&root, &merge, "ticket/x", Some("main"));
+        let listed = found(&kept).await;
+        assert_eq!(listed.len(), MAX_BRANCH_COMMITS);
+        assert_eq!(
+            subjects(&listed)[..4],
+            ["After 2", "After 1", "After 0", "Before 49"]
+        );
+        assert_eq!(listed[MAX_BRANCH_COMMITS - 1].subject, "Before 3");
+    }
+
+    #[tokio::test]
+    async fn a_kept_branch_after_a_merge_without_parent_lists_the_whole_branch() {
+        let (_dir, root) = commit_repository();
+        let base = git_in(&root, &["rev-list", "--max-parents=0", "ticket/x"]);
+        let listed = found(&kept_request(&root, &base, "ticket/x", Some("main"))).await;
+        assert_eq!(subjects(&listed), ["Commit b", "Commit a", "base"]);
+    }
+
+    #[tokio::test]
+    async fn lists_at_most_fifty_commits_the_newest_ones() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        for number in 0..=MAX_BRANCH_COMMITS {
+            git_in(
+                &root,
+                &[
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    &format!("Empty {number}"),
+                ],
+            );
+        }
+        git_in(&root, &["checkout", "-q", "main"]);
+        let listed = found(&branch_request(&root, "ticket/x", None)).await;
+        assert_eq!(listed.len(), MAX_BRANCH_COMMITS);
+        assert_eq!(listed[0].subject, format!("Empty {MAX_BRANCH_COMMITS}"));
+        assert_eq!(listed[MAX_BRANCH_COMMITS - 1].subject, "Empty 1");
+    }
+
+    #[tokio::test]
+    async fn a_subject_may_hold_the_field_separator() {
+        let (_dir, root) = commit_repository();
+        git_in(&root, &["checkout", "-q", "ticket/x"]);
+        git_in(
+            &root,
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "one\u{1f}two\u{1f}three",
+            ],
+        );
+        git_in(&root, &["checkout", "-q", "main"]);
+        let listed = found(&branch_request(&root, "ticket/x", None)).await;
+        assert_eq!(listed[0].subject, "one\u{1f}two\u{1f}three");
+        assert_eq!(listed[0].author, "t");
+    }
+
+    #[tokio::test]
+    async fn a_branch_or_commit_that_is_not_there_is_missing() {
+        let (_dir, root) = commit_repository();
+        for request in [
+            branch_request(&root, "ticket/none", None),
+            merged_request(&root, "deadbeef"),
+            merged_request(&root, "--all"),
+            merged_request(&root, "abc"),
+        ] {
+            assert_eq!(
+                commits(&request).await.unwrap(),
+                CommitsRead::Missing,
+                "{request:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn names_git_would_read_as_options_are_refused() {
+        let (_dir, root) = commit_repository();
+        let head = git_in(&root, &["rev-parse", "HEAD"]);
+        for request in [
+            branch_request(&root, "--output=x", None),
+            branch_request(&root, "ticket/x", Some("--output=x")),
+            kept_request(&root, &head, "--output=x", None),
+            kept_request(&root, &head, "ticket/x", Some("--output=x")),
+        ] {
+            let error = commits(&request).await.unwrap_err();
+            assert_eq!(error.code(), "review-branch-invalid", "{request:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_checkout_git_cannot_run_in_is_a_git_failure() {
+        let (dir, _root) = commit_repository();
+        let missing = dir.path().join("not-there");
+        let error = commits(&branch_request(&missing, "ticket/x", None))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "git-failed");
+    }
+
+    #[tokio::test]
+    async fn a_list_cut_by_the_cap_drops_its_half_written_commit() {
+        let (_dir, root) = commit_repository();
+        let request = branch_request(&root, "ticket/x", None);
+        let whole = found(&request).await;
+        let newest = &whole[0];
+        let record = format!(
+            "{}\u{1f}{}\u{1f}{}\u{1f}{}\0",
+            newest.hash,
+            newest.author,
+            newest.at.as_millis() / 1000,
+            newest.subject
+        );
+        // room for the first record and a part of the second
+        let CommitsRead::Commits(cut) = commits_within(&request, record.len() + 5).await.unwrap()
+        else {
+            panic!("the branch is there");
+        };
+        assert_eq!(cut, whole[..1]);
+    }
+
+    #[test]
+    fn a_commit_line_needs_all_fields_and_a_time() {
+        let args = ["log"];
+        let line = "abc\u{1f}Ann\u{1f}1700000000\u{1f}subject\u{1f}more";
+        let parsed = commit_of(line, &args).unwrap();
+        assert_eq!(parsed.subject, "subject\u{1f}more");
+        assert_eq!(parsed.at, Timestamp::from_millis(1_700_000_000_000));
+        for bad in [
+            "abc\u{1f}Ann\u{1f}1700000000",
+            "abc\u{1f}Ann\u{1f}soon\u{1f}s",
+            "",
+        ] {
+            assert_eq!(
+                commit_of(bad, &args).unwrap_err().code(),
+                "git-failed",
+                "{bad:?}"
+            );
+        }
     }
 }

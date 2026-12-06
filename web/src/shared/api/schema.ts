@@ -2347,6 +2347,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_commits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/done": {
         parameters: {
             query?: never;
@@ -2982,6 +2998,26 @@ export interface components {
         BoardList: {
             items: components["schemas"]["BoardDto"][];
         };
+        /** @description One commit of the ticket's branch. */
+        BranchCommitDto: {
+            /**
+             * Format: int64
+             * @description When the commit was written, in Unix milliseconds.
+             */
+            at: number;
+            author: string;
+            /** @description The full commit id. */
+            hash: string;
+            subject: string;
+        };
+        /** @description The commits of a ticket's branch, newest first, or of its merge once the branch is gone. */
+        BranchCommitsDto: {
+            /** @description At most 50 commits. */
+            commits: components["schemas"]["BranchCommitDto"][];
+            /** @description Why the commits cannot be read; absent when they were. */
+            reason?: string | null;
+            status: components["schemas"]["CommitsStatusDto"];
+        };
         /** @description Branch names of the board's repository on the local runner, sorted. */
         BranchList: {
             items: string[];
@@ -3522,6 +3558,8 @@ export interface components {
             /** @description Oldest first. */
             items: components["schemas"]["CommentDto"][];
         };
+        /** @enum {string} */
+        CommitsStatusDto: "ok" | "unavailable" | "failed";
         /** @description Code, domains and Claude part of a theme package to confirm, and what an update adds. */
         ConfirmationDto: {
             /** @description What the package adds to the installed version; everything risky for a new install. */
@@ -16332,6 +16370,64 @@ export interface operations {
             };
             /** @description Empty body or an invalid author name */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_commits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Also when the commits cannot be read: the status says so */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchCommitsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown ticket */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A malformed ticket key */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The runner is not connected */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

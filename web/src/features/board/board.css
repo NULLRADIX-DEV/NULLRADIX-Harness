@@ -1176,6 +1176,12 @@
   color: var(--accent);
 }
 
+.tl-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
 .tl-markdown {
   margin-top: var(--space-half);
   font-size: var(--text-ui);

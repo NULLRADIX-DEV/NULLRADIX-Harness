@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::hooks::{HookService, SESSION_VAR, SessionHints};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::repositories::{Located, RunnerService};
@@ -113,6 +114,10 @@ impl RunnerPort for SlowLocate {
         path: &str,
     ) -> Result<BranchFile, AppError> {
         common::FolderRunner.review_file(root, branch, path).await
+    }
+
+    async fn branch_commits(&self, request: &CommitRequest) -> Result<CommitsRead, AppError> {
+        common::FolderRunner.branch_commits(request).await
     }
 
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {

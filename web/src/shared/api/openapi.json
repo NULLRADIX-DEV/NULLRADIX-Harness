@@ -12842,6 +12842,76 @@
         }
       }
     },
+    "/api/v1/tickets/{ticketKey}/commits": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "get_commits",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Also when the commits cannot be read: the status says so",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchCommitsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A malformed ticket key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The runner is not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tickets/{ticketKey}/done": {
       "post": {
         "tags": [
@@ -15582,6 +15652,60 @@
           }
         }
       },
+      "BranchCommitDto": {
+        "type": "object",
+        "description": "One commit of the ticket's branch.",
+        "required": [
+          "hash",
+          "author",
+          "at",
+          "subject"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the commit was written, in Unix milliseconds."
+          },
+          "author": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string",
+            "description": "The full commit id."
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "BranchCommitsDto": {
+        "type": "object",
+        "description": "The commits of a ticket's branch, newest first, or of its merge once the branch is gone.",
+        "required": [
+          "status",
+          "commits"
+        ],
+        "properties": {
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BranchCommitDto"
+            },
+            "description": "At most 50 commits."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the commits cannot be read; absent when they were."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CommitsStatusDto"
+          }
+        }
+      },
       "BranchList": {
         "type": "object",
         "description": "Branch names of the board's repository on the local runner, sorted.",
@@ -17264,6 +17388,14 @@
             "description": "Oldest first."
           }
         }
+      },
+      "CommitsStatusDto": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "unavailable",
+          "failed"
+        ]
       },
       "ConfirmationDto": {
         "type": "object",
