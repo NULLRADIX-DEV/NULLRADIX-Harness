@@ -1,0 +1,237 @@
+/* Graphs of boxes and curved edges, shared by the ticket and the code graphs */
+.graph-chips,
+.graph-tools,
+.graph-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.graph-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.graph-chip.is-quiet {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.graph-search {
+  width: 160px;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-input);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.graph-zoom-value {
+  min-width: 56px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.graph-tools .segmented {
+  display: inline-flex;
+  gap: var(--space-half);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--line-soft);
+}
+
+.graph-tools .segmented button {
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.graph-tools .segmented button.on {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.graph-tools .btn.on {
+  color: var(--accent);
+}
+
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--text-soft);
+}
+
+.graph-legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-legend-title {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.graph-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.graph-legend [class^='legend-']::before {
+  content: '';
+  width: 18px;
+  height: 0;
+  border-top: 2px solid var(--graph-edge);
+}
+
+.graph-legend .legend-upstream::before {
+  border-top-color: var(--graph-upstream);
+}
+
+.graph-legend .legend-downstream::before {
+  border-top-color: var(--graph-downstream);
+}
+
+.graph-legend .legend-cycle::before {
+  border-top: 2px dashed var(--danger);
+}
+
+.graph-state {
+  margin: 0;
+}
+
+.graph-stage {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-alt);
+  cursor: grab;
+  touch-action: none;
+}
+
+.graph-stage:active {
+  cursor: grabbing;
+}
+
+.graph-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.graph {
+  display: block;
+}
+
+.graph-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.graph-box {
+  fill: var(--surface);
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.graph-dot {
+  fill: var(--node-status, var(--accent-soft));
+  stroke: var(--line-strong);
+}
+
+.graph .graph-node:focus-visible .graph-box,
+.graph .graph-node.is-hovered .graph-box {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.graph .is-dimmed {
+  opacity: 0.3;
+}
+
+.graph-edge {
+  fill: none;
+  stroke: var(--graph-edge);
+  stroke-width: 1.5;
+}
+
+.graph-arrow {
+  fill: var(--graph-edge);
+}
+
+.graph .graph-edge.is-cycle {
+  stroke: var(--danger);
+  stroke-dasharray: 6 4;
+}
+
+.graph .graph-arrow.is-cycle {
+  fill: var(--danger);
+}
+
+.graph .graph-edge.is-upstream {
+  stroke: var(--graph-upstream);
+  stroke-width: 2.5;
+}
+
+.graph .graph-arrow.is-upstream {
+  fill: var(--graph-upstream);
+}
+
+.graph .graph-edge.is-downstream {
+  stroke: var(--graph-downstream);
+  stroke-width: 2.5;
+}
+
+.graph .graph-arrow.is-downstream {
+  fill: var(--graph-downstream);
+}
+
+/* Weighted edges keep their width while highlighted */
+.graph .graph-edge.is-w1 {
+  stroke-width: 1.5;
+}
+
+.graph .graph-edge.is-w2 {
+  stroke-width: 2.5;
+}
+
+.graph .graph-edge.is-w3 {
+  stroke-width: 3.5;
+}
+
+.graph .graph-edge.is-w4 {
+  stroke-width: 4.5;
+}
+
+.graph .graph-edge.is-w5 {
+  stroke-width: 6;
+}

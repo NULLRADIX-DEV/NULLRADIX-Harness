@@ -20,6 +20,8 @@ export interface GraphLayout {
 
 export const NODE_WIDTH = 230;
 export const NODE_HEIGHT = 64;
+// Space between the border of a node and its text.
+export const NODE_INSET = 16;
 export const GAP_X = 56;
 export const GAP_Y = 26;
 export const PADDING = 16;

@@ -312,3 +312,43 @@
 .cm-arrow::before {
   content: ' \2192 ';
 }
+
+/* The folder map: chips and tools above a stage as tall as most of the window */
+.cm-graph {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.cm-graph-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.cm-graph .graph-stage {
+  flex: none;
+  height: clamp(360px, 65vh, 760px);
+}
+
+.cm-graph-stripe {
+  fill: var(--accent);
+}
+
+.cm-graph-path {
+  fill: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui);
+}
+
+.cm-graph-meta {
+  fill: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.cm-graph .graph-legend .legend-weight::before {
+  border-top-width: 5px;
+}

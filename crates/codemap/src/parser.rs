@@ -79,9 +79,16 @@ impl CodeParser for TreeSitterParser {
         })?;
         // the walk over the tree answers to the same deadline as the parse
         let parsed = match input.language {
-            CodeLanguage::Rust => rust::extract(&text, &tree, input.path, input.packages, deadline),
+            CodeLanguage::Rust => rust::extract(
+                &text,
+                &tree,
+                input.path,
+                input.packages,
+                input.workspace,
+                deadline,
+            ),
             CodeLanguage::TypeScript | CodeLanguage::Tsx | CodeLanguage::JavaScript => {
-                script::extract(&text, &tree, input.path, deadline)
+                script::extract(&text, &tree, input.path, input.workspace, deadline)
             }
             CodeLanguage::CSharp => csharp::extract(&text, &tree, input.path, deadline),
             CodeLanguage::Python => {

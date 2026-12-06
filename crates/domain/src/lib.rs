@@ -5,6 +5,7 @@ pub mod backup;
 mod board;
 mod board_rules;
 mod check;
+mod code_graph;
 mod code_map;
 mod code_paths;
 mod code_resolve;
@@ -12,6 +13,7 @@ mod code_view;
 mod comment;
 mod css_check;
 mod customization;
+mod cycles;
 mod dependency_graph;
 mod dispatch_optimizer;
 mod dispatch_overview;
@@ -69,6 +71,9 @@ pub use check::{
     CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,
     check_abort_reason, check_feedback, output_tail, runs_aborted_since_start,
 };
+pub use code_graph::{
+    FolderEdge, FolderGraph, FolderRead, GRAPH_FOLDERS_MAX, GRAPH_LINKS_PER_FOLDER,
+};
 pub use code_map::{
     CODE_DEPTH_MAX, CODE_ERROR_MAX, CODE_FILE_BYTES_MAX, CODE_FILES_MAX, CODE_LIMIT_DEFAULT,
     CODE_LIMIT_MAX, CODE_PATH_MAX, CODE_QUERY_MAX, CodeFamily, CodeIndex, CodeIndexId,
@@ -79,13 +84,14 @@ pub use code_map::{
     SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
 };
 pub use code_paths::{
-    CodePackage, RustModule, crate_ident, csharp_module, python_absolute, python_import,
-    python_module, python_roots, rust_module, script_import, script_module,
+    CodePackage, CodeRename, CodeWorkspace, NpmPackage, RustModule, crate_ident, csharp_module,
+    python_absolute, python_import, python_module, python_roots, rust_module, rust_package,
+    script_import, script_module,
 };
 pub use code_resolve::{EdgeTarget, EdgeToResolve, PATH_ALTERNATIVES_SEPARATOR, Resolver, accepts};
 pub use code_view::{
     EntryKind, FolderEntry, MODULE_LINKS_MAX, Module, ModuleCount, ModuleDependency, ModuleLink,
-    ModulesQuery, OutlineSymbol, SymbolLookup, normalize_path,
+    ModuleLinks, ModulesQuery, OutlineSymbol, SymbolLookup, normalize_path,
 };
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
 pub use customization::{

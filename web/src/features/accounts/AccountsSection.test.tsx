@@ -789,8 +789,16 @@ describe('AccountsSection login', () => {
     const READY: SecretsHealth = { status: 'ready', cause: null, backend: 'Credential Manager' };
 
     // A daemon whose secrets stay locked until a reset went through.
-    function lockedServer(secrets: SecretsHealth, extra: Record<string, Handler> = {}) {
+    function lockedServer(
+      secrets: SecretsHealth,
+      extra:
+        | Record<string, Handler>
+        | ((lock: (next: SecretsHealth) => void) => Record<string, Handler>) = {},
+    ) {
       let current = secrets;
+      const lock = (next: SecretsHealth) => {
+        current = next;
+      };
       return accountsServer(undefined, {
         ...CONFIRMED,
         'GET /api/v1/secrets/status': () => json(200, current),
@@ -798,7 +806,7 @@ describe('AccountsSection login', () => {
           current = READY;
           return json(200, { accounts: 1 });
         },
-        ...extra,
+        ...(typeof extra === 'function' ? extra(lock) : extra),
       });
     }
 
@@ -842,6 +850,25 @@ describe('AccountsSection login', () => {
       await userEvent.type(form.getByLabelText('Run token'), FAKE_TOKEN);
       await userEvent.click(form.getByRole('button', { name: 'Save token' }));
       expect(await form.findByRole('alert')).toHaveTextContent('reset in the meantime');
+    });
+
+    it('asks for the status again after a token write lost the key and offers the reset', async () => {
+      const { api } = lockedServer(READY, (lock) => ({
+        [`PUT /api/v1/accounts/${MAX_ID}/run-token`]: () => {
+          lock(LOCKED);
+          return problem(503, 'secret-key-missing', 'the data key is missing');
+        },
+      }));
+      renderApp('/settings#accounts');
+      await row('Max');
+      expect(screen.queryByRole('button', { name: 'Reset secrets' })).not.toBeInTheDocument();
+      const asked = api.requests('GET /api/v1/secrets/status').length;
+      const form = await dialogOf('Set the run token of Max', 'Run token of Max');
+      await userEvent.type(form.getByLabelText('Run token'), FAKE_TOKEN);
+      await userEvent.click(form.getByRole('button', { name: 'Save token' }));
+      expect(await screen.findByRole('button', { name: 'Reset secrets' })).toBeInTheDocument();
+      expect(api.requests('GET /api/v1/secrets/status').length).toBeGreaterThan(asked);
+      expect(document.body.textContent).not.toContain(FAKE_TOKEN);
     });
 
     it('names the other causes with the same remedy', async () => {

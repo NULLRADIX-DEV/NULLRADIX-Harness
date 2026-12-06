@@ -7,6 +7,9 @@ export type CodeMap = components['schemas']['CodeMapDto'];
 export type RepositoryMap = components['schemas']['RepositoryMapDto'];
 export type CodeIndex = components['schemas']['CodeIndexDto'];
 export type CodeModule = components['schemas']['CodeModuleDto'];
+export type CodeGraph = components['schemas']['CodeGraphDto'];
+export type CodeGraphNode = components['schemas']['CodeGraphNodeDto'];
+export type CodeGraphEdge = components['schemas']['CodeGraphEdgeDto'];
 export type CodeSymbol = components['schemas']['CodeSymbolDto'];
 export type CodeSite = components['schemas']['CodeSiteDto'];
 export type CodeEntry = components['schemas']['CodeEntryDto'];
@@ -28,6 +31,8 @@ export const codeKeys = {
   data: (projectId: string) => [...codeKeys.all, projectId, 'data'] as const,
   modules: (projectId: string, repository: string) =>
     [...codeKeys.data(projectId), 'modules', repository] as const,
+  graph: (projectId: string, repository: string) =>
+    [...codeKeys.data(projectId), 'graph', repository] as const,
   symbols: (projectId: string, repository: string, text: string) =>
     [...codeKeys.data(projectId), 'symbols', repository, text] as const,
   outline: (projectId: string, repository: string, path: string) =>
@@ -91,6 +96,19 @@ export function modulesQuery(projectId: string, repository: string) {
         repository,
       ),
     getNextPageParam: (page) => page.next ?? undefined,
+  });
+}
+
+// The folders of one repository with the references between them, all at once.
+export function graphQuery(projectId: string, repository: string) {
+  return queryOptions({
+    queryKey: codeKeys.graph(projectId, repository),
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/v1/projects/{id}/code-map/graph', {
+          params: { path: { id: projectId }, query: { repository } },
+        }),
+      ),
   });
 }
 
