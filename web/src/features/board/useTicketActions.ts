@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { isVersionConflict } from '../../shared/api/errors';
 import { useToast } from '../../shared/ui/Toast';
 import { PRIORITY_LABELS } from '../tickets/labels';
 import {
@@ -19,7 +20,14 @@ import {
 } from '../tickets/queries';
 import { movedToast } from './dragRules';
 import { notUndone, undoBlock } from './lateUndo';
-import { FieldConflict } from './messages';
+import {
+  conflictFields,
+  conflictValues,
+  isLoaded,
+  NO_RESOLUTION,
+  type Resolved,
+  type TicketConflict,
+} from './conflict';
 
 export interface TicketActions {
   busy: boolean;
@@ -27,8 +35,18 @@ export interface TicketActions {
   saveFailed: boolean;
   // The error of the last change; a later success clears it.
   failure: unknown;
-  // Reports a field whose saved value changed while the user typed over it.
-  conflict: (label: string) => void;
+  // A change that met a newer version and waits for the person's choice.
+  choice: TicketConflict | null;
+  // How the last choice ended; the editors of its fields drop or keep their drafts.
+  resolved: Resolved;
+  // Set when an action was refused because a choice is open.
+  refused: boolean;
+  // Opens the choice for a change that the saved value of a field changed under.
+  conflict: (change: TicketChange) => void;
+  // Writes the change of the choice again on the newest version.
+  keepMine: () => Promise<boolean>;
+  // Closes the choice; the editors show the saved values of its fields.
+  loadCurrent: () => void;
   save: (change: TicketChange) => Promise<boolean>;
   move: (status: TicketStatus, acceptance?: string) => Promise<boolean>;
   setPriority: (priority: Priority) => Promise<boolean>;
@@ -58,6 +76,9 @@ export function useTicketActions(
   // Undo runs the newest actions, which hold the version after the change.
   const latest = useRef<TicketActions | null>(null);
   const [failed, setFailed] = useState<{ error: unknown; saving: boolean } | null>(null);
+  const [choice, setChoice] = useState<TicketConflict | null>(null);
+  const [resolved, setResolved] = useState(NO_RESOLUTION);
+  const [refused, setRefused] = useState(false);
   const { key, version } = ticket;
   const saving = [update, moveTicket, add, change, removeOne, moveOne, addComment].some(
     (mutation) => mutation.isPending,
@@ -76,57 +97,110 @@ export function useTicketActions(
     else await undo((now) => now.move(previous));
   }
 
-  async function run(work: () => Promise<unknown>, saving = true): Promise<boolean> {
+  function openChoice(next: TicketConflict | null) {
+    setChoice(next);
+    setRefused(false);
+  }
+
+  // A refusal of a version-checked change opens `conflict`, when given, instead of failing.
+  async function run(
+    work: () => Promise<unknown>,
+    saving = true,
+    conflict?: TicketConflict,
+  ): Promise<boolean> {
     setFailed(null);
     try {
       await work();
       return true;
     } catch (error) {
-      setFailed({ error, saving });
+      if (conflict !== undefined && isVersionConflict(error)) openChoice(conflict);
+      else setFailed({ error, saving });
       return false;
     }
   }
 
+  // The change goes out on `at`; the outside click waits for it.
+  function saveAt(fields: TicketChange, at: number): Promise<boolean> {
+    const save = run(() => update.mutateAsync({ key, version: at, change: fields }), true, {
+      kind: 'save',
+      change: fields,
+      version: at,
+    });
+    pendingSaveRef.current = save;
+    void save.then(() => {
+      if (pendingSaveRef.current === save) pendingSaveRef.current = null;
+    });
+    return save;
+  }
+
+  async function moveAt(status: TicketStatus, acceptance: string | undefined, at: number) {
+    const previous = ticket.status;
+    const optional = acceptance === undefined ? {} : { acceptance };
+    const moved = await run(
+      () => moveTicket.mutateAsync({ key, version: at, status, ...optional }),
+      true,
+      { kind: 'move', status, ...optional, version: at },
+    );
+    if (moved) {
+      const { message, undo: undoable } = movedToast(key, status, previous);
+      toast({
+        message,
+        ...(undoable ? { action: { label: 'Undo', onAction: () => void undoMove(previous) } } : {}),
+      });
+    }
+    return moved;
+  }
+
+  // While a choice is open every other change is refused.
+  function refusing(): boolean {
+    if (choice !== null) setRefused(true);
+    return choice !== null;
+  }
+
+  function settle(settled: TicketConflict, outcome: Resolved['outcome']) {
+    openChoice(null);
+    setResolved((before) => ({
+      epoch: before.epoch + 1,
+      fields: conflictFields(settled),
+      outcome,
+      kept: outcome === 'kept' ? conflictValues(settled) : {},
+    }));
+  }
+
   const actions: TicketActions = {
-    busy: saving || deleteTicket.isPending,
+    busy: saving || deleteTicket.isPending || choice !== null,
     saving,
     saveFailed: failed?.saving ?? false,
     failure: failed?.error ?? null,
-    conflict: (label) => {
-      setFailed({ error: new FieldConflict(label), saving: true });
+    choice,
+    resolved,
+    refused: refused && choice !== null,
+    conflict(fields) {
+      if (choice !== null) setRefused(true);
+      else openChoice({ kind: 'save', change: fields, version: null });
     },
-    save(fields) {
-      const save = run(() => update.mutateAsync({ key, version, change: fields }));
-      pendingSaveRef.current = save;
-      void save.then(() => {
-        if (pendingSaveRef.current === save) pendingSaveRef.current = null;
-      });
-      return save;
+    async keepMine() {
+      if (choice === null || !isLoaded(choice, version)) return false;
+      const kept =
+        choice.kind === 'save'
+          ? await saveAt(choice.change, version)
+          : await moveAt(choice.status, choice.acceptance, version);
+      if (kept) settle(choice, 'kept');
+      return kept;
+    },
+    loadCurrent() {
+      if (choice !== null) settle(choice, 'reloaded');
+    },
+    async save(fields) {
+      return !refusing() && (await saveAt(fields, version));
     },
     async move(status, acceptance) {
-      const previous = ticket.status;
-      const moved = await run(() =>
-        moveTicket.mutateAsync({
-          key,
-          version,
-          status,
-          ...(acceptance === undefined ? {} : { acceptance }),
-        }),
-      );
-      if (moved) {
-        const { message, undo: undoable } = movedToast(key, status, previous);
-        toast({
-          message,
-          ...(undoable
-            ? { action: { label: 'Undo', onAction: () => void undoMove(previous) } }
-            : {}),
-        });
-      }
-      return moved;
+      return !refusing() && (await moveAt(status, acceptance, version));
     },
     async setPriority(priority) {
+      if (refusing()) return false;
       const previous = ticket.priority;
-      const saved = await actions.save({ priority });
+      const saved = await saveAt({ priority }, version);
       if (saved) {
         toast({
           message: `${key} priority set to ${PRIORITY_LABELS[priority]}`,
@@ -136,16 +210,31 @@ export function useTicketActions(
       return saved;
     },
     async remove() {
+      if (refusing()) return false;
       const removed = await run(() => deleteTicket.mutateAsync({ key, version }), false);
       if (removed) toast({ message: `${key} deleted` });
       return removed;
     },
-    addStep: (text, detail) =>
-      run(() => add.mutateAsync({ key, text, ...(detail === undefined ? {} : { detail }) })),
-    changeStep: (id, fields) => run(() => change.mutateAsync({ key, id, change: fields })),
-    removeStep: (id, expectText) => run(() => removeOne.mutateAsync({ key, id, expectText })),
-    moveStep: (id, to, expectText) => run(() => moveOne.mutateAsync({ key, id, to, expectText })),
-    comment: (body) => run(() => addComment.mutateAsync({ key, body })),
+    async addStep(text, detail) {
+      return (
+        !refusing() &&
+        (await run(() =>
+          add.mutateAsync({ key, text, ...(detail === undefined ? {} : { detail }) }),
+        ))
+      );
+    },
+    async changeStep(id, fields) {
+      return !refusing() && (await run(() => change.mutateAsync({ key, id, change: fields })));
+    },
+    async removeStep(id, expectText) {
+      return !refusing() && (await run(() => removeOne.mutateAsync({ key, id, expectText })));
+    },
+    async moveStep(id, to, expectText) {
+      return !refusing() && (await run(() => moveOne.mutateAsync({ key, id, to, expectText })));
+    },
+    async comment(body) {
+      return !refusing() && (await run(() => addComment.mutateAsync({ key, body })));
+    },
   };
   useEffect(() => {
     latest.current = actions;

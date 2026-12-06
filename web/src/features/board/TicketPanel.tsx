@@ -13,23 +13,26 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { ConflictChoice } from '../../shared/ui/ConflictChoice';
 import { FormError } from '../../shared/ui/FormError';
 import { inSelectList } from '../../shared/ui/Select';
 import { inToast, useToast } from '../../shared/ui/Toast';
 import { LeaveDialog } from '../settings/LeaveDialog';
-import { UnsavedContext, type UnsavedApi } from '../settings/unsaved';
+import { UnsavedContext, useUnsavedChanges, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
 import { TICKET_PARAM } from './BoardPage';
 import { AcceptanceDialog } from './AcceptanceDialog';
 import { isModalOpen } from '../../shared/ui/Dialog';
-import { loadProblem, ticketProblem } from './messages';
+import { conflictLabels, isLoaded, type TicketConflict } from './conflict';
+import { loadProblem, RESOLVE_FIRST, ticketProblem } from './messages';
 import { TicketDependencies } from './TicketDependencies';
 import { TicketPlanning } from './TicketPlanning';
 import { TicketProperties } from './TicketProperties';
 import { TicketTabs, type TabKey } from './TicketTabs';
 import { TicketSessions } from './TicketSessions';
 import { TicketWork } from './TicketWork';
-import { InlineDraftContext, useDraft, useInlineDirty } from './useDraft';
+import { writes } from './conflict';
+import { InlineDraftContext, useDraft, useInlineDirty, useResolved } from './useDraft';
 import { useTicketActions, type TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
 import { ResizeHandle } from '../../shared/ui/ResizeHandle';
@@ -45,18 +48,18 @@ function oneLine(text: string): string {
 
 // The title grows with its text; Enter or leaving the field saves it.
 function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketActions }) {
-  const { draft, setDraft, behind, acknowledge } = useDraft(ticket.title);
+  const { draft, setDraft, behind, reset, keep } = useDraft(ticket.title);
   const dirty = draft !== ticket.title;
   useInlineDirty(dirty);
+  useResolved(actions.resolved, ['title'], (outcome, kept) => {
+    if (outcome === 'reloaded') reset();
+    else keep((text) => writes({ title: text }, kept));
+  });
 
   function commit() {
-    if (actions.busy || draft.trim() === '' || !dirty) return;
-    if (behind) {
-      acknowledge();
-      actions.conflict('Title');
-      return;
-    }
-    void actions.save({ title: draft });
+    if (draft.trim() === '' || !dirty) return;
+    if (behind) actions.conflict({ title: draft });
+    else void actions.save({ title: draft });
   }
 
   return (
@@ -69,11 +72,13 @@ function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketAction
       onChange={(event) => {
         setDraft(oneLine(event.target.value));
       }}
-      onBlur={commit}
+      onBlur={() => {
+        if (!actions.busy) commit();
+      }}
       onKeyDown={(event) => {
         if (event.key !== 'Enter') return;
         event.preventDefault();
-        commit();
+        if (!actions.saving) commit();
       }}
     />
   );
@@ -218,6 +223,51 @@ function DeleteTicket({
   );
 }
 
+// The choice after a save met a newer version; the focus goes back to where the person was.
+function ConflictBar({
+  ticket,
+  actions,
+  choice,
+}: {
+  ticket: Ticket;
+  actions: TicketActions;
+  choice: TicketConflict;
+}) {
+  const [opener] = useState(() => document.activeElement);
+  // the change is not saved yet, so leaving the ticket asks first
+  useUnsavedChanges(true);
+  function back() {
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  }
+
+  return (
+    <>
+      <ConflictChoice
+        label="Save conflict"
+        message={`${ticket.key} changed in the meantime. Nothing was overwritten. ${conflictLabels(choice)} not saved yet.`}
+        reloadLabel="Load current"
+        busy={actions.saving}
+        loaded={isLoaded(choice, ticket.version)}
+        autoFocus
+        onReload={() => {
+          actions.loadCurrent();
+          back();
+        }}
+        onKeep={() => {
+          void actions.keepMine().then((kept) => {
+            if (kept) back();
+          });
+        }}
+      />
+      {actions.refused && (
+        <p className="muted" role="status">
+          {RESOLVE_FIRST}
+        </p>
+      )}
+    </>
+  );
+}
+
 function TicketView({
   detail,
   loadError,
@@ -241,7 +291,7 @@ function TicketView({
   const [tab, setTab] = useState<TabKey>('description');
   let saveState: SaveState = 'saved';
   if (actions.saving) saveState = 'saving';
-  else if (actions.saveFailed) saveState = 'error';
+  else if (actions.saveFailed || actions.choice !== null) saveState = 'error';
   else if (hasDrafts) saveState = 'dirty';
 
   function changeStatus(status: TicketStatus) {
@@ -266,6 +316,9 @@ function TicketView({
       </PanelHead>
       <div className="db-panel-body">
         <div className="db-panel-main">
+          {actions.choice !== null && (
+            <ConflictBar ticket={ticket} actions={actions} choice={actions.choice} />
+          )}
           <FormError message={loadError ?? ticketProblem(actions.failure, ticket)} />
           <TicketTabs detail={detail} actions={actions} active={tab} onActive={setTab} />
           <TicketProperties ticket={ticket} actions={actions} onStatus={changeStatus} />

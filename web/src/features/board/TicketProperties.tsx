@@ -79,10 +79,9 @@ export function TicketProperties({
           label="Assignee"
           value={ticket.assignee ?? ''}
           placeholder="Nobody"
-          busy={busy}
+          actions={actions}
           choices={assignees}
-          onConflict={actions.conflict}
-          onSave={(text) => void actions.save({ assignee: orNull(text) })}
+          change={(text) => ({ assignee: orNull(text) })}
         />
         <AutoSwitch
           on={opt !== null && isAuto(ticket.labels, opt)}
@@ -97,23 +96,21 @@ export function TicketProperties({
           label="Labels"
           value={ticket.labels.join(', ')}
           placeholder="comma separated"
-          busy={busy}
+          actions={actions}
           normalize={labelText}
           choices={labels}
           separator=","
-          onConflict={actions.conflict}
-          onSave={(text) => void actions.save({ labels: splitList(text) })}
+          change={(text) => ({ labels: splitList(text) })}
         />
         <InlineField
           label="Target branch"
           value={ticket.targetBranch ?? ''}
           placeholder="Default branch"
-          busy={busy}
+          actions={actions}
           readOnly={Boolean(ticket.branch)}
           choices={branches}
           hint={ticket.branch ? 'Fixed once the ticket has started' : undefined}
-          onConflict={actions.conflict}
-          onSave={(text) => void actions.save({ targetBranch: orNull(text) })}
+          change={(text) => ({ targetBranch: orNull(text) })}
         />
         <TicketSpec ticket={ticket} actions={actions} />
         {ticket.status === 'blocked' && (
@@ -121,10 +118,9 @@ export function TicketProperties({
             label="Blocked reason"
             value={ticket.blockedReason ?? ''}
             placeholder="Why it is blocked"
-            busy={busy}
+            actions={actions}
             wide
-            onConflict={actions.conflict}
-            onSave={(text) => void actions.save({ blockedReason: orNull(text) })}
+            change={(text) => ({ blockedReason: orNull(text) })}
           />
         )}
       </div>

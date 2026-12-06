@@ -1,4 +1,3 @@
-import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 
 const MESSAGES: ProblemMessages = {
@@ -10,8 +9,4 @@ const MESSAGES: ProblemMessages = {
 
 export function memoryProblem(error: unknown, fallback: string): string | null {
   return problemMessage(error, MESSAGES, fallback);
-}
-
-export function isConflict(error: unknown): boolean {
-  return error instanceof ApiProblemError && error.code === 'version-conflict';
 }

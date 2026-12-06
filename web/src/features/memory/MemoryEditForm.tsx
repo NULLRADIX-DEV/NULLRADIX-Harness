@@ -1,10 +1,11 @@
 import { useState, type SubmitEvent } from 'react';
+import { isVersionConflict } from '../../shared/api/errors';
 import { hasUnplacedProblem } from '../../shared/api/fieldErrors';
 import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { draftOf, patchOf, type MemoryDraft } from './draft';
 import { FIELD_NAMES, MemoryFields } from './MemoryFields';
-import { isConflict, memoryProblem } from './messages';
+import { memoryProblem } from './messages';
 import { useUpdateMemory, type Memory } from './queries';
 
 // Edits an entry at the version the form was opened on; a newer version asks to reload.
@@ -15,7 +16,7 @@ export function MemoryEditForm({ memory, onDone }: { memory: Memory; onDone: () 
   }));
   const [draft, setDraft] = useState<MemoryDraft>(opened.draft);
   const update = useUpdateMemory();
-  const conflict = isConflict(update.error);
+  const conflict = isVersionConflict(update.error);
   const loaded = memory.version !== opened.version;
   const unplaced = !conflict && hasUnplacedProblem(update.error, FIELD_NAMES);
 

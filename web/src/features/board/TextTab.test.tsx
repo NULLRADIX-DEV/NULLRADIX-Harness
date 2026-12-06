@@ -116,7 +116,9 @@ describe('TextTab', () => {
     await userEvent.click(
       await within(panel.getByRole('tabpanel')).findByRole('checkbox', { name: 'one' }),
     );
-    expect(await panel.findByRole('alert')).toHaveTextContent(/changed/);
+    expect(await panel.findByRole('alertdialog', { name: 'Save conflict' })).toHaveTextContent(
+      'Description not saved yet.',
+    );
     expect(
       within(panel.getByRole('tabpanel')).getByRole('checkbox', { name: 'one' }),
     ).not.toBeChecked();

@@ -650,6 +650,12 @@
   margin: 0;
 }
 
+.db-panel-main > .conflict-choice {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
 .db-panel-main > .db-properties-grid {
   border-top: 1px solid var(--line);
   padding-top: var(--space-4);
