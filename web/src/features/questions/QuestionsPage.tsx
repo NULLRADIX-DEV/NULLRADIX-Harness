@@ -14,8 +14,14 @@ import { pickBoard } from '../board/boardChoice';
 import { useBoardChoice } from '../board/useBoardChoice';
 import '../board/board.css';
 import { AskQuestionDialog } from './AskQuestionDialog';
-import { NO_FILTER, filterQuestions, isFiltering, type QuestionFilter } from './filter';
-import { QuestionDetail, STATE_LABELS } from './QuestionDetail';
+import {
+  NO_FILTER,
+  STATE_LABELS,
+  filterQuestions,
+  isFiltering,
+  type QuestionFilter,
+} from './filter';
+import { QuestionDetail } from './QuestionDetail';
 import { QuestionFilters } from './QuestionFilters';
 import { questionsQuery, type Question, type QuestionCounts, type StateFilter } from './queries';
 import { QUESTION_PARAM, QUESTION_TICKET_PARAM } from './params';

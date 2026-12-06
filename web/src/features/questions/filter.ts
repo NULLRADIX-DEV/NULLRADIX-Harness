@@ -3,6 +3,12 @@ import type { Question } from './queries';
 
 export type OriginKind = components['schemas']['ActorKindDto'];
 
+export const STATE_LABELS = {
+  open: 'Open',
+  answered: 'Answered',
+  discarded: 'Discarded',
+} as const;
+
 // What the list filters on besides the state; every criterion set must hold.
 export interface QuestionFilter {
   text: string;

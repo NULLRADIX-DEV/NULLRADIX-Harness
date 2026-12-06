@@ -59,7 +59,8 @@ describe('TicketComments', () => {
     await userEvent.type(box, 'Looks good{Control>}{Enter}{/Control}');
 
     expect(await panel.findByRole('tab', { name: 'Comments (3)' })).toBeInTheDocument();
-    expect(await panel.findByText('Looks good')).toBeInTheDocument();
+    const list = within(panel.getByRole('tabpanel', { name: /^Comments/ }));
+    expect(await list.findByText('Looks good')).toBeInTheDocument();
     expect(box).toHaveValue('');
     expect(panel.getByText(/Version 2/)).toBeInTheDocument();
     const [request] = api.requests(`POST ${BASE}/comments`);
