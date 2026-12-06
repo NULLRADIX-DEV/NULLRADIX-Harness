@@ -11351,7 +11351,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` */
+            /** @description `query-empty`, `query-control`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11566,7 +11566,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
+            /** @description `path-empty`, `path-control`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11622,7 +11622,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `query-empty`, `limit-invalid`, `code-kind-invalid` */
+            /** @description `query-empty`, `query-control`, `limit-invalid`, `code-kind-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -266,8 +266,13 @@ pub fn invalid_query(error: &CodeMapError) -> AppError {
     let (code, field) = match error {
         CodeMapError::Query(TextError::Empty) => ("query-empty", "query"),
         CodeMapError::Query(TextError::TooLong(_)) => ("value-too-long", "query"),
+        CodeMapError::QueryControl => ("query-control", "query"),
         CodeMapError::Path(TextError::Empty) => ("path-empty", "path"),
         CodeMapError::Path(TextError::TooLong(_)) => ("value-too-long", "path"),
+        CodeMapError::PathControl => ("path-control", "path"),
+        CodeMapError::After(TextError::Empty) => ("path-empty", "after"),
+        CodeMapError::After(TextError::TooLong(_)) => ("value-too-long", "after"),
+        CodeMapError::AfterControl => ("path-control", "after"),
         CodeMapError::Limit => ("limit-invalid", "limit"),
         CodeMapError::Depth => ("depth-invalid", "depth"),
         CodeMapError::Root(_) | CodeMapError::AlreadyIndexing | CodeMapError::Invalid(_) => {
@@ -1141,6 +1146,20 @@ mod tests {
         assert_eq!(
             invalid_query(&CodeMapError::Query(TextError::TooLong(200))).code(),
             "value-too-long"
+        );
+        let control = invalid_query(&CodeMapError::QueryControl);
+        assert_eq!(control.code(), "query-control");
+        assert_eq!(control.kind(), ErrorKind::Invalid);
+        assert_eq!(control.fields()[0].field, "query");
+        let path = invalid_query(&CodeMapError::PathControl);
+        assert_eq!(
+            (path.code(), path.fields()[0].field.as_str()),
+            ("path-control", "path")
+        );
+        let after = invalid_query(&CodeMapError::AfterControl);
+        assert_eq!(
+            (after.code(), after.fields()[0].field.as_str()),
+            ("path-control", "after")
         );
         let limit = invalid_query(&CodeMapError::Limit);
         assert_eq!(

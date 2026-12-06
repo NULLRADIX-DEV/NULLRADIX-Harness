@@ -527,6 +527,29 @@
     }
   },
   {
+    "name": "a search with a control character",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/symbols?q=abc%00def"
+    },
+    "response": {
+      "json": {
+        "code": "query-control",
+        "detail": "the query has control characters",
+        "errors": [
+          {
+            "field": "query",
+            "message": "the query has control characters"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:query-control"
+      },
+      "status": 422
+    }
+  },
+  {
     "name": "a symbol the map lacks",
     "request": {
       "method": "GET",

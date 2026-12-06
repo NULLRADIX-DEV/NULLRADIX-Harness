@@ -280,6 +280,10 @@ async fn a_bad_search_names_the_field_that_is_wrong() {
         ("/symbols?q=%20", "query-empty", "query"),
         ("/symbols?q=x&kind=field", "code-kind-invalid", "kind"),
         ("/dependencies?symbol=%20", "query-empty", "query"),
+        ("/symbols?q=abc%00def", "query-control", "query"),
+        ("/symbols?q=a%00", "query-control", "query"),
+        ("/symbols?q=a%09b", "query-control", "query"),
+        ("/dependencies?symbol=abc%00def", "query-control", "query"),
         (
             "/dependencies?symbol=run&direction=up",
             "code-direction-invalid",
@@ -293,7 +297,10 @@ async fn a_bad_search_names_the_field_that_is_wrong() {
         ("/dependencies?symbol=run&depth=0", "depth-invalid", "depth"),
         ("/dependencies?symbol=run&depth=4", "depth-invalid", "depth"),
         ("/outline?path=%20", "path-empty", "path"),
-        ("/modules?after=%20", "path-empty", "path"),
+        ("/outline?path=abc%00def", "path-control", "path"),
+        ("/modules?after=a%00", "path-control", "after"),
+        ("/modules?after=%20", "path-empty", "after"),
+        ("/outline?path=src&after=a%00", "path-control", "after"),
     ] {
         let (status, problem) = get(&m, &url(&m, tail)).await;
         assert_eq!(

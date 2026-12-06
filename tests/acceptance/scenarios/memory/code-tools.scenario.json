@@ -134,6 +134,13 @@
       }
     },
     {
+      "name": "a search with a control character",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/code-map/symbols?q=abc%00def"
+      }
+    },
+    {
       "name": "a symbol the map lacks",
       "http": {
         "method": "GET",

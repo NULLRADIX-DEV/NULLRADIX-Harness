@@ -1,10 +1,7 @@
 //! Views over the code map: modules, outlines and the lookup of one symbol.
 
-use crate::code_map::checked_limit;
-use crate::{
-    CODE_PATH_MAX, CODE_QUERY_MAX, CodeLanguage, CodeMapError, SymbolId, SymbolKind, TextError,
-    required_text,
-};
+use crate::code_map::{checked_limit, query_text};
+use crate::{CODE_PATH_MAX, CodeLanguage, CodeMapError, SymbolId, SymbolKind, TextError};
 
 /// Modules a module's dependency list names at most, the most referred to first.
 pub const MODULE_LINKS_MAX: u32 = 8;
@@ -65,7 +62,11 @@ pub struct ModulesQuery {
 impl ModulesQuery {
     pub fn parse(after: Option<&str>, limit: Option<u32>) -> Result<Self, CodeMapError> {
         let after = match after {
-            Some(folder) => Some(normalize_path(folder)?),
+            Some(folder) => Some(normalize_path(folder).map_err(|error| match error {
+                CodeMapError::Path(problem) => CodeMapError::After(problem),
+                CodeMapError::PathControl => CodeMapError::AfterControl,
+                other => other,
+            })?),
             None => None,
         };
         Ok(Self {
@@ -104,7 +105,7 @@ pub struct FolderEntry {
     pub symbols: u64,
 }
 
-/// A folder or file as a request writes it: forward slashes, no leading `./` or trailing `/`.
+/// A folder or file as a request writes it: forward slashes, no frame, no control characters.
 pub fn normalize_path(text: &str) -> Result<String, CodeMapError> {
     // the spaces of a name are part of it, so the text is only checked, never trimmed
     if text.trim().is_empty() {
@@ -112,6 +113,9 @@ pub fn normalize_path(text: &str) -> Result<String, CodeMapError> {
     }
     if text.encode_utf16().count() > CODE_PATH_MAX {
         return Err(CodeMapError::Path(TextError::TooLong(CODE_PATH_MAX)));
+    }
+    if text.chars().any(char::is_control) {
+        return Err(CodeMapError::PathControl);
     }
     let slashed = text.replace('\\', "/");
     let mut path = slashed.as_str();
@@ -133,7 +137,7 @@ pub enum SymbolLookup {
 
 impl SymbolLookup {
     pub fn parse(text: &str) -> Result<Self, CodeMapError> {
-        let text = required_text(text, CODE_QUERY_MAX).map_err(CodeMapError::Query)?;
+        let text = query_text(text)?;
         if let Some((path, tail)) = text.rsplit_once(':')
             && !path.is_empty()
             && !path.ends_with(':')
@@ -177,6 +181,13 @@ mod tests {
             Err(CodeMapError::Path(TextError::TooLong(1000)))
         );
         assert!(normalize_path(&"p".repeat(1000)).is_ok());
+        for text in ["abc\0def", "src/a\tb.rs", "src\n", "\u{7f}"] {
+            assert_eq!(
+                normalize_path(text),
+                Err(CodeMapError::PathControl),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
@@ -218,6 +229,21 @@ mod tests {
     }
 
     #[test]
+    fn a_lookup_with_a_control_character_is_refused() {
+        for text in ["abc\0def", "a\0", "a\tb", "a\nb", "src/a\0.rs:5"] {
+            assert_eq!(
+                SymbolLookup::parse(text),
+                Err(CodeMapError::QueryControl),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            SymbolLookup::parse(" Card\n").unwrap(),
+            SymbolLookup::Named("Card".to_owned())
+        );
+    }
+
+    #[test]
     fn a_page_of_modules_is_bounded() {
         let query = ModulesQuery::parse(None, None).unwrap();
         assert_eq!((query.after, query.limit), (None, CODE_LIMIT_DEFAULT));
@@ -230,7 +256,15 @@ mod tests {
         );
         assert_eq!(
             ModulesQuery::parse(Some(&"p".repeat(1001)), None),
-            Err(CodeMapError::Path(TextError::TooLong(1000)))
+            Err(CodeMapError::After(TextError::TooLong(1000)))
+        );
+        assert_eq!(
+            ModulesQuery::parse(Some(" "), None),
+            Err(CodeMapError::After(TextError::Empty))
+        );
+        assert_eq!(
+            ModulesQuery::parse(Some("a\0"), None),
+            Err(CodeMapError::AfterControl)
         );
     }
 }
