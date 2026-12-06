@@ -164,10 +164,7 @@ impl MemoryCursor {
     }
 }
 
-/// Marks the start of a match in a snippet; no body holds control characters.
-pub const MATCH_START: char = '\u{2}';
-/// Marks the end of a match in a snippet.
-pub const MATCH_END: char = '\u{3}';
+pub use nullradix_domain::{MATCH_END, MATCH_START};
 
 /// An entry with the key of its project.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -34,6 +34,7 @@ mod questions;
 mod repositories;
 mod reviews;
 mod runs;
+mod search;
 mod secrets;
 mod sessions;
 mod snippets;

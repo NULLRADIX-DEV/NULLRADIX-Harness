@@ -8,6 +8,9 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use crate::memory_source::{EntrySource, SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, SourceEntry};
+use crate::search::{
+    SEARCH_QUERY_MAX, SEARCH_SHORT_TERMS_MAX, SEARCH_TERMS_MAX, SearchQuery, SearchQueryError,
+};
 use crate::{Board, DEFAULT_ALLOWED_TOOLS, Id, Project, RunKind, Timestamp, Version, utf16_len};
 
 const MEMORY_TITLE_MAX: usize = 200;
@@ -17,10 +20,6 @@ const MEMORY_TAGS_MAX: usize = 20;
 const MEMORY_TAG_MAX: usize = 40;
 const MEMORY_NOTE_MAX: usize = 1000;
 const MEMORY_PROPOSER_MAX: usize = 200;
-const MEMORY_QUERY_MAX: usize = 500;
-const MEMORY_QUERY_TERMS_MAX: usize = 20;
-/// Words under three characters scan whole rows; a search holds at most this many.
-const MEMORY_QUERY_SHORT_MAX: usize = 4;
 /// Largest memory section of a run prompt in bytes.
 const MEMORY_SECTION_MAX: usize = 32 * 1024;
 /// Titles named at most when entries do not fit into the prompt section.
@@ -186,11 +185,11 @@ pub enum MemoryError {
     NoteTooLong,
     #[error("the note holds a control or invisible character")]
     NoteControl,
-    #[error("the search has more than {MEMORY_QUERY_MAX} characters")]
+    #[error("the search has more than {SEARCH_QUERY_MAX} characters")]
     QueryTooLong,
-    #[error("the search has more than {MEMORY_QUERY_TERMS_MAX} words")]
+    #[error("the search has more than {SEARCH_TERMS_MAX} words")]
     QueryTooManyTerms,
-    #[error("the search has more than {MEMORY_QUERY_SHORT_MAX} words under three characters")]
+    #[error("the search has more than {SEARCH_SHORT_TERMS_MAX} words under three characters")]
     QueryTooManyShortTerms,
     #[error("only a proposed entry can be confirmed or rejected; this one is {0}")]
     NotProposed(&'static str),
@@ -706,79 +705,34 @@ impl MemoryEntry {
 
 /// Words every hit must contain, in any case.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MemoryQuery {
-    terms: Vec<String>,
-}
-
-/// Fewer characters than a trigram are matched by plain containment.
-const TRIGRAM: usize = 3;
-
-/// Every spelling of `word` with each letter in lower or upper case; words are under three.
-fn case_variants(word: &str) -> Vec<String> {
-    let mut variants = vec![String::new()];
-    for letter in word.chars() {
-        let mut forms: Vec<String> = vec![
-            letter.to_lowercase().collect(),
-            letter.to_uppercase().collect(),
-        ];
-        forms.dedup();
-        variants = variants
-            .iter()
-            .flat_map(|start| forms.iter().map(move |form| format!("{start}{form}")))
-            .collect();
-    }
-    variants.sort();
-    variants.dedup();
-    variants
-}
+pub struct MemoryQuery(SearchQuery);
 
 impl MemoryQuery {
     pub fn parse(text: &str) -> Result<Self, MemoryError> {
-        if utf16_len(text) > MEMORY_QUERY_MAX {
-            return Err(MemoryError::QueryTooLong);
-        }
-        let mut terms: Vec<String> = Vec::new();
-        for word in text.split_whitespace() {
-            let word = word.to_lowercase();
-            if !terms.contains(&word) {
-                terms.push(word);
-            }
-        }
-        if terms.len() > MEMORY_QUERY_TERMS_MAX {
-            return Err(MemoryError::QueryTooManyTerms);
-        }
-        let short = terms.iter().filter(|term| term.chars().count() < TRIGRAM);
-        if short.count() > MEMORY_QUERY_SHORT_MAX {
-            return Err(MemoryError::QueryTooManyShortTerms);
-        }
-        Ok(Self { terms })
+        SearchQuery::parse(text)
+            .map(Self)
+            .map_err(|error| match error {
+                SearchQueryError::TooLong => MemoryError::QueryTooLong,
+                SearchQueryError::TooManyTerms => MemoryError::QueryTooManyTerms,
+                SearchQueryError::TooManyShortTerms => MemoryError::QueryTooManyShortTerms,
+            })
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.terms.is_empty()
+        self.0.is_empty()
     }
 
     /// The FTS5 match expression of the words long enough for trigrams.
     #[must_use]
     pub fn fts_match(&self) -> Option<String> {
-        let phrases: Vec<String> = self
-            .terms
-            .iter()
-            .filter(|term| term.chars().count() >= TRIGRAM)
-            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
-            .collect();
-        (!phrases.is_empty()).then(|| phrases.join(" AND "))
+        self.0.fts_match()
     }
 
     /// The words too short for trigrams, each as every way of writing its letters' case.
     #[must_use]
     pub fn short_terms(&self) -> Vec<Vec<String>> {
-        self.terms
-            .iter()
-            .filter(|term| term.chars().count() < TRIGRAM)
-            .map(|term| case_variants(term))
-            .collect()
+        self.0.short_terms()
     }
 }
 
@@ -1290,17 +1244,15 @@ mod tests {
         assert!(MemoryQuery::parse(" ").unwrap().is_empty());
         assert_eq!(MemoryQuery::parse("ab").unwrap().fts_match(), None);
         assert_eq!(
-            MemoryQuery::parse(&"x".repeat(MEMORY_QUERY_MAX + 1)),
+            MemoryQuery::parse(&"x".repeat(SEARCH_QUERY_MAX + 1)),
             Err(MemoryError::QueryTooLong)
         );
-        let words: Vec<String> = (0..=MEMORY_QUERY_TERMS_MAX)
-            .map(|n| format!("word{n}"))
-            .collect();
+        let words: Vec<String> = (0..=SEARCH_TERMS_MAX).map(|n| format!("word{n}")).collect();
         assert_eq!(
             MemoryQuery::parse(&words.join(" ")),
             Err(MemoryError::QueryTooManyTerms)
         );
-        assert!(MemoryQuery::parse(&words[..MEMORY_QUERY_TERMS_MAX].join(" ")).is_ok());
+        assert!(MemoryQuery::parse(&words[..SEARCH_TERMS_MAX].join(" ")).is_ok());
         assert!(MemoryQuery::parse("a b c d long words").is_ok());
         assert_eq!(
             MemoryQuery::parse("a b c d e"),

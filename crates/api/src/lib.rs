@@ -43,6 +43,7 @@ mod repositories;
 mod review;
 mod run_log;
 mod runs;
+mod search;
 mod secrets;
 mod server;
 mod session_detail;
@@ -93,6 +94,7 @@ use nullradix_app::questions::QuestionService;
 use nullradix_app::repositories::RunnerService;
 use nullradix_app::review::ReviewService;
 use nullradix_app::runs::RunService;
+use nullradix_app::search::SearchService;
 use nullradix_app::sessions::SessionService;
 use nullradix_app::snippets::SnippetService;
 use nullradix_app::theme_catalog::CatalogService;
@@ -230,6 +232,7 @@ pub use run_log::{RunLogLineDto, RunLogPage};
 pub use runs::{
     OutputLineDto, OutputStreamDto, RunDto, RunList, RunOutput, RunStatusDto, StartRun,
 };
+pub use search::{SearchAnswer, SearchFieldDto, SearchHitDto, SearchKindDto, SearchStatusDto};
 pub use secrets::{SecretsCauseDto, SecretsHealth, SecretsReset, SecretsStatusDto};
 pub use server::serve;
 pub use session_detail::{
@@ -355,6 +358,7 @@ pub struct ApiState {
     pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
     pub code_query: Arc<CodeQueryService>,
+    pub search: Arc<SearchService>,
     pub changes: Arc<dyn ChangeFeed>,
     pub signal: ChangeSignal,
     /// Cancelled when the daemon stops; long-lived responses end with it.
@@ -470,6 +474,10 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::sync_memory_source))
         .routes(routes!(memory_sources::export_memory))
         .routes(routes!(memory_sources::import_memory))
+}
+
+fn search_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new().routes(routes!(search::search))
 }
 
 fn code_map_routes() -> OpenApiRouter<ApiState> {
@@ -657,6 +665,7 @@ fn routes() -> OpenApiRouter<ApiState> {
     let v1 = extension_routes(v1)
         .merge(dispatcher_routes())
         .merge(memory_source_routes())
+        .merge(search_routes())
         .merge(code_map_routes());
     let mut doc = ApiDoc::openapi();
     doc.info.version = API_VERSION.to_string();
@@ -1477,6 +1486,11 @@ pub(crate) mod tests {
             memory,
             memory_sources,
             code_query,
+            search: Arc::new(nullradix_app::search::SearchService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+            )),
             changes: changes.clone(),
             signal,
             shutdown: shutdown.clone(),

@@ -456,6 +456,11 @@ async fn serve(
         memory,
         memory_sources,
         code_query,
+        search: Arc::new(nullradix_app::search::SearchService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+        )),
         changes: Arc::new(store.clone()),
         signal,
         shutdown: shutdown.clone(),

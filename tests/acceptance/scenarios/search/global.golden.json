@@ -1,0 +1,2164 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "second board",
+    "request": {
+      "body": {
+        "name": "Side"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-4>",
+        "name": "Side",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "other project",
+    "request": {
+      "body": {
+        "key": "BRG",
+        "name": "Bridges"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-5>",
+        "key": "BRG",
+        "name": "Bridges",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "name": "other board",
+    "request": {
+      "body": {
+        "name": "Span"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-5>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-6>",
+        "name": "Span",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-5>",
+        "projectKey": "BRG",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-5>/boards/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "name": "ticket with the word in its title and description",
+    "request": {
+      "body": {
+        "description": "The harbour gate rejects tokens",
+        "labels": [
+          "auth"
+        ],
+        "title": "Rebuild the harbour login"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "The harbour gate rejects tokens",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-7>",
+        "key": "ARC-0001",
+        "labels": [
+          "auth"
+        ],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Rebuild the harbour login",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "ticket whose only hit is a comment",
+    "request": {
+      "body": {
+        "description": "Nothing special here",
+        "status": "in-progress",
+        "title": "Tidy the docs"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "in-progress",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "Nothing special here",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-8>",
+        "key": "ARC-0002",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 2,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "in-progress",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Tidy the docs",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0002",
+      "status": 201
+    }
+  },
+  {
+    "name": "the comment",
+    "request": {
+      "body": {
+        "body": "The harbour cache is stale again"
+      },
+      "method": "POST",
+      "path": "/api/v1/tickets/ARC-2/comments"
+    },
+    "response": {
+      "json": {
+        "authorId": "<ID-3>",
+        "authorKind": "human",
+        "authorName": "tester",
+        "body": "The harbour cache is stale again",
+        "createdAt": "<TIME>",
+        "id": "<ID-9>",
+        "ticketKey": "ARC-0002"
+      },
+      "status": 201
+    }
+  },
+  {
+    "name": "ticket on the side board",
+    "request": {
+      "body": {
+        "acceptance": "The channel is deep",
+        "labels": [
+          "auth",
+          "ops"
+        ],
+        "status": "done",
+        "title": "Harbour dredging"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "The channel is deep",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "done",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-10>",
+        "key": "ARC-0003",
+        "labels": [
+          "auth",
+          "ops"
+        ],
+        "needsPlanning": true,
+        "number": 3,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "done",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Harbour dredging",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0003",
+      "status": 201
+    }
+  },
+  {
+    "name": "ticket with a short word",
+    "request": {
+      "body": {
+        "description": "Fix the contrast",
+        "title": "UI colours"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "Fix the contrast",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-11>",
+        "key": "ARC-0004",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 4,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "UI colours",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0004",
+      "status": 201
+    }
+  },
+  {
+    "name": "ticket of the other project",
+    "request": {
+      "body": {
+        "title": "Harbour bridge"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-5>/boards/<ID-6>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-6>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-12>",
+        "key": "BRG-0001",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-5>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Harbour bridge",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/BRG-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "note",
+    "request": {
+      "body": {
+        "body": "The harbour lights flicker at night",
+        "labels": [
+          "ops"
+        ],
+        "title": "Lights flicker"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/notes"
+    },
+    "response": {
+      "json": {
+        "authorId": "<ID-3>",
+        "authorName": "tester",
+        "boardId": "<ID-2>",
+        "body": "The harbour lights flicker at night",
+        "createdAt": "<TIME>",
+        "id": "<ID-13>",
+        "labels": [
+          "ops"
+        ],
+        "number": 1,
+        "reason": null,
+        "seenCount": 1,
+        "seenIn": [],
+        "source": null,
+        "state": "open",
+        "ticketKey": null,
+        "title": "Lights flicker",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/notes/1",
+      "status": 201
+    }
+  },
+  {
+    "name": "question",
+    "request": {
+      "body": {
+        "description": "Files or a database",
+        "tags": [
+          "ops"
+        ],
+        "title": "Which harbour store?"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/questions"
+    },
+    "response": {
+      "json": {
+        "comments": [],
+        "question": {
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "decision": null,
+          "dependsOn": [],
+          "description": "Files or a database",
+          "id": "<ID-14>",
+          "key": "ARC-Q0001",
+          "number": 1,
+          "occasion": null,
+          "optionCount": 0,
+          "originKind": "human",
+          "originName": "tester",
+          "originSession": null,
+          "projectId": "<ID-1>",
+          "ready": true,
+          "researched": false,
+          "state": "open",
+          "tags": [
+            "ops"
+          ],
+          "tickets": [],
+          "title": "Which harbour store?",
+          "updatedAt": "<TIME>",
+          "version": 1,
+          "waitingOn": []
+        },
+        "research": []
+      },
+      "location": "/api/v1/questions/ARC-Q0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "question comment",
+    "request": {
+      "body": {
+        "body": "Lighthouse data goes there too"
+      },
+      "method": "POST",
+      "path": "/api/v1/questions/ARC-Q1/comments"
+    },
+    "response": {
+      "json": {
+        "authorId": "<ID-3>",
+        "authorKind": "human",
+        "authorName": "tester",
+        "body": "Lighthouse data goes there too",
+        "createdAt": "<TIME>",
+        "id": "<ID-15>",
+        "questionKey": "ARC-Q0001"
+      },
+      "status": 201
+    }
+  },
+  {
+    "name": "answer",
+    "request": {
+      "body": {
+        "reason": "One file to back up",
+        "text": "Use the SQLite database"
+      },
+      "method": "POST",
+      "path": "/api/v1/questions/ARC-Q1/answer"
+    },
+    "response": {
+      "json": {
+        "comments": [
+          {
+            "authorId": "<ID-3>",
+            "authorKind": "human",
+            "authorName": "tester",
+            "body": "Lighthouse data goes there too",
+            "createdAt": "<TIME>",
+            "id": "<ID-15>",
+            "questionKey": "ARC-Q0001"
+          }
+        ],
+        "question": {
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "decision": {
+            "at": "<TIME>",
+            "autopilot": false,
+            "byName": "tester",
+            "option": null,
+            "reason": "One file to back up",
+            "text": "Use the SQLite database"
+          },
+          "dependsOn": [],
+          "description": "Files or a database",
+          "id": "<ID-14>",
+          "key": "ARC-Q0001",
+          "number": 1,
+          "occasion": null,
+          "optionCount": 0,
+          "originKind": "human",
+          "originName": "tester",
+          "originSession": null,
+          "projectId": "<ID-1>",
+          "ready": false,
+          "researched": false,
+          "state": "answered",
+          "tags": [
+            "ops"
+          ],
+          "tickets": [],
+          "title": "Which harbour store?",
+          "updatedAt": "<TIME>",
+          "version": 3,
+          "waitingOn": []
+        },
+        "research": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "every kind finds the word",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-6>",
+            "boardName": "Span",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-12>",
+            "key": "BRG-0001",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-5>",
+            "projectKey": "BRG",
+            "snippet": "\u0002Harbour\u0003 bridge",
+            "status": "backlog",
+            "title": "Harbour bridge"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-10>",
+            "key": "ARC-0003",
+            "kind": "ticket",
+            "labels": [
+              "auth",
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Harbour\u0003 dredging",
+            "status": "done",
+            "title": "Harbour dredging"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-7>",
+            "key": "ARC-0001",
+            "kind": "ticket",
+            "labels": [
+              "auth"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Rebuild the \u0002harbour\u0003 login",
+            "status": "backlog",
+            "title": "Rebuild the harbour login"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": "<ID-9>",
+            "field": "comment",
+            "id": "<ID-8>",
+            "key": "ARC-0002",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 cache is stale again",
+            "status": "in-progress",
+            "title": "Tidy the docs"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Which \u0002harbour\u0003 store?",
+            "status": "answered",
+            "title": "Which harbour store?"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "body",
+            "id": "<ID-13>",
+            "key": null,
+            "kind": "note",
+            "labels": [
+              "ops"
+            ],
+            "number": 1,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 lights flicker at night",
+            "status": "open",
+            "title": "Lights flicker"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a word in no text",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=zeppelin"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "only notes",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&kinds=note"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "body",
+            "id": "<ID-13>",
+            "key": null,
+            "kind": "note",
+            "labels": [
+              "ops"
+            ],
+            "number": 1,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 lights flicker at night",
+            "status": "open",
+            "title": "Lights flicker"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "tickets and questions",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&kinds=ticket,question"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-6>",
+            "boardName": "Span",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-12>",
+            "key": "BRG-0001",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-5>",
+            "projectKey": "BRG",
+            "snippet": "\u0002Harbour\u0003 bridge",
+            "status": "backlog",
+            "title": "Harbour bridge"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-10>",
+            "key": "ARC-0003",
+            "kind": "ticket",
+            "labels": [
+              "auth",
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Harbour\u0003 dredging",
+            "status": "done",
+            "title": "Harbour dredging"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-7>",
+            "key": "ARC-0001",
+            "kind": "ticket",
+            "labels": [
+              "auth"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Rebuild the \u0002harbour\u0003 login",
+            "status": "backlog",
+            "title": "Rebuild the harbour login"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": "<ID-9>",
+            "field": "comment",
+            "id": "<ID-8>",
+            "key": "ARC-0002",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 cache is stale again",
+            "status": "in-progress",
+            "title": "Tidy the docs"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Which \u0002harbour\u0003 store?",
+            "status": "answered",
+            "title": "Which harbour store?"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the answer of a question",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=sqlite"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "decision-text",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Use the \u0002SQLite\u0003 database",
+            "status": "answered",
+            "title": "Which harbour store?"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the reason of a question",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=back"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "decision-reason",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "One file to \u0002back\u0003 up",
+            "status": "answered",
+            "title": "Which harbour store?"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a comment of a question",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=lighthouse"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": "<ID-15>",
+            "field": "comment",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Lighthouse\u0003 data goes there too",
+            "status": "answered",
+            "title": "Which harbour store?"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a comment of a ticket",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=cache"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": "<ID-9>",
+            "field": "comment",
+            "id": "<ID-8>",
+            "key": "ARC-0002",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The harbour \u0002cache\u0003 is stale again",
+            "status": "in-progress",
+            "title": "Tidy the docs"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a note body",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=night"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "body",
+            "id": "<ID-13>",
+            "key": null,
+            "kind": "note",
+            "labels": [
+              "ops"
+            ],
+            "number": 1,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The harbour lights flicker at \u0002night\u0003",
+            "status": "open",
+            "title": "Lights flicker"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "two words must both occur",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour+gate"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "description",
+            "id": "<ID-7>",
+            "key": "ARC-0001",
+            "kind": "ticket",
+            "labels": [
+              "auth"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 \u0002gate\u0003 rejects tokens",
+            "status": "backlog",
+            "title": "Rebuild the harbour login"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "case does not matter",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=HARBOUR+Login"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-7>",
+            "key": "ARC-0001",
+            "kind": "ticket",
+            "labels": [
+              "auth"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Rebuild the \u0002harbour\u0003 \u0002login\u0003",
+            "status": "backlog",
+            "title": "Rebuild the harbour login"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a short word",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=ui"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-11>",
+            "key": "ARC-0004",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002UI\u0003 colours",
+            "status": "backlog",
+            "title": "UI colours"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-7>",
+            "key": "ARC-0001",
+            "kind": "ticket",
+            "labels": [
+              "auth"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Reb\u0002ui\u0003ld the harbour login",
+            "status": "backlog",
+            "title": "Rebuild the harbour login"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a short word with a longer one",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=ui+colours"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-11>",
+            "key": "ARC-0004",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002UI\u0003 \u0002colours\u0003",
+            "status": "backlog",
+            "title": "UI colours"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "one project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&projectId=<ID-5>"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-6>",
+            "boardName": "Span",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-12>",
+            "key": "BRG-0001",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-5>",
+            "projectKey": "BRG",
+            "snippet": "\u0002Harbour\u0003 bridge",
+            "status": "backlog",
+            "title": "Harbour bridge"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "one board leaves out questions",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&boardId=<ID-4>"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-10>",
+            "key": "ARC-0003",
+            "kind": "ticket",
+            "labels": [
+              "auth",
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Harbour\u0003 dredging",
+            "status": "done",
+            "title": "Harbour dredging"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a board of the project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&projectId=<ID-1>&boardId=<ID-2>"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-7>",
+            "key": "ARC-0001",
+            "kind": "ticket",
+            "labels": [
+              "auth"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Rebuild the \u0002harbour\u0003 login",
+            "status": "backlog",
+            "title": "Rebuild the harbour login"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": "<ID-9>",
+            "field": "comment",
+            "id": "<ID-8>",
+            "key": "ARC-0002",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 cache is stale again",
+            "status": "in-progress",
+            "title": "Tidy the docs"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "body",
+            "id": "<ID-13>",
+            "key": null,
+            "kind": "note",
+            "labels": [
+              "ops"
+            ],
+            "number": 1,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 lights flicker at night",
+            "status": "open",
+            "title": "Lights flicker"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a status",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&status=done"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-10>",
+            "key": "ARC-0003",
+            "kind": "ticket",
+            "labels": [
+              "auth",
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Harbour\u0003 dredging",
+            "status": "done",
+            "title": "Harbour dredging"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "statuses of several kinds",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&status=in-progress,answered"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": "<ID-9>",
+            "field": "comment",
+            "id": "<ID-8>",
+            "key": "ARC-0002",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 cache is stale again",
+            "status": "in-progress",
+            "title": "Tidy the docs"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Which \u0002harbour\u0003 store?",
+            "status": "answered",
+            "title": "Which harbour store?"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a label",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&label=ops"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-10>",
+            "key": "ARC-0003",
+            "kind": "ticket",
+            "labels": [
+              "auth",
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Harbour\u0003 dredging",
+            "status": "done",
+            "title": "Harbour dredging"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Which \u0002harbour\u0003 store?",
+            "status": "answered",
+            "title": "Which harbour store?"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "body",
+            "id": "<ID-13>",
+            "key": null,
+            "kind": "note",
+            "labels": [
+              "ops"
+            ],
+            "number": 1,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 lights flicker at night",
+            "status": "open",
+            "title": "Lights flicker"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "two labels need both",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&label=auth,ops"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-10>",
+            "key": "ARC-0003",
+            "kind": "ticket",
+            "labels": [
+              "auth",
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Harbour\u0003 dredging",
+            "status": "done",
+            "title": "Harbour dredging"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "from the beginning",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&from=0"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-6>",
+            "boardName": "Span",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-12>",
+            "key": "BRG-0001",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-5>",
+            "projectKey": "BRG",
+            "snippet": "\u0002Harbour\u0003 bridge",
+            "status": "backlog",
+            "title": "Harbour bridge"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-4>",
+            "boardName": "Side",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-10>",
+            "key": "ARC-0003",
+            "kind": "ticket",
+            "labels": [
+              "auth",
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002Harbour\u0003 dredging",
+            "status": "done",
+            "title": "Harbour dredging"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-7>",
+            "key": "ARC-0001",
+            "kind": "ticket",
+            "labels": [
+              "auth"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Rebuild the \u0002harbour\u0003 login",
+            "status": "backlog",
+            "title": "Rebuild the harbour login"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": "<ID-9>",
+            "field": "comment",
+            "id": "<ID-8>",
+            "key": "ARC-0002",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 cache is stale again",
+            "status": "in-progress",
+            "title": "Tidy the docs"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Which \u0002harbour\u0003 store?",
+            "status": "answered",
+            "title": "Which harbour store?"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "body",
+            "id": "<ID-13>",
+            "key": null,
+            "kind": "note",
+            "labels": [
+              "ops"
+            ],
+            "number": 1,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 lights flicker at night",
+            "status": "open",
+            "title": "Lights flicker"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "from the far future",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&from=99999999999999"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "before the beginning",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&to=1"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a limit of one",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&limit=1"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-6>",
+            "boardName": "Span",
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-12>",
+            "key": "BRG-0001",
+            "kind": "ticket",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-5>",
+            "projectKey": "BRG",
+            "snippet": "\u0002Harbour\u0003 bridge",
+            "status": "backlog",
+            "title": "Harbour bridge"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-14>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [
+              "ops"
+            ],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Which \u0002harbour\u0003 store?",
+            "status": "answered",
+            "title": "Which harbour store?"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": "<ID-2>",
+            "boardName": "Main",
+            "commentId": null,
+            "field": "body",
+            "id": "<ID-13>",
+            "key": null,
+            "kind": "note",
+            "labels": [
+              "ops"
+            ],
+            "number": 1,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "The \u0002harbour\u0003 lights flicker at night",
+            "status": "open",
+            "title": "Lights flicker"
+          }
+        ],
+        "more": [
+          "ticket"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no query",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?"
+    },
+    "response": {
+      "json": {
+        "code": "search-query-empty",
+        "detail": "the search is empty; give at least one word",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search is empty; give at least one word"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-query-empty"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a blank query",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=+++"
+    },
+    "response": {
+      "json": {
+        "code": "search-query-empty",
+        "detail": "the search is empty; give at least one word",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search is empty; give at least one word"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-query-empty"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown kind",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&kinds=ticket,comment"
+    },
+    "response": {
+      "json": {
+        "code": "search-kind-invalid",
+        "detail": "kind comment is invalid; allowed: ticket, question, note",
+        "errors": [
+          {
+            "field": "kinds",
+            "message": "kind comment is invalid; allowed: ticket, question, note"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-kind-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown status",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&status=finished"
+    },
+    "response": {
+      "json": {
+        "code": "search-status-invalid",
+        "detail": "status finished is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded",
+        "errors": [
+          {
+            "field": "status",
+            "message": "status finished is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-status-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a status of no chosen kind",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&kinds=note&status=done"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a limit of zero",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&limit=0"
+    },
+    "response": {
+      "json": {
+        "code": "search-limit-invalid",
+        "detail": "the limit 0 is invalid; use 20 or 1 to 100",
+        "errors": [
+          {
+            "field": "limit",
+            "message": "the limit 0 is invalid; use 20 or 1 to 100"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-limit-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a limit over the maximum",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&limit=101"
+    },
+    "response": {
+      "json": {
+        "code": "search-limit-invalid",
+        "detail": "the limit 101 is invalid; use 20 or 1 to 100",
+        "errors": [
+          {
+            "field": "limit",
+            "message": "the limit 101 is invalid; use 20 or 1 to 100"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-limit-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a limit that is no number",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&limit=many"
+    },
+    "response": {
+      "json": {
+        "code": "query-invalid",
+        "detail": "Failed to deserialize query string: limit: invalid digit found in string",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a reversed range",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&from=5&to=2"
+    },
+    "response": {
+      "json": {
+        "code": "search-time-invalid",
+        "detail": "from must be before to",
+        "errors": [
+          {
+            "field": "to",
+            "message": "from must be before to"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-time-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a negative start",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&from=-1"
+    },
+    "response": {
+      "json": {
+        "code": "search-time-invalid",
+        "detail": "from must not be negative",
+        "errors": [
+          {
+            "field": "from",
+            "message": "from must not be negative"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-time-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "too many words",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=word0+word1+word2+word3+word4+word5+word6+word7+word8+word9+word10+word11+word12+word13+word14+word15+word16+word17+word18+word19+word20"
+    },
+    "response": {
+      "json": {
+        "code": "search-query-invalid",
+        "detail": "the search has more than 20 words",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search has more than 20 words"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "too many short words",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=aa+bb+cc+dd+ee"
+    },
+    "response": {
+      "json": {
+        "code": "search-query-invalid",
+        "detail": "the search has more than 4 words under three characters",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search has more than 4 words under three characters"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&projectId=<ID-16>"
+    },
+    "response": {
+      "json": {
+        "code": "search-scope-invalid",
+        "detail": "there is no project <ID-16>",
+        "errors": [
+          {
+            "field": "projectId",
+            "message": "there is no project <ID-16>"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown board",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&boardId=<ID-16>"
+    },
+    "response": {
+      "json": {
+        "code": "search-scope-invalid",
+        "detail": "there is no board <ID-16>",
+        "errors": [
+          {
+            "field": "boardId",
+            "message": "there is no board <ID-16>"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a board of another project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&projectId=<ID-1>&boardId=<ID-6>"
+    },
+    "response": {
+      "json": {
+        "code": "search-scope-invalid",
+        "detail": "the board belongs to another project",
+        "errors": [
+          {
+            "field": "boardId",
+            "message": "the board belongs to another project"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an id that is no id",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour&projectId=nope"
+    },
+    "response": {
+      "json": {
+        "code": "query-invalid",
+        "detail": "Failed to deserialize query string: projectId: UUID parsing failed: invalid character: found `n` at 0",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "no token",
+    "request": {
+      "auth": "none",
+      "method": "GET",
+      "path": "/api/v1/search?q=harbour"
+    },
+    "response": {
+      "json": {
+        "code": "credentials-missing",
+        "detail": "this route needs a token or a session",
+        "status": 401,
+        "title": "Unauthorized",
+        "type": "urn:nullradix:problem:credentials-missing"
+      },
+      "status": 401
+    }
+  }
+]

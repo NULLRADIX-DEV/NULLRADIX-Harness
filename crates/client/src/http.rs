@@ -2220,6 +2220,11 @@ mod tests {
             memory,
             memory_sources,
             code_query,
+            search: Arc::new(nullradix_app::search::SearchService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+            )),
             changes: store,
             signal,
             shutdown: tokio_util::sync::CancellationToken::new(),
