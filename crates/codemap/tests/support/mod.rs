@@ -9,8 +9,8 @@
 use nullradix_app::code_map::{CodeParser, ParseInput};
 use nullradix_codemap::TreeSitterParser;
 use nullradix_domain::{
-    CodeLanguage, CodePackage, CodeWorkspace, EdgeKind, ParsedFile, ParsedSymbol, Resolution,
-    Resolver, SymbolId, SymbolRef,
+    CodeLanguage, CodePackage, CodeWorkspace, EdgeKind, ParsedFile, ParsedSymbol, PythonRoots,
+    Resolution, Resolver, SymbolId, SymbolRef,
 };
 
 pub(crate) fn packages() -> Vec<CodePackage> {
@@ -63,7 +63,7 @@ pub(crate) fn parse_with(
             language,
             source: code.as_bytes(),
             packages: &packages(),
-            python_roots: roots,
+            python_roots: &PythonRoots::new(roots.to_vec()),
             workspace,
         })
         .expect("the file parses");

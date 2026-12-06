@@ -8,11 +8,14 @@
 
 mod support;
 
+use std::fmt::Write;
 use std::time::Duration;
 
 use nullradix_app::code_map::{CodeParser, ParseError, ParseInput};
 use nullradix_codemap::TreeSitterParser;
-use nullradix_domain::{CodeLanguage, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind};
+use nullradix_domain::{
+    CodeLanguage, EdgeKind, PythonRoots, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind,
+};
 use support::{edge, edges, map, parse, position, symbol};
 
 const BILLER: &str = r"using System;
@@ -67,6 +70,23 @@ public delegate void Handler(int x);
 /// Where a type that Biller.cs does not declare may live.
 fn in_biller(name: &str) -> String {
     format!("|Acme.Billing::{name}|Acme::{name}|Acme.Core::{name}")
+}
+
+/// What a member of Biller may find in its base class, which another file declares.
+fn in_base_biller(name: &str) -> String {
+    format!(
+        "|Acme.Billing::BaseBiller::{name}|Acme::BaseBiller::{name}|Acme.Core::BaseBiller::{name}"
+    )
+}
+
+/// Where a type that a member of Biller may use lives: its base class, then the namespaces.
+fn used_in_biller(name: &str) -> String {
+    format!("{}{}", in_base_biller(name), in_biller(name))
+}
+
+/// What a member of a type with the base class `Other`, which is in another file, may find.
+fn in_other_billing(name: &str) -> String {
+    format!("|Acme.Billing::Other::{name}|Acme::Other::{name}|Acme.Billing::{name}|Acme::{name}")
 }
 
 /// Where a type may live that a file of `Acme.Billing` without a `using` does not declare.
@@ -286,9 +306,9 @@ fn calls_cover_this_own_methods_aliases_constructors_and_unknown_receivers() {
             edge("Run", None),
             edge("Static", None),
             edge("Make", Some("Acme.Billing::Invoice::Make")),
-            edge("Invoice", Some(&in_biller("Invoice"))),
+            edge("Invoice", Some(&used_in_biller("Invoice"))),
             edge("Notify", None),
-            edge("Inner", None),
+            edge("Inner", Some(&in_base_biller("Inner"))),
         ]
     );
     assert_eq!(
@@ -298,7 +318,7 @@ fn calls_cover_this_own_methods_aliases_constructors_and_unknown_receivers() {
     );
     assert_eq!(
         edges(&file, &format!("{NS}::Biller::Shared"), EdgeKind::Calls),
-        vec![edge("Helper", Some(&in_biller("Helper")))],
+        vec![edge("Helper", Some(&used_in_biller("Helper")))],
         "an initializer belongs to its constant"
     );
 }
@@ -326,9 +346,9 @@ fn types_in_signatures_fields_and_generics_are_uses_of_types() {
     assert_eq!(
         edges(&file, &format!("{NS}::Biller::Bill"), EdgeKind::UsesType),
         vec![
-            edge("Task", Some(&in_biller("Task"))),
-            edge("Invoice", Some(&in_biller("Invoice"))),
-            edge("Customer", Some(&in_biller("Customer"))),
+            edge("Task", Some(&used_in_biller("Task"))),
+            edge("Invoice", Some(&used_in_biller("Invoice"))),
+            edge("Customer", Some(&used_in_biller("Customer"))),
         ],
         "a type parameter is no use of a type"
     );
@@ -340,13 +360,14 @@ fn types_in_signatures_fields_and_generics_are_uses_of_types() {
         edges(&uses, "Acme.Billing::Uses", EdgeKind::UsesType),
         vec![
             edge("Item", Some(&in_billing("Item"))),
-            edge("List", Some(&in_billing("List"))),
+            edge("List", Some(&in_other_billing("List"))),
+            edge("Item", Some(&in_other_billing("Item"))),
             edge("Nested", Some("Acme.Billing::Uses::Nested")),
         ]
     );
     assert_eq!(
         edges(&uses, "Acme.Billing::Uses::M", EdgeKind::UsesType),
-        vec![edge("Item", Some(&in_billing("Item")))]
+        vec![edge("Item", Some(&in_other_billing("Item")))]
     );
 }
 
@@ -536,7 +557,7 @@ fn parsed_within(
         language: CodeLanguage::CSharp,
         source: code.as_bytes(),
         packages: &[],
-        python_roots: &[],
+        python_roots: &PythonRoots::default(),
         workspace: &nullradix_domain::CodeWorkspace::default(),
     })
 }
@@ -579,7 +600,7 @@ fn invalid_utf8_is_read_with_replacement_characters() {
             language: CodeLanguage::CSharp,
             source: &source,
             packages: &[],
-            python_roots: &[],
+            python_roots: &PythonRoots::default(),
             workspace: &nullradix_domain::CodeWorkspace::default(),
         })
         .unwrap();
@@ -831,5 +852,669 @@ fn a_type_of_the_global_namespace_is_found_from_inside_a_namespace() {
     assert_eq!(
         edges(&file, "Acme.Billing::X", EdgeKind::Extends),
         vec![edge("Global", Some("src/g::Global"))]
+    );
+}
+
+#[test]
+fn a_partial_type_is_searched_in_all_its_parts_and_then_in_the_types_around_it() {
+    let mapped = map(&[
+        (
+            "src/Billing/Outer.cs",
+            "namespace Acme.Billing;\npublic partial class Outer\n{\n    static void Draw() { }\n    partial class Inner { void Run() { Draw(); Load(); Own(); Plain(); } }\n    partial class Inner { void Own() { } }\n}\n",
+        ),
+        (
+            "src/Billing/OuterParts.cs",
+            "namespace Acme.Billing;\npublic partial class Outer\n{\n    partial class Inner { void Load() { } }\n}\n",
+        ),
+    ]);
+    let run = "Acme.Billing::Outer::Inner::Run";
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "Draw"),
+        exact("Acme.Billing::Outer::Draw"),
+        "the outer type, when no part of the inner one has it"
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "Load"),
+        exact("Acme.Billing::Outer::Inner::Load"),
+        "a part in another file"
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "Own"),
+        exact("Acme.Billing::Outer::Inner::Own"),
+        "a part in the same file"
+    );
+    assert_eq!(mapped.target(run, EdgeKind::Calls, "Plain"), None);
+    let file = parse(
+        "src/Billing/Outer.cs",
+        "namespace Acme.Billing;\npublic partial class Outer\n{\n    static void Draw() { }\n    partial class Inner { void Run() { Draw(); Own(); } }\n    partial class Inner { void Own() { } }\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme.Billing::Outer::Inner::Run", EdgeKind::Calls),
+        vec![
+            edge(
+                "Draw",
+                Some("|Acme.Billing::Outer::Inner::Draw|Acme.Billing::Outer::Draw")
+            ),
+            edge("Own", Some("Acme.Billing::Outer::Inner::Own")),
+        ],
+        "the parts of a type in a file are taken together"
+    );
+}
+
+#[test]
+fn a_nested_type_of_a_base_class_comes_before_the_types_of_the_namespace() {
+    let file = parse(
+        "src/Billing/Opts.cs",
+        "namespace Acme.Billing;\nclass Options { }\nclass Base { public class Options { } public class Deep { } }\nclass Middle : Base { }\nclass Derived : Middle { Options o; Deep d; Missing m; }\nclass Own : Base { class Options { } Options o; }\nclass Cycle : Cycle { Options c; }\nclass Generic : Base<int> { Options g; }\n",
+    );
+    let uses = |owner: &str| edges(&file, &format!("Acme.Billing::{owner}"), EdgeKind::UsesType);
+    assert_eq!(
+        uses("Derived"),
+        vec![
+            edge("Options", Some("Acme.Billing::Base::Options")),
+            edge("Deep", Some("Acme.Billing::Base::Deep")),
+            edge("Missing", Some("|Acme.Billing::Missing|Acme::Missing")),
+        ],
+        "through the base of its base"
+    );
+    assert_eq!(
+        uses("Own"),
+        vec![edge("Options", Some("Acme.Billing::Own::Options"))],
+        "a nested type of its own hides the one of the base"
+    );
+    assert_eq!(
+        uses("Cycle"),
+        vec![edge("Options", Some("Acme.Billing::Options"))],
+        "a type that is its own base is looked through once"
+    );
+    assert_eq!(
+        uses("Generic"),
+        vec![edge("Options", Some("Acme.Billing::Base::Options"))],
+        "a generic base is the type it is made from"
+    );
+}
+
+#[test]
+fn only_so_many_base_types_are_looked_through_for_a_nested_type() {
+    let uses = |depth: usize| {
+        let mut code =
+            String::from("namespace Acme;\nclass Item { }\nclass B0 { public class Item { } }\n");
+        for level in 1..depth {
+            let _ = writeln!(code, "class B{level} : B{} {{ }}", level - 1);
+        }
+        let _ = writeln!(code, "class User : B{} {{ Item i; }}", depth - 1);
+        let file = parse("src/Bases.cs", &code);
+        edges(&file, "Acme::User", EdgeKind::UsesType)
+    };
+    assert_eq!(uses(10), vec![edge("Item", Some("Acme::B0::Item"))]);
+    assert_eq!(
+        uses(200),
+        Vec::new(),
+        "past the limit nothing is claimed, least of all the type of the namespace"
+    );
+}
+
+#[test]
+fn the_base_of_a_type_around_a_nested_one_counts_too() {
+    let file = parse(
+        "src/Billing/Nest.cs",
+        "namespace Acme.Billing\n{\n    class Base { public class Item { } }\n    class Host : Base { class Inner { Item i; } }\n    class Other { Item o; }\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme.Billing::Host::Inner", EdgeKind::UsesType),
+        vec![edge("Item", Some("Acme.Billing::Base::Item"))],
+        "the base of the type around the nested one"
+    );
+    assert_eq!(
+        edges(&file, "Acme.Billing::Other", EdgeKind::UsesType),
+        vec![edge("Item", Some("|Acme.Billing::Item|Acme::Item"))],
+        "a type with no such base has none of it"
+    );
+}
+
+#[test]
+fn usings_count_for_their_own_block_and_the_blocks_around_it() {
+    let file = parse(
+        "src/a.cs",
+        "using Acme.Top;\nnamespace Acme.One\n{\n    using Acme.Shared;\n    class P : Base { }\n}\nnamespace Acme.Two\n{\n    class Q : Base { }\n}\nnamespace Acme\n{\n    using Acme.Outer;\n    namespace Mid\n    {\n        using Acme.Inner;\n        namespace Leaf { class R : Base { } }\n    }\n}\n",
+    );
+    let extends = |class: &str| edges(&file, class, EdgeKind::Extends);
+    assert_eq!(
+        extends("Acme.One::P"),
+        vec![edge(
+            "Base",
+            Some("|Acme.One::Base|Acme.Shared::Base|Acme::Base|Acme.Top::Base")
+        )]
+    );
+    assert_eq!(
+        extends("Acme.Two::Q"),
+        vec![edge(
+            "Base",
+            Some("|Acme.Two::Base|Acme::Base|Acme.Top::Base")
+        )],
+        "the using of a sibling block is not in view"
+    );
+    assert_eq!(
+        extends("Acme.Mid.Leaf::R"),
+        vec![edge(
+            "Base",
+            Some(
+                "|Acme.Mid.Leaf::Base|Acme.Mid::Base|Acme.Inner::Base|Acme::Base|Acme.Outer::Base|Acme.Top::Base"
+            )
+        )],
+        "each block counts after its own namespace, from the inside out"
+    );
+}
+
+#[test]
+fn an_alias_is_seen_by_its_own_block_only() {
+    let file = parse(
+        "src/b.cs",
+        "namespace Acme.A\n{\n    using Alias = Acme.Core.Thing;\n    class U : Alias { }\n}\nnamespace Acme.B\n{\n    class V : Alias { }\n}\nnamespace Acme.C\n{\n    using Alias = Acme.Other.Thing;\n    class W : Alias { }\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme.A::U", EdgeKind::Extends),
+        vec![edge("Thing", Some("Acme.Core::Thing"))]
+    );
+    assert_eq!(
+        edges(&file, "Acme.B::V", EdgeKind::Extends),
+        vec![edge("Alias", Some("|Acme.B::Alias|Acme::Alias"))]
+    );
+    assert_eq!(
+        edges(&file, "Acme.C::W", EdgeKind::Extends),
+        vec![edge("Thing", Some("Acme.Other::Thing"))],
+        "another block may use the name for another type"
+    );
+}
+
+#[test]
+fn a_type_parameter_hides_a_type_of_the_same_name_only_where_it_is_declared() {
+    let file = parse(
+        "src/Billing/Box.cs",
+        "namespace Acme.Billing;\nclass T { }\nclass Box<T> : Holder<T> { T value; }\nclass Other\n{\n    T other;\n    void M<T>(T x) { }\n    void N(T y) { }\n    T O<T>() => default;\n    void P<U>() { void Local<T>(T t) { } T after; }\n}\nclass Outer<T> { class Inner { T inner; } }\ndelegate T Make<T>(T t);\nclass Late { T late; }\n",
+    );
+    let uses = |owner: &str| edges(&file, &format!("Acme.Billing::{owner}"), EdgeKind::UsesType);
+    let class_t = vec![edge("T", Some("Acme.Billing::T"))];
+    assert_eq!(uses("Box"), Vec::new());
+    assert_eq!(uses("Other"), class_t, "outside the generic methods");
+    assert_eq!(uses("Other::M"), Vec::new());
+    assert_eq!(uses("Other::N"), class_t, "a method without parameters");
+    assert_eq!(uses("Other::O"), Vec::new());
+    assert_eq!(
+        uses("Other::P"),
+        class_t,
+        "a local function has parameters of its own"
+    );
+    assert_eq!(
+        uses("Outer::Inner"),
+        Vec::new(),
+        "a type inside a generic one"
+    );
+    assert_eq!(uses("Make"), Vec::new());
+    assert_eq!(uses("Late"), class_t, "another type of the file");
+}
+
+#[test]
+fn a_folder_whose_name_starts_with_a_mark_is_no_list_of_alternatives() {
+    let code = "class A { void M() { B.Go(); } }\nclass B : A { public static void Go() { } }\n";
+    let mapped = map(&[("|odd/Thing.cs", code), ("~odd/Thing.cs", code)]);
+    for module in ["%7Codd/Thing", "%7Eodd/Thing"] {
+        assert_eq!(
+            mapped.target(&format!("{module}::A::M"), EdgeKind::Calls, "Go"),
+            Some((format!("{module}::B::Go"), Resolution::Exact)),
+            "{module}"
+        );
+        assert_eq!(
+            mapped.target(&format!("{module}::B"), EdgeKind::Extends, "A"),
+            Some((format!("{module}::A"), Resolution::Exact)),
+            "{module}"
+        );
+    }
+}
+
+#[test]
+fn a_part_of_a_partial_type_in_another_file_may_hold_the_nested_type() {
+    let file = parse(
+        "src/Form.cs",
+        "namespace Acme;\npartial class Form { Mode m; }\nclass Plain { Mode p; }\nclass Mode { }\nstatic class Helper { public static void Run() { } }\npartial class Form { void Go() { Helper.Run(); } }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Form", EdgeKind::UsesType),
+        vec![edge("Mode", Some("|Acme::Form::Mode|Acme::Mode"))],
+        "the nested type of another part comes before the one of the namespace"
+    );
+    assert_eq!(
+        edges(&file, "Acme::Plain", EdgeKind::UsesType),
+        vec![edge("Mode", Some("Acme::Mode"))],
+        "a type that is not partial has no other part"
+    );
+    assert_eq!(
+        edges(&file, "Acme::Form::Go", EdgeKind::Calls),
+        vec![edge(
+            "Run",
+            Some("|Acme::Form::Helper::Run|Acme::Helper::Run")
+        )],
+        "another part may nest the receiver"
+    );
+    let unknown = parse(
+        "src/Other.cs",
+        "namespace Acme;\npartial class Form { Missing m; }\nclass Plain { Missing p; }\n",
+    );
+    assert_eq!(
+        edges(&unknown, "Acme::Form", EdgeKind::UsesType),
+        vec![edge("Missing", Some("|Acme::Form::Missing|Acme::Missing"))]
+    );
+    assert_eq!(
+        edges(&unknown, "Acme::Plain", EdgeKind::UsesType),
+        vec![edge("Missing", Some("Acme::Missing"))]
+    );
+}
+
+#[test]
+fn a_nested_type_in_another_part_wins_over_the_type_of_the_namespace() {
+    let mapped = map(&[
+        (
+            "src/Form.cs",
+            "namespace Acme;\npartial class Form { Mode m; }\nclass Plain { Mode p; }\nclass Mode { }\n",
+        ),
+        (
+            "src/FormParts.cs",
+            "namespace Acme;\npartial class Form { enum Mode { Fast } }\n",
+        ),
+    ]);
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    assert_eq!(
+        mapped.target("Acme::Form", EdgeKind::UsesType, "Mode"),
+        exact("Acme::Form::Mode")
+    );
+    assert_eq!(
+        mapped.target("Acme::Plain", EdgeKind::UsesType, "Mode"),
+        exact("Acme::Mode")
+    );
+}
+
+#[test]
+fn a_base_class_of_a_partial_type_is_still_told_from_an_interface() {
+    let file = parse(
+        "src/Form.cs",
+        "namespace Acme;\ninterface Shape { }\nclass Base { }\npartial class Outer { class Inner : Base, Shape { } }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::Inner", EdgeKind::Extends),
+        vec![edge("Base", Some("|Acme::Outer::Base|Acme::Base"))]
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::Inner", EdgeKind::Implements),
+        vec![edge("Shape", Some("|Acme::Outer::Shape|Acme::Shape"))]
+    );
+}
+
+#[test]
+fn only_the_first_base_types_of_an_interface_are_looked_through() {
+    let uses = |holder: usize| {
+        let mut code = String::from("namespace Acme;\nclass Item { }\n");
+        for number in 0..20 {
+            if number == holder {
+                let _ = writeln!(code, "interface B{number} {{ class Item {{ }} }}");
+            } else {
+                let _ = writeln!(code, "interface B{number} {{ }}");
+            }
+        }
+        let bases: Vec<String> = (0..20).map(|number| format!("B{number}")).collect();
+        let _ = writeln!(
+            code,
+            "interface User : {} {{ Item Get(); }}",
+            bases.join(", ")
+        );
+        let file = parse("src/Wide.cs", &code);
+        edges(&file, "Acme::User::Get", EdgeKind::UsesType)
+    };
+    assert_eq!(uses(15), vec![edge("Item", Some("Acme::B15::Item"))]);
+    assert_eq!(
+        uses(16),
+        Vec::new(),
+        "past the limit nothing is claimed, least of all the type of the namespace"
+    );
+}
+
+#[test]
+fn a_hit_behind_a_list_of_base_types_that_was_cut_short_is_not_claimed() {
+    // `Wide` lists 20 interfaces, 16 of them are kept; `W0` stands on `Deep`, behind the list
+    let uses = |holder: &str| {
+        let mut code =
+            String::from("namespace Acme;\nclass Item { }\ninterface Deep { class Item { } }\n");
+        for number in 0..20 {
+            let body = if holder == format!("W{number}") {
+                "class Item { }"
+            } else {
+                ""
+            };
+            let base = if holder == "Deep" && number == 0 {
+                " : Deep"
+            } else {
+                ""
+            };
+            let _ = writeln!(code, "interface W{number}{base} {{ {body} }}");
+        }
+        let wide: Vec<String> = (0..20).map(|number| format!("W{number}")).collect();
+        let _ = writeln!(code, "interface Wide : {} {{ }}", wide.join(", "));
+        let _ = writeln!(code, "interface User : Wide {{ Item Get(); }}");
+        let file = parse("src/Wide.cs", &code);
+        edges(&file, "Acme::User::Get", EdgeKind::UsesType)
+    };
+    assert_eq!(
+        uses("W3"),
+        vec![edge("Item", Some("Acme::W3::Item"))],
+        "a hit among the types that were looked through"
+    );
+    assert_eq!(
+        uses("Deep"),
+        Vec::new(),
+        "a base type that was left out may hold it before the one found behind the list"
+    );
+}
+
+#[test]
+fn a_nested_type_of_a_base_class_in_another_file_beats_the_type_of_the_namespace() {
+    let mapped = map(&[
+        (
+            "src/Base.cs",
+            "namespace Acme;\npublic class Base { public class Options { } public void Draw() { } }\n",
+        ),
+        ("src/Options.cs", "namespace Acme;\nclass Options { }\n"),
+        (
+            "src/Derived.cs",
+            "namespace Acme;\nclass Derived : Base { Options o; void Run() { Draw(); } }\nclass Plain { Options p; }\n",
+        ),
+    ]);
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    assert_eq!(
+        mapped.target("Acme::Derived", EdgeKind::UsesType, "Options"),
+        exact("Acme::Base::Options")
+    );
+    assert_eq!(
+        mapped.target("Acme::Plain", EdgeKind::UsesType, "Options"),
+        exact("Acme::Options"),
+        "a type without that base has none of its nested types"
+    );
+    assert_eq!(
+        mapped.target("Acme::Derived::Run", EdgeKind::Calls, "Draw"),
+        exact("Acme::Base::Draw"),
+        "an inherited method"
+    );
+}
+
+#[test]
+fn the_places_of_a_base_in_another_file_come_before_the_type_the_file_declares() {
+    let file = parse(
+        "src/Derived.cs",
+        "namespace Acme;\nclass Options { }\nclass Derived : Base { Options o; Missing m; }\nclass Chain : Middle { Options c; }\nclass Middle : Elsewhere { }\nclass Face : IOBase { Options f; }\nstruct Plain : Base { Options p; }\n",
+    );
+    let uses = |owner: &str| edges(&file, &format!("Acme::{owner}"), EdgeKind::UsesType);
+    assert_eq!(
+        uses("Derived"),
+        vec![
+            edge("Options", Some("|Acme::Base::Options|Acme::Options")),
+            edge("Missing", Some("|Acme::Base::Missing|Acme::Missing")),
+        ]
+    );
+    assert_eq!(
+        uses("Chain"),
+        vec![edge(
+            "Options",
+            Some("|Acme::Elsewhere::Options|Acme::Options")
+        )],
+        "through a base of the file to one that is not"
+    );
+    assert_eq!(
+        uses("Face"),
+        vec![edge(
+            "Options",
+            Some("|Acme::IOBase::Options|Acme::Options")
+        )],
+        "the first entry of a class may be a class of another file, whatever its name"
+    );
+    assert_eq!(
+        uses("Plain"),
+        vec![edge("Options", Some("Acme::Options"))],
+        "a struct has no base class"
+    );
+}
+
+#[test]
+fn the_base_types_of_a_type_depend_on_what_lists_them() {
+    let file = parse(
+        "src/Shapes.cs",
+        "namespace Acme;\ninterface IShape { class Mode { } }\nclass Mode { }\nclass Form : Base, IShape { Mode m; }\nclass Face : IShape { Mode f; }\nrecord Rec : IShape { Mode r; }\nstruct Plain : IShape { Mode p; }\nrecord struct Pair : IShape { Mode q; }\ninterface IWide : IShape { Mode Get(); }\n",
+    );
+    let uses = |owner: &str| edges(&file, &format!("Acme::{owner}"), EdgeKind::UsesType);
+    assert_eq!(
+        uses("Form"),
+        vec![edge("Mode", Some("|Acme::Base::Mode|Acme::Mode"))],
+        "only the first entry may be the base class"
+    );
+    for owner in ["Face", "Rec", "Plain", "Pair"] {
+        assert_eq!(
+            uses(owner),
+            vec![edge("Mode", Some("Acme::Mode"))],
+            "{owner}: an interface it lists is no base class and a struct has none"
+        );
+    }
+    assert_eq!(
+        uses("IWide::Get"),
+        vec![edge("Mode", Some("Acme::IShape::Mode"))],
+        "an interface inherits from every one it lists"
+    );
+}
+
+#[test]
+fn a_method_of_an_interface_is_no_inherited_method_of_a_class_or_struct() {
+    let file = parse(
+        "src/Run.cs",
+        "namespace Acme;\ninterface IRun { void Draw() { } }\nclass Outer\n{\n    static void Draw() { }\n    class Inner : IRun { void Go() { Draw(); } }\n    struct Value : IRun { void Go() { Draw(); } }\n    interface IMore : IRun { void Go() { Draw(); } }\n}\n",
+    );
+    let outer = vec![edge("Draw", Some("Acme::Outer::Draw"))];
+    assert_eq!(
+        edges(&file, "Acme::Outer::Inner::Go", EdgeKind::Calls),
+        outer
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::Value::Go", EdgeKind::Calls),
+        outer
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::IMore::Go", EdgeKind::Calls),
+        vec![edge("Draw", Some("Acme::IRun::Draw"))],
+        "an interface does inherit the default method of the one it extends"
+    );
+}
+
+#[test]
+fn a_doubt_is_never_dropped_while_the_type_it_doubts_is_claimed() {
+    let namespace = format!("Acme.{}", "Long".repeat(125));
+    let code = format!(
+        "namespace {namespace};\nclass Item {{ }}\nclass Derived : Base {{ Item i; Missing m; }}\n"
+    );
+    let file = parse("src/Long.cs", &code);
+    let found = edges(&file, &format!("{namespace}::Derived"), EdgeKind::UsesType);
+    assert_eq!(
+        found,
+        vec![edge(
+            "Missing",
+            Some(&format!("|{namespace}::Base::Missing|Acme::Base::Missing"))
+        )],
+        "no path holds the places of the base and the type, so the type is not claimed"
+    );
+}
+
+#[test]
+fn a_type_is_not_claimed_when_the_places_of_its_base_fill_a_path() {
+    let mut usings = String::new();
+    for number in 0..8 {
+        let _ = writeln!(usings, "    using Acme.Part{number};");
+    }
+    let code = format!(
+        "namespace Acme {{ class Options {{ }} }}\nnamespace Acme.Billing.Services.Internal\n{{\n{usings}    class Derived : Base {{ Options o; }}\n}}\n"
+    );
+    let file = parse("src/Internal.cs", &code);
+    assert_eq!(
+        edges(
+            &file,
+            "Acme.Billing.Services.Internal::Derived",
+            EdgeKind::UsesType
+        ),
+        Vec::new(),
+        "twelve places for the base, so the type of the file could be shadowed by any of them"
+    );
+}
+
+#[test]
+fn the_types_of_a_partial_type_come_before_those_of_its_base_types() {
+    let file = parse(
+        "src/Form.cs",
+        "namespace Acme;\npartial class Form : Base { Mode m; }\nclass Base { public class Mode { } }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Form", EdgeKind::UsesType),
+        vec![edge("Mode", Some("|Acme::Form::Mode|Acme::Base::Mode"))]
+    );
+    let mapped = map(&[
+        (
+            "src/Form.cs",
+            "namespace Acme;\npartial class Form : Base { Mode m; }\nclass Base { public class Mode { } }\n",
+        ),
+        (
+            "src/FormParts.cs",
+            "namespace Acme;\npartial class Form { enum Mode { Fast } }\n",
+        ),
+    ]);
+    assert_eq!(
+        mapped.target("Acme::Form", EdgeKind::UsesType, "Mode"),
+        Some(("Acme::Form::Mode".to_owned(), Resolution::Exact))
+    );
+}
+
+#[test]
+fn a_receiver_that_another_part_or_base_may_nest_is_not_claimed() {
+    let file = parse(
+        "src/Form.cs",
+        "namespace Acme;\nstatic class Rates { public static void Of() { } public class Inner { public static void Go() { } } }\npartial class Form { void M() { Rates.Of(); Rates.Inner.Go(); } }\nclass Derived : Base { void M() { Rates.Of(); Rates.Inner.Go(); } }\nclass Plain { void M() { Rates.Of(); Rates.Inner.Go(); } }\n",
+    );
+    let calls = |owner: &str| edges(&file, &format!("Acme::{owner}::M"), EdgeKind::Calls);
+    assert_eq!(
+        calls("Form"),
+        vec![
+            edge("Of", Some("|Acme::Form::Rates::Of|Acme::Rates::Of")),
+            edge(
+                "Go",
+                Some("|Acme::Form::Rates::Inner::Go|Acme::Rates::Inner::Go")
+            ),
+        ]
+    );
+    assert_eq!(
+        calls("Derived"),
+        vec![
+            edge("Of", Some("|Acme::Base::Rates::Of|Acme::Rates::Of")),
+            edge(
+                "Go",
+                Some("|Acme::Base::Rates::Inner::Go|Acme::Rates::Inner::Go")
+            ),
+        ]
+    );
+    assert_eq!(
+        calls("Plain"),
+        vec![
+            edge("Of", Some("Acme::Rates::Of")),
+            edge("Go", Some("Acme::Rates::Inner::Go")),
+        ]
+    );
+}
+
+#[test]
+fn the_nested_types_of_a_type_are_out_of_view_in_its_own_list_of_base_types() {
+    let file = parse(
+        "src/Box.cs",
+        "namespace Acme;\nclass Item { }\nclass Box : Item { class Item { } Item inside; }\npartial class Form : Base { }\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Box", EdgeKind::Extends),
+        vec![edge("Item", Some("Acme::Item"))],
+        "its own Item is not the base"
+    );
+    assert_eq!(
+        edges(&file, "Acme::Box", EdgeKind::UsesType),
+        vec![edge("Item", Some("Acme::Box::Item"))],
+        "but it is the one its members mean"
+    );
+    assert_eq!(
+        edges(&file, "Acme::Form", EdgeKind::Extends),
+        vec![edge("Base", Some("Acme::Base"))],
+        "a partial type is no place to look for its own base"
+    );
+}
+
+#[test]
+fn an_unqualified_call_looks_in_the_base_types_before_the_types_around() {
+    let file = parse(
+        "src/Outer.cs",
+        "namespace Acme;\nclass Base { protected void Draw() { } }\nclass Outer\n{\n    static void Draw() { }\n    static void Only() { }\n    class Inner : Base { void Run() { Draw(); Only(); } }\n    class Far : Foreign { void Run() { Draw(); Only(); } }\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::Inner::Run", EdgeKind::Calls),
+        vec![
+            edge("Draw", Some("Acme::Base::Draw")),
+            edge("Only", Some("Acme::Outer::Only")),
+        ]
+    );
+    assert_eq!(
+        edges(&file, "Acme::Outer::Far::Run", EdgeKind::Calls),
+        vec![
+            edge("Draw", Some("|Acme::Foreign::Draw|Acme::Outer::Draw")),
+            edge("Only", Some("|Acme::Foreign::Only|Acme::Outer::Only")),
+        ],
+        "a base in another file may hold it"
+    );
+}
+
+#[test]
+fn a_local_function_hides_the_method_of_the_same_name() {
+    let file = parse(
+        "src/Local.cs",
+        "namespace Acme;\nclass Host\n{\n    void Draw() { }\n    void Run() { void Draw() { } Draw(); Other(); }\n    void Plain() { Draw(); }\n    void Other() { }\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Host::Run", EdgeKind::Calls),
+        vec![edge("Other", Some("Acme::Host::Other"))]
+    );
+    assert_eq!(
+        edges(&file, "Acme::Host::Plain", EdgeKind::Calls),
+        vec![edge("Draw", Some("Acme::Host::Draw"))]
+    );
+}
+
+#[test]
+fn a_local_function_hides_a_method_only_in_its_own_block_and_the_ones_inside() {
+    let file = parse(
+        "src/Blocks.cs",
+        "namespace Acme;\nclass Host\n{\n    void Draw() { }\n    void Hide() { }\n    void Other() { }\n    void Run()\n    {\n        void Hide() { }\n        { void Draw() { } Draw(); }\n        Other();\n        { Hide(); Draw(); }\n    }\n}\n",
+    );
+    assert_eq!(
+        edges(&file, "Acme::Host::Run", EdgeKind::Calls),
+        vec![
+            edge("Other", Some("Acme::Host::Other")),
+            edge("Draw", Some("Acme::Host::Draw")),
+        ],
+        "a sibling block does not see the local function, a block inside the one of it does"
+    );
+}
+
+#[test]
+fn a_folder_with_a_colon_pair_does_not_split_a_path() {
+    let code = "class A { void M() { B.Go(); } }\nclass B : A { public static void Go() { } }\n";
+    let mapped = map(&[("x::y/Thing.cs", code)]);
+    assert_eq!(
+        mapped.target("x%3A%3Ay/Thing::A::M", EdgeKind::Calls, "Go"),
+        Some(("x%3A%3Ay/Thing::B::Go".to_owned(), Resolution::Exact))
     );
 }
