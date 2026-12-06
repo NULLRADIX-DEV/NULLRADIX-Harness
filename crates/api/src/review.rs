@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use nullradix_app::AppError;
 use nullradix_app::auth::{Principal, decision_needs_person};
+use nullradix_app::commits::{BranchCommit, BranchCommitsView, CommitsStatus};
 use nullradix_app::review::{BranchFile, ChangedFile, FilePatch, ReviewView};
 use nullradix_domain::{ReviewState, TestRun, Version};
 use serde::{Deserialize, Serialize};
@@ -243,6 +244,91 @@ pub(crate) async fn get_review_file(
 ) -> Result<Json<ReviewFileContentDto>, ApiError> {
     let file = state.reviews.file(&path.ticket_key, &path.path).await?;
     Ok(Json(content_dto(path.path, file)))
+}
+
+/// One commit of the ticket's branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchCommitDto {
+    /// The full commit id.
+    pub hash: String,
+    pub author: String,
+    /// When the commit was written, in Unix milliseconds.
+    pub at: i64,
+    pub subject: String,
+}
+
+impl From<BranchCommit> for BranchCommitDto {
+    fn from(commit: BranchCommit) -> Self {
+        Self {
+            hash: commit.hash,
+            author: commit.author,
+            at: commit.at.as_millis(),
+            subject: commit.subject,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommitsStatusDto {
+    Ok,
+    /// There is nothing to read: no branch, no merged commit or no checkout.
+    Unavailable,
+    /// Git could not read the commits.
+    Failed,
+}
+
+impl From<CommitsStatus> for CommitsStatusDto {
+    fn from(status: CommitsStatus) -> Self {
+        match status {
+            CommitsStatus::Ok => Self::Ok,
+            CommitsStatus::Unavailable => Self::Unavailable,
+            CommitsStatus::Failed => Self::Failed,
+        }
+    }
+}
+
+/// The commits of a ticket's branch, newest first, or of its merge once the branch is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchCommitsDto {
+    pub status: CommitsStatusDto,
+    /// At most 50 commits.
+    pub commits: Vec<BranchCommitDto>,
+    /// Why the commits cannot be read; absent when they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl From<BranchCommitsView> for BranchCommitsDto {
+    fn from(view: BranchCommitsView) -> Self {
+        Self {
+            status: view.status.into(),
+            commits: view.commits.into_iter().map(Into::into).collect(),
+            reason: view.reason,
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/tickets/{ticketKey}/commits",
+    tag = "review",
+    params(TicketPath),
+    responses(
+        (status = 200, description = "Also when the commits cannot be read: the status says so", body = BranchCommitsDto),
+        (status = 401, body = Problem),
+        (status = 404, description = "Unknown ticket", body = Problem),
+        (status = 422, description = "A malformed ticket key", body = Problem),
+        (status = 503, description = "The runner is not connected", body = Problem),
+    )
+)]
+pub(crate) async fn get_commits(
+    State(state): State<ApiState>,
+    ApiPath(path): ApiPath<TicketPath>,
+) -> Result<Json<BranchCommitsDto>, ApiError> {
+    Ok(Json(state.reviews.commits(&path.ticket_key).await?.into()))
 }
 
 /// Accepts a ticket held for review; the version guards against a stale view.

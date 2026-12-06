@@ -2016,6 +2016,7 @@ mod tests {
                 worktrees: store.clone(),
                 runners: runners.clone(),
                 reviews: store.clone(),
+                merge_jobs: store.clone(),
                 clock: Arc::new(SystemClock),
                 ids: Arc::new(UuidV7Generator),
                 signal: signal.clone(),

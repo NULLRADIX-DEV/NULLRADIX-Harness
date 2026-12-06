@@ -5,12 +5,14 @@ import { useNow } from '../../shared/lib/useNow';
 import { MarkdownView } from '../markdown/lazy';
 import type { Run } from '../runs/queries';
 import type { Comment, HistoryLine } from '../tickets/queries';
+import type { BranchCommits } from './commitQueries';
 import { Composer } from './TicketComments';
 import {
   KIND_LABELS,
   TIMELINE_KINDS,
   buildTimeline,
   byDay,
+  commitsNote,
   countKinds,
   isLongText,
   type TimelineKind,
@@ -56,17 +58,22 @@ function Fold({
   );
 }
 
-// History, comments, dispatcher notes and runs of a ticket in one list, grouped by day.
+// History, comments, dispatcher notes, runs and commits of a ticket in one list, grouped by day.
 export function TicketTimeline({
   history,
   comments,
   runs,
+  commits,
+  commitsFailed = false,
   actions,
   boardId,
 }: {
   history: readonly HistoryLine[];
   comments: readonly Comment[];
   runs: readonly Run[];
+  // Not loaded yet, or not asked for while another tab is shown.
+  commits?: BranchCommits | undefined;
+  commitsFailed?: boolean;
   actions: TicketActions;
   boardId?: string | undefined;
 }) {
@@ -76,7 +83,12 @@ export function TicketTimeline({
   const [composing, setComposing] = useState(false);
   const commentButton = useRef<HTMLButtonElement>(null);
   const wasComposing = useRef(false);
-  const events = useMemo(() => buildTimeline(history, comments, runs), [history, comments, runs]);
+  const commitList = commits?.commits;
+  const events = useMemo(
+    () => buildTimeline(history, comments, runs, commitList),
+    [history, comments, runs, commitList],
+  );
+  const note = commitsNote(commits, commitsFailed);
   const counts = useMemo(() => countKinds(events), [events]);
   const shown = events.filter((event) => !hidden.includes(event.kind));
   const ordered = order === 'newest' ? shown.toReversed() : shown;
@@ -133,6 +145,7 @@ export function TicketTimeline({
           Order: {order === 'newest' ? 'newest first' : 'oldest first'}
         </Button>
       </div>
+      {note !== undefined && <p className="muted tl-note">{note}</p>}
       {composing && (
         <section aria-label="Comment composer">
           <Composer

@@ -7,6 +7,7 @@ import { renderApp } from '../../test/renderApp';
 import { dispatchRun } from '../../test/runFixtures';
 import type { Run } from '../runs/queries';
 import type { HistoryLine } from '../tickets/queries';
+import { NO_BRANCH_REASON, type BranchCommits } from './commitQueries';
 
 const KEY = 'ARC-0001';
 const BASE = `/api/v1/tickets/${KEY}`;
@@ -61,9 +62,10 @@ const RUNS: Run[] = [
   }),
 ];
 
-async function open(item: Entry = filled(), runs: Run[] = RUNS) {
+async function open(item: Entry = filled(), runs: Run[] = RUNS, commits?: () => Response) {
   const fake = boardServer({ entries: [item] });
   fake.api.set('GET /api/v1/runs', () => json(200, { items: runs }));
+  if (commits) fake.api.set(`GET ${BASE}/commits`, commits);
   const view = renderApp('/board');
   await show();
   return { fake, view };
@@ -80,14 +82,25 @@ function historyPanel() {
   return within(screen.getByRole('tabpanel', { name: 'History' }));
 }
 
-async function show() {
+async function openActivity() {
   const backlog = await screen.findByRole('region', { name: 'Backlog' });
   await userEvent.click(await within(backlog).findByRole('button', { name: /ARC-0001/ }));
   const dialog = within(await screen.findByRole('dialog', { name: `Ticket ${KEY}` }));
   await dialog.findByRole('textbox', { name: 'Title' });
   await userEvent.click(dialog.getByRole('tab', { name: /^Activity/ }));
+  return dialog;
+}
+
+async function show() {
+  const dialog = await openActivity();
   await userEvent.click(dialog.getByRole('tab', { name: 'History' }));
   return dialog.getByRole('tabpanel', { name: 'History' });
+}
+
+const HASH = '0123456789abcdef0123456789abcdef01234567';
+
+function commitsAnswer(body: BranchCommits) {
+  return () => json(200, body);
 }
 
 function titles(): (string | null | undefined)[] {
@@ -337,5 +350,98 @@ describe('TicketTimeline', () => {
     await open(item);
 
     expect(await screen.findByRole('button', { name: 'Show more' })).toBeInTheDocument();
+  });
+
+  describe('with commits', () => {
+    const FOUND: BranchCommits = {
+      status: 'ok',
+      commits: [
+        { hash: HASH, author: 'Ann', at: START + 25_000, subject: 'Fix the login' },
+        { hash: 'f'.repeat(40), author: 'Cy', at: START + 5_000, subject: 'Add the form' },
+      ],
+    };
+
+    it('lists them under Git among the other events, newest first', async () => {
+      await open(filled(), RUNS, commitsAnswer(FOUND));
+      const panel = within(screen.getByRole('tabpanel', { name: 'History' }));
+      await panel.findByText('Fix the login');
+
+      expect(titles()).toEqual([
+        'ARC-0001 work failed',
+        'ARC-0001 work started',
+        'Run aborted',
+        'Fix the login',
+        'Ben',
+        `Question Open ${String.fromCharCode(0x2192)} Answered`,
+        'Add the form',
+        'Created in Backlog',
+      ]);
+      const item = panel.getByText('Fix the login').closest('li');
+      expect(item).toHaveAttribute('data-kind', 'git');
+      expect(item?.querySelector('.tl-meta')).toHaveTextContent(
+        `Git ${String.fromCharCode(0xb7)} Commit 012345678 ${String.fromCharCode(0xb7)} Ann`,
+      );
+      expect(panel.getByRole('button', { name: 'Git (2)' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(panel.queryByText(/Commits cannot be read/)).not.toBeInTheDocument();
+    });
+
+    it('hides them with the Git chip', async () => {
+      await open(filled(), RUNS, commitsAnswer(FOUND));
+      await userEvent.click(await screen.findByRole('button', { name: 'Git (2)' }));
+
+      expect(titles()).toEqual(NEWEST_FIRST);
+    });
+
+    it.each(['unavailable', 'failed'] as const)(
+      'notes why a %s read shows none, next to the rest of the history',
+      async (status) => {
+        await open(
+          filled(),
+          RUNS,
+          commitsAnswer({ status, commits: [], reason: 'the branch is not in the repository' }),
+        );
+
+        expect(await historyPanel().findByText(/^Commits cannot be read/)).toHaveTextContent(
+          'Commits cannot be read: the branch is not in the repository',
+        );
+        expect(titles()).toEqual(NEWEST_FIRST);
+      },
+    );
+
+    it('says nothing for a ticket that never had a branch', async () => {
+      await open(
+        filled(),
+        RUNS,
+        commitsAnswer({ status: 'unavailable', commits: [], reason: NO_BRANCH_REASON }),
+      );
+      await historyPanel().findByText('Please check the login');
+
+      expect(screen.queryByText(/Commits cannot be read/)).not.toBeInTheDocument();
+    });
+
+    it('notes a request that failed', async () => {
+      await open(filled(), RUNS, () => problem(503, 'runner-unavailable', 'no runner'));
+
+      expect(await historyPanel().findByText(/^Commits cannot be read/)).toHaveTextContent(
+        'Commits cannot be read: the request failed',
+      );
+    });
+
+    it('reads them only once the history is shown', async () => {
+      const fake = boardServer({ entries: [filled()] });
+      fake.api.set('GET /api/v1/runs', () => json(200, { items: RUNS }));
+      fake.api.set(`GET ${BASE}/commits`, commitsAnswer(FOUND));
+      renderApp('/board');
+      const dialog = await openActivity();
+      await dialog.findByRole('tab', { name: 'History' });
+      expect(fake.api.requests(`GET ${BASE}/commits`)).toHaveLength(0);
+
+      await userEvent.click(dialog.getByRole('tab', { name: 'History' }));
+      await dialog.findByText('Fix the login');
+      expect(fake.api.requests(`GET ${BASE}/commits`)).toHaveLength(1);
+    });
   });
 });

@@ -8,6 +8,10 @@ use nullradix_domain::{
     change_summary,
 };
 
+use crate::commits::{
+    BranchCommitsView, CommitRange, CommitRequest, CommitsRead, NO_BRANCH_NO_COMMIT, is_commit_id,
+};
+use crate::dispatch::merge_jobs::MergeJobRepository;
 use crate::repositories::RunnerService;
 use crate::tickets::TicketService;
 use crate::worktrees::{WorktreeEntry, WorktreeRepository};
@@ -210,6 +214,7 @@ pub struct ReviewService {
     worktrees: Arc<dyn WorktreeRepository>,
     runners: Arc<RunnerService>,
     reviews: Arc<dyn ReviewRepository>,
+    merge_jobs: Arc<dyn MergeJobRepository>,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
@@ -227,9 +232,38 @@ pub struct ReviewParts {
     pub worktrees: Arc<dyn WorktreeRepository>,
     pub runners: Arc<RunnerService>,
     pub reviews: Arc<dyn ReviewRepository>,
+    pub merge_jobs: Arc<dyn MergeJobRepository>,
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdGenerator>,
     pub signal: ChangeSignal,
+}
+
+/// The merge that brought the ticket's branch in.
+struct Merged {
+    worktree: Id<Worktree>,
+    commit: String,
+}
+
+const NO_CHECKOUT: &str = "the repository has no checkout on its runner";
+const NOT_A_COMMIT: &str = "the merged commit of the ticket is not a commit id";
+
+/// The branch since its target, once both names are fit for git.
+fn branch_range(request: &ReviewRequest) -> Result<CommitRange, AppError> {
+    check_branch(&request.branch)?;
+    if let Some(target) = &request.target {
+        check_branch(target)?;
+    }
+    Ok(CommitRange::Branch {
+        branch: request.branch.clone(),
+        target: request.target.clone(),
+    })
+}
+
+/// What the merge brought in; none when the stored commit is no commit id.
+fn merged_range(merged: &Merged) -> Option<CommitRange> {
+    is_commit_id(&merged.commit).then(|| CommitRange::Merged {
+        commit: merged.commit.clone(),
+    })
 }
 
 /// Whether the failure is git being unable to compare; a view reports it as a reason.
@@ -245,6 +279,7 @@ impl ReviewService {
             worktrees: parts.worktrees,
             runners: parts.runners,
             reviews: parts.reviews,
+            merge_jobs: parts.merge_jobs,
             clock: parts.clock,
             ids: parts.ids,
             signal: parts.signal,
@@ -263,9 +298,7 @@ impl ReviewService {
         };
         let record = worktree.worktree.record();
         let Some(root) = self.runners.root(record.runner, record.repository).await? else {
-            return Ok(Found::Unavailable(String::from(
-                "the repository has no checkout on its runner",
-            )));
+            return Ok(Found::Unavailable(String::from(NO_CHECKOUT)));
         };
         let target = ticket
             .target_branch
@@ -382,6 +415,76 @@ impl ReviewService {
                 path,
             )
             .await
+    }
+
+    /// The commits of the ticket's branch, or of its merge; a problem with git is a view, not an error.
+    pub async fn commits(&self, key: &str) -> Result<BranchCommitsView, AppError> {
+        let ticket = self.ticket(key).await?;
+        match self.read_commits(&ticket).await {
+            Err(error) if is_git_problem(&error) => {
+                Ok(BranchCommitsView::failed(error.message().to_owned()))
+            }
+            read => read,
+        }
+    }
+
+    async fn read_commits(&self, ticket: &TicketRecord) -> Result<BranchCommitsView, AppError> {
+        let merged = self.merged(ticket).await?;
+        let (runner, request) = match self.find(ticket).await? {
+            Found::Place(place) => {
+                let worktree = &place.worktree.worktree;
+                let range = match merged.filter(|merged| merged.worktree == worktree.id()) {
+                    Some(merged) => merged_range(&merged),
+                    None => Some(branch_range(&place.request)?),
+                };
+                let Some(range) = range else {
+                    return Ok(BranchCommitsView::unavailable(NOT_A_COMMIT));
+                };
+                let root = place.request.root.clone();
+                (worktree.record().runner, CommitRequest { root, range })
+            }
+            Found::Unavailable(reason) => {
+                let Some(merged) = merged else {
+                    return Ok(BranchCommitsView::unavailable(if ticket.branch.is_none() {
+                        NO_BRANCH_NO_COMMIT.to_owned()
+                    } else {
+                        format!("{reason} and no merged commit")
+                    }));
+                };
+                let Some(range) = merged_range(&merged) else {
+                    return Ok(BranchCommitsView::unavailable(NOT_A_COMMIT));
+                };
+                let Some(entry) = self.worktrees.get(merged.worktree).await? else {
+                    return Ok(BranchCommitsView::unavailable(
+                        "the worktree of the merge is not known any more",
+                    ));
+                };
+                let record = entry.worktree.record();
+                let Some(root) = self.runners.root(record.runner, record.repository).await? else {
+                    return Ok(BranchCommitsView::unavailable(NO_CHECKOUT));
+                };
+                (record.runner, CommitRequest { root, range })
+            }
+        };
+        Ok(match self.runners.branch_commits(runner, &request).await? {
+            CommitsRead::Commits(commits) => BranchCommitsView::found(commits),
+            CommitsRead::Missing => BranchCommitsView::unavailable(match request.range {
+                CommitRange::Branch { .. } => "the branch is not in the repository",
+                CommitRange::Merged { .. } => "the merge commit is not in the repository",
+            }),
+        })
+    }
+
+    /// The newest merge of the ticket's branches that landed a commit.
+    async fn merged(&self, ticket: &TicketRecord) -> Result<Option<Merged>, AppError> {
+        let jobs = self.merge_jobs.of_ticket(ticket.id).await?;
+        Ok(jobs.into_iter().find_map(|stored| {
+            let record = stored.job.record();
+            record.merged_commit.clone().map(|commit| Merged {
+                worktree: record.worktree,
+                commit,
+            })
+        }))
     }
 
     async fn available(&self, ticket: &TicketRecord) -> Result<Place, AppError> {
