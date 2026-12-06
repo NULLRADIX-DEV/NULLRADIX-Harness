@@ -131,12 +131,12 @@ pub use boards::{BoardDeleted, BoardDto, BoardList, CreateBoard, RenameBoard, Se
 pub use claude_theme::{ClaudeThemeDto, ClaudeThemeStateDto, ClaudeThemeTargetDto, SetClaudeTheme};
 pub use code_map::{
     CodeDependencyDto, CodeDepsDto, CodeDepsList, CodeDepsOutcome, CodeDirectionDto,
-    CodeEdgeEndDto, CodeEdgeKindDto, CodeEntryDto, CodeIndexDto, CodeIndexRequestedDto,
-    CodeLanguageDto, CodeMapDto, CodeMapStateKind, CodeModuleDto, CodeModuleList, CodeOutlineDto,
-    CodeOutlineKind, CodeOutlineList, CodeOutlineSymbolDto, CodeRepositoryDto, CodeResolutionDto,
-    CodeSiteDto, CodeSymbolDto, CodeSymbolKindDto, CodeSymbolList, ModuleDependencyDto,
-    RepositoryDepsDto, RepositoryMapDto, RepositoryModulesDto, RepositoryOutlineDto,
-    RepositorySymbolsDto,
+    CodeEdgeEndDto, CodeEdgeKindDto, CodeEntryDto, CodeGraphDto, CodeGraphEdgeDto,
+    CodeGraphNodeDto, CodeIndexDto, CodeIndexRequestedDto, CodeLanguageDto, CodeMapDto,
+    CodeMapStateKind, CodeModuleDto, CodeModuleList, CodeOutlineDto, CodeOutlineKind,
+    CodeOutlineList, CodeOutlineSymbolDto, CodeRepositoryDto, CodeResolutionDto, CodeSiteDto,
+    CodeSymbolDto, CodeSymbolKindDto, CodeSymbolList, ModuleDependencyDto, RepositoryDepsDto,
+    RepositoryMapDto, RepositoryModulesDto, RepositoryOutlineDto, RepositorySymbolsDto,
 };
 pub use comments::{ActorKindDto, AddComment, CommentDto, CommentList, SystemMarkerDto};
 pub use customizations::{
@@ -477,6 +477,7 @@ fn code_map_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(code_map::get_code_map))
         .routes(routes!(code_map::index_code_map))
         .routes(routes!(code_map::list_code_modules))
+        .routes(routes!(code_map::code_graph))
         .routes(routes!(code_map::find_code_symbols))
         .routes(routes!(code_map::code_outline))
         .routes(routes!(code_map::code_dependencies))

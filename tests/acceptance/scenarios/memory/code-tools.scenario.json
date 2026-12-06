@@ -101,6 +101,10 @@
       "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/code-map/modules" }
     },
     {
+      "name": "the folder graph",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/code-map/graph" }
+    },
+    {
       "name": "a search",
       "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/code-map/symbols?q=lookup" }
     },

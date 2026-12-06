@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::cycles::{Link, break_cycles, sorted};
 use crate::{Board, Column, Id, Project, TicketKey, TicketStatus};
 
 /// Which tickets a graph shows.
@@ -52,6 +53,18 @@ pub struct GraphNode {
 pub struct GraphEdge {
     pub from: TicketKey,
     pub to: TicketKey,
+}
+
+impl Link for GraphEdge {
+    type Node = TicketKey;
+
+    fn source(&self) -> &TicketKey {
+        &self.from
+    }
+
+    fn target(&self) -> &TicketKey {
+        &self.to
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,55 +251,6 @@ fn reach(start: &TicketKey, next: &Links) -> HashSet<TicketKey> {
     seen
 }
 
-/// Splits off every edge leading back to a node on the current path of a depth-first walk.
-fn break_cycles(nodes: &[TicketKey], edges: Vec<GraphEdge>) -> (Vec<GraphEdge>, Vec<GraphEdge>) {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Active,
-        Done,
-    }
-    let edges = sorted(edges);
-    let mut out: HashMap<&TicketKey, Vec<&GraphEdge>> = HashMap::new();
-    for edge in &edges {
-        out.entry(&edge.from).or_default().push(edge);
-    }
-    let mut starts: Vec<&TicketKey> = nodes.iter().collect();
-    starts.sort();
-    let mut state: HashMap<&TicketKey, State> = HashMap::new();
-    let mut cut: HashSet<&GraphEdge> = HashSet::new();
-    for start in starts {
-        if state.contains_key(start) {
-            continue;
-        }
-        state.insert(start, State::Active);
-        // each entry is a node on the current path and the index of its next edge to try
-        let mut stack: Vec<(&TicketKey, usize)> = vec![(start, 0)];
-        while let Some((key, next)) = stack.pop() {
-            let Some(edge) = out.get(key).and_then(|list| list.get(next)) else {
-                state.insert(key, State::Done);
-                continue;
-            };
-            stack.push((key, next + 1));
-            match state.get(&edge.to) {
-                Some(State::Active) => {
-                    cut.insert(edge);
-                }
-                Some(State::Done) => {}
-                None => {
-                    state.insert(&edge.to, State::Active);
-                    stack.push((&edge.to, 0));
-                }
-            }
-        }
-    }
-    let (cycle, kept): (Vec<&GraphEdge>, Vec<&GraphEdge>) =
-        edges.iter().partition(|edge| cut.contains(edge));
-    (
-        kept.into_iter().cloned().collect(),
-        cycle.into_iter().cloned().collect(),
-    )
-}
-
 /// The longest chain of open tickets over acyclic `edges`, ending in `target` when given.
 fn critical_path(
     nodes: &[TicketKey],
@@ -383,12 +347,6 @@ fn node(ticket: &GraphTicket, external: bool) -> GraphNode {
         steps_total: ticket.steps_total,
         external,
     }
-}
-
-/// Edges by target, then source, for a stable answer.
-fn sorted(mut edges: Vec<GraphEdge>) -> Vec<GraphEdge> {
-    edges.sort_by(|a, b| a.to.cmp(&b.to).then_with(|| a.from.cmp(&b.from)));
-    edges
 }
 
 #[cfg(test)]
