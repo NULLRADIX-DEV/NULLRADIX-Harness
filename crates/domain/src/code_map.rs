@@ -423,7 +423,7 @@ impl CodeIndex {
         next.state = IndexState::Indexing;
         next.last_error = None;
         next.stamp = None;
-        next.updated_at = now;
+        next.updated_at = changed_at(self.0.updated_at, now);
         next.version = next.version.next();
         Ok(Self(next))
     }
@@ -452,7 +452,7 @@ impl CodeIndex {
         next.last_error = None;
         next.indexed_at = Some(now);
         next.counts = counts;
-        next.updated_at = now;
+        next.updated_at = changed_at(self.0.updated_at, now);
         next.version = next.version.next();
         Self(next)
     }
@@ -465,7 +465,7 @@ impl CodeIndex {
         next.last_error = Some(utf16_prefix(error.trim(), CODE_ERROR_MAX));
         next.counts = counts;
         next.stamp = None;
-        next.updated_at = now;
+        next.updated_at = changed_at(self.0.updated_at, now);
         next.version = next.version.next();
         Self(next)
     }
@@ -475,6 +475,11 @@ impl CodeIndex {
     pub fn interrupted(&self, now: Timestamp) -> Self {
         self.failed("indexing was interrupted by a restart", self.0.counts, now)
     }
+}
+
+/// A change time after `before` even when the clock stepped back; the web watches it move.
+fn changed_at(before: Timestamp, now: Timestamp) -> Timestamp {
+    now.max(Timestamp::from_millis(before.as_millis().saturating_add(1)))
 }
 
 /// The text cut to `max` characters, so a stored column never exceeds its bound.
@@ -877,6 +882,35 @@ mod tests {
                 .contains("restart")
         );
         assert!(restarted.claimed("/work/arches", now).is_ok());
+    }
+
+    #[test]
+    fn every_change_moves_the_change_time_on_even_when_the_clock_steps_back() {
+        let before = index().record().updated_at;
+        let back = Timestamp::from_millis(before.as_millis() - 3);
+        let claimed = index().claimed("/work/arches", back).unwrap();
+        let failed = claimed.failed("disk full", IndexCounts::default(), back);
+        let again = failed.claimed("/work/arches", back).unwrap().failed(
+            "disk full",
+            IndexCounts::default(),
+            back,
+        );
+        let done = again.finished(None, IndexCounts::default(), None, back);
+        let times: Vec<i64> = [&claimed, &failed, &again, &done]
+            .iter()
+            .map(|index| index.record().updated_at.as_millis())
+            .collect();
+        assert_eq!(times, [6, 7, 9, 10]);
+        // a clock that runs on is taken as it is
+        let later = Timestamp::from_millis(500);
+        assert_eq!(
+            index()
+                .claimed("/work/arches", later)
+                .unwrap()
+                .record()
+                .updated_at,
+            later
+        );
     }
 
     #[test]

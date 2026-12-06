@@ -5916,6 +5916,16 @@
             }
           },
           {
+            "name": "id",
+            "in": "query",
+            "description": "Id of the symbol to take when `symbol` names several, as an answer gave it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "direction",
             "in": "query",
             "description": "`in` for what refers to it, `out` for what it refers to, `both` when left out.",
@@ -16925,6 +16935,14 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "updatedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the state last changed, also on a failure like the one before; none while missing."
           }
         }
       },
@@ -23408,6 +23426,14 @@
           "stream"
         ],
         "properties": {
+          "at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds the runner read the line; absent on raw pages and in older runs."
+          },
           "continues": {
             "type": "boolean",
             "description": "The line goes on in the next piece of its stream, as it was too long for one."

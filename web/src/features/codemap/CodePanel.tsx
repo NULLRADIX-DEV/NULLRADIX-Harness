@@ -41,14 +41,10 @@ export function CodePanel({ project }: { project: Project }) {
     repositories?.[0];
   const name = entry?.repository.name ?? '';
   const indexedAt = entry?.map.indexedAt ?? null;
-  const lastError = entry?.map.lastError ?? null;
+  const updatedAt = entry?.map.updatedAt ?? null;
   const mapState = entry?.map.state;
-  // what the map showed when an indexing was asked for
-  const asked = useRef<{
-    state: string | undefined;
-    indexedAt: number | null;
-    lastError: string | null;
-  } | null>(null);
+  // when the map last changed before an indexing was asked for
+  const asked = useRef<{ updatedAt: number | null } | null>(null);
 
   // a map built again makes every answer read from it old; another repository is no such case
   const seen = useRef<{ name: string; indexedAt: number | null } | null>(null);
@@ -63,16 +59,12 @@ export function CodePanel({ project }: { project: Project }) {
   // the map is read often after an indexing was asked for, until it shows a result or time is up
   useEffect(() => {
     if (!watching) return undefined;
-    // a failed map that still shows what it showed before the request is not the answer to it
+    // every indexing moves the change time, also one failing just like the one before
     const before = asked.current;
-    const changed =
-      before === null ||
-      before.state !== mapState ||
-      before.indexedAt !== indexedAt ||
-      before.lastError !== lastError;
     const done =
-      (mapState === 'failed' && changed) ||
-      (mapState === 'idle' && before !== null && before.indexedAt !== indexedAt);
+      before !== null &&
+      before.updatedAt !== updatedAt &&
+      (mapState === 'failed' || mapState === 'idle');
     if (done) {
       setWatching(false);
       return undefined;
@@ -83,10 +75,10 @@ export function CodePanel({ project }: { project: Project }) {
     return () => {
       clearTimeout(timer);
     };
-  }, [watching, mapState, indexedAt, lastError]);
+  }, [watching, mapState, updatedAt]);
 
   function indexNow() {
-    asked.current = { state: mapState, indexedAt, lastError };
+    asked.current = { updatedAt };
     index.mutate(undefined, {
       onSuccess: () => {
         setWatching(true);
@@ -241,12 +233,17 @@ export function CodePanel({ project }: { project: Project }) {
         </section>
         {route.symbol !== '' && (
           <DependenciesPanel
-            key={`${name}:${route.symbol}`}
+            key={`${name}:${route.symbol}:${route.pick}`}
             projectId={projectId}
             repository={name}
             symbol={route.symbol}
-            onSelect={(symbol) => {
-              route.set({ symbol });
+            pick={route.pick}
+            view={route.references}
+            onView={(references) => {
+              route.set({ references });
+            }}
+            onSelect={(symbol, id) => {
+              route.set({ symbol, pick: String(id) });
             }}
             onClose={() => {
               route.set({ symbol: '' });

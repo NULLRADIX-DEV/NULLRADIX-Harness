@@ -367,6 +367,7 @@ fn line(seq: i64, stream: OutputStream, text: &str) -> OutputLine {
         stream,
         text: text.to_owned(),
         continues: false,
+        at: None,
     }
 }
 

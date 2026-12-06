@@ -107,6 +107,8 @@ pub struct OutputLine {
     pub text: String,
     /// The line goes on in the next piece, as it was too long for one.
     pub continues: bool,
+    /// When the runner read the piece; absent in runs written before.
+    pub at: Option<Timestamp>,
 }
 
 /// What the runner read from the output of a Claude run.

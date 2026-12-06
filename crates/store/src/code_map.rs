@@ -334,11 +334,6 @@ impl EdgeRow {
             proven,
         })
     }
-
-    /// Whether the step this edge takes was matched exactly.
-    fn is_exact_step(&self) -> bool {
-        self.resolution.as_deref() != Some("by-name")
-    }
 }
 
 /// The edges leaving `frontier`, oldest first.
@@ -410,38 +405,78 @@ async fn edges_in(
     .await
 }
 
-/// The symbols one step further, each with whether every step to it was exact.
-#[derive(Default)]
-struct Frontier {
-    nodes: Vec<i64>,
-    proven: HashMap<i64, bool>,
+/// A reference found in a walk as the symbol it leaves from sees it.
+struct Step {
+    /// Where the reference sits in the answer.
+    at: usize,
+    /// The symbol it leads on to, if any.
+    next: Option<i64>,
+    exact: bool,
 }
 
-impl Frontier {
-    fn start(symbol: i64) -> Self {
+/// One direction of a walk: the symbols reached and those an all-exact path reaches.
+struct Side {
+    seen: HashSet<i64>,
+    frontier: Vec<i64>,
+    proven: HashSet<i64>,
+    /// The references found leading on from each symbol.
+    steps: HashMap<i64, Vec<Step>>,
+}
+
+impl Side {
+    fn new(start: i64, walks: bool) -> Self {
         Self {
-            nodes: vec![symbol],
-            proven: HashMap::from([(symbol, true)]),
+            seen: HashSet::from([start]),
+            frontier: if walks { vec![start] } else { Vec::new() },
+            proven: HashSet::from([start]),
+            steps: HashMap::new(),
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+    /// Adds the reference from `near` to `next` and returns whether `near` is proven yet.
+    fn step(
+        &mut self,
+        next_frontier: &mut Vec<i64>,
+        near: i64,
+        next: Option<i64>,
+        at: usize,
+        exact: bool,
+    ) -> bool {
+        if let Some(next) = next
+            && self.seen.insert(next)
+        {
+            next_frontier.push(next);
+        }
+        self.steps
+            .entry(near)
+            .or_default()
+            .push(Step { at, next, exact });
+        self.proven.contains(&near)
     }
 
-    fn proven(&self, node: i64) -> bool {
-        self.proven.get(&node).copied().unwrap_or(false)
-    }
-
-    /// Notes `node` as reached by a path that is `proven` or not; one exact path is enough.
-    fn reach(&mut self, seen: &mut HashSet<i64>, node: i64, proven: bool) {
-        if seen.insert(node) {
-            self.nodes.push(node);
-            self.proven.insert(node, proven);
-        } else if let Some(known) = self.proven.get_mut(&node) {
-            *known |= proven;
+    /// Marks `node` as reached by an all-exact path and carries that over the references found.
+    fn prove(&mut self, node: i64, found: &mut [Dependency]) {
+        let mut todo = vec![node];
+        while let Some(node) = todo.pop() {
+            if !self.proven.insert(node) {
+                continue;
+            }
+            for step in self.steps.get(&node).into_iter().flatten() {
+                if !step.exact {
+                    continue;
+                }
+                if let Some(dependency) = found.get_mut(step.at) {
+                    dependency.proven = true;
+                }
+                todo.extend(step.next);
+            }
         }
     }
+}
+
+/// Whether a reference is matched exactly; only such references keep a path proven.
+fn exact_step(dependency: &Dependency) -> bool {
+    dependency.resolution != Some(Resolution::ByName) && dependency.end != EdgeEnd::NameOnly
 }
 
 async fn walk(
@@ -454,47 +489,58 @@ async fn walk(
     let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
     // each direction walks its own way, so a step out is never a step back in
     let start = query.symbol.value();
-    let mut out_seen: HashSet<i64> = HashSet::from([start]);
-    let mut in_seen: HashSet<i64> = HashSet::from([start]);
-    let mut out_frontier = if matches!(query.direction, Direction::Out | Direction::Both) {
-        Frontier::start(start)
-    } else {
-        Frontier::default()
-    };
-    let mut in_frontier = if matches!(query.direction, Direction::In | Direction::Both) {
-        Frontier::start(start)
-    } else {
-        Frontier::default()
-    };
+    let mut out = Side::new(
+        start,
+        matches!(query.direction, Direction::Out | Direction::Both),
+    );
+    let mut inward = Side::new(
+        start,
+        matches!(query.direction, Direction::In | Direction::Both),
+    );
     let mut found: Vec<Dependency> = Vec::new();
     for depth in 1..=query.depth {
-        if (out_frontier.is_empty() && in_frontier.is_empty()) || found.len() >= limit {
+        if (out.frontier.is_empty() && inward.frontier.is_empty()) || found.len() >= limit {
             break;
         }
-        let mut next_out = Frontier::default();
-        let mut next_in = Frontier::default();
-        if !out_frontier.is_empty() {
-            let list = json_list(&out_frontier.nodes);
+        if !out.frontier.is_empty() {
+            let list = json_list(&out.frontier);
             let room = i64::try_from(limit - found.len()).unwrap_or(i64::MAX);
+            let mut next = Vec::new();
             for row in edges_out(connection, index, &list, &kinds, room).await? {
-                let before = out_frontier.proven(row.from_id);
-                if let Some(to) = row.to_id {
-                    next_out.reach(&mut out_seen, to, before && row.is_exact_step());
+                let (near, far) = (row.from_id, row.to_id);
+                let dependency = row.into_dependency(depth, out.proven.contains(&near))?;
+                let exact = exact_step(&dependency);
+                found.push(dependency);
+                if out.step(&mut next, near, far, found.len() - 1, exact)
+                    && exact
+                    && let Some(far) = far
+                {
+                    out.prove(far, &mut found);
                 }
-                found.push(row.into_dependency(depth, before)?);
             }
+            out.frontier = next;
         }
-        if !in_frontier.is_empty() && found.len() < limit {
-            let list = json_list(&in_frontier.nodes);
+        if !inward.frontier.is_empty() && found.len() < limit {
+            let list = json_list(&inward.frontier);
             let room = i64::try_from(limit - found.len()).unwrap_or(i64::MAX);
+            let mut next = Vec::new();
             for row in edges_in(connection, index, &list, &kinds, room).await? {
-                let before = row.to_id.is_some_and(|to| in_frontier.proven(to));
-                next_in.reach(&mut in_seen, row.from_id, before && row.is_exact_step());
-                found.push(row.into_dependency(depth, before)?);
+                let (near, far) = (row.to_id, row.from_id);
+                let before = near.is_some_and(|near| inward.proven.contains(&near));
+                let dependency = row.into_dependency(depth, before)?;
+                let exact = exact_step(&dependency);
+                found.push(dependency);
+                if let Some(near) = near
+                    && inward.step(&mut next, near, Some(far), found.len() - 1, exact)
+                    && exact
+                {
+                    inward.prove(far, &mut found);
+                }
             }
+            inward.frontier = next;
+        } else {
+            inward.frontier.clear();
         }
-        out_frontier = next_out;
-        in_frontier = next_in;
     }
     Ok(found)
 }

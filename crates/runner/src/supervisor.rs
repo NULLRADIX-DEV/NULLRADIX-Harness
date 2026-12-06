@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use base64::engine::general_purpose::STANDARD;
 use nullradix_app::dispatch::stream::{
     ClaudeStream, DROPPED_LINE, Joined, LineJoiner, Pipe, images,
 };
-use nullradix_domain::{RunOutcome, Screenshot};
+use nullradix_app::{Clock, SystemClock};
+use nullradix_domain::{RunOutcome, Screenshot, Timestamp};
 use nullradix_os::{ProcessTree, write_atomic};
 
 use crate::launch;
@@ -216,10 +218,10 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     }
     let (sender, lines) = mpsc::channel();
     if let Some(stdout) = tree.take_stdout() {
-        forward(stdout, "stdout", sender.clone());
+        forward(stdout, "stdout", sender.clone(), Arc::new(SystemClock));
     }
     if let Some(stderr) = tree.take_stderr() {
-        forward(stderr, "stderr", sender);
+        forward(stderr, "stderr", sender, Arc::new(SystemClock));
     }
     let mut output = OutputWriter::create(files, spec.claude)?;
     let deadline = spec
@@ -284,10 +286,17 @@ struct Piece {
     stream: &'static str,
     text: String,
     continues: bool,
+    // when this process read the piece from the pipe
+    at: Timestamp,
 }
 
-/// Sends the lines of `pipe` until it closes.
-fn forward(pipe: impl Read + Send + 'static, stream: &'static str, sender: Sender<Piece>) {
+/// Sends the lines of `pipe` until it closes, each stamped with the time it was read.
+fn forward(
+    pipe: impl Read + Send + 'static,
+    stream: &'static str,
+    sender: Sender<Piece>,
+    clock: Arc<dyn Clock>,
+) {
     thread::spawn(move || {
         let mut lines = Lines::new(pipe);
         while let Ok(Some((text, continues))) = lines.next_line() {
@@ -295,6 +304,7 @@ fn forward(pipe: impl Read + Send + 'static, stream: &'static str, sender: Sende
                 stream,
                 text,
                 continues,
+                at: clock.now(),
             };
             if sender.send(piece).is_err() {
                 break;
@@ -478,6 +488,7 @@ impl OutputWriter {
             stream: piece.stream.to_owned(),
             text: piece.text.clone(),
             continues: piece.continues,
+            at: Some(piece.at.as_millis()),
         };
         let mut line = serde_json::to_vec(&record).map_err(io::Error::other)?;
         line.push(b'\n');
@@ -589,6 +600,63 @@ mod tests {
         let texts: Vec<&str> = lines.iter().map(|line| line.text.trim()).collect();
         assert_eq!(texts, vec!["first", "second"]);
         assert_eq!(lines[1].seq, 2);
+        assert!(lines.iter().all(|line| line.at.is_some()));
+    }
+
+    struct FixedClock(i64);
+
+    impl Clock for FixedClock {
+        fn now(&self) -> Timestamp {
+            Timestamp::from_millis(self.0)
+        }
+    }
+
+    #[test]
+    fn forward_stamps_each_piece_with_the_time_it_was_read() {
+        let (sender, pieces) = mpsc::channel();
+        let pipe = io::Cursor::new(
+            b"one
+two
+"
+            .to_vec(),
+        );
+        forward(
+            pipe,
+            "stderr",
+            sender,
+            Arc::new(FixedClock(1_764_000_000_123)),
+        );
+        let read: Vec<(&str, String, i64)> = pieces
+            .iter()
+            .map(|piece| (piece.stream, piece.text, piece.at.as_millis()))
+            .collect();
+        assert_eq!(
+            read,
+            vec![
+                ("stderr", String::from("one"), 1_764_000_000_123),
+                ("stderr", String::from("two"), 1_764_000_000_123),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_output_file_holds_the_read_time_of_each_piece() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = RunFiles::at(dir.path());
+        let mut writer = OutputWriter::create(&files, false).unwrap();
+        writer
+            .write(&Piece {
+                stream: "stdout",
+                text: String::from("hello"),
+                continues: false,
+                at: Timestamp::from_millis(1_764_000_000_456),
+            })
+            .unwrap();
+        let written = fs::read_to_string(files.output()).unwrap();
+        let record: serde_json::Value = serde_json::from_str(written.trim_end()).unwrap();
+        assert_eq!(record["at"], 1_764_000_000_456_i64);
+        let lines = read_output(&files, 0, 10).unwrap().lines;
+        assert_eq!(lines[0].at, Some(Timestamp::from_millis(1_764_000_000_456)));
     }
 
     #[test]

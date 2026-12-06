@@ -4433,6 +4433,7 @@ impl Fixture {
                 stream: OutputStream::Stdout,
                 text: text.clone(),
                 continues: false,
+                at: None,
             })
             .collect();
         self.machine.outputs.lock().unwrap().insert(run, lines);

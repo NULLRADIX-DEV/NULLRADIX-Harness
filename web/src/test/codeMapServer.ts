@@ -39,6 +39,7 @@ export function index(overrides: Partial<CodeIndex> = {}): CodeIndex {
     edges: 90,
     skipped: 0,
     indexedAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
     commit: '0123456789abcdef',
     lastError: null,
     ...overrides,

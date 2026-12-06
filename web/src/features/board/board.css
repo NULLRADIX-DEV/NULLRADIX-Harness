@@ -53,7 +53,7 @@
   flex: 1;
   min-height: 0;
   align-items: stretch;
-  grid-template-columns: repeat(8, minmax(180px, 1fr));
+  grid-template-columns: var(--db-columns-template, repeat(8, minmax(180px, 1fr)));
   overflow-x: auto;
   /* room for the drop outline, which sits outside the columns */
   padding: 2px 2px var(--space-2);
@@ -170,6 +170,15 @@
 
 .db-column-fold:hover {
   color: var(--text);
+}
+
+/* Drag strip on the right edge of the head */
+.db-column-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 8px;
 }
 
 /* the cards keep the column's own gap, which a theme may set */
@@ -1735,9 +1744,14 @@ button.card-prio:focus-visible {
 
 /* Narrow screens: one column at a time, snapping into place */
 @media (max-width: 700px) {
+  /* every column is one screen wide here, so a stored width never applies and the handle goes */
   .db-columns {
     grid-template-columns: repeat(8, 85vw);
     scroll-snap-type: x mandatory;
+  }
+
+  .db-column-resize {
+    display: none;
   }
 
   .db-column {

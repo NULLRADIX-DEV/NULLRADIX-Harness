@@ -919,6 +919,7 @@ pub(crate) async fn call(
                 .map(|value| u8::try_from(value).unwrap_or(u8::MAX));
             let request = DepsRequest {
                 symbol: &symbol,
+                pick: None,
                 direction: direction_of(text_argument(arguments, "direction")?.as_deref())?,
                 kinds: edge_kinds_of(kinds_text(arguments)?.as_deref())?,
                 depth,
