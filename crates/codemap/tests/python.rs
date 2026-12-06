@@ -8,14 +8,16 @@
 
 mod support;
 
+use std::fmt::Write;
 use std::time::Duration;
 
 use nullradix_app::code_map::{CodeParser, ParseError, ParseInput};
 use nullradix_codemap::TreeSitterParser;
 use nullradix_domain::{
-    CodeLanguage, CodePackage, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind,
+    CODE_FILE_BYTES_MAX, CodeLanguage, CodePackage, EdgeKind, PATH_CHAIN_LINKS_MAX, PythonRoots,
+    Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind, python_roots,
 };
-use support::{edge, edges, map, map_in, parse, position, symbol};
+use support::{edge, edges, map, map_in, parse, parse_in, position, symbol};
 
 const BILLER: &str = r#""""Bills things.
 
@@ -265,7 +267,7 @@ fn calls_cover_self_imports_modules_classes_and_unknown_receivers() {
             edge("Invoice", Some("acme.billing::Invoice")),
             edge("os::path::join", None),
             edge("sys::exit", None),
-            edge("run", Some("|acme.util::run|acme::util::run")),
+            edge("run", Some("|~acme::util::run")),
             edge("make", Some("acme.billing.invoice::make")),
             edge("call", None),
             edge(
@@ -517,12 +519,20 @@ fn parsed_within(
     code: &str,
     timeout: Duration,
 ) -> Result<nullradix_domain::ParsedFile, ParseError> {
+    parsed_in(&PythonRoots::default(), code, timeout)
+}
+
+fn parsed_in(
+    roots: &PythonRoots,
+    code: &str,
+    timeout: Duration,
+) -> Result<nullradix_domain::ParsedFile, ParseError> {
     TreeSitterParser::with_timeout(timeout).parse(&ParseInput {
         path: "pkg/a.py",
         language: CodeLanguage::Python,
         source: code.as_bytes(),
         packages: &[],
-        python_roots: &[],
+        python_roots: roots,
         workspace: &nullradix_domain::CodeWorkspace::default(),
     })
 }
@@ -568,7 +578,7 @@ fn invalid_utf8_is_read_with_replacement_characters() {
             language: CodeLanguage::Python,
             source: &source,
             packages: &[],
-            python_roots: &[],
+            python_roots: &PythonRoots::default(),
             workspace: &nullradix_domain::CodeWorkspace::default(),
         })
         .unwrap();
@@ -771,9 +781,534 @@ fn a_pipe_in_a_file_name_does_not_split_a_path() {
             "tools/c|d.py",
             "def local(): pass\ndef go():\n    local()\n",
         ),
+        ("tools/e|f/sibling.py", "def go(): pass\n"),
+        (
+            "tools/e|f/user.py",
+            "from . import sibling\ndef run():\n    sibling.go()\n",
+        ),
     ]);
     assert_eq!(
-        mapped.target("tools.c|d::go", EdgeKind::Calls, "local"),
-        Some(("tools.c|d::local".to_owned(), Resolution::Exact))
+        mapped.target("tools.c%7Cd::go", EdgeKind::Calls, "local"),
+        Some(("tools.c%7Cd::local".to_owned(), Resolution::Exact))
+    );
+    assert_eq!(
+        mapped.target("tools.e%7Cf.user::run", EdgeKind::Calls, "go"),
+        Some(("tools.e%7Cf.sibling::go".to_owned(), Resolution::Exact)),
+        "a name with a pipe is one of several alternatives"
+    );
+}
+
+#[test]
+fn a_folder_whose_name_starts_with_a_pipe_is_no_list_of_alternatives() {
+    let mapped = map(&[
+        ("|odd/helper.py", "def helper(): pass\n"),
+        (
+            "|odd/user.py",
+            "from .helper import helper as h\nfrom . import helper\ndef go():\n    h()\n    helper.helper()\n",
+        ),
+        ("~odd/helper.py", "def helper(): pass\n"),
+        (
+            "~odd/user.py",
+            "from .helper import helper as h\ndef go():\n    h()\n",
+        ),
+    ]);
+    for (folder, from) in [("%7Codd", "%7Codd.user"), ("%7Eodd", "%7Eodd.user")] {
+        assert_eq!(
+            mapped.target(&format!("{from}::go"), EdgeKind::Calls, "helper"),
+            Some((format!("{folder}.helper::helper"), Resolution::Exact)),
+            "{folder}"
+        );
+    }
+    assert_eq!(
+        mapped.target("%7Codd.user", EdgeKind::Imports, "helper"),
+        Some(("%7Codd.helper::helper".to_owned(), Resolution::Exact)),
+        "an import of the folder is found by its path"
+    );
+}
+
+/// A package whose `__init__` nests `depth` classes, the innermost with a method `run`.
+fn nested_classes(depth: usize) -> String {
+    let mut code = String::new();
+    for level in 1..=depth {
+        let _ = writeln!(code, "{}class C{level}:", "    ".repeat(level - 1));
+    }
+    let _ = writeln!(code, "{}def run(): pass", "    ".repeat(depth));
+    code
+}
+
+fn chain_call(links: usize) -> String {
+    let names: Vec<String> = (1..=links).map(|level| format!("C{level}")).collect();
+    format!(
+        "import acme\ndef f():\n    acme.{}.run()\n",
+        names.join(".")
+    )
+}
+
+#[test]
+fn an_import_chain_is_matched_at_every_split_up_to_the_limit() {
+    let at = |links: usize| {
+        let mapped = map(&[
+            ("src/acme/__init__.py", &nested_classes(links)),
+            ("tools/use.py", &chain_call(links)),
+        ]);
+        mapped.target("tools.use::f", EdgeKind::Calls, "run")
+    };
+    let inner = |links: usize| {
+        let classes: Vec<String> = (1..=links).map(|level| format!("C{level}")).collect();
+        format!("acme::{}::run", classes.join("::"))
+    };
+    for links in [1, 5, 11, 12, 13, 30, PATH_CHAIN_LINKS_MAX] {
+        assert_eq!(
+            at(links),
+            Some((inner(links), Resolution::Exact)),
+            "{links} links"
+        );
+    }
+    assert_eq!(
+        at(PATH_CHAIN_LINKS_MAX + 1),
+        None,
+        "past the limit the chain names no path"
+    );
+    let over = parse("tools/use.py", &chain_call(PATH_CHAIN_LINKS_MAX + 1));
+    let call = over.edges.iter().find(|e| e.target_name == "run").unwrap();
+    assert_eq!(call.target_path, None);
+    let within = parse("tools/use.py", &chain_call(PATH_CHAIN_LINKS_MAX));
+    let call = within
+        .edges
+        .iter()
+        .find(|e| e.target_name == "run")
+        .unwrap();
+    assert!(
+        call.target_path
+            .as_deref()
+            .unwrap()
+            .starts_with("|~acme::C1::C2")
+    );
+}
+
+#[test]
+fn a_namespace_package_without_an_init_file_is_local() {
+    let files = [
+        ("src/acme/__init__.py", ""),
+        (
+            "src/ns/sub/mod.py",
+            "def func(): pass\nclass Thing:\n    pass\n",
+        ),
+        ("lib/util/helpers.py", "def helper(): pass\n"),
+        ("lib/pkg/__init__.py", ""),
+        (
+            "app/main.py",
+            "from ns.sub.mod import func, Thing\nimport lib.util.helpers as h\nfrom lib.util import helpers\nfrom django.db import models\ndef run():\n    func()\n    Thing()\n    h.helper()\n    models.Model()\n",
+        ),
+        (
+            "app/again.py",
+            "from lib.util import helpers\ndef run():\n    helpers.helper()\n",
+        ),
+        (
+            "app/third.py",
+            "from util import helpers\ndef run():\n    helpers.helper()\n",
+        ),
+    ];
+    let roots = python_roots(files.iter().map(|(path, _)| *path));
+    let mapped = map_in(&roots, &files);
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    let run = "app.main::run";
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "func"),
+        exact("ns.sub.mod::func")
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "Thing"),
+        exact("ns.sub.mod::Thing")
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "helper"),
+        exact("util.helpers::helper")
+    );
+    assert_eq!(
+        mapped.target("app.again::run", EdgeKind::Calls, "helper"),
+        exact("util.helpers::helper")
+    );
+    assert_eq!(
+        mapped.target("app.third::run", EdgeKind::Calls, "helper"),
+        exact("util.helpers::helper"),
+        "the module is the same however the import spells it"
+    );
+    assert_eq!(
+        mapped.target("app.main", EdgeKind::Imports, "func"),
+        exact("ns.sub.mod::func")
+    );
+    assert_eq!(
+        mapped.target("app.main", EdgeKind::Imports, "helpers"),
+        exact("util.helpers"),
+        "a module of a namespace package is found through its package"
+    );
+    assert_eq!(
+        mapped.target(run, EdgeKind::Calls, "django.db::models::Model"),
+        None,
+        "a package that is none of ours stays outside"
+    );
+}
+
+#[test]
+fn a_type_variable_is_a_type_and_a_constant_stays_one() {
+    let source = "from typing import TypeVar\nimport typing as t\nT = TypeVar(\"T\")\nKT = t.TypeVar(\"KT\")\nP = ParamSpec(\"P\")\nKeyT = TypeVar(\"KeyT\")\nItem = typing.TypeVar(\"Item\")\nLIMIT = limit(\"T\")\nMAX = 5\nlower = TypeVar(\"lower\")\n_T = TypeVar(\"_T\")\n_VT_co = TypeVar(\"_VT_co\", covariant=True)\n\n\ndef first(items: list[T], key: KT, name: KeyT, item: Item, other: _T, value: _VT_co) -> T:\n    pass\n";
+    let file = parse("src/acme/generic.py", source);
+    for (name, kind) in [
+        ("T", SymbolKind::Type),
+        ("KT", SymbolKind::Type),
+        ("P", SymbolKind::Type),
+        ("KeyT", SymbolKind::Type),
+        ("Item", SymbolKind::Type),
+        ("lower", SymbolKind::Type),
+        ("_T", SymbolKind::Type),
+        ("_VT_co", SymbolKind::Type),
+        ("LIMIT", SymbolKind::Const),
+        ("MAX", SymbolKind::Const),
+    ] {
+        assert_eq!(
+            symbol(&file, &format!("acme.generic::{name}")).kind,
+            kind,
+            "{name}"
+        );
+    }
+    let mapped = map(&[("src/acme/generic.py", source)]);
+    for name in ["T", "KeyT", "Item", "_T", "_VT_co"] {
+        assert_eq!(
+            mapped.target("acme.generic::first", EdgeKind::UsesType, name),
+            Some((format!("acme.generic::{name}"), Resolution::Exact)),
+            "an annotation reaches its type variable {name}"
+        );
+    }
+}
+
+#[test]
+fn an_import_resolves_whether_or_not_it_spells_the_folders_in_front_of_a_package() {
+    /// What the call of `f` in `app/main.py` leads to, with the files of a package beside it.
+    fn call_of_f<'a>(
+        package: &[(&'a str, &'a str)],
+        main: &'a str,
+    ) -> Option<(String, Resolution)> {
+        let mut files = package.to_vec();
+        files.push(("app/main.py", main));
+        let roots = python_roots(files.iter().map(|(path, _)| *path));
+        map_in(&roots, &files).target("app.main::run", EdgeKind::Calls, "f")
+    }
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    // a folder of packages: its name is imported when the repository root is on the path
+    let classic = [
+        ("acme/billing/__init__.py", ""),
+        ("acme/billing/x.py", "def f(): pass\n"),
+    ];
+    for import in ["from acme.billing.x import f", "from billing.x import f"] {
+        let main = format!("{import}\ndef run():\n    f()\n");
+        assert_eq!(
+            call_of_f(&classic, &main),
+            exact("billing.x::f"),
+            "{import}"
+        );
+    }
+    // a source folder: its name is imported when it is a package of its own
+    let lib = [
+        ("lib/mypkg/__init__.py", ""),
+        ("lib/mypkg/b.py", "def f(): pass\n"),
+    ];
+    for main in [
+        "from mypkg import b\ndef run():\n    b.f()\n",
+        "import lib.mypkg.b as spelled\ndef run():\n    spelled.f()\n",
+        "from lib.mypkg import b\ndef run():\n    b.f()\n",
+    ] {
+        assert_eq!(call_of_f(&lib, main), exact("mypkg.b::f"), "{main}");
+    }
+    let company = [
+        ("src/company/product/__init__.py", ""),
+        ("src/company/product/x.py", "def f(): pass\n"),
+        (
+            "app/main.py",
+            "import company.product.x as px\nfrom company.product import x\ndef run():\n    px.f()\n    x.f()\n",
+        ),
+    ];
+    let roots = python_roots(company.iter().map(|(path, _)| *path));
+    let mapped = map_in(&roots, &company);
+    assert_eq!(
+        mapped.target("app.main::run", EdgeKind::Calls, "f"),
+        exact("product.x::f")
+    );
+    assert_eq!(
+        mapped.target("app.main", EdgeKind::Imports, "x"),
+        exact("product.x"),
+        "a package in a folder that is none is still local"
+    );
+}
+
+/// What the call of `name` in `app/main.py` leads to, with the files of a package beside it.
+fn resolved<'a>(
+    package: &[(&'a str, &'a str)],
+    main: &'a str,
+    name: &str,
+) -> Option<(String, Resolution)> {
+    let mut files = package.to_vec();
+    files.push(("app/main.py", main));
+    let roots = python_roots(files.iter().map(|(path, _)| *path));
+    map_in(&roots, &files).target("app.main::run", EdgeKind::Calls, name)
+}
+
+#[test]
+fn a_package_in_a_folder_that_is_none_is_reached_by_from_and_plain_imports() {
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    let google = [
+        (
+            "src/google/cloud/storage/__init__.py",
+            "class Client: pass\n",
+        ),
+        ("src/google/cloud/other.py", "class Thing: pass\n"),
+    ];
+    for main in [
+        "from google.cloud import storage\ndef run():\n    storage.Client()\n",
+        "import google.cloud.storage\ndef run():\n    google.cloud.storage.Client()\n",
+        "from google.cloud import storage as s\ndef run():\n    s.Client()\n",
+    ] {
+        assert_eq!(
+            resolved(&google, main, "Client"),
+            exact("storage::Client"),
+            "{main}"
+        );
+    }
+    assert_eq!(
+        resolved(
+            &google,
+            "import google.cloud.storage\ndef run():\n    google.cloud.other.Thing()\n",
+            "Thing"
+        ),
+        None,
+        "a name the import did not write is no chain below the module it spells"
+    );
+}
+
+#[test]
+fn imports_that_start_alike_stay_spelled_and_only_the_written_module_is_looked_in() {
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    let two = [
+        (
+            "src/google/cloud/storage/__init__.py",
+            "class Client: pass\n",
+        ),
+        (
+            "src/google/cloud/bigquery/__init__.py",
+            "class Client: pass\n",
+        ),
+    ];
+    for (call, module) in [("storage", "storage"), ("bigquery", "bigquery")] {
+        let main = format!(
+            "import google.cloud.storage\nimport google.cloud.bigquery\ndef run():\n    google.cloud.{call}.Client()\n"
+        );
+        assert_eq!(
+            resolved(&two, &main, "Client"),
+            exact(&format!("{module}::Client")),
+            "the later import does not wipe the earlier one: {call}"
+        );
+    }
+    let shadowed = [
+        (
+            "acme/billing/__init__.py",
+            "class x:\n    def f(self): pass\n",
+        ),
+        ("acme/billing/x.py", "def g(): pass\n"),
+    ];
+    assert_eq!(
+        resolved(
+            &shadowed,
+            "import acme.billing.x\ndef run():\n    acme.billing.x.f()\n",
+            "f"
+        ),
+        None,
+        "the module the import wrote is the one looked in, not a class of its package"
+    );
+    let classic = [
+        ("acme/billing/__init__.py", ""),
+        ("acme/billing/x.py", "def f(): pass\n"),
+    ];
+    for main in [
+        "from acme import billing\ndef run():\n    billing.x.f()\n",
+        "import acme.billing.x\ndef run():\n    acme.billing.x.f()\n",
+        "from acme.billing import x\ndef run():\n    x.f()\n",
+    ] {
+        assert_eq!(
+            resolved(&classic, main, "f"),
+            exact("billing.x::f"),
+            "{main}"
+        );
+    }
+    let twice = [
+        ("lib/mypkg/__init__.py", "def f(): pass\n"),
+        ("other/lib/mypkg/__init__.py", "def f(): pass\n"),
+    ];
+    assert_eq!(
+        resolved(
+            &twice,
+            "from lib import mypkg\ndef run():\n    mypkg.f()\n",
+            "lib::mypkg::f"
+        ),
+        None,
+        "two packages fit the spelling, so it names neither"
+    );
+}
+
+#[test]
+fn the_longest_written_module_wins_whatever_the_order_of_the_imports() {
+    let exact = |path: &str| Some((path.to_owned(), Resolution::Exact));
+    let shadowed = [
+        (
+            "acme/billing/__init__.py",
+            "class x:\n    def f(self): pass\n",
+        ),
+        ("acme/billing/x.py", "def g(): pass\n"),
+    ];
+    for imports in [
+        "import acme.billing\nimport acme.billing.x\n",
+        "import acme.billing.x\nimport acme.billing\n",
+    ] {
+        let main = format!("{imports}def run():\n    acme.billing.x.f()\n");
+        assert_eq!(
+            resolved(&shadowed, &main, "f"),
+            None,
+            "the module is looked in, never the class of its package: {imports}"
+        );
+    }
+    let google = [(
+        "src/google/cloud/storage/__init__.py",
+        "class Client: pass\n",
+    )];
+    assert_eq!(
+        resolved(
+            &google,
+            "import google.cloud.storage\nimport google\ndef run():\n    google.cloud.storage.Client()\n",
+            "Client"
+        ),
+        exact("storage::Client"),
+        "a bare import of the package keeps what the dotted ones spelled"
+    );
+}
+
+#[test]
+fn only_the_bare_import_of_a_name_keeps_the_modules_the_dotted_ones_spelled() {
+    let roots = python_roots(["src/google/cloud/storage/__init__.py"]);
+    let calls = |imports: &str, call: &str| {
+        let code = format!(
+            "{imports}def run():
+    {call}()
+"
+        );
+        edges(
+            &parse_in(&roots, "app/main.py", &code),
+            "app.main::run",
+            EdgeKind::Calls,
+        )
+    };
+    let storage = "google.cloud.storage.Client";
+    assert_eq!(
+        calls(
+            "import google.cloud.storage
+import google
+",
+            storage
+        ),
+        vec![edge("Client", Some("storage::Client"))],
+        "the bare import binds the package the dotted ones went below"
+    );
+    let lone = calls(
+        "import google.foo
+",
+        "google.foo.x",
+    );
+    assert_eq!(lone, vec![edge("google::foo::x", None)]);
+    assert_eq!(
+        calls(
+            "import google.cloud.storage
+import google.foo
+",
+            "google.foo.x"
+        ),
+        lone,
+        "a module of its own below the name is no bare import of it"
+    );
+}
+
+fn near_the_size_limit(code: &str) {
+    let size = u64::try_from(code.len()).unwrap();
+    assert!(
+        size * 10 > CODE_FILE_BYTES_MAX * 9 && size <= CODE_FILE_BYTES_MAX,
+        "{size} bytes are close to the limit of a file"
+    );
+}
+
+#[test]
+fn a_file_of_tens_of_thousands_of_dotted_imports_of_one_name_is_read_in_time() {
+    let roots = python_roots(["src/g/s/__init__.py"]);
+    // the calls come first, for the imports would use up the references a file may keep
+    let calls = 1000;
+    let mut code = String::from(
+        "def run():
+",
+    );
+    for number in 0..calls {
+        let _ = writeln!(code, "    g.s.m{number}.f()");
+    }
+    for number in 0..56_000 {
+        let _ = writeln!(code, "import g.s.m{number}");
+    }
+    near_the_size_limit(&code);
+    let file = parsed_in(&roots, &code, Duration::from_secs(10)).unwrap();
+    let run = position(&file, "pkg.a::run");
+    let called: Vec<_> = file
+        .edges
+        .iter()
+        .filter(|edge| edge.from == run && edge.kind == EdgeKind::Calls)
+        .collect();
+    assert_eq!(called.len(), calls);
+    assert_eq!(called[7].target_path.as_deref(), Some("s.m7::f"));
+}
+
+#[test]
+fn a_file_of_imports_is_read_in_time_whatever_the_number_of_packages() {
+    // more roots than a checkout holds, so that a walk over all of them cannot hide
+    let mut packages: Vec<CodePackage> = (0..100_000)
+        .map(|number| root("vendor", &format!("p{number}")))
+        .collect();
+    packages.push(root("src/google/cloud", "storage"));
+    let roots = PythonRoots::new(packages);
+    let code = "import google.cloud.storage.m0\n".repeat(33_000);
+    near_the_size_limit(&code);
+    let file = parsed_in(&roots, &code, Duration::from_secs(10)).unwrap();
+    let module = position(&file, "pkg.a");
+    let imports = file
+        .edges
+        .iter()
+        .filter(|edge| edge.from == module && edge.kind == EdgeKind::Imports)
+        .count();
+    assert!(imports > 0, "the imports are read");
+}
+
+#[test]
+fn a_folder_with_a_colon_pair_does_not_split_a_chain() {
+    let mapped = map(&[
+        (
+            "x::y/sibling.py",
+            "class A:
+    class B:
+        def run(): pass
+",
+        ),
+        (
+            "x::y/user.py",
+            "from . import sibling
+def go():
+    sibling.A.B.run()
+",
+        ),
+    ]);
+    assert_eq!(
+        mapped.target("x%3A%3Ay.user::go", EdgeKind::Calls, "run"),
+        Some(("x%3A%3Ay.sibling::A::B::run".to_owned(), Resolution::Exact))
     );
 }

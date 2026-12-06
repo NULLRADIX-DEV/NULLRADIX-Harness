@@ -1,6 +1,7 @@
 //! Module names of source files, from their paths alone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Deref;
 
 /// A package of the repository, found through its manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,6 +9,51 @@ pub struct CodePackage {
     /// Folder relative to the root with forward slashes; empty for the root.
     pub dir: String,
     pub name: String,
+}
+
+/// The top-level Python packages of a checkout, which can be looked up by name.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PythonRoots {
+    roots: Vec<CodePackage>,
+    /// Where in `roots` the packages of one name are.
+    named: HashMap<String, Vec<usize>>,
+}
+
+impl PythonRoots {
+    #[must_use]
+    pub fn new(roots: Vec<CodePackage>) -> Self {
+        let mut named: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, root) in roots.iter().enumerate() {
+            named.entry(root.name.clone()).or_default().push(at);
+        }
+        Self { roots, named }
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[CodePackage] {
+        &self.roots
+    }
+
+    /// The roots called `name`.
+    fn named(&self, name: &str) -> impl Iterator<Item = &CodePackage> {
+        self.named
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter_map(|&at| self.roots.get(at))
+    }
+
+    fn count_named(&self, name: &str) -> usize {
+        self.named.get(name).map_or(0, Vec::len)
+    }
+}
+
+impl Deref for PythonRoots {
+    type Target = [CodePackage];
+
+    fn deref(&self) -> &[CodePackage] {
+        &self.roots
+    }
 }
 
 /// The identifier a crate is known by in paths.
@@ -226,81 +272,176 @@ pub fn script_import(from: &str, specifier: &str) -> Option<String> {
     Some(script_module(&joined))
 }
 
+/// The text with the characters a stored path uses for itself written as `%` codes.
+#[must_use]
+pub fn escape_path_marks(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for (index, character) in text.char_indices() {
+        match character {
+            '%' => escaped.push_str("%25"),
+            '|' => escaped.push_str("%7C"),
+            // two of them end a link of a chain
+            ':' => escaped.push_str("%3A"),
+            // only the start of a path says it is a chain
+            '~' if index == 0 => escaped.push_str("%7E"),
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
+
 /// The module of a C# file: its path without the extension.
 #[must_use]
 pub fn csharp_module(path: &str) -> String {
-    path.rsplit_once('.')
+    let stem = path
+        .rsplit_once('.')
         .filter(|(stem, extension)| extension.eq_ignore_ascii_case("cs") && !stem.ends_with('/'))
-        .map_or(path, |(stem, _)| stem)
-        .to_owned()
+        .map_or(path, |(stem, _)| stem);
+    escape_path_marks(stem)
 }
 
 /// Top-level Python packages one repository may declare; further ones count as plain folders.
 const PYTHON_ROOTS_MAX: usize = 2000;
 
-/// The top-level Python packages among `paths`: the folder each lies in and its name.
+fn is_python_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    characters
+        .next()
+        .is_some_and(|first| first == '_' || first.is_alphabetic())
+        && characters.all(|character| character == '_' || character.is_alphanumeric())
+}
+
+/// Folders with Python files and no `__init__.py` right below a package root or the root.
+fn namespace_roots<'a>(
+    files: &[&'a str],
+    packages: &BTreeSet<&str>,
+    roots: &[CodePackage],
+) -> BTreeSet<(&'a str, &'a str)> {
+    let mut searched: HashSet<&str> = roots.iter().map(|root| root.dir.as_str()).collect();
+    searched.insert("");
+    // a folder on the way to a package of the repository is not a namespace of its own
+    let mut leading: HashSet<&str> = HashSet::new();
+    for root in roots {
+        let mut dir = root.dir.as_str();
+        while !dir.is_empty() && leading.insert(dir) {
+            dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+        }
+    }
+    let mut found = BTreeSet::new();
+    for file in files {
+        let mut start = 0_usize;
+        for (end, _) in file.match_indices('/') {
+            let dir = file.get(..start.saturating_sub(1)).unwrap_or("");
+            let name = &file[start..end];
+            let folder = &file[..end];
+            if searched.contains(dir)
+                && is_python_name(name)
+                && !packages.contains(folder)
+                && !leading.contains(folder)
+            {
+                found.insert((dir, name));
+            }
+            start = end + 1;
+        }
+    }
+    found
+}
+
+fn package_at((dir, name): (&str, &str)) -> CodePackage {
+    CodePackage {
+        dir: dir.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// The top-level Python packages among `paths`, namespace folders included.
 #[must_use]
-pub fn python_roots<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<CodePackage> {
-    let packages: BTreeSet<&str> = paths
-        .into_iter()
+pub fn python_roots<'a>(paths: impl IntoIterator<Item = &'a str>) -> PythonRoots {
+    let files: Vec<&str> = paths.into_iter().collect();
+    let packages: BTreeSet<&str> = files
+        .iter()
         .filter_map(|path| path.strip_suffix("/__init__.py"))
         .collect();
-    packages
+    let mut roots: Vec<CodePackage> = packages
         .iter()
         .filter_map(|dir| {
             let (parent, name) = dir.rsplit_once('/').unwrap_or(("", dir));
-            (!packages.contains(parent)).then(|| CodePackage {
-                dir: parent.to_owned(),
-                name: name.to_owned(),
-            })
+            (!packages.contains(parent)).then(|| package_at((parent, name)))
         })
-        .take(PYTHON_ROOTS_MAX)
-        .collect()
-}
-
-/// The part of `path`, without extension, below the root that holds it.
-fn below_root<'p>(root: &CodePackage, path: &'p str) -> Option<&'p str> {
-    let rest = if root.dir.is_empty() {
-        path
-    } else {
-        path.strip_prefix(root.dir.as_str())?.strip_prefix('/')?
-    };
-    let inside = rest == root.name
-        || rest
-            .strip_prefix(root.name.as_str())
-            .is_some_and(|tail| tail.starts_with('/'));
-    inside.then_some(rest)
+        .collect();
+    let namespaces = namespace_roots(&files, &packages, &roots);
+    roots.extend(namespaces.into_iter().map(package_at));
+    roots.truncate(PYTHON_ROOTS_MAX);
+    PythonRoots::new(roots)
 }
 
 /// The module `dotted`, in the package of `root`; roots named alike are told apart by folder.
-fn python_qualified(root: &CodePackage, dotted: &str, roots: &[CodePackage]) -> String {
-    let alike = roots.iter().filter(|other| other.name == root.name).count() > 1;
+fn python_qualified(root: &CodePackage, dotted: &str, roots: &PythonRoots) -> String {
+    let alike = roots.count_named(&root.name) > 1;
     if alike && !root.dir.is_empty() {
-        format!("{}/{dotted}", root.dir)
+        escape_path_marks(&format!("{}/{dotted}", root.dir))
     } else {
-        dotted.to_owned()
+        escape_path_marks(dotted)
     }
 }
 
 /// The dotted module of a path without extension, counted from the package it lies in.
-fn python_stem(stem: &str, roots: &[CodePackage]) -> String {
-    let held = roots
-        .iter()
-        .filter_map(|root| Some((root, below_root(root, stem)?)))
-        .max_by_key(|(root, _)| root.dir.len());
+fn python_stem(stem: &str, roots: &PythonRoots) -> String {
+    // the deepest root whose folder and name start the stem holds it
+    let mut held = None;
+    let mut start = 0_usize;
+    for end in stem
+        .match_indices('/')
+        .map(|(end, _)| end)
+        .chain([stem.len()])
+    {
+        let dir = stem.get(..start.saturating_sub(1)).unwrap_or("");
+        let name = stem.get(start..end).unwrap_or("");
+        if let Some(root) = roots.named(name).find(|root| root.dir == dir) {
+            held = Some((root, stem.get(start..).unwrap_or("")));
+        }
+        start = end + 1;
+    }
     match held {
         Some((root, rest)) => python_qualified(root, &rest.replace('/', "."), roots),
-        None => stem.replace('/', "."),
+        None => escape_path_marks(&stem.replace('/', ".")),
     }
+}
+
+/// The module of the one root that `parts` spell with the folders in front of it: `lib.pkg.a`.
+fn python_spelled(roots: &PythonRoots, parts: &[&str]) -> Option<String> {
+    let mut found: Option<String> = None;
+    // only the roots that a part names are looked at, and their folders last
+    let names: HashSet<&str> = parts.iter().skip(1).copied().collect();
+    let candidates = names
+        .into_iter()
+        .flat_map(|name| roots.named(name))
+        .filter(|root| !root.dir.is_empty());
+    for root in candidates {
+        let folders: Vec<&str> = root.dir.split('/').collect();
+        for at in 1..parts.len().min(folders.len() + 1) {
+            if parts[at] != root.name || parts[..at] != folders[folders.len() - at..] {
+                continue;
+            }
+            let stored = python_qualified(root, &parts[at..].join("."), roots);
+            match &found {
+                Some(other) if *other != stored => return None,
+                _ => found = Some(stored),
+            }
+        }
+    }
+    found
 }
 
 /// The module an absolute import of the file at `from` names, when the repository holds it.
 #[must_use]
-pub fn python_absolute(from: &str, roots: &[CodePackage], module: &str) -> Option<String> {
-    let first = module.split('.').next()?;
-    let named: Vec<&CodePackage> = roots.iter().filter(|root| root.name == first).collect();
+pub fn python_absolute(from: &str, roots: &PythonRoots, module: &str) -> Option<String> {
+    let parts: Vec<&str> = module.split('.').collect();
+    let first = *parts.first()?;
+    let named: Vec<&CodePackage> = roots.named(first).collect();
     let root = match named.as_slice() {
-        [] => return None,
+        // no root of the name: it may be a folder in front of one; a root of the name wins
+        [] => return python_spelled(roots, &parts),
         [only] => only,
         _ => named
             .iter()
@@ -312,7 +453,7 @@ pub fn python_absolute(from: &str, roots: &[CodePackage], module: &str) -> Optio
 
 /// The module of a Python file: dotted, from its top-level package, else from the root.
 #[must_use]
-pub fn python_module(path: &str, roots: &[CodePackage]) -> String {
+pub fn python_module(path: &str, roots: &PythonRoots) -> String {
     let stem = path.strip_suffix(".py").unwrap_or(path);
     python_stem(stem.strip_suffix("/__init__").unwrap_or(stem), roots)
 }
@@ -321,7 +462,7 @@ pub fn python_module(path: &str, roots: &[CodePackage]) -> String {
 #[must_use]
 pub fn python_import(
     from: &str,
-    roots: &[CodePackage],
+    roots: &PythonRoots,
     level: usize,
     module: &str,
 ) -> Option<String> {
@@ -544,14 +685,186 @@ mod tests {
             "scripts/run.py",
         ];
         assert_eq!(
-            python_roots(paths),
+            python_roots(paths).as_slice(),
             vec![
                 root("services/api", "common"),
                 root("src", "acme"),
                 root("", "tools"),
-            ]
+                root("", "scripts"),
+                root("", "tests"),
+            ],
+            "folders without an init file come after the packages"
         );
-        assert_eq!(python_roots(Vec::new()), Vec::new());
+        assert_eq!(python_roots(Vec::new()).as_slice(), Vec::new());
+    }
+
+    #[test]
+    fn a_folder_without_an_init_file_is_a_namespace_package_below_a_root_or_the_repository() {
+        let paths = [
+            "src/acme/__init__.py",
+            "src/acme/billing/invoice.py",
+            "src/ns/sub/mod.py",
+            "src/ns/top.py",
+            "src/loose.py",
+            "lib/util/helpers.py",
+            "lib/util/deep/more.py",
+            "my-app/run.py",
+            "tools/__init__.py",
+            "tools/inner/x.py",
+            "other/nested/pkg/__init__.py",
+            "other/nested/pkg/y.py",
+            "a b/c.py",
+            "run.py",
+        ];
+        assert_eq!(
+            python_roots(paths).as_slice(),
+            vec![
+                root("other/nested", "pkg"),
+                root("src", "acme"),
+                root("", "tools"),
+                root("", "lib"),
+                root("src", "ns"),
+            ],
+            "a folder with a package inside, a name no import can write and a folder inside a package are none"
+        );
+    }
+
+    #[test]
+    fn the_folders_in_front_of_a_package_are_no_part_of_its_name() {
+        let roots = |paths: &[&str]| python_roots(paths.iter().copied());
+        assert_eq!(
+            roots(&[
+                "acme/billing/__init__.py",
+                "acme/shared/__init__.py",
+                "app/main.py"
+            ])
+            .as_slice(),
+            vec![
+                root("acme", "billing"),
+                root("acme", "shared"),
+                root("", "app")
+            ],
+            "a folder holding packages is no package, whatever it is called"
+        );
+        let with_lib = roots(&["lib/util/helpers.py", "lib/pkg/__init__.py"]);
+        assert_eq!(
+            with_lib.as_slice(),
+            vec![root("lib", "pkg"), root("lib", "util")],
+            "a package next to a namespace folder changes nothing for it"
+        );
+        assert_eq!(
+            python_module("lib/util/helpers.py", &with_lib),
+            "util.helpers"
+        );
+    }
+
+    #[test]
+    fn an_import_may_spell_the_folders_in_front_of_a_package() {
+        let roots = |paths: &[&str]| python_roots(paths.iter().copied());
+        let absolute =
+            |roots: &PythonRoots, module: &str| python_absolute("app/main.py", roots, module);
+        let classic = roots(&["acme/billing/__init__.py", "acme/billing/x.py"]);
+        assert_eq!(python_module("acme/billing/x.py", &classic), "billing.x");
+        assert_eq!(
+            absolute(&classic, "billing.x"),
+            Some("billing.x".to_owned())
+        );
+        assert_eq!(
+            absolute(&classic, "acme.billing.x"),
+            Some("billing.x".to_owned()),
+            "the folder in front of a package, as an import may write it"
+        );
+        assert_eq!(
+            absolute(&classic, "acme.billing"),
+            Some("billing".to_owned())
+        );
+        assert_eq!(absolute(&classic, "acme"), None, "a folder is no module");
+        assert_eq!(absolute(&classic, "other.billing.x"), None);
+        let lib = roots(&["lib/mypkg/__init__.py", "lib/mypkg/a.py"]);
+        assert_eq!(absolute(&lib, "mypkg.b"), Some("mypkg.b".to_owned()));
+        assert_eq!(absolute(&lib, "lib.mypkg.b"), Some("mypkg.b".to_owned()));
+        let company = roots(&["src/company/product/__init__.py"]);
+        assert_eq!(
+            absolute(&company, "company.product"),
+            Some("product".to_owned())
+        );
+        assert_eq!(
+            absolute(&company, "src.company.product"),
+            Some("product".to_owned())
+        );
+        assert_eq!(
+            absolute(&company, "product.x"),
+            Some("product.x".to_owned())
+        );
+        assert_eq!(
+            absolute(&company, "src.product"),
+            None,
+            "the folders must be the ones in front of the package"
+        );
+    }
+
+    #[test]
+    fn a_spelling_that_two_packages_fit_names_neither_and_a_root_name_wins() {
+        let two = python_roots(["lib/mypkg/__init__.py", "other/lib/mypkg/__init__.py"]);
+        assert_eq!(python_absolute("app/main.py", &two, "lib.mypkg.b"), None);
+        let both = PythonRoots::new(vec![root("lib", "mypkg"), root("", "lib")]);
+        assert_eq!(
+            python_absolute("app/main.py", &both, "lib.mypkg.b"),
+            Some("lib.mypkg.b".to_owned()),
+            "an import that starts with the name of a root is that root's"
+        );
+    }
+
+    #[test]
+    fn namespace_packages_count_towards_the_limit_after_the_packages() {
+        let files: Vec<String> = (0..PYTHON_ROOTS_MAX + 5)
+            .map(|number| format!("n{number:05}/a.py"))
+            .chain(["z/__init__.py".to_owned()])
+            .collect();
+        let roots = python_roots(files.iter().map(String::as_str));
+        assert_eq!(roots.len(), PYTHON_ROOTS_MAX);
+        assert_eq!(
+            roots[0],
+            root("", "z"),
+            "a package is kept before a namespace"
+        );
+    }
+
+    #[test]
+    fn a_name_never_holds_the_characters_a_stored_path_uses() {
+        assert_eq!(escape_path_marks("src/a|b/c"), "src/a%7Cb/c");
+        assert_eq!(escape_path_marks("|x/y"), "%7Cx/y");
+        assert_eq!(escape_path_marks("~x/y"), "%7Ex/y");
+        assert_eq!(
+            escape_path_marks("x/~y"),
+            "x/~y",
+            "a tilde inside is no mark"
+        );
+        assert_eq!(escape_path_marks("100%/y"), "100%25/y");
+        assert_eq!(escape_path_marks("x::y/z"), "x%3A%3Ay/z");
+        assert_eq!(escape_path_marks("a:b"), "a%3Ab");
+        assert_eq!(
+            escape_path_marks("a%7Cb"),
+            "a%257Cb",
+            "no two names share a code"
+        );
+        assert_eq!(csharp_module("|odd/Thing.cs"), "%7Codd/Thing");
+        let roots = PythonRoots::new(vec![root("|dir", "pkg"), root("a", "pkg")]);
+        assert_eq!(
+            python_module("|dir/pkg/x.py", &roots),
+            "%7Cdir/pkg.x",
+            "the folder of a root named alike"
+        );
+        let none = PythonRoots::default();
+        assert_eq!(python_module("|odd/x.py", &none), "%7Codd.x");
+        assert_eq!(
+            python_import("|odd/x.py", &none, 1, "y"),
+            Some("%7Codd.y".to_owned())
+        );
+        assert_eq!(
+            python_absolute("|dir/pkg/x.py", &roots, "pkg.y"),
+            Some("%7Cdir/pkg.y".to_owned())
+        );
     }
 
     #[test]
@@ -568,11 +881,11 @@ mod tests {
 
     #[test]
     fn python_files_are_dotted_modules_below_their_package() {
-        let roots = [
+        let roots = PythonRoots::new(vec![
             root("src", "acme"),
             root("", "tools"),
             root("services/api", "common"),
-        ];
+        ]);
         let module = |path: &str| python_module(path, &roots);
         assert_eq!(
             module("src/acme/billing/invoice.py"),
@@ -590,7 +903,7 @@ mod tests {
 
     #[test]
     fn relative_python_imports_climb_one_package_per_extra_dot() {
-        let roots = [root("src", "acme")];
+        let roots = PythonRoots::new(vec![root("src", "acme")]);
         let from = "src/acme/billing/invoice.py";
         let import = |level: usize, module: &str| python_import(from, &roots, level, module);
         assert_eq!(import(1, ""), Some("acme.billing".to_owned()));
@@ -608,15 +921,15 @@ mod tests {
         );
     }
 
-    fn services() -> Vec<CodePackage> {
-        vec![
+    fn services() -> PythonRoots {
+        PythonRoots::new(vec![
             root("services/a", "app"),
             root("services/b", "app"),
             root("services/a", "tests"),
             root("services/b", "tests"),
             root("", "tools"),
             root("lib", "shared"),
-        ]
+        ])
     }
 
     #[test]
