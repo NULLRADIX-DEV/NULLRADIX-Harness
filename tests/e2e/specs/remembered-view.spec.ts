@@ -137,6 +137,14 @@ async function firstVisible(column: Locator): Promise<string | null> {
   return null;
 }
 
+// How far the head of the column covers the top of the card with this key, in pixels.
+async function coveredByHead(column: Locator, key: string): Promise<number> {
+  const head = await column.locator('.column-head').boundingBox();
+  const card = await column.locator(`[data-key="${key}"]`).boundingBox();
+  if (!head || !card) throw new Error('the head or the card has no box');
+  return head.y + head.height - card.y;
+}
+
 test('a long column keeps its place after leaving the board and after a reload', async ({
   page,
   daemon,
@@ -171,11 +179,14 @@ test('a long column keeps its place after leaving the board and after a reload',
   await expect(backlog.locator(`[data-key="${anchor}"]`)).toBeVisible();
   await expect(first).toHaveCount(0);
   expect(await firstVisible(backlog)).toBe(anchor);
+  expect(Math.abs(await coveredByHead(backlog, anchor))).toBeLessThanOrEqual(1);
 
   await page.reload();
   await expect(
     page.getByRole('region', { name: 'Backlog' }).locator(`[data-key="${anchor}"]`),
   ).toBeVisible();
   await expect(first).toHaveCount(0);
-  expect(await firstVisible(page.getByRole('region', { name: 'Backlog' }))).toBe(anchor);
+  const reloaded = page.getByRole('region', { name: 'Backlog' });
+  expect(await firstVisible(reloaded)).toBe(anchor);
+  expect(Math.abs(await coveredByHead(reloaded, anchor))).toBeLessThanOrEqual(1);
 });

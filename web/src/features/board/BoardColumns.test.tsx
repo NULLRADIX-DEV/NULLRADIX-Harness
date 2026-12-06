@@ -346,6 +346,8 @@ describe('BoardColumns', () => {
 
 describe('BoardColumns scroll', () => {
   const HEAD = 40;
+  // the height jsdom reports for the column head; a test may raise it
+  let headHeight = HEAD;
   const PLANNED = { status: 'planned', column: 'planned' } as const;
 
   function store(boardId: string, scroll: unknown) {
@@ -372,6 +374,7 @@ describe('BoardColumns scroll', () => {
 
   // jsdom lays nothing out: a card sits at its place in the list below a 40 px head
   beforeEach(() => {
+    headHeight = HEAD;
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
       this: HTMLElement,
     ) {
@@ -386,16 +389,21 @@ describe('BoardColumns scroll', () => {
       this: HTMLElement,
     ) {
       if (this.classList.contains('db-card')) return CARD_HEIGHT;
-      return this.classList.contains('column-head') ? HEAD : 0;
+      return this.classList.contains('column-head') ? headHeight : 0;
     });
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: Element,
     ) {
-      if (this.classList.contains('column-head')) return new DOMRect(0, 0, 300, HEAD);
+      if (this.classList.contains('column-head')) return new DOMRect(0, 0, 300, headHeight);
       const at = this.getAttribute('aria-posinset');
       if (at === null) return new DOMRect();
       const scrolled = this.closest('.db-column')?.scrollTop ?? 0;
-      return new DOMRect(0, HEAD + (Number(at) - 1) * CARD_HEIGHT - scrolled, 300, CARD_HEIGHT);
+      return new DOMRect(
+        0,
+        headHeight + (Number(at) - 1) * CARD_HEIGHT - scrolled,
+        300,
+        CARD_HEIGHT,
+      );
     });
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
       configurable: true,
@@ -423,7 +431,26 @@ describe('BoardColumns scroll', () => {
       expect(await within(planned).findByText('Ticket 150')).toBeInTheDocument();
       // the card is at index 149; unmeasured cards count as 112 px until they are in view
       expect(planned.scrollTop).toBeGreaterThan(CARD_HEIGHT * 140);
+      expect(planned.scrollTop).toBeGreaterThan(CARD_HEIGHT * 140);
       expect(planned.scrollTop).toBeLessThan(CARD_HEIGHT * 170);
+    });
+
+    it('keeps the stored card of a long column below a taller head', async () => {
+      const total = WINDOWED_FROM * 5;
+      async function restoredTop(): Promise<number> {
+        store(BOARD_ID, { left: 0, columns: { planned: { key: key(150), top: 14_900 } } });
+        boardServer({ entries: many(total, PLANNED) });
+        const view = renderApp('/board');
+        const planned = await column('Planned');
+        await within(planned).findByText('Ticket 150');
+        const top = planned.scrollTop;
+        view.unmount();
+        return top;
+      }
+      const low = await restoredTop();
+      headHeight = HEAD + 50;
+      // the card stops 50 px earlier, so it still starts right below the taller head
+      expect(await restoredTop()).toBe(low - 50);
     });
 
     it('puts the stored card of a short column right below the head', async () => {
