@@ -43,6 +43,13 @@ import {
   columnWidthsSetting,
   withWidth,
 } from './columnWidths';
+import {
+  anchorOf,
+  saveColumnScroll,
+  saveRowScroll,
+  scrollColumn,
+  type ColumnScroll,
+} from './boardScroll';
 import { dragStore } from './dragStore';
 import { useFoldedColumns } from './foldedColumns';
 import { holdOf, holdingRun } from './hold';
@@ -56,6 +63,7 @@ import { DragGhost } from './DragGhost';
 import { useAutoLabels } from './useAutoLabels';
 import type { AutoLabels } from '../tickets/autoLabel';
 import { useDensity } from './density';
+import { useScrollRestore } from './useScrollRestore';
 import { cardEdit, labelEdit } from './editStore';
 
 export const WAITING_HINT =
@@ -164,7 +172,14 @@ function WindowedCards({
   edit,
   autoLabels,
   scroller,
-}: CardsProps & { scroller: HTMLElement }) {
+  anchor,
+  onRestored,
+}: CardsProps & {
+  scroller: HTMLElement;
+  // the index of the card a restore brings to the top, once the list is measured
+  anchor: number | null;
+  onRestored: () => void;
+}) {
   const list = useRef<HTMLDivElement>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   // the card opened last stays after its panel closes, so the panel can hand focus back to it
@@ -172,6 +187,8 @@ function WindowedCards({
   if (openKey !== null && openKey !== lastOpen) setLastOpen(openKey);
   const [offset, setOffset] = useState(0);
   const [gap, setGap] = useState(0);
+  // null until measured
+  const [head, setHead] = useState<number | null>(null);
   // the head scrolls with the column, so the list starts below it; the gap is the column's
   useLayoutEffect(() => {
     const node = list.current;
@@ -180,6 +197,7 @@ function WindowedCards({
       node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop,
     );
     setGap(Number.parseFloat(getComputedStyle(node).rowGap) || 0);
+    setHead(scroller.querySelector<HTMLElement>('.column-head')?.offsetHeight ?? 0);
   }, [scroller]);
   const kept = useMemo(
     () =>
@@ -201,6 +219,7 @@ function WindowedCards({
     gap,
     overscan: 6,
     scrollMargin: offset,
+    scrollPaddingStart: head ?? 0,
     getItemKey: (index) => cards[index]?.key ?? index,
     rangeExtractor: extract,
   });
@@ -209,6 +228,12 @@ function WindowedCards({
   useLayoutEffect(() => {
     virtualizer.measure();
   }, [density, virtualizer]);
+  // a restore brings its card right below the head once the offset and the head are known
+  useLayoutEffect(() => {
+    if (anchor === null || head === null) return;
+    virtualizer.scrollToIndex(anchor, { align: 'start', behavior: 'instant' });
+    onRestored();
+  }, [anchor, head, virtualizer, onRestored]);
   function onFocus(event: FocusEvent<HTMLDivElement>) {
     const item = (event.target as HTMLElement).closest<HTMLElement>('[data-key]');
     setFocusKey(item?.dataset['key'] ?? null);
@@ -266,6 +291,8 @@ function BoardColumn({
   width,
   onLive,
   onResize,
+  restore,
+  onRestored,
   openKey,
   onOpen,
   work,
@@ -289,6 +316,9 @@ function BoardColumn({
   width: number | null;
   onLive: (px: number | null) => void;
   onResize: (px: number | null) => void;
+  // where the board was left in this column, until it is brought back
+  restore: ColumnScroll | null;
+  onRestored: (column: Column) => void;
   openKey: string | null;
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
@@ -324,6 +354,25 @@ function BoardColumn({
   const name = COLUMN_LABELS[column];
   const label = `${name}, ${String(cards.length)} ${cards.length === 1 ? 'ticket' : 'tickets'}`;
   const shown = !folded || cards.length === 0;
+  const anchor = restore === null ? -1 : cards.findIndex((card) => card.key === restore.key);
+  // a long column brings its card back through the virtualizer, which knows where it sits
+  const listed = shown && anchor >= 0 && cards.length > WINDOWED_FROM;
+  useLayoutEffect(() => {
+    if (restore === null || scroller === null || listed) return;
+    if (shown && cards.length > 0) scrollColumn(scroller, restore);
+    onRestored(column);
+  }, [restore, scroller, listed, shown, cards.length, column, onRestored]);
+  // a scrolled column keeps its place; scrollend comes once the scrolling has stopped
+  useEffect(() => {
+    if (scroller === null) return;
+    const save = () => {
+      saveColumnScroll(board.id, column, { key: anchorOf(scroller), top: scroller.scrollTop });
+    };
+    scroller.addEventListener('scrollend', save);
+    return () => {
+      scroller.removeEventListener('scrollend', save);
+    };
+  }, [scroller, board.id, column]);
   // the drop look is written to the element, so a drag re-renders no card
   useEffect(() => {
     const zone = zoneRef.current;
@@ -448,6 +497,10 @@ function BoardColumn({
                 edit={edit}
                 autoLabels={autoLabels}
                 scroller={scroller}
+                anchor={listed ? anchor : null}
+                onRestored={() => {
+                  onRestored(column);
+                }}
               />
             )
           ) : (
@@ -512,6 +565,7 @@ export function BoardColumns({
   const edit = useCardEdit(board.id);
   const autoLabels = useAutoLabels();
   const density = useDensity();
+  const [restores, restored] = useScrollRestore(board.id, status === 'success' ? boardNode : null);
   const widths = columnWidthsSetting.use();
   const template = useMemo(
     () => ({ '--db-columns-template': columnTemplate(widths) }) as CSSProperties,
@@ -610,6 +664,17 @@ export function BoardColumns({
     drop,
     heldBy: (key) => holdOf(shownWork.get(key)),
   });
+  // the row keeps its place too
+  useEffect(() => {
+    if (boardNode === null) return;
+    const save = () => {
+      saveRowScroll(board.id, boardNode.scrollLeft);
+    };
+    boardNode.addEventListener('scrollend', save);
+    return () => {
+      boardNode.removeEventListener('scrollend', save);
+    };
+  }, [boardNode, board.id]);
   useEffect(() => {
     if (data) selection.retain(new Set(data.map((card) => card.key)));
   }, [data]);
@@ -736,6 +801,8 @@ export function BoardColumns({
           onResize={(px) => {
             columnWidthsSetting.set(withWidth(widths, column, px));
           }}
+          restore={restores[column] ?? null}
+          onRestored={restored}
           openKey={openKey}
           onOpen={onOpen}
           work={shownWork}

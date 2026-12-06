@@ -115,3 +115,67 @@ test('a narrow window hides the column handle and shows every column one screen 
   );
   expect(Math.abs((await width(backlog)) - 600 * 0.85)).toBeLessThanOrEqual(2);
 });
+
+// The key the board stored for the Backlog column, or null.
+async function storedAnchor(page: Page, boardId: string): Promise<string | null> {
+  const { origins } = await page.context().storageState();
+  const name = `nullradix-board-scroll-${boardId}`;
+  const raw = origins.flatMap((origin) => origin.localStorage).find((item) => item.name === name);
+  if (raw === undefined) return null;
+  const record = JSON.parse(raw.value) as { columns: { backlog?: { key: string | null } } };
+  return record.columns.backlog?.key ?? null;
+}
+
+// The key of the first card that reaches below the sticky head of the column.
+async function firstVisible(column: Locator): Promise<string | null> {
+  const head = await column.locator('.column-head').boundingBox();
+  if (!head) return null;
+  for (const card of await column.locator('[data-key]').all()) {
+    const box = await card.boundingBox();
+    if (box && box.y + box.height > head.y + head.height) return card.getAttribute('data-key');
+  }
+  return null;
+}
+
+test('a long column keeps its place after leaving the board and after a reload', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 800 });
+  const seed = await seedProject(daemon);
+  const tickets = `/api/v1/projects/${seed.projectId}/boards/${seed.boardId}/tickets`;
+  for (let at = 1; at <= 60; at += 1) {
+    await daemon.api('POST', tickets, { title: `Long ${String(at)}`, needsPlanning: false });
+  }
+  await page.goto('/board');
+
+  const backlog = page.getByRole('region', { name: 'Backlog' });
+  const first = backlog.getByRole('button', { name: /Long 1$/ });
+  await expect(first).toBeVisible();
+  await backlog.hover();
+  await page.mouse.wheel(0, 2400);
+  await expect(first).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const stored = await storedAnchor(page, seed.boardId);
+      return stored !== null && stored === (await firstVisible(backlog));
+    })
+    .toBe(true);
+  const anchor = await firstVisible(backlog);
+  if (anchor === null) throw new Error('no card is in view');
+
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+  await navigation.getByRole('link', { name: 'Dashboard' }).click();
+  await expect(backlog).toHaveCount(0);
+  await navigation.getByRole('link', { name: 'Board', exact: true }).click();
+  await expect(backlog.locator(`[data-key="${anchor}"]`)).toBeVisible();
+  await expect(first).toHaveCount(0);
+  expect(await firstVisible(backlog)).toBe(anchor);
+
+  await page.reload();
+  await expect(
+    page.getByRole('region', { name: 'Backlog' }).locator(`[data-key="${anchor}"]`),
+  ).toBeVisible();
+  await expect(first).toHaveCount(0);
+  expect(await firstVisible(page.getByRole('region', { name: 'Backlog' }))).toBe(anchor);
+});
