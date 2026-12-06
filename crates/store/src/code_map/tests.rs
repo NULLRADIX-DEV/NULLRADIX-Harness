@@ -997,7 +997,7 @@ async fn mapped() -> (Store, CodeIndexId) {
 
 mod views {
     use nullradix_app::code_query::CodeViewRepository;
-    use nullradix_domain::{EdgeEnd, EntryKind, ModuleLink, SymbolLookup};
+    use nullradix_domain::{EdgeEnd, EntryKind, ModuleLink, ModuleLinks, SymbolLookup};
 
     use super::*;
 
@@ -1417,18 +1417,23 @@ mod views {
         let links = store.module_links(index, &folders, 8).await.unwrap();
         // calls from src/api into src/app and from src/app into its store; the rest lead nowhere
         assert_eq!(
-            links,
+            links.links,
             vec![
                 link("src/api", "src/app", 2),
                 link("src/app", "src/app/store", 1)
             ]
         );
-        assert!(store.module_links(index, &[], 8).await.unwrap().is_empty());
+        assert_eq!(links.left_out, 0);
+        assert_eq!(
+            store.module_links(index, &[], 8).await.unwrap(),
+            ModuleLinks::default()
+        );
         assert!(
             store
                 .module_links(index, &["src/app/store".to_owned()], 8)
                 .await
                 .unwrap()
+                .links
                 .is_empty()
         );
     }
@@ -1470,7 +1475,7 @@ mod views {
             .module_links(index, &["src/api".to_owned()], 8)
             .await
             .unwrap();
-        assert_eq!(links, vec![link("src/api", "src/app", 2)]);
+        assert_eq!(links.links, vec![link("src/api", "src/app", 2)]);
     }
 
     #[tokio::test]
@@ -1495,14 +1500,95 @@ mod views {
         let folders = vec!["src/api".to_owned()];
         let both = store.module_links(index, &folders, 8).await.unwrap();
         assert_eq!(
-            both,
+            both.links,
             vec![
                 link("src/api", "src/app", 2),
                 link("src/api", "src/app/store", 1)
             ]
         );
+        assert_eq!(both.left_out, 0);
         let top = store.module_links(index, &folders, 1).await.unwrap();
-        assert_eq!(top, vec![link("src/api", "src/app", 2)]);
+        assert_eq!(top.links, vec![link("src/api", "src/app", 2)]);
+        // the one link beyond the limit is counted
+        assert_eq!(top.left_out, 1);
+    }
+
+    /// A file `dir/stem.rs` whose `go` calls the `go` of `f.rs` in each folder of `calls`.
+    fn caller(dir: &str, stem: &str, calls: &[&str]) -> nullradix_domain::IndexedFile {
+        file(
+            &format!("{dir}/{stem}.rs"),
+            vec![
+                placed(
+                    SymbolKind::Module,
+                    stem,
+                    &format!("app::{dir}::{stem}"),
+                    None,
+                    (1, 90),
+                ),
+                placed(
+                    SymbolKind::Function,
+                    "go",
+                    &format!("app::{dir}::{stem}::go"),
+                    Some(0),
+                    (2, 89),
+                ),
+            ],
+            calls
+                .iter()
+                .zip(10_u32..)
+                .map(|(target, line)| call(1, "go", Some(&format!("app::{target}::f::go")), line))
+                .collect(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_folder_read_ranks_only_the_links_into_the_folders_it_returns() {
+        let (store, index) = mapped().await;
+        // b0 refers to zz three times, to b1 twice and to b2 once; zz is not among the first four
+        let files = [
+            caller("b0", "f", &["zz", "zz", "zz", "b1", "b1", "b2"]),
+            caller("b1", "f", &[]),
+            // a second file of b1 calls into the first one: no link from a folder to itself
+            caller("b1", "g", &["b1", "b1", "b1"]),
+            caller("b2", "f", &[]),
+            caller("zz", "f", &[]),
+        ];
+        store.replace_files(index, &[], &files).await.unwrap();
+        resolve(&store, index).await;
+        let read = store.folder_read(index, 4, 1).await.unwrap();
+        let shown: Vec<&str> = read.counts.iter().map(|c| c.folder.as_str()).collect();
+        assert_eq!(shown, [".", "b0", "b1", "b2"]);
+        assert_eq!(read.total, 10);
+        // zz would take the one place per folder; the links into the shown folders rank without it
+        assert_eq!(read.links.links, vec![link("b0", "b1", 2)]);
+        // b2 is the one link left out; the one into zz is not counted
+        assert_eq!(read.links.left_out, 1);
+        let wide = store.folder_read(index, 5, 8).await.unwrap();
+        assert_eq!(
+            wide.links.links,
+            vec![link("b0", "b1", 2), link("b0", "b2", 1)]
+        );
+        assert_eq!(wide.links.left_out, 0);
+    }
+
+    #[tokio::test]
+    async fn a_folder_read_counts_the_folders_it_did_not_return() {
+        let (store, index) = mapped().await;
+        let read = store.folder_read(index, 2, 8).await.unwrap();
+        let shown: Vec<&str> = read.counts.iter().map(|c| c.folder.as_str()).collect();
+        assert_eq!(shown, [".", "src-extra"]);
+        assert_eq!(read.total, 6);
+        assert_eq!(read.links, ModuleLinks::default());
+        let whole = store.folder_read(index, 2000, 8).await.unwrap();
+        assert_eq!(whole.counts.len(), 6);
+        assert_eq!(whole.total, 6);
+        assert_eq!(
+            whole.links.links,
+            vec![
+                link("src/api", "src/app", 2),
+                link("src/app", "src/app/store", 1)
+            ]
+        );
     }
 
     #[tokio::test]

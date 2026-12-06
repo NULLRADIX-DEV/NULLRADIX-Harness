@@ -1,48 +1,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { boardServer, entry, ticket } from '../../test/boardServer';
+import { card, key, region, runOn, select, setupBoard as setup } from '../../test/boardView';
 import { json, problem } from '../../test/fakeApi';
-import { renderApp } from '../../test/renderApp';
-import { dispatchRun } from '../../test/runFixtures';
-import type { Ticket } from '../tickets/queries';
-
-function key(number: number): string {
-  return `ARC-${String(number).padStart(4, '0')}`;
-}
-
-async function setup(
-  overrides: Record<number, Partial<Ticket>> = {},
-  count = 3,
-  prepare: (server: ReturnType<typeof boardServer>) => void = () => undefined,
-) {
-  const entries = Array.from({ length: count }, (_, at) =>
-    entry(ticket({ number: at + 1, title: `Card ${String(at + 1)}`, ...overrides[at + 1] })),
-  );
-  const server = boardServer({ entries });
-  prepare(server);
-  renderApp('/board');
-  await screen.findByText('Card 1');
-  return server;
-}
-
-function card(title: string) {
-  const found = screen.getByText(title).closest<HTMLElement>('article');
-  if (found === null) throw new Error('no card');
-  return found;
-}
-
-function region(name: string) {
-  return screen.getByRole('region', { name });
-}
-
-function select(...titles: string[]) {
-  for (const title of titles) {
-    fireEvent.click(within(card(title)).getByRole('button', { name: new RegExp(title) }), {
-      ctrlKey: true,
-    });
-  }
-}
 
 async function chooseMove(target: string) {
   await userEvent.click(screen.getByRole('button', { name: 'Move to' }));
@@ -219,16 +179,6 @@ describe('bulk actions', () => {
     expect(within(region('Backlog')).getByText('Card 3')).toBeVisible();
   });
 });
-
-function runOn(number: number) {
-  const base = dispatchRun();
-  return dispatchRun({
-    status: 'running',
-    finishedAt: null,
-    label: `${key(number)} work`,
-    ...(base.dispatch ? { dispatch: { ...base.dispatch, subjectKey: key(number) } } : {}),
-  });
-}
 
 function transfer() {
   return { dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } };

@@ -537,6 +537,7 @@ fn parsed_within(
         source: code.as_bytes(),
         packages: &[],
         python_roots: &[],
+        workspace: &nullradix_domain::CodeWorkspace::default(),
     })
 }
 
@@ -579,6 +580,7 @@ fn invalid_utf8_is_read_with_replacement_characters() {
             source: &source,
             packages: &[],
             python_roots: &[],
+            workspace: &nullradix_domain::CodeWorkspace::default(),
         })
         .unwrap();
     assert!(file.symbols.iter().any(|symbol| symbol.name == "Ok"));

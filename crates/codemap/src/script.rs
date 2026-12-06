@@ -2,12 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nullradix_domain::{EdgeKind, ParsedFile, SymbolKind, script_import, script_module};
+use nullradix_domain::{
+    CodeWorkspace, EdgeKind, ParsedFile, SymbolKind, script_import, script_module,
+};
 use tree_sitter::{Node, Tree};
 
 use std::time::Instant;
 
-use crate::common::{ImportTarget, NewSymbol, Next, Sink, Visit, line_at, walk};
+use crate::common::{ImportTarget, NewSymbol, Next, Sink, Visit, children, line_at, walk};
 
 /// What an import binds a local name to.
 enum Imported {
@@ -46,6 +48,7 @@ struct ImportItem {
 struct Extractor<'s> {
     sink: Sink<'s>,
     path: &'s str,
+    workspace: &'s CodeWorkspace,
     module: String,
     bindings: HashMap<String, Binding>,
     declared: HashSet<String>,
@@ -56,6 +59,7 @@ pub(crate) fn extract(
     source: &str,
     tree: &Tree,
     path: &str,
+    workspace: &CodeWorkspace,
     deadline: Instant,
 ) -> Option<ParsedFile> {
     let module = script_module(path);
@@ -63,6 +67,7 @@ pub(crate) fn extract(
     let mut extractor = Extractor {
         sink: Sink::new(source),
         path,
+        workspace,
         module: module.clone(),
         bindings: HashMap::new(),
         declared: HashSet::new(),
@@ -180,8 +185,11 @@ impl<'s> Extractor<'s> {
 
     /// The module a specifier leads to, and whether it is a file of the repository.
     fn module_of(&self, specifier: &str) -> (String, bool) {
-        match script_import(self.path, specifier) {
-            Some(module) => (module, true),
+        if let Some(module) = script_import(self.path, specifier) {
+            return (module, true);
+        }
+        match self.workspace.npm_import(specifier) {
+            Some(module) => (module.to_owned(), true),
             None => (specifier.to_owned(), false),
         }
     }
@@ -754,7 +762,14 @@ impl<'t> Visit<'t> for Extractor<'_> {
 
     fn visit(&mut self, node: Node<'t>, ctx: Ctx, parent: Option<Node<'t>>) -> Next<'t, Ctx> {
         match node.kind() {
-            "comment" | "string" | "template_string" | "regex" => Next::Skip,
+            "comment" | "string" | "regex" => Next::Skip,
+            "template_string" => Next::Nodes(
+                children(node)
+                    .into_iter()
+                    .filter(|part| part.kind() == "template_substitution")
+                    .map(|part| (part, ctx))
+                    .collect(),
+            ),
             "import_statement" => {
                 self.import_edges(node, ctx);
                 Next::Skip

@@ -218,6 +218,43 @@
     }
   },
   {
+    "name": "the folder graph",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/code-map/graph"
+    },
+    "response": {
+      "json": {
+        "cycleEdges": [],
+        "edges": [],
+        "edgesLeftOut": 0,
+        "foldersLeftOut": 0,
+        "map": {
+          "commit": null,
+          "edges": 7,
+          "files": 2,
+          "indexedAt": "<TIME>",
+          "lastError": null,
+          "skipped": 0,
+          "state": "idle",
+          "symbols": 6
+        },
+        "nodes": [
+          {
+            "files": 2,
+            "folder": "src",
+            "symbols": 6
+          }
+        ],
+        "repository": {
+          "id": "<ID-6>",
+          "name": "arches"
+        }
+      },
+      "status": 200
+    }
+  },
+  {
     "name": "a search",
     "request": {
       "method": "GET",

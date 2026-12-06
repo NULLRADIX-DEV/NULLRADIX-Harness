@@ -38,61 +38,11 @@
   font-size: var(--text-lg);
 }
 
-.dep-graph-chips,
-.dep-graph-tools,
-.dep-graph-zoom {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.dep-graph-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-half) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-full);
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-}
-
-.dep-graph-chip.is-quiet {
-  border-style: dashed;
-  color: var(--muted);
-}
-
 .dep-graph-chip-line {
   width: 14px;
   height: 3px;
   border-radius: var(--radius-sm);
   background: var(--graph-critical);
-}
-
-.dep-graph-tools .segmented {
-  display: inline-flex;
-  gap: var(--space-half);
-  padding: var(--space-1);
-  border-radius: var(--radius-md);
-  background: var(--line-soft);
-}
-
-.dep-graph-tools .segmented button {
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-soft);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.dep-graph-tools .segmented button.on {
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 600;
 }
 
 .dep-graph-switch {
@@ -102,183 +52,64 @@
   font-size: var(--text-sm);
 }
 
-.dep-graph-search {
-  width: 160px;
-  height: var(--control-height);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--line-input);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-
-.dep-graph-zoom-value {
-  min-width: 56px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-
-.dep-graph-tools .btn.on {
-  color: var(--accent);
-}
-
-.dep-graph-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  font-size: var(--text-sm);
-  color: var(--text-soft);
-}
-
-.dep-graph-legend ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.dep-graph-legend-title {
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.dep-graph-legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.dep-graph-legend [data-status] .column-dot {
+.graph-legend [data-status] .column-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--node-status);
 }
 
-.dep-graph-legend [class^='legend-']::before {
-  content: '';
-  width: 18px;
-  height: 0;
-  border-top: 2px solid var(--graph-edge);
-}
-
-.dep-graph-legend .legend-critical::before {
+.graph-legend .legend-critical::before {
   border-top: 3px solid var(--graph-critical);
 }
 
-.dep-graph-legend .legend-upstream::before {
-  border-top-color: var(--graph-upstream);
-}
-
-.dep-graph-legend .legend-downstream::before {
-  border-top-color: var(--graph-downstream);
-}
-
-.dep-graph-legend .legend-external::before {
+.graph-legend .legend-external::before {
   border-top-style: dashed;
-}
-
-.dep-graph-legend .legend-cycle::before {
-  border-top: 2px dashed var(--danger);
-}
-
-.dep-graph-state {
-  margin: 0;
-}
-
-.dep-graph-stage {
-  position: relative;
-  flex: 1;
-  min-height: 240px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-alt);
-  cursor: grab;
-  touch-action: none;
-}
-
-.dep-graph-stage:active {
-  cursor: grabbing;
-}
-
-.dep-graph-stage:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.dep-graph {
-  display: block;
 }
 
 /* Status colors as on the board columns */
 .dep-graph [data-status],
-.dep-graph-legend [data-status] {
+.graph-legend [data-status] {
   --node-status: var(--status-backlog);
 }
 
 .dep-graph [data-status='waiting'],
-.dep-graph-legend [data-status='waiting'] {
+.graph-legend [data-status='waiting'] {
   --node-status: var(--status-waiting);
 }
 
 .dep-graph [data-status='in-planning'],
-.dep-graph-legend [data-status='in-planning'] {
+.graph-legend [data-status='in-planning'] {
   --node-status: var(--status-in-planning);
 }
 
 .dep-graph [data-status='planned'],
-.dep-graph-legend [data-status='planned'] {
+.graph-legend [data-status='planned'] {
   --node-status: var(--status-planned);
 }
 
 .dep-graph [data-status='in-progress'],
-.dep-graph-legend [data-status='in-progress'] {
+.graph-legend [data-status='in-progress'] {
   --node-status: var(--status-in-progress);
 }
 
 .dep-graph [data-status='blocked'],
-.dep-graph-legend [data-status='blocked'] {
+.graph-legend [data-status='blocked'] {
   --node-status: var(--status-blocked);
 }
 
 .dep-graph [data-status='done'],
-.dep-graph-legend [data-status='done'] {
+.graph-legend [data-status='done'] {
   --node-status: var(--status-done);
 }
 
 .dep-graph [data-status='not-needed'],
-.dep-graph-legend [data-status='not-needed'] {
+.graph-legend [data-status='not-needed'] {
   --node-status: var(--status-not-needed);
-}
-
-.dep-graph-node {
-  cursor: pointer;
-  outline: none;
-}
-
-.dep-graph-box {
-  fill: var(--surface);
-  stroke: var(--line-strong);
-  stroke-width: 1;
 }
 
 .dep-graph-stripe {
   fill: var(--node-status);
-}
-
-.dep-graph-dot {
-  fill: var(--node-status);
-  stroke: var(--line-strong);
 }
 
 .dep-graph-id {
@@ -310,76 +141,29 @@
   fill: var(--status-done);
 }
 
-.dep-graph-node.is-external .dep-graph-box,
-.dep-graph-dot.is-external {
+.graph-node.is-external .graph-box,
+.graph-dot.is-external {
   stroke-dasharray: 5 4;
 }
 
-.dep-graph-node.is-critical .dep-graph-box,
-.dep-graph-dot.is-critical {
+.graph-node.is-critical .graph-box,
+.graph-dot.is-critical {
   stroke: var(--graph-critical);
   stroke-width: 2;
 }
 
-.dep-graph-node.is-current .dep-graph-box {
+.graph-node.is-current .graph-box {
   stroke: var(--accent);
   stroke-width: 2.5;
 }
 
-.dep-graph-node:focus-visible .dep-graph-box,
-.dep-graph-node.is-hovered .dep-graph-box {
-  stroke: var(--accent);
-  stroke-width: 2.5;
-}
-
-.dep-graph .is-dimmed {
-  opacity: 0.3;
-}
-
-.dep-graph-edge {
-  fill: none;
-  stroke: var(--graph-edge);
-  stroke-width: 1.5;
-}
-
-.dep-graph-arrow {
-  fill: var(--graph-edge);
-}
-
-.dep-graph-edge.is-critical {
+.graph-edge.is-critical {
   stroke: var(--graph-critical);
   stroke-width: 3;
 }
 
-.dep-graph-arrow.is-critical {
+.graph-arrow.is-critical {
   fill: var(--graph-critical);
-}
-
-.dep-graph-edge.is-cycle {
-  stroke: var(--danger);
-  stroke-dasharray: 6 4;
-}
-
-.dep-graph-arrow.is-cycle {
-  fill: var(--danger);
-}
-
-.dep-graph-edge.is-upstream {
-  stroke: var(--graph-upstream);
-  stroke-width: 2.5;
-}
-
-.dep-graph-arrow.is-upstream {
-  fill: var(--graph-upstream);
-}
-
-.dep-graph-edge.is-downstream {
-  stroke: var(--graph-downstream);
-  stroke-width: 2.5;
-}
-
-.dep-graph-arrow.is-downstream {
-  fill: var(--graph-downstream);
 }
 
 /* Picker in the ticket panel */

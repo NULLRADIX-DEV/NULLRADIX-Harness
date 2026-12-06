@@ -4,6 +4,8 @@ import type {
   CodeDependency,
   CodeDeps,
   CodeEntry,
+  CodeGraph,
+  CodeGraphNode,
   CodeIndex,
   CodeModule,
   CodeOutline,
@@ -17,6 +19,7 @@ export const OTHER_REPO = { id: '0190a0b0-0000-7000-8000-0000000000b2', name: 'b
 const BASE = `/api/v1/projects/${PROJECT_ID}/code-map`;
 export const STATE_ROUTE = `GET ${BASE}`;
 export const MODULES_ROUTE = `GET ${BASE}/modules`;
+export const GRAPH_ROUTE = `GET ${BASE}/graph`;
 export const SYMBOLS_ROUTE = `GET ${BASE}/symbols`;
 export const OUTLINE_ROUTE = `GET ${BASE}/outline`;
 export const DEPS_ROUTE = `GET ${BASE}/dependencies`;
@@ -66,6 +69,24 @@ export function symbol(overrides: Partial<CodeSymbol> = {}): CodeSymbol {
 
 export function module(overrides: Partial<CodeModule> = {}): CodeModule {
   return { folder: 'src', files: 3, symbols: 12, dependsOn: [], ...overrides };
+}
+
+export function graphNode(overrides: Partial<CodeGraphNode> = {}): CodeGraphNode {
+  return { folder: 'src', files: 3, symbols: 12, ...overrides };
+}
+
+// The folder graph of the repository: nodes and edges are given, the rest is empty.
+export function graph(overrides: Partial<CodeGraph> = {}): CodeGraph {
+  return {
+    repository: REPO,
+    map: index(),
+    nodes: [graphNode()],
+    edges: [],
+    cycleEdges: [],
+    foldersLeftOut: 0,
+    edgesLeftOut: 0,
+    ...overrides,
+  };
 }
 
 export function dependency(overrides: Partial<CodeDependency> = {}): CodeDependency {
@@ -127,6 +148,7 @@ export function codeMapServer(routes: Record<string, Handler> = {}) {
   return memoryServer({
     [STATE_ROUTE]: () => mapOf(),
     [MODULES_ROUTE]: () => answer({ modules: [module()], more: false, next: null }),
+    [GRAPH_ROUTE]: () => json(200, graph()),
     [SYMBOLS_ROUTE]: () => answer({ symbols: [], more: false }),
     [OUTLINE_ROUTE]: () => answer({ outline: folderOutline([]) }),
     [DEPS_ROUTE]: () => answer({ result: deps() }),

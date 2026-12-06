@@ -9,15 +9,13 @@ import {
 import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
-import { useToast } from '../../shared/ui/Toast';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
 import type { ActiveWork } from '../runs/activeWork';
 import { RunningRow } from '../runs/RunningRow';
 import { waitsForReview } from '../review/reason';
 import { isAuto, type AutoLabels } from '../tickets/autoLabel';
 import { PRIORITY_LABELS } from '../tickets/labels';
-import type { Column, Priority, TicketCard as Card } from '../tickets/queries';
-import { stepTarget } from './dragRules';
+import type { Priority, TicketCard as Card } from '../tickets/queries';
 import { holdOf, holdingRun } from './hold';
 import { dragStore } from './dragStore';
 import { AutoIcon, CheckIcon } from '../../shared/ui/icons';
@@ -111,7 +109,7 @@ export function TicketCard({
   onOpen,
   work,
   fresh = false,
-  onMove,
+  onStep,
   onPick,
   groupOf,
   edit,
@@ -120,7 +118,7 @@ export function TicketCard({
 }: {
   ticket: Card;
   onOpen: (key: string) => void;
-  onMove?: ((card: Card, target: Column) => void) | undefined;
+  onStep?: ((card: Card, direction: 1 | -1) => void) | undefined;
   onPick?: ((card: Card, mode: 'toggle' | 'range') => void) | undefined;
   groupOf?: ((card: Card) => readonly Card[]) | undefined;
   edit?: CardEdit | undefined;
@@ -135,12 +133,11 @@ export function TicketCard({
   const compact = useDensity() === 'compact';
   const openRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
-  const toast = useToast();
   const status = leadingStatus(ticket);
   const auto = autoLabels != null && isAuto(ticket.labels, autoLabels);
   // A run under way holds the ticket, so the board does not move it; a session does not.
   const held = holdOf(work);
-  const move = held === undefined ? onMove : undefined;
+  const drag = held === undefined && onStep !== undefined;
   const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
   const hasFooter =
     ticket.priority !== 'normal' ||
@@ -188,15 +185,10 @@ export function TicketCard({
       cardEdit.start(ticket.key);
       return;
     }
-    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !onMove) return;
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !onStep) return;
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
-    if (held) {
-      toast({ message: holdingRun(held, ticket.key) });
-      return;
-    }
-    const target = stepTarget(ticket, event.key === 'ArrowRight' ? 1 : -1);
-    if (target !== null) onMove(ticket, target);
+    onStep(ticket, event.key === 'ArrowRight' ? 1 : -1);
   }
   function onOpenClick(event: MouseEvent<HTMLElement>) {
     const mode = event.ctrlKey || event.metaKey ? 'toggle' : event.shiftKey ? 'range' : null;
@@ -283,10 +275,10 @@ export function TicketCard({
       as="article"
       data-selected={selected ? 'true' : undefined}
       aria-roledescription={held ? 'card' : 'draggable card'}
-      draggable={move !== undefined && !editing}
-      onDragStart={move ? onDragStart : undefined}
-      onDragEnd={move ? onDragEnd : undefined}
-      onKeyDown={onMove || edit ? onKeyDown : undefined}
+      draggable={drag && !editing}
+      onDragStart={drag ? onDragStart : undefined}
+      onDragEnd={drag ? onDragEnd : undefined}
+      onKeyDown={onStep || edit ? onKeyDown : undefined}
       className={[
         'card db-card',
         ticket.waiting && 'is-waiting',
