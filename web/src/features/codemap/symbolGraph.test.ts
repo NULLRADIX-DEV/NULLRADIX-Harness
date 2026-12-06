@@ -23,7 +23,7 @@ describe('symbolGraph', () => {
       deps({
         symbol: asked,
         dependencies: [
-          // run uses the asked symbol, which uses helper by its name alone
+          // run uses the asked symbol; the asked symbol uses helper by its name alone
           dependency({ from: run, to: asked }),
           dependency({ from: asked, to: helper, resolution: 'by-name', proven: false }),
         ],

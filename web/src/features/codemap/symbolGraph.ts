@@ -12,7 +12,7 @@ export interface SymbolNode {
   site: CodeSite;
   // the symbol the references were asked for
   asked: boolean;
-  // an all-exact path from the asked symbol reaches it
+  // an all-exact path joins it to the asked symbol
   proven: boolean;
 }
 
