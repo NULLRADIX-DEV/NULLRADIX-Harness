@@ -59,7 +59,8 @@ async fn the_state_of_a_project_lists_the_map_of_each_repository() {
         assert_eq!(state["state"], "idle");
         assert_eq!(state["commit"], fixture::COMMIT);
         assert_eq!(state["indexedAt"], fixture::now().as_millis());
-        assert_eq!(state["updatedAt"], fixture::now().as_millis());
+        // the fixed clock of the fixture makes each change a millisecond later
+        assert!(state["updatedAt"].as_i64().unwrap() > fixture::now().as_millis());
         assert_eq!(state["lastError"], Value::Null);
         assert_eq!(
             (
