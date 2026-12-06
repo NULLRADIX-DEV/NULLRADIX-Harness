@@ -51,6 +51,8 @@ import { selection, useClearSelectionOn } from './selectionStore';
 import { useBulk } from './useBulk';
 import { useCardEdit, type CardEdit } from './useCardEdit';
 import { useCardMove } from './useCardMove';
+import { useTouchDrag } from './useTouchDrag';
+import { DragGhost } from './DragGhost';
 import { useAutoLabels } from './useAutoLabels';
 import type { AutoLabels } from '../tickets/autoLabel';
 import { useDensity } from './density';
@@ -487,7 +489,13 @@ export function BoardColumns({
   const { status, data, refetch } = useQuery(cardsQuery(board.id));
   const toast = useToast();
   const [fresh, setFresh] = useState<string | null>(null);
-  const container = useRef<HTMLDivElement>(null);
+  const container = useRef<HTMLDivElement | null>(null);
+  // state too, so the touch drag attaches once the board is in the page
+  const [boardNode, setBoardNode] = useState<HTMLDivElement | null>(null);
+  const mountBoard = useCallback((node: HTMLDivElement | null) => {
+    container.current = node;
+    setBoardNode(node);
+  }, []);
   // While the sidebar moves the board keeps its width, so cards do not reflow every frame
   useEffect(
     () =>
@@ -596,6 +604,12 @@ export function BoardColumns({
   const { shown: shownWork } = useActiveWork();
   const [foldedColumns, toggleFold] = useFoldedColumns(board.id);
   useClearSelectionOn(`${board.id}:${JSON.stringify(filter)}`);
+  useTouchDrag(boardNode, {
+    cardOf: (key) => data?.find((card) => card.key === key),
+    groupOf,
+    drop,
+    heldBy: (key) => holdOf(shownWork.get(key)),
+  });
   useEffect(() => {
     if (data) selection.retain(new Set(data.map((card) => card.key)));
   }, [data]);
@@ -685,7 +699,7 @@ export function BoardColumns({
   }
   return (
     <div
-      ref={container}
+      ref={mountBoard}
       className="columns db-columns"
       style={template}
       data-density={density}
@@ -728,6 +742,7 @@ export function BoardColumns({
         />
       ))}
       <BulkBar boardId={board.id} cards={data} />
+      <DragGhost />
     </div>
   );
 }

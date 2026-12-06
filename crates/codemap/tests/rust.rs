@@ -13,7 +13,8 @@ use std::fmt::Write as _;
 use nullradix_app::code_map::{CodeParser, ParseInput};
 use nullradix_codemap::TreeSitterParser;
 use nullradix_domain::{
-    CodeLanguage, CodeRename, CodeWorkspace, EdgeKind, Resolution, SYMBOLS_PER_FILE_MAX, SymbolKind,
+    CodeLanguage, CodeRename, CodeWorkspace, EdgeKind, PythonRoots, Resolution,
+    SYMBOLS_PER_FILE_MAX, SymbolKind,
 };
 use support::{edge, edges, map, map_with, parse, parse_with, position, symbol};
 
@@ -419,7 +420,7 @@ fn invalid_utf8_is_read_with_replacement_characters() {
             language: CodeLanguage::Rust,
             source: &source,
             packages: &[],
-            python_roots: &[],
+            python_roots: &PythonRoots::default(),
             workspace: &CodeWorkspace::default(),
         })
         .unwrap();
@@ -434,7 +435,7 @@ fn a_parse_that_takes_too_long_is_given_up() {
         language: CodeLanguage::Rust,
         source: code.as_bytes(),
         packages: &[],
-        python_roots: &[],
+        python_roots: &PythonRoots::default(),
         workspace: &CodeWorkspace::default(),
     });
     assert!(result.is_err());
@@ -486,7 +487,7 @@ fn a_deeply_nested_file_is_given_up_at_its_deadline() {
             language: CodeLanguage::Rust,
             source: code.as_bytes(),
             packages: &[],
-            python_roots: &[],
+            python_roots: &PythonRoots::default(),
             workspace: &CodeWorkspace::default(),
         });
     assert!(result.is_err());

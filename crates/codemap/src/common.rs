@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use nullradix_domain::{
-    DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, PATH_ALTERNATIVES_SEPARATOR, ParsedEdge,
-    ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, SIGNATURE_MAX, SYMBOL_NAME_MAX,
-    SYMBOLS_PER_FILE_MAX, SymbolKind, clamp_chars,
+    DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, PATH_ALTERNATIVES_SEPARATOR, PATH_CHAIN_LINKS_MAX,
+    PATH_CHAIN_MARK, ParsedEdge, ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, SIGNATURE_MAX,
+    SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolKind, clamp_chars,
 };
 use tree_sitter::Node;
 
@@ -192,14 +192,33 @@ impl ImportTarget<'_> {
 /// Alternatives one reference may stand for.
 pub(crate) const ALTERNATIVES_MAX: usize = 12;
 
-/// The paths as one, most likely first; as many as fit a path of an edge, each once.
-pub(crate) fn alternatives(paths: impl IntoIterator<Item = String>) -> Option<String> {
+/// A chain of `links` below `module` ending in `name`, or none if it is too long for a path.
+pub(crate) fn chain_path(module: &str, links: &[&str], name: &str) -> Option<String> {
+    if links.len() > PATH_CHAIN_LINKS_MAX {
+        return None;
+    }
+    let mut path = String::new();
+    if !links.is_empty() {
+        path.push(PATH_CHAIN_MARK);
+    }
+    path.push_str(module);
+    for link in links {
+        path.push_str("::");
+        path.push_str(link);
+    }
+    path.push_str("::");
+    path.push_str(name);
+    (path.chars().count() < QUALIFIED_NAME_MAX).then_some(path)
+}
+
+/// The first of `paths` that fit a path of an edge next to `reserved` characters of another.
+fn fitting(paths: impl IntoIterator<Item = String>, reserved: usize, slots: usize) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     // the mark in front of several paths
-    let mut length = 1;
+    let mut length = 1 + reserved;
     for (index, path) in paths.into_iter().enumerate() {
         // only the first ones are looked at, so a long chain costs no more than a short one
-        if index >= ALTERNATIVES_MAX {
+        if index >= slots {
             break;
         }
         if kept.contains(&path) {
@@ -210,21 +229,70 @@ pub(crate) fn alternatives(paths: impl IntoIterator<Item = String>) -> Option<St
         if added > QUALIFIED_NAME_MAX {
             continue;
         }
-        if !kept.is_empty() && length + added > QUALIFIED_NAME_MAX {
+        if (reserved > 0 || !kept.is_empty()) && length + added > QUALIFIED_NAME_MAX {
             break;
         }
         length += added;
         kept.push(path);
     }
+    kept
+}
+
+/// Paths as the one path of an edge: alone, or behind the mark of several.
+fn joined(mut kept: Vec<String>) -> Option<String> {
     match kept.len() {
         0 => None,
-        1 => kept.pop(),
+        1 if !kept[0].starts_with(PATH_CHAIN_MARK) => kept.pop(),
         _ => {
             let mut joined = String::from(PATH_ALTERNATIVES_SEPARATOR);
             joined.push_str(&kept.join(&PATH_ALTERNATIVES_SEPARATOR.to_string()));
             Some(joined)
         }
     }
+}
+
+/// The paths as one, most likely first; as many as fit a path of an edge, each once.
+pub(crate) fn alternatives(paths: impl IntoIterator<Item = String>) -> Option<String> {
+    joined(fitting(paths, 0, ALTERNATIVES_MAX))
+}
+
+/// The distinct paths that fit, cut from the end, and whether none was left out.
+fn leading(paths: Vec<String>) -> (Vec<String>, bool) {
+    let mut distinct: Vec<String> = Vec::new();
+    for path in paths {
+        if !distinct.contains(&path) {
+            distinct.push(path);
+        }
+    }
+    let mut kept = fitting(distinct.clone(), 0, ALTERNATIVES_MAX);
+    // a path left out in the middle ends the list there
+    let length = kept
+        .iter()
+        .zip(&distinct)
+        .take_while(|(kept, path)| kept == path)
+        .count();
+    kept.truncate(length);
+    (kept, length == distinct.len())
+}
+
+/// The paths as one, in their order, cut from the end where a path of an edge is full.
+pub(crate) fn alternatives_in_order(paths: Vec<String>) -> Option<String> {
+    joined(leading(paths).0)
+}
+
+/// The paths as one, or none at all when one of them would be left out.
+pub(crate) fn alternatives_all(paths: Vec<String>) -> Option<String> {
+    let (kept, complete) = leading(paths);
+    if complete { joined(kept) } else { None }
+}
+
+/// Places of other files that may shadow, then guesses: guesses only where all doubts stay.
+pub(crate) fn alternatives_after(doubts: Vec<String>, places: Vec<String>) -> Option<String> {
+    let (kept, complete) = leading(doubts.clone());
+    if !complete || places.is_empty() {
+        return joined(kept);
+    }
+    alternatives_in_order(doubts.into_iter().chain(places).collect())
 }
 
 /// Every child of a node.

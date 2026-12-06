@@ -1,0 +1,62 @@
+/* The card a finger carries during a touch drag; the hook writes its position */
+.db-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  translate: -50% -64px;
+  z-index: var(--z-popover);
+  display: none;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 240px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--elevation-2);
+  pointer-events: none;
+}
+
+.db-drag-ghost[data-active] {
+  display: flex;
+}
+
+.db-drag-ghost-key {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.db-drag-ghost-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: var(--text-ui);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-drag-ghost-more {
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+/* A finger cannot select text or open the callout of a card it is about to drag */
+@media (pointer: coarse) {
+  .db-card {
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
+
+  .db-card :is(input, textarea) {
+    user-select: text;
+  }
+}

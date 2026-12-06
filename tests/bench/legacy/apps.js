@@ -2,9 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { freePort, killTree, now, repeat, sleep, spawnQuiet } from './lib.js';
+import { BIG_LOG_LINES } from './seed.js';
 
 const START_TIMEOUT_MS = 60_000;
 const POLL_MS = 2;
+// Lines per log or transcript request: the web's OUTPUT_PAGE and the daemon's MAX_LOG_LINES.
+const WEB_PAGE_LINES = 50_000;
 
 // Variables of a developer's shell that change what a server does.
 const SCRUBBED = [
@@ -292,49 +295,57 @@ export class Main extends App {
     await Promise.resolve();
   }
 
-  // Log and transcript of one big run: first page, whole thing, and how much came back.
+  // Log and transcript of one big run: first page, whole thing as the web reads it, and sizes.
   async measureBigRun(big, runs) {
-    const pages = async (path, last, more) => {
+    // follows `more` like the web and throws when the pages miss lines of the seeded run
+    const readAll = async (path, raw) => {
+      const query = raw ? '&raw=true' : '';
       let after = 0;
       let total = 0;
       let bytes = 0;
       let lines = 0;
       for (;;) {
-        const { ms, size, json } = await this.get(`${path}?after=${String(after)}&limit=1000`);
+        const { ms, size, json } = await this.get(
+          `${path}?after=${String(after)}&limit=${String(WEB_PAGE_LINES)}${query}`,
+        );
         total += ms;
         bytes += size;
         lines += json.lines.length;
-        if (!more(json)) break;
-        after = last(json);
+        if (!json.more) break;
+        after = json.lastSeq;
       }
+      if (lines !== BIG_LOG_LINES)
+        throw new Error(
+          `${path}?limit=${String(WEB_PAGE_LINES)}${query} gave ${String(lines)} lines, the seed wrote ${String(BIG_LOG_LINES)}`,
+        );
       return { total, bytes, lines };
     };
+    const kb = (bytes) => Math.round(bytes / 102.4) / 10;
+    const log = `/api/v1/runs/${big.id}/log`;
+    const transcript = `/api/v1/runs/${big.id}/transcript`;
     const out = { lines: 0, kb: 0 };
     out.logFirstPage = await repeat(
       runs,
-      async () => (await this.get(`/api/v1/runs/${big.id}/output?after=0&limit=1000`)).ms,
+      async () => (await this.get(`${log}?after=0&limit=1000&raw=true`)).ms,
     );
     out.logFull = await repeat(runs, async () => {
-      const found = await pages(
-        `/api/v1/runs/${big.id}/output`,
-        (json) => json.lines.at(-1).seq,
-        (json) => json.lines.length === 1000,
-      );
+      const found = await readAll(log, true);
       out.lines = found.lines;
-      out.kb = Math.round(found.bytes / 102.4) / 10;
+      out.kb = kb(found.bytes);
+      return found.total;
+    });
+    out.logEvents = await repeat(runs, async () => {
+      const found = await readAll(log, false);
+      out.eventsKb = kb(found.bytes);
       return found.total;
     });
     out.transcriptFirstPage = await repeat(
       runs,
-      async () => (await this.get(`/api/v1/runs/${big.id}/transcript?after=0&limit=1000`)).ms,
+      async () => (await this.get(`${transcript}?after=0&limit=1000`)).ms,
     );
     out.transcriptFull = await repeat(runs, async () => {
-      const found = await pages(
-        `/api/v1/runs/${big.id}/transcript`,
-        (json) => json.lastSeq,
-        (json) => json.more,
-      );
-      out.transcriptKb = Math.round(found.bytes / 102.4) / 10;
+      const found = await readAll(transcript, false);
+      out.transcriptKb = kb(found.bytes);
       return found.total;
     });
     return out;
