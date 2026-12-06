@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT count(DISTINCT CASE WHEN instr(f.path, '/') = 0 THEN '.'\n                                      ELSE rtrim(rtrim(f.path, replace(f.path, '/', '')), '/')\n                                 END) AS \"total!: i64\"\n           FROM code_files f WHERE f.index_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "total!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2192ad9f23b82447c0b79f7a9ab5ad15c50b00a459b8ae83bb1f95727b82444c"
+}

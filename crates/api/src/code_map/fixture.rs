@@ -282,7 +282,7 @@ pub(crate) async fn build_map(
         .collect();
     store.set_targets(&targets).await.unwrap();
     let counts = store.counts(index).await.unwrap();
-    let finished = claimed.finished(Some(COMMIT), counts, now());
+    let finished = claimed.finished(Some(COMMIT), counts, None, now());
     assert!(store.save(&finished, claimed.version()).await.unwrap());
     index
 }
@@ -317,7 +317,7 @@ impl Mapped {
             IndexState::Failed => {
                 stored.failed("the walk of the checkout failed", stored.counts(), now())
             }
-            IndexState::Idle => stored.finished(Some(COMMIT), stored.counts(), now()),
+            IndexState::Idle => stored.finished(Some(COMMIT), stored.counts(), None, now()),
         };
         assert!(store.save(&next, stored.version()).await.unwrap());
     }

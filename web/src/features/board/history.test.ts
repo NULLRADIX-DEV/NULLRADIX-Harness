@@ -71,6 +71,50 @@ describe('historyView', () => {
     ]);
   });
 
+  it('shows question changes with the state labels and the key from the note', () => {
+    const view = historyView(
+      line('question', 'open', 'answered', 'plan: ARC-Q0007 "Which db?"; reason: settled'),
+    );
+    expect(view).toMatchObject({
+      title: `Question Open ${ARROW} Answered`,
+      questionKey: 'ARC-Q0007',
+      meta: ['Ben', 'plan: ARC-Q0007 "Which db?"; reason: settled'],
+    });
+    expect(historyView(line('question', null, 'open', 'plan: A2-Q12 "x"'))).toMatchObject({
+      title: `Question ${NONE} ${ARROW} Open`,
+      questionKey: 'A2-Q12',
+    });
+  });
+
+  it('gives no question key when the note has none', () => {
+    expect(historyView(line('question', 'open', 'discarded'))).not.toHaveProperty('questionKey');
+    expect(historyView(line('question', 'open', 'discarded', 'see ARC-0007'))).not.toHaveProperty(
+      'questionKey',
+    );
+  });
+
+  it('shows the branch and the worktree, or that they were removed', () => {
+    expect(historyView(line('branch', null, 'work/arc-1')).title).toBe('Branch work/arc-1');
+    expect(historyView(line('branch', 'work/arc-1', null)).title).toBe('Branch removed');
+    expect(historyView(line('worktree', null, 'C:/wt/arc-1')).title).toBe('Worktree C:/wt/arc-1');
+    expect(historyView(line('worktree', 'C:/wt/arc-1', null)).title).toBe('Worktree removed');
+  });
+
+  it('shows the wait for a review apart from a block', () => {
+    expect(
+      historyView(line('blockedReason', null, 'Human Interaction: review before merge')),
+    ).toMatchObject({
+      tone: 'warn',
+      title: 'Waiting for review',
+      detail: 'Human Interaction: review before merge',
+      highlight: true,
+    });
+    expect(historyView(line('blockedReason', null, 'Human Interaction: other'))).toMatchObject({
+      tone: 'error',
+      title: 'Blocked',
+    });
+  });
+
   it('falls back to the field name and both values', () => {
     expect(historyView(line('targetBranch', null, 'main')).title).toBe(
       `Target branch: ${String.fromCharCode(0x2013)} ${ARROW} main`,

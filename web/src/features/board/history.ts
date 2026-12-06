@@ -1,3 +1,5 @@
+import { STATE_LABELS } from '../questions/filter';
+import { waitsForReview } from '../review/reason';
 import { COLUMN_LABELS, PRIORITY_LABELS, isPriority } from '../tickets/labels';
 import type { HistoryLine } from '../tickets/queries';
 
@@ -12,7 +14,11 @@ export interface HistoryView {
   highlight: boolean;
   error?: string;
   detail?: string;
+  // The question a line is about, for a link.
+  questionKey?: string;
 }
+
+const QUESTION_KEY = /\b[A-Z][A-Z0-9]*-Q\d+\b/;
 
 export const FIELD_LABELS: Readonly<Partial<Record<string, string>>> = {
   status: 'Status',
@@ -38,6 +44,9 @@ export const FIELD_LABELS: Readonly<Partial<Record<string, string>>> = {
   consumes: 'Consumes',
   produces: 'Produces',
   step: 'Step',
+  branch: 'Branch',
+  worktree: 'Worktree',
+  question: 'Question',
 };
 
 const LONG_TEXTS = new Set(['description', 'plan', 'handbook', 'diagram']);
@@ -49,6 +58,11 @@ const ARROW = String.fromCharCode(0x2192);
 function statusLabel(value: string | null | undefined): string {
   if (!value) return NONE;
   return (COLUMN_LABELS as Readonly<Partial<Record<string, string>>>)[value] ?? value;
+}
+
+function questionState(value: string | null | undefined): string {
+  if (!value) return NONE;
+  return (STATE_LABELS as Readonly<Partial<Record<string, string>>>)[value] ?? value;
 }
 
 function priorityLabel(value: string | null | undefined): string {
@@ -87,6 +101,8 @@ export function historyView(line: HistoryLine): HistoryView {
     case 'blockedReason':
       if (!to)
         return { ...base, title: 'Blocked reason removed', ...(from ? { detail: from } : {}) };
+      if (waitsForReview('blocked', to))
+        return { ...base, tone: 'warn', title: 'Waiting for review', detail: to, highlight: true };
       return { ...base, tone: 'error', title: 'Blocked', error: to, highlight: true };
     case 'assignee':
       return { ...base, title: to ? `Taken by ${to}` : `Released (was ${from ?? NONE})` };
@@ -98,6 +114,18 @@ export function historyView(line: HistoryLine): HistoryView {
       return { ...base, title: to === 'true' ? 'Needs planning' : 'Planning done' };
     case 'acceptance':
       return { ...base, title: 'Acceptance changed', ...(to ? { detail: to } : {}) };
+    case 'question': {
+      const questionKey = QUESTION_KEY.exec(line.note ?? '')?.[0];
+      return {
+        ...base,
+        title: `Question ${questionState(from)} ${ARROW} ${questionState(to)}`,
+        ...(questionKey === undefined ? {} : { questionKey }),
+      };
+    }
+    case 'branch':
+      return { ...base, title: to ? `Branch ${to}` : 'Branch removed' };
+    case 'worktree':
+      return { ...base, title: to ? `Worktree ${to}` : 'Worktree removed' };
     case 'step': {
       const meta = line.note && line.note !== to ? [line.actorName, line.note] : [line.actorName];
       return { ...base, title: `Step ${to ?? from ?? ''}`, meta };

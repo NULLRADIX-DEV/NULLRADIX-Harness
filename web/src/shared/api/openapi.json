@@ -5999,6 +5999,75 @@
         }
       }
     },
+    "/api/v1/projects/{id}/code-map/graph": {
+      "get": {
+        "tags": [
+          "code-map"
+        ],
+        "operationId": "code_graph",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "description": "Name or id of the repository to draw; needed when the project has several.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The folders of one repository and the exact references between them, cycles split off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGraphDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found` or `code-repository-missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`code-repository-unknown` or `code-graph-needs-repository`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/code-map/index": {
       "post": {
         "tags": [
@@ -16565,6 +16634,110 @@
           },
           "name": {
             "type": "string"
+          },
+          "symbols": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CodeGraphDto": {
+        "type": "object",
+        "description": "The folders of one repository and how they refer to each other.",
+        "required": [
+          "repository",
+          "map",
+          "nodes",
+          "edges",
+          "cycleEdges",
+          "foldersLeftOut",
+          "edgesLeftOut"
+        ],
+        "properties": {
+          "cycleEdges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphEdgeDto"
+            },
+            "description": "References each closing a cycle of folders; missing in `edges`."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphEdgeDto"
+            },
+            "description": "Free of cycles, by the folder referring and then the one referred to."
+          },
+          "edgesLeftOut": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Links between shown folders left out beyond the 16 most referred to per folder.",
+            "minimum": 0
+          },
+          "foldersLeftOut": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Folders left out beyond the first 2000.",
+            "minimum": 0
+          },
+          "map": {
+            "$ref": "#/components/schemas/CodeIndexDto"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphNodeDto"
+            },
+            "description": "By folder name, the first 2000 at most."
+          },
+          "repository": {
+            "$ref": "#/components/schemas/CodeRepositoryDto"
+          }
+        }
+      },
+      "CodeGraphEdgeDto": {
+        "type": "object",
+        "description": "The folder `to` refers to the folder `from`, so `to` depends on `from`.",
+        "required": [
+          "from",
+          "to",
+          "references"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The folder referred to."
+          },
+          "references": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exact references from the files of `to` into `from`.",
+            "minimum": 0
+          },
+          "to": {
+            "type": "string",
+            "description": "The folder whose files refer to it."
+          }
+        }
+      },
+      "CodeGraphNodeDto": {
+        "type": "object",
+        "description": "A folder of the graph with the files directly in it.",
+        "required": [
+          "folder",
+          "files",
+          "symbols"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "folder": {
+            "type": "string",
+            "description": "Relative to the repository root; `.` is the root."
           },
           "symbols": {
             "type": "integer",

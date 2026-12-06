@@ -2,9 +2,9 @@
 
 use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_domain::{
-    CodeIndex, CodeIndexId, CodeLanguage, DepsQuery, Direction, EdgeKind, Id, IndexState,
-    IndexedFile, ParsedEdge, ParsedFile, ParsedSymbol, Repository, Resolution, Resolver, SymbolId,
-    SymbolKind, SymbolQuery, Timestamp, Version,
+    CodeIndex, CodeIndexId, CodeLanguage, DepsQuery, Direction, EdgeKind, Id, IndexCounts,
+    IndexStamp, IndexState, IndexedFile, ParsedEdge, ParsedFile, ParsedSymbol, Repository,
+    Resolution, Resolver, SymbolId, SymbolKind, SymbolQuery, Timestamp, Version,
 };
 use uuid::Uuid;
 
@@ -172,6 +172,62 @@ async fn an_index_is_created_once_and_saves_are_guarded_by_version() {
     assert_eq!(stored.version(), Version::from_stored(2));
 }
 
+fn stamp() -> IndexStamp {
+    IndexStamp::new("c1|10|99", "rust=1").unwrap()
+}
+
+#[tokio::test]
+async fn a_stamp_is_kept_with_the_finished_index_and_dropped_by_the_next_claim() {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let first = index(&store, repository).await;
+    let now = Timestamp::from_millis(2);
+    let claimed = first.claimed("/work/arches", now).unwrap();
+    assert!(store.save(&claimed, first.version()).await.unwrap());
+    let finished = claimed.finished(Some("abcd"), IndexCounts::default(), Some(stamp()), now);
+    assert!(store.save(&finished, claimed.version()).await.unwrap());
+    let stored = store.find(repository).await.unwrap().unwrap();
+    assert_eq!(stored.record().stamp, Some(stamp()));
+    assert!(stored.is_unchanged("/work/arches", &stamp()));
+    let again = stored.claimed("/work/arches", now).unwrap();
+    assert!(store.save(&again, stored.version()).await.unwrap());
+    assert_eq!(
+        store
+            .find(repository)
+            .await
+            .unwrap()
+            .unwrap()
+            .record()
+            .stamp,
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_stamp_is_stored_whole_or_not_at_all() {
+    let store = Store::in_memory().await.unwrap();
+    let repository = repository(&store, 1).await;
+    let first = index(&store, repository).await;
+    for half in [
+        "UPDATE code_indexes SET stamp_fingerprint = 'c1|10|99' WHERE id = ?",
+        "UPDATE code_indexes SET stamp_extractors = 'rust=1' WHERE id = ?",
+    ] {
+        let refused = sqlx::query(half)
+            .bind(first.id().value())
+            .execute(&store.writer)
+            .await;
+        assert!(refused.is_err(), "{half}");
+    }
+    let whole = sqlx::query(
+        "UPDATE code_indexes SET stamp_fingerprint = 'c1|10|99', stamp_extractors = 'rust=1'
+         WHERE id = ?",
+    )
+    .bind(first.id().value())
+    .execute(&store.writer)
+    .await;
+    assert!(whole.is_ok());
+}
+
 #[tokio::test]
 async fn files_symbols_and_references_are_stored_and_counted() {
     let (store, index) = loaded().await;
@@ -276,10 +332,24 @@ async fn deleting_an_index_takes_everything_below_it() {
 #[tokio::test]
 async fn forgetting_the_files_empties_the_index_but_keeps_it() {
     let (store, index) = loaded().await;
-    store.forget_files(index).await.unwrap();
+    assert_eq!(store.forget_files(index, 10).await.unwrap(), 3);
     let counts = store.counts(index).await.unwrap();
     assert_eq!((counts.files, counts.symbols, counts.edges), (0, 0, 0));
     assert!(store.files(index).await.unwrap().is_empty());
+    assert_eq!(store.forget_files(index, 10).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn forgetting_files_stops_at_the_limit_and_takes_only_what_it_counts() {
+    let (store, index) = loaded().await;
+    assert_eq!(store.forget_files(index, 2).await.unwrap(), 2);
+    let left = store.files(index).await.unwrap();
+    assert_eq!(left.len(), 1);
+    // what remains is whole: its symbols and references are still there
+    let counts = store.counts(index).await.unwrap();
+    assert!(counts.symbols > 0 && counts.edges > 0);
+    assert_eq!(store.forget_files(index, 2).await.unwrap(), 1);
+    assert_eq!(store.counts(index).await.unwrap().symbols, 0);
 }
 
 #[tokio::test]
@@ -997,7 +1067,7 @@ async fn mapped() -> (Store, CodeIndexId) {
 
 mod views {
     use nullradix_app::code_query::CodeViewRepository;
-    use nullradix_domain::{EdgeEnd, EntryKind, ModuleLink, SymbolLookup};
+    use nullradix_domain::{EdgeEnd, EntryKind, ModuleLink, ModuleLinks, SymbolLookup};
 
     use super::*;
 
@@ -1417,18 +1487,23 @@ mod views {
         let links = store.module_links(index, &folders, 8).await.unwrap();
         // calls from src/api into src/app and from src/app into its store; the rest lead nowhere
         assert_eq!(
-            links,
+            links.links,
             vec![
                 link("src/api", "src/app", 2),
                 link("src/app", "src/app/store", 1)
             ]
         );
-        assert!(store.module_links(index, &[], 8).await.unwrap().is_empty());
+        assert_eq!(links.left_out, 0);
+        assert_eq!(
+            store.module_links(index, &[], 8).await.unwrap(),
+            ModuleLinks::default()
+        );
         assert!(
             store
                 .module_links(index, &["src/app/store".to_owned()], 8)
                 .await
                 .unwrap()
+                .links
                 .is_empty()
         );
     }
@@ -1470,7 +1545,7 @@ mod views {
             .module_links(index, &["src/api".to_owned()], 8)
             .await
             .unwrap();
-        assert_eq!(links, vec![link("src/api", "src/app", 2)]);
+        assert_eq!(links.links, vec![link("src/api", "src/app", 2)]);
     }
 
     #[tokio::test]
@@ -1495,14 +1570,95 @@ mod views {
         let folders = vec!["src/api".to_owned()];
         let both = store.module_links(index, &folders, 8).await.unwrap();
         assert_eq!(
-            both,
+            both.links,
             vec![
                 link("src/api", "src/app", 2),
                 link("src/api", "src/app/store", 1)
             ]
         );
+        assert_eq!(both.left_out, 0);
         let top = store.module_links(index, &folders, 1).await.unwrap();
-        assert_eq!(top, vec![link("src/api", "src/app", 2)]);
+        assert_eq!(top.links, vec![link("src/api", "src/app", 2)]);
+        // the one link beyond the limit is counted
+        assert_eq!(top.left_out, 1);
+    }
+
+    /// A file `dir/stem.rs` whose `go` calls the `go` of `f.rs` in each folder of `calls`.
+    fn caller(dir: &str, stem: &str, calls: &[&str]) -> nullradix_domain::IndexedFile {
+        file(
+            &format!("{dir}/{stem}.rs"),
+            vec![
+                placed(
+                    SymbolKind::Module,
+                    stem,
+                    &format!("app::{dir}::{stem}"),
+                    None,
+                    (1, 90),
+                ),
+                placed(
+                    SymbolKind::Function,
+                    "go",
+                    &format!("app::{dir}::{stem}::go"),
+                    Some(0),
+                    (2, 89),
+                ),
+            ],
+            calls
+                .iter()
+                .zip(10_u32..)
+                .map(|(target, line)| call(1, "go", Some(&format!("app::{target}::f::go")), line))
+                .collect(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_folder_read_ranks_only_the_links_into_the_folders_it_returns() {
+        let (store, index) = mapped().await;
+        // b0 refers to zz three times, to b1 twice and to b2 once; zz is not among the first four
+        let files = [
+            caller("b0", "f", &["zz", "zz", "zz", "b1", "b1", "b2"]),
+            caller("b1", "f", &[]),
+            // a second file of b1 calls into the first one: no link from a folder to itself
+            caller("b1", "g", &["b1", "b1", "b1"]),
+            caller("b2", "f", &[]),
+            caller("zz", "f", &[]),
+        ];
+        store.replace_files(index, &[], &files).await.unwrap();
+        resolve(&store, index).await;
+        let read = store.folder_read(index, 4, 1).await.unwrap();
+        let shown: Vec<&str> = read.counts.iter().map(|c| c.folder.as_str()).collect();
+        assert_eq!(shown, [".", "b0", "b1", "b2"]);
+        assert_eq!(read.total, 10);
+        // zz would take the one place per folder; the links into the shown folders rank without it
+        assert_eq!(read.links.links, vec![link("b0", "b1", 2)]);
+        // b2 is the one link left out; the one into zz is not counted
+        assert_eq!(read.links.left_out, 1);
+        let wide = store.folder_read(index, 5, 8).await.unwrap();
+        assert_eq!(
+            wide.links.links,
+            vec![link("b0", "b1", 2), link("b0", "b2", 1)]
+        );
+        assert_eq!(wide.links.left_out, 0);
+    }
+
+    #[tokio::test]
+    async fn a_folder_read_counts_the_folders_it_did_not_return() {
+        let (store, index) = mapped().await;
+        let read = store.folder_read(index, 2, 8).await.unwrap();
+        let shown: Vec<&str> = read.counts.iter().map(|c| c.folder.as_str()).collect();
+        assert_eq!(shown, [".", "src-extra"]);
+        assert_eq!(read.total, 6);
+        assert_eq!(read.links, ModuleLinks::default());
+        let whole = store.folder_read(index, 2000, 8).await.unwrap();
+        assert_eq!(whole.counts.len(), 6);
+        assert_eq!(whole.total, 6);
+        assert_eq!(
+            whole.links.links,
+            vec![
+                link("src/api", "src/app", 2),
+                link("src/app", "src/app/store", 1)
+            ]
+        );
     }
 
     #[tokio::test]

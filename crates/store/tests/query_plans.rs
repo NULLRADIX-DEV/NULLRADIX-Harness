@@ -10,6 +10,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nullradix_app::boards::{BoardRepository, BoardService, local_person};
+use nullradix_app::code_map::CodeIndexRepository;
+use nullradix_app::code_query::CodeViewRepository;
 use nullradix_app::comments::Author;
 use nullradix_app::customizations::CustomizationRepository;
 use nullradix_app::dependency_graph::{DependencyGraphService, GraphRequest};
@@ -28,8 +30,9 @@ use nullradix_app::tickets::{
 };
 use nullradix_app::{ChangeSignal, Clock, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Actor, ExtensionPoint, HookDetails, HookEvent, HookKind, Id, NoteState, OptionDraft,
-    OverlayName, SessionRef, SnippetId, ThemeId, TicketKey, Timestamp, Version,
+    Actor, CodeIndex, CodeIndexId, ExtensionPoint, HookDetails, HookEvent, HookKind, Id, NoteState,
+    OptionDraft, OverlayName, Repository, SessionRef, SnippetId, ThemeId, TicketKey, Timestamp,
+    Version,
 };
 use nullradix_store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -1084,4 +1087,106 @@ async fn single_rows_and_one_projects_boards_are_read_through_indexes() {
         ],
     )
     .await;
+}
+
+/// A map of 40 folders with 6 files each, and exact calls from every file into other folders.
+async fn seed_code_map(path: &std::path::Path, store: &Store) -> CodeIndexId {
+    let repository: Id<Repository> = Id::from_uuid(uuid::Uuid::from_u128(1));
+    let mut connection = SqliteConnectOptions::new()
+        .filename(path)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO repositories (id, name, created_at, updated_at) VALUES (?, 'arches', 1, 1)",
+    )
+    .bind(repository.as_uuid())
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    let new = CodeIndex::initial(repository, "/work/arches", Timestamp::from_millis(1)).unwrap();
+    let index = CodeIndexRepository::ensure(store, &new).await.unwrap().id();
+    let id = index.value();
+    let seeds = [
+        format!(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 239)
+             INSERT INTO code_files (index_id, path, language, hash, size)
+             SELECT {id}, 'src/m' || (i / 6) || '/f' || i || '.rs', 'rust', printf('%064d', i), 10
+             FROM n"
+        ),
+        format!(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 959)
+             INSERT INTO code_symbols (file_id, kind, name, qualified_name, start_line, end_line)
+             SELECT (SELECT min(id) FROM code_files WHERE index_id = {id}) + i / 4, 'function',
+                    'f' || i, 'q::f' || i, 1, 3
+             FROM n"
+        ),
+        format!(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1199)
+             INSERT INTO code_edges (index_id, from_symbol, to_symbol, target_name, kind, line,
+                                     resolution, match_mode)
+             SELECT {id}, 1 + (i / 5) * 4 + i % 4, 1 + ((i * 7 + 13) % 240) * 4 + i % 3,
+                    't', 'calls', 1, 'exact', 0
+             FROM n"
+        ),
+    ];
+    for seed in seeds {
+        sqlx::query(sqlx::AssertSqlSafe(seed))
+            .execute(&mut connection)
+            .await
+            .unwrap();
+    }
+    connection.close().await.unwrap();
+    index
+}
+
+#[tokio::test]
+async fn the_folder_graph_is_read_through_the_indexes_of_the_map() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nullradix.db");
+    let store = Store::open(&path).await.unwrap();
+    let index = seed_code_map(&path, &store).await;
+    let statements = recorder();
+    statements.take();
+    let read = store.folder_read(index, 2000, 16).await.unwrap();
+    assert_eq!((read.counts.len(), read.total), (40, 40));
+    assert!(read.links.links.iter().any(|link| link.from != link.to));
+    let seen = statements.take();
+    store.close().await;
+
+    let files = "SEARCH f USING COVERING INDEX sqlite_autoindex_code_files_1 (index_id=?)";
+    for (sql, plan) in plans_of(&path, &seen, &["FROM code_files f", "json_each(?2)"]).await {
+        // no table is read whole; the map is entered by its index and each edge by its symbol
+        assert!(plan.contains(files), "{sql}: {plan}");
+        assert!(
+            plan.contains("ix_code_symbols_file (file_id=?)"),
+            "{sql}: {plan}"
+        );
+        assert!(
+            plan.contains("SEARCH e USING INDEX ix_code_edges_from (from_symbol=?)"),
+            "{sql}: {plan}"
+        );
+        assert!(
+            plan.contains("SEARCH ts USING INTEGER PRIMARY KEY"),
+            "{sql}: {plan}"
+        );
+        for table in ["code_files", "code_symbols", "code_edges"] {
+            assert!(!plan.contains(&format!("SCAN {table}")), "{sql}: {plan}");
+        }
+        // the folder of a file is worked out once; the one index built is on that list
+        let built: Vec<&str> = plan
+            .lines()
+            .filter(|line| line.contains("AUTOMATIC"))
+            .collect();
+        assert_eq!(
+            built,
+            ["SEARCH dst USING AUTOMATIC COVERING INDEX (file_id=?)"],
+            "{sql}: {plan}"
+        );
+    }
+    for (sql, plan) in plans_of(&path, &seen, &["FROM code_files f WHERE f.index_id = ?1"]).await {
+        assert!(plan.contains(files), "{sql}: {plan}");
+        assert!(!plan.contains("SCAN f"), "{sql}: {plan}");
+    }
 }
