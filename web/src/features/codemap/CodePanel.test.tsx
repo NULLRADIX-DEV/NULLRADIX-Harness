@@ -94,8 +94,14 @@ describe('the code map state', () => {
     const api = codeMapServer({
       [STATE_ROUTE]: () => {
         reads += 1;
-        if (!asked) return mapOf(index({ state: 'missing', files: 0, symbols: 0, edges: 0 }));
-        return reads < 4 ? mapOf(index({ state: 'indexing', files: 0 })) : mapOf();
+        if (!asked) {
+          return mapOf(
+            index({ state: 'missing', files: 0, symbols: 0, edges: 0, updatedAt: null }),
+          );
+        }
+        return reads < 4
+          ? mapOf(index({ state: 'indexing', files: 0, updatedAt: 1_700_000_050_000 }))
+          : mapOf(index({ updatedAt: 1_700_000_100_000 }));
       },
       [INDEX_ROUTE]: () => {
         asked = true;
@@ -156,8 +162,8 @@ describe('the code map state', () => {
         // the worker starts late: the first read after the request still shows the old failure
         if (reads < 2) return failed();
         return reads < 3
-          ? mapOf(index({ state: 'indexing' }))
-          : mapOf(index({ indexedAt: 1_700_000_100_000 }));
+          ? mapOf(index({ state: 'indexing', updatedAt: 1_700_000_050_000 }))
+          : mapOf(index({ indexedAt: 1_700_000_100_000, updatedAt: 1_700_000_100_000 }));
       },
       [INDEX_ROUTE]: () => {
         asked = true;
@@ -173,6 +179,38 @@ describe('the code map state', () => {
 
     expect(await screen.findByText('Ready', {}, { timeout: SETTLE })).toBeInTheDocument();
     expect(screen.queryByText('The last indexing failed.')).not.toBeInTheDocument();
+  });
+
+  it('shows a retry that fails again just like before as failed as soon as it is read', async () => {
+    let asked = false;
+    let readsAfter = 0;
+    const failed = (updatedAt: number) =>
+      mapOf(index({ state: 'failed', lastError: 'disk full', updatedAt }));
+    codeMapServer({
+      [STATE_ROUTE]: () => {
+        if (!asked) return failed(1_700_000_000_000);
+        readsAfter += 1;
+        return failed(1_700_000_200_000);
+      },
+      [INDEX_ROUTE]: () => {
+        asked = true;
+        return json(202, { repositories: [REPO] });
+      },
+    });
+    renderApp(CODE);
+
+    const alert = found(
+      (await screen.findByText('The last indexing failed.')).closest<HTMLElement>('[role="alert"]'),
+    );
+    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(readsAfter).toBeGreaterThan(0);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Index now' })).toBeEnabled();
+    });
+    expect(screen.getByText(/disk full/)).toBeVisible();
   });
 
   it('says only a person can ask for an indexing when the daemon refuses', async () => {
@@ -231,6 +269,8 @@ describe('the code map state', () => {
     expect(await screen.findByText('span')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(search(router).get('repo')).toBe('bridges');
+    // a switch is a filter of the view: it takes the place of the address before
+    expect(router.state.historyAction).toBe('REPLACE');
     expect(search(router).has('cs')).toBe(false);
     expect(search(router).has('cq')).toBe(false);
     // the repository is read once: its map did not change, so nothing is read again
@@ -775,6 +815,8 @@ describe('the references of a symbol', () => {
     );
 
     expect(search(router).get('cs')).toBe('src/lib.rs:30');
+    // the id opens it directly, also when another symbol starts on its line
+    expect(search(router).get('ci')).toBe('2');
   });
 
   it('offers more references when the answer was cut, up to the limit', async () => {
@@ -811,55 +853,30 @@ describe('the references of a symbol', () => {
     expect(search(router).get('cs')).toBe('src/b.rs:8');
   });
 
-  it('picks a candidate by name when several symbols start on one line', async () => {
+  it('picks a candidate by its id when several symbols of one name start on one line', async () => {
+    const twin = (id: number) =>
+      symbol({ id, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 });
     const api = codeMapServer({
       [DEPS_ROUTE]: (request) =>
-        params(request).get('symbol') === 'a::build'
-          ? answer({ result: deps({ symbol: symbol({ qualifiedName: 'a::build' }) }) })
+        params(request).get('id') === '2'
+          ? answer({ result: deps({ symbol: twin(2) }) })
           : answer({
-              result: deps({
-                outcome: 'ambiguous',
-                symbol: null,
-                candidates: [
-                  symbol({ id: 1, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 }),
-                  symbol({ id: 2, qualifiedName: 'b::build', path: 'src/a.rs', line: 2 }),
-                ],
-              }),
+              result: deps({ outcome: 'ambiguous', symbol: null, candidates: [twin(1), twin(2)] }),
             }),
-    });
-    const { router } = renderApp(SELECTED);
-
-    const list = await screen.findByRole('list', { name: 'Candidates' });
-    await userEvent.click(within(list).getByRole('button', { name: /a::build/ }));
-
-    expect(search(router).get('cs')).toBe('a::build');
-    expect(await screen.findByText('No references.')).toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Candidates' })).not.toBeInTheDocument();
-    expect(params(api.requests(DEPS_ROUTE).at(-1)).get('symbol')).toBe('a::build');
-  });
-
-  it('cannot pick between symbols of one name and one line, and says so', async () => {
-    codeMapServer({
-      [DEPS_ROUTE]: () =>
-        answer({
-          result: deps({
-            outcome: 'ambiguous',
-            symbol: null,
-            candidates: [
-              symbol({ id: 1, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 }),
-              symbol({ id: 2, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 }),
-            ],
-          }),
-        }),
     });
     const { router } = renderApp(SELECTED);
 
     const list = await screen.findByRole('list', { name: 'Candidates' });
     const buttons = within(list).getAllByRole('button');
     expect(buttons).toHaveLength(2);
-    for (const button of buttons) expect(button).toBeDisabled();
-    await userEvent.click(found(buttons[0]));
-    expect(search(router).get('cs')).toBe('src/lib.rs:10');
+    await userEvent.click(found(buttons[1]));
+
+    expect(search(router).get('cs')).toBe('src/a.rs:2');
+    expect(search(router).get('ci')).toBe('2');
+    expect(await screen.findByText('No references.')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Candidates' })).not.toBeInTheDocument();
+    const asked = params(api.requests(DEPS_ROUTE).at(-1));
+    expect([asked.get('symbol'), asked.get('id')]).toEqual(['src/a.rs:2', '2']);
   });
 
   it('puts a step behind a by-name step into a section of unproven references', async () => {

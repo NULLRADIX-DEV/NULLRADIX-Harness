@@ -526,6 +526,7 @@ mod tests {
             stream,
             text: text.to_owned(),
             continues,
+            at: None,
         }
     }
 

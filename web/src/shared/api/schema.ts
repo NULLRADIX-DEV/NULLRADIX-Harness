@@ -3378,6 +3378,11 @@ export interface components {
             state: components["schemas"]["CodeMapStateKind"];
             /** Format: int64 */
             symbols: number;
+            /**
+             * Format: int64
+             * @description When the state last changed, also on a failure like the one before; none while missing.
+             */
+            updatedAt?: number | null;
         };
         /** @description Repositories asked to be indexed again. */
         CodeIndexRequestedDto: {
@@ -5390,6 +5395,11 @@ export interface components {
         };
         /** @description One line of the run log: the text, or the event when asked for and the line is a JSON object. */
         RunLogLineDto: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds the runner read the line; absent on raw pages and in older runs.
+             */
+            at?: number | null;
             /** @description The line goes on in the next piece of its stream, as it was too long for one. */
             continues?: boolean;
             /** @description The line as a JSON value, trimmed and not byte for byte; for readers of events only. */
@@ -11178,6 +11188,8 @@ export interface operations {
             query: {
                 /** @description A name, a qualified name or `path:line`. */
                 symbol: string;
+                /** @description Id of the symbol to take when `symbol` names several, as an answer gave it. */
+                id?: number;
                 /** @description `in` for what refers to it, `out` for what it refers to, `both` when left out. */
                 direction?: components["schemas"]["CodeDirectionDto"];
                 /** @description Only references of these kinds, separated by commas. */

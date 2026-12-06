@@ -15,6 +15,7 @@ import {
   toolUse,
 } from '../../../test/runFixtures';
 import { layOutTimeline, TIMELINE_VIEW_HEIGHT } from '../../../test/timelineLayout';
+import { formatDuration } from '../format';
 import { OUTPUT_POLL_MS, OUTPUT_RETRY_MS } from '../queries';
 import { CLAMP_LINES, RESULT_CHARS } from './TimelineRow';
 import { DIFF_LINES } from './DiffView';
@@ -172,6 +173,28 @@ describe('RunTimeline tool calls', () => {
     );
     await userEvent.click(head);
     expect(view.queryByText('12 tests passed')).not.toBeInTheDocument();
+  });
+
+  it('shows how long a call took from the times the runner read its lines', async () => {
+    const timed = (withTimes: boolean) =>
+      logPage([
+        logEvent(
+          1,
+          assistantEvent([toolUse('c1', 'Bash', { command: 'make' })], 'm1'),
+          'stdout',
+          withTimes ? 10_000 : undefined,
+        ),
+        logEvent(2, toolResultEvent('c1', 'ok'), 'stdout', withTimes ? 12_500 : undefined),
+      ]);
+    const first = show(timed(true));
+    const head = await (await transcript()).findByRole('button', { name: /Bash/ });
+    expect(head).toHaveAttribute('aria-expanded', 'false');
+    expect(within(head).getByText(formatDuration(2500))).toBeInTheDocument();
+    first.unmount();
+    show(timed(false));
+    const plain = await (await transcript()).findByRole('button', { name: /Bash/ });
+    expect(within(plain).queryByText(formatDuration(2500))).not.toBeInTheDocument();
+    expect(plain.querySelector('.rt-meta')).toBeNull();
   });
 
   it('marks a failed call and shows its result as an error', async () => {

@@ -4,6 +4,7 @@ import { EmptyState } from '../../shared/ui/EmptyState';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { GraphCanvas, type NodeLook } from '../graph/GraphCanvas';
+import { GraphSearch } from '../graph/GraphSearch';
 import { GraphZoom } from '../graph/GraphZoom';
 import { NODE_HEIGHT, NODE_INSET, layoutGraph } from '../graph/layout';
 import { useGraphView } from '../graph/useGraphView';
@@ -98,7 +99,6 @@ function FolderGraphView({
   onOpenFolder: (folder: string) => void;
   onReload: () => void;
 }) {
-  const [search, setSearch] = useState('');
   const [missed, setMissed] = useState(false);
   const [showLegend, setShowLegend] = useState(true);
   const nodes = useMemo<FolderNode[]>(
@@ -122,27 +122,13 @@ function FolderGraphView({
       <div className="cm-graph-head">
         <Chips graph={graph} />
         <div className="graph-tools">
-          <form
-            role="search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const folder = findFolder(graph.nodes, search);
-              setMissed(folder === null || !focusNode(folder));
-            }}
-          >
-            <input
-              className="graph-search"
-              maxLength={FOLDER_SEARCH_MAX}
-              type="search"
-              aria-label="Find a folder"
-              placeholder="Find a folder"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setMissed(false);
-              }}
-            />
-          </form>
+          <GraphSearch
+            label="Find a folder"
+            maxLength={FOLDER_SEARCH_MAX}
+            find={(query) => findFolder(graph.nodes, query)}
+            focusNode={focusNode}
+            onMissed={setMissed}
+          />
           <GraphZoom view={view} zoomCentered={zoomCentered} actualSize={actualSize} fit={fit} />
           <IconButton
             icon="legend"

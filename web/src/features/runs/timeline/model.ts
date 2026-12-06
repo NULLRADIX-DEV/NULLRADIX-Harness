@@ -28,7 +28,7 @@ interface Base {
   seq: number;
   // The agent it belongs to, see `Agent`.
   agent: string;
-  // Milliseconds since the epoch, when the event says so.
+  // Milliseconds since the epoch: the event's time, else when the runner read the line.
   at: number | null;
   // Tokens of the message the step belongs to; on the first step of a message only.
   usage: StepUsage | null;

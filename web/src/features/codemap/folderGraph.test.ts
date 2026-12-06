@@ -21,6 +21,15 @@ describe('shortFolder', () => {
     expect(shown.length).toBeLessThanOrEqual(26);
   });
 
+  it('counts and cuts characters, never one of two UTF-16 units alone', () => {
+    const wide = '\u{1D4B3}';
+    expect(shortFolder(`src/${wide.repeat(20)}`)).toBe(`src/${wide.repeat(20)}`);
+    const shown = shortFolder(`src/${wide.repeat(40)}`);
+    expect(shown).toBe(`...${wide.repeat(23)}`);
+    // with the u flag only a lone half of a pair falls in this class
+    expect(/[\uD800-\uDFFF]/u.test(shown)).toBe(false);
+  });
+
   it('never exceeds the room of a box', () => {
     for (const folder of [
       'a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p',

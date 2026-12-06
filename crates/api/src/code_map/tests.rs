@@ -59,6 +59,8 @@ async fn the_state_of_a_project_lists_the_map_of_each_repository() {
         assert_eq!(state["state"], "idle");
         assert_eq!(state["commit"], fixture::COMMIT);
         assert_eq!(state["indexedAt"], fixture::now().as_millis());
+        // the fixed clock of the fixture makes each change a millisecond later
+        assert!(state["updatedAt"].as_i64().unwrap() > fixture::now().as_millis());
         assert_eq!(state["lastError"], Value::Null);
         assert_eq!(
             (
@@ -108,6 +110,7 @@ async fn a_map_being_built_or_failed_or_missing_says_so() {
     let (_, map) = get(&m, &format!("/api/v1/projects/{other}/code-map")).await;
     assert_eq!(map["repositories"][0]["map"]["state"], "missing");
     assert_eq!(map["repositories"][0]["map"]["files"], 0);
+    assert_eq!(map["repositories"][0]["map"]["updatedAt"], Value::Null);
 }
 
 #[tokio::test]
@@ -837,6 +840,102 @@ async fn a_name_that_fits_several_symbols_is_not_guessed() {
         placed["items"][0]["result"]["symbol"]["qualifiedName"],
         "app::app::other::run"
     );
+}
+
+#[tokio::test]
+async fn an_id_picks_one_of_the_symbols_on_one_line() {
+    let pair = rust_file(
+        "src/app/pair.rs",
+        vec![
+            sym(SymbolKind::Module, "pair", "app::app::pair", None, (1, 20)),
+            sym(
+                SymbolKind::Function,
+                "a",
+                "app::app::pair::a",
+                Some(0),
+                (3, 3),
+            ),
+            sym(
+                SymbolKind::Function,
+                "b",
+                "app::app::pair::b",
+                Some(0),
+                (3, 3),
+            ),
+        ],
+        Vec::new(),
+    );
+    // the qualified name of `a` stands elsewhere too and picks nothing either
+    let again = rust_file(
+        "src/app/again.rs",
+        vec![
+            sym(
+                SymbolKind::Module,
+                "again",
+                "app::app::again",
+                None,
+                (1, 20),
+            ),
+            sym(
+                SymbolKind::Function,
+                "a",
+                "app::app::pair::a",
+                Some(0),
+                (5, 6),
+            ),
+        ],
+        Vec::new(),
+    );
+    let m = mapped_with(vec![pair, again]).await;
+    let (_, placed) = get(&m, &url(&m, "/dependencies?symbol=src/app/pair.rs:3")).await;
+    let placed = &placed["items"][0]["result"];
+    assert_eq!(placed["outcome"], "ambiguous");
+    let id_of = |path: &str| {
+        placed["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["qualifiedName"] == path)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let a = id_of("app::app::pair::a");
+    let (_, named) = get(&m, &url(&m, "/dependencies?symbol=app::app::pair::a")).await;
+    assert_eq!(named["items"][0]["result"]["outcome"], "ambiguous");
+
+    let (status, picked) = get(
+        &m,
+        &url(
+            &m,
+            &format!("/dependencies?symbol=src/app/pair.rs:3&id={a}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{picked}");
+    let symbol = &picked["items"][0]["result"]["symbol"];
+    assert_eq!(
+        (symbol["id"].as_i64(), symbol["qualifiedName"].as_str()),
+        (Some(a), Some("app::app::pair::a"))
+    );
+    // an id that is none of the symbols named is no pick
+    let (_, elsewhere) = get(&m, &url(&m, "/dependencies?symbol=app::app::pair::a")).await;
+    let other = elsewhere["items"][0]["result"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|candidate| candidate["id"].as_i64().unwrap())
+        .find(|id| *id != a)
+        .unwrap();
+    let (_, ignored) = get(
+        &m,
+        &url(
+            &m,
+            &format!("/dependencies?symbol=src/app/pair.rs:3&id={other}"),
+        ),
+    )
+    .await;
+    assert_eq!(ignored["items"][0]["result"]["outcome"], "ambiguous");
 }
 
 #[tokio::test]

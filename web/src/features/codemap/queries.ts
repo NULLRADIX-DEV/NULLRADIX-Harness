@@ -41,10 +41,21 @@ export const codeKeys = {
     projectId: string,
     repository: string,
     symbol: string,
+    pick: string,
     direction: CodeDirection,
     depth: number,
     limit: number,
-  ) => [...codeKeys.data(projectId), 'deps', repository, symbol, direction, depth, limit] as const,
+  ) =>
+    [
+      ...codeKeys.data(projectId),
+      'deps',
+      repository,
+      symbol,
+      pick,
+      direction,
+      depth,
+      limit,
+    ] as const,
 };
 
 // The map has no change events: it is read again while it builds.
@@ -157,17 +168,28 @@ export function depsQuery(
   projectId: string,
   repository: string,
   symbol: string,
+  // id of the symbol to take when `symbol` names several, empty for none
+  pick: string,
   direction: CodeDirection,
   depth: number,
   limit: number,
 ) {
   return queryOptions({
-    queryKey: codeKeys.deps(projectId, repository, symbol, direction, depth, limit),
+    queryKey: codeKeys.deps(projectId, repository, symbol, pick, direction, depth, limit),
     queryFn: async () =>
       itemOf(
         unwrap(
           await api.GET('/api/v1/projects/{id}/code-map/dependencies', {
-            params: { path: { id: projectId }, query: { symbol, direction, depth, limit } },
+            params: {
+              path: { id: projectId },
+              query: {
+                symbol,
+                direction,
+                depth,
+                limit,
+                ...(pick === '' ? {} : { id: Number(pick) }),
+              },
+            },
           }),
         ).items,
         repository,
