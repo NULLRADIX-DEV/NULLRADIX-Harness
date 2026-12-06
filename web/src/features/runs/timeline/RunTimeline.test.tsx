@@ -730,6 +730,48 @@ describe('RunTimeline long runs', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('keeps a step focused before the run grew past the window drawn and focused', async () => {
+    const held = gate();
+    let requests = 0;
+    const first = logPage(
+      Array.from({ length: WINDOW_FROM }, (_, at) => say(at + 1, `step ${String(at + 1)}`)),
+    );
+    const rest = logPage(
+      Array.from({ length: TOTAL - WINDOW_FROM }, (_, at) =>
+        say(WINDOW_FROM + at + 1, `step ${String(WINDOW_FROM + at + 1)}`),
+      ),
+    );
+    fakeApi({
+      [`GET /api/v1/runs/${RUN}/log`]: async () => {
+        requests += 1;
+        if (requests === 1) return json(200, { ...first, finished: false });
+        await held.opened;
+        return json(200, rest);
+      },
+    });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <RunTimeline runId={RUN} active />
+      </QueryClientProvider>,
+    );
+    const row = (await screen.findByText('step 1')).closest<HTMLElement>('[data-index]');
+    const head = row?.querySelector<HTMLElement>('.rt-head') ?? row;
+    if (!head) throw new Error('the first step has no row');
+    expect(document.querySelector('[aria-setsize]')).toBeNull();
+    act(() => {
+      head.focus();
+    });
+    held.open();
+    expect(await screen.findByText(`${String(TOTAL)} steps`)).toBeInTheDocument();
+    const scroller = screen.getByRole('region', { name: 'Timeline' });
+    scroller.scrollTop = STEP_ESTIMATE * (TOTAL / 2);
+    fireEvent.scroll(scroller);
+    expect(await screen.findByText(`step ${String(TOTAL / 2 + 1)}`)).toBeInTheDocument();
+    expect(document.querySelector('[aria-setsize]')).not.toBeNull();
+    expect(head).toBeInTheDocument();
+    expect(head).toHaveFocus();
+  });
+
   it('follows the newest step of a run that goes on', async () => {
     show({ ...many, finished: false }, { active: true });
     expect(await screen.findByText(`step ${String(TOTAL)}`)).toBeInTheDocument();

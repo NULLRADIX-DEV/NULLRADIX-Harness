@@ -113,7 +113,6 @@ function TimelineList({ items, open, onToggle, following, active }: ListProps) {
   }
 
   function onFocus(event: FocusEvent<HTMLDivElement>) {
-    if (!windowed) return;
     const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
     const key = items[Number(row?.dataset['index'])]?.key;
     if (key !== undefined) setFocusedKey(key);
