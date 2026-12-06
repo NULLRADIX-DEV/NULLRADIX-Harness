@@ -4,7 +4,9 @@ import { readCodeRoute, writeCodeRoute } from './route';
 describe('readCodeRoute', () => {
   it('reads every field of the code view from the address', () => {
     const route = readCodeRoute(
-      new URLSearchParams('view=code&repo=arches&ct=outline&cq=run&cp=src%2Fa&cs=src%2Fa.rs%3A4'),
+      new URLSearchParams(
+        'view=code&repo=arches&ct=outline&cq=run&cp=src%2Fa&cs=src%2Fa.rs%3A4&ci=17',
+      ),
     );
     expect(route).toEqual({
       repository: 'arches',
@@ -12,7 +14,14 @@ describe('readCodeRoute', () => {
       query: 'run',
       path: 'src/a',
       symbol: 'src/a.rs:4',
+      pick: '17',
     });
+  });
+
+  it('reads no pick from an id that is no positive number', () => {
+    for (const id of ['0', '-3', 'x', '1.5', '9'.repeat(16)]) {
+      expect(readCodeRoute(new URLSearchParams(`ci=${id}`)).pick).toBe('');
+    }
   });
 
   it('falls back to the map for a missing or unknown tab and keeps the others', () => {
@@ -31,6 +40,13 @@ describe('writeCodeRoute', () => {
     });
     expect(next.get('project')).toBe('ARC');
     expect(next.get('cs')).toBe('src/a.rs:4');
+  });
+
+  it('drops the pick of the symbol before when another symbol is set', () => {
+    const before = new URLSearchParams('cs=src%2Fa.rs%3A2&ci=4');
+    expect(writeCodeRoute(before, { symbol: 'src/b.rs:9' }).has('ci')).toBe(false);
+    expect(writeCodeRoute(before, { symbol: 'src/b.rs:9', pick: '7' }).get('ci')).toBe('7');
+    expect(writeCodeRoute(before, { query: 'run' }).get('ci')).toBe('4');
   });
 
   it('drops an empty field and the first tab', () => {

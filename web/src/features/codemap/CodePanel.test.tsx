@@ -811,55 +811,42 @@ describe('the references of a symbol', () => {
     expect(search(router).get('cs')).toBe('src/b.rs:8');
   });
 
-  it('picks a candidate by name when several symbols start on one line', async () => {
+  it('picks a candidate by its id when several symbols of one name start on one line', async () => {
+    const twin = (id: number) =>
+      symbol({ id, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 });
     const api = codeMapServer({
       [DEPS_ROUTE]: (request) =>
-        params(request).get('symbol') === 'a::build'
-          ? answer({ result: deps({ symbol: symbol({ qualifiedName: 'a::build' }) }) })
+        params(request).get('id') === '2'
+          ? answer({ result: deps({ symbol: twin(2) }) })
           : answer({
-              result: deps({
-                outcome: 'ambiguous',
-                symbol: null,
-                candidates: [
-                  symbol({ id: 1, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 }),
-                  symbol({ id: 2, qualifiedName: 'b::build', path: 'src/a.rs', line: 2 }),
-                ],
-              }),
+              result: deps({ outcome: 'ambiguous', symbol: null, candidates: [twin(1), twin(2)] }),
             }),
-    });
-    const { router } = renderApp(SELECTED);
-
-    const list = await screen.findByRole('list', { name: 'Candidates' });
-    await userEvent.click(within(list).getByRole('button', { name: /a::build/ }));
-
-    expect(search(router).get('cs')).toBe('a::build');
-    expect(await screen.findByText('No references.')).toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Candidates' })).not.toBeInTheDocument();
-    expect(params(api.requests(DEPS_ROUTE).at(-1)).get('symbol')).toBe('a::build');
-  });
-
-  it('cannot pick between symbols of one name and one line, and says so', async () => {
-    codeMapServer({
-      [DEPS_ROUTE]: () =>
-        answer({
-          result: deps({
-            outcome: 'ambiguous',
-            symbol: null,
-            candidates: [
-              symbol({ id: 1, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 }),
-              symbol({ id: 2, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 }),
-            ],
-          }),
-        }),
     });
     const { router } = renderApp(SELECTED);
 
     const list = await screen.findByRole('list', { name: 'Candidates' });
     const buttons = within(list).getAllByRole('button');
     expect(buttons).toHaveLength(2);
-    for (const button of buttons) expect(button).toBeDisabled();
-    await userEvent.click(found(buttons[0]));
-    expect(search(router).get('cs')).toBe('src/lib.rs:10');
+    await userEvent.click(found(buttons[1]));
+
+    expect(search(router).get('cs')).toBe('src/a.rs:2');
+    expect(search(router).get('ci')).toBe('2');
+    expect(await screen.findByText('No references.')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Candidates' })).not.toBeInTheDocument();
+    const asked = params(api.requests(DEPS_ROUTE).at(-1));
+    expect([asked.get('symbol'), asked.get('id')]).toEqual(['src/a.rs:2', '2']);
+  });
+
+  it('drops the pick of a symbol once another one is chosen', async () => {
+    everything();
+    const { router } = renderApp(`${SELECTED.replace('src/lib.rs:10', 'src/a.rs:2')}&ci=2`);
+
+    await userEvent.click(
+      found((await screen.findAllByRole('button', { name: 'arches::run' }))[0]),
+    );
+
+    expect(search(router).get('cs')).toBe('src/lib.rs:30');
+    expect(search(router).has('ci')).toBe(false);
   });
 
   it('puts a step behind a by-name step into a section of unproven references', async () => {

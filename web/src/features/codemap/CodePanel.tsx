@@ -241,12 +241,13 @@ export function CodePanel({ project }: { project: Project }) {
         </section>
         {route.symbol !== '' && (
           <DependenciesPanel
-            key={`${name}:${route.symbol}`}
+            key={`${name}:${route.symbol}:${route.pick}`}
             projectId={projectId}
             repository={name}
             symbol={route.symbol}
-            onSelect={(symbol) => {
-              route.set({ symbol });
+            pick={route.pick}
+            onSelect={(symbol, id) => {
+              route.set({ symbol, pick: id === undefined ? '' : String(id) });
             }}
             onClose={() => {
               route.set({ symbol: '' });

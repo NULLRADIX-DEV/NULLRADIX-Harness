@@ -5916,6 +5916,16 @@
             }
           },
           {
+            "name": "id",
+            "in": "query",
+            "description": "Id of the symbol to take when `symbol` names several, as an answer gave it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "direction",
             "in": "query",
             "description": "`in` for what refers to it, `out` for what it refers to, `both` when left out.",

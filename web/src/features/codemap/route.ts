@@ -15,6 +15,8 @@ export interface CodeRoute {
   path: string;
   // the symbol whose references are shown, as `path:line`
   symbol: string;
+  // id of the symbol to take when `symbol` names several, empty for none
+  pick: string;
 }
 
 export interface CodeRouteControl extends CodeRoute {
@@ -25,6 +27,9 @@ function isTab(value: string | null): value is CodeTab {
   return CODE_TABS.some((tab) => tab === value);
 }
 
+// ids are positive and stay within what a number holds exactly
+const ID = /^[1-9][0-9]{0,14}$/;
+
 export function readCodeRoute(params: URLSearchParams): CodeRoute {
   const tab = params.get('ct');
   return {
@@ -33,6 +38,7 @@ export function readCodeRoute(params: URLSearchParams): CodeRoute {
     query: params.get('cq') ?? '',
     path: params.get('cp') ?? '',
     symbol: params.get('cs') ?? '',
+    pick: ID.test(params.get('ci') ?? '') ? (params.get('ci') ?? '') : '',
   };
 }
 
@@ -42,6 +48,7 @@ const NAMES: Readonly<Record<keyof CodeRoute, string>> = {
   query: 'cq',
   path: 'cp',
   symbol: 'cs',
+  pick: 'ci',
 };
 
 export function writeCodeRoute(
@@ -49,7 +56,9 @@ export function writeCodeRoute(
   change: Partial<CodeRoute>,
 ): URLSearchParams {
   const next = new URLSearchParams(params);
-  for (const [field, value] of Object.entries(change)) {
+  // a pick belongs to the symbol it was made for
+  const full = 'symbol' in change && !('pick' in change) ? { ...change, pick: '' } : change;
+  for (const [field, value] of Object.entries(full)) {
     const name = NAMES[field as keyof CodeRoute];
     // the first tab is the one an address without a tab shows
     if (value === '' || (field === 'tab' && value === 'map')) next.delete(name);

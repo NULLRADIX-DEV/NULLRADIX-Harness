@@ -9,7 +9,6 @@ import { Panel } from '../../shared/ui/Panel';
 import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { Select } from '../../shared/ui/Select';
 import {
-  candidateRef,
   flatten,
   groupDependencies,
   referenceAt,
@@ -148,6 +147,7 @@ export function DependenciesPanel({
   projectId,
   repository,
   symbol,
+  pick,
   onSelect,
   onClose,
 }: {
@@ -155,14 +155,17 @@ export function DependenciesPanel({
   repository: string;
   // `path:line` of the symbol
   symbol: string;
-  onSelect: (ref: string) => void;
+  // id of the symbol to take when `symbol` names several, empty for none
+  pick: string;
+  // `id` picks one of the symbols starting at `ref`
+  onSelect: (ref: string, id?: number) => void;
   onClose: () => void;
 }) {
   const [direction, setDirection] = useState<CodeDirection>('both');
   const [depth, setDepth] = useState('1');
   const [limit, setLimit] = useState(DEPS_LIMIT);
   const result = useQuery(
-    depsQuery(projectId, repository, symbol, direction, Number(depth), limit),
+    depsQuery(projectId, repository, symbol, pick, direction, Number(depth), limit),
   );
   const found = result.data?.result ?? null;
   const rows = useMemo(() => (found === null ? [] : flatten(groupDependencies(found))), [found]);
@@ -214,30 +217,23 @@ export function DependenciesPanel({
         <>
           <p className="cm-note">Several symbols fit. Pick one.</p>
           <ul className="cm-list" aria-label="Candidates">
-            {found.candidates.map((candidate) => {
-              const ref = candidateRef(candidate, found.candidates);
-              return (
-                <li key={candidate.id}>
-                  <button
-                    type="button"
-                    className="cm-row"
-                    disabled={ref === null}
-                    title={
-                      ref === null ? 'The map cannot tell this symbol from another one' : undefined
-                    }
-                    onClick={() => {
-                      if (ref !== null) onSelect(ref);
-                    }}
-                  >
-                    <span className="cm-row-head">
-                      <KindLabel>{candidate.kind}</KindLabel>
-                      <span className="cm-path">{candidate.qualifiedName}</span>
-                    </span>
-                    <span className="cm-meta">{siteRef(candidate)}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {found.candidates.map((candidate) => (
+              <li key={candidate.id}>
+                <button
+                  type="button"
+                  className="cm-row"
+                  onClick={() => {
+                    onSelect(siteRef(candidate), candidate.id);
+                  }}
+                >
+                  <span className="cm-row-head">
+                    <KindLabel>{candidate.kind}</KindLabel>
+                    <span className="cm-path">{candidate.qualifiedName}</span>
+                  </span>
+                  <span className="cm-meta">{siteRef(candidate)}</span>
+                </button>
+              </li>
+            ))}
           </ul>
         </>
       ) : (

@@ -783,6 +783,8 @@ pub(crate) struct OutlineParams {
 pub(crate) struct DepsParams {
     /// A name, a qualified name or `path:line`.
     symbol: String,
+    /// Id of the symbol to take when `symbol` names several, as an answer gave it.
+    id: Option<i64>,
     /// `in` for what refers to it, `out` for what it refers to, `both` when left out.
     #[param(value_type = Option<CodeDirectionDto>)]
     direction: Option<String>,
@@ -1018,6 +1020,7 @@ pub(crate) async fn code_dependencies(
     let scope = scope_of(&state, &path.id).await?;
     let request = DepsRequest {
         symbol: &params.symbol,
+        pick: params.id.map(SymbolId::new),
         direction: direction_of(params.direction.as_deref())?,
         kinds: edge_kinds_of(params.kinds.as_deref())?,
         depth: params.depth,

@@ -11178,6 +11178,8 @@ export interface operations {
             query: {
                 /** @description A name, a qualified name or `path:line`. */
                 symbol: string;
+                /** @description Id of the symbol to take when `symbol` names several, as an answer gave it. */
+                id?: number;
                 /** @description `in` for what refers to it, `out` for what it refers to, `both` when left out. */
                 direction?: components["schemas"]["CodeDirectionDto"];
                 /** @description Only references of these kinds, separated by commas. */
