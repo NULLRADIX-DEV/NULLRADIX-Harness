@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM code_files\n             WHERE id IN (SELECT id FROM code_files WHERE index_id = ?1 LIMIT ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4157b5e65eda649a362f041c333758aab5b675c9ffd11621ce91196e8abd7845"
+}
