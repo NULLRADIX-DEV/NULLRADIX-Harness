@@ -235,6 +235,61 @@ describe('the conflict choice of the ticket panel', () => {
     expect(title).toHaveValue('Mine');
   });
 
+  it('does not ask again about a title that was typed on while the choice was open', async () => {
+    const fake = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    fake.bumpElsewhere(KEY, { title: 'Theirs' });
+    const title = await typeTitle(panel, 'Mine{Enter}');
+    const dialog = await openChoice();
+    await waitFor(() => {
+      expect(dialog.getByRole('button', { name: 'Keep mine' })).toBeEnabled();
+    });
+    await userEvent.type(title, ' more');
+    await userEvent.click(dialog.getByRole('button', { name: 'Keep mine' }));
+    expect(await panel.findByText(/Version 3/)).toBeInTheDocument();
+    expect(title).toHaveValue('Mine more');
+
+    await userEvent.type(title, '{Enter}');
+
+    expect(choice()).not.toBeInTheDocument();
+    expect(await panel.findByText(/Version 4/)).toBeInTheDocument();
+    expect(await bodies(fake.api, `PATCH ${BASE}`)).toEqual([
+      { title: 'Mine', version: 1 },
+      { title: 'Mine', version: 2 },
+      { title: 'Mine more', version: 3 },
+    ]);
+  });
+
+  it('does not ask again about an inline property that was typed on while the choice was open', async () => {
+    const fake = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    fake.bumpElsewhere(KEY, { assignee: 'Zed' });
+    const assignee = panel.getByRole('combobox', { name: 'Assignee' });
+    await userEvent.clear(assignee);
+    await userEvent.type(assignee, 'Ann');
+    await userEvent.tab();
+    const dialog = await openChoice();
+    await waitFor(() => {
+      expect(dialog.getByRole('button', { name: 'Keep mine' })).toBeEnabled();
+    });
+    await userEvent.type(assignee, ' Lee');
+    await userEvent.click(dialog.getByRole('button', { name: 'Keep mine' }));
+    expect(await panel.findByText(/Version 3/)).toBeInTheDocument();
+    expect(assignee).toHaveValue('Ann Lee');
+
+    await userEvent.type(assignee, '{Enter}');
+
+    expect(choice()).not.toBeInTheDocument();
+    expect(await panel.findByText(/Version 4/)).toBeInTheDocument();
+    expect(await bodies(fake.api, `PATCH ${BASE}`)).toEqual([
+      { assignee: 'Ann', version: 1 },
+      { assignee: 'Ann', version: 2 },
+      { assignee: 'Ann Lee', version: 3 },
+    ]);
+  });
+
   it('asks about a text the saved value of which changed while typing and leaves the editor on Keep mine', async () => {
     const fake = server();
     renderApp('/board');

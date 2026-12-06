@@ -52,3 +52,13 @@ export function conflictLabels(conflict: TicketConflict): string {
     .map((name) => FIELD_LABELS[name] ?? name)
     .join(', ');
 }
+
+// Whether `change` writes what a kept change wrote, on the fields they share.
+export function writes(change: TicketChange, kept: Resolved['kept']): boolean {
+  const shared = Object.entries(change).filter(([name]) => name in kept);
+  return shared.length > 0 && shared.every(([name, value]) => same(value, kept[name]));
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}

@@ -5,6 +5,7 @@ import {
   conflictLabels,
   conflictValues,
   isLoaded,
+  writes,
   type TicketConflict,
 } from './conflict';
 
@@ -65,5 +66,17 @@ describe('ticket conflict', () => {
     const unsent: TicketConflict = { kind: 'save', change: { title: 'Mine' }, version: null };
 
     expect(isLoaded(unsent, 1)).toBe(true);
+  });
+
+  it('recognises a change that writes what a kept change wrote', () => {
+    expect(writes({ labels: ['a', 'b'] }, { labels: ['a', 'b'] })).toBe(true);
+    expect(writes({ assignee: null }, { assignee: null })).toBe(true);
+    expect(writes({ labels: ['a'] }, { labels: ['a', 'b'] })).toBe(false);
+    expect(writes({ title: 'Mine more' }, { title: 'Mine' })).toBe(false);
+  });
+
+  it('writes nothing of a kept change that shares no field with it', () => {
+    expect(writes({ title: 'Mine' }, { assignee: 'Ann' })).toBe(false);
+    expect(writes({ title: 'Mine' }, {})).toBe(false);
   });
 });

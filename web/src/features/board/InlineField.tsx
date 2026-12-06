@@ -3,6 +3,7 @@ import { Combobox } from '../../shared/ui/Combobox';
 import type { Choices } from '../knownValues/queries';
 import type { TicketChange } from '../tickets/queries';
 import type { TicketActions } from './useTicketActions';
+import { writes } from './conflict';
 import { useDraft, useInlineDirty, useResolved } from './useDraft';
 
 function trimmed(text: string): string {
@@ -38,12 +39,13 @@ export function InlineField({
   // The change that saves `text` as the value of this field.
   change: (text: string) => TicketChange;
 }) {
-  const { draft, setDraft, behind, reset } = useDraft(value, normalize);
+  const { draft, setDraft, behind, reset, keep } = useDraft(value, normalize);
   const labelId = useId();
   const dirty = !readOnly && normalize(draft) !== normalize(value);
   useInlineDirty(dirty);
-  useResolved(actions.resolved, Object.keys(change(value)), (outcome) => {
+  useResolved(actions.resolved, Object.keys(change(value)), (outcome, kept) => {
     if (outcome === 'reloaded') reset();
+    else keep((text) => writes(change(text), kept));
   });
 
   function commit() {

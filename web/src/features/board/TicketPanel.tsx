@@ -31,6 +31,7 @@ import { TicketProperties } from './TicketProperties';
 import { TicketTabs, type TabKey } from './TicketTabs';
 import { TicketSessions } from './TicketSessions';
 import { TicketWork } from './TicketWork';
+import { writes } from './conflict';
 import { InlineDraftContext, useDraft, useInlineDirty, useResolved } from './useDraft';
 import { useTicketActions, type TicketActions } from './useTicketActions';
 import { Button } from '../../shared/ui/Button';
@@ -47,11 +48,12 @@ function oneLine(text: string): string {
 
 // The title grows with its text; Enter or leaving the field saves it.
 function TitleField({ ticket, actions }: { ticket: Ticket; actions: TicketActions }) {
-  const { draft, setDraft, behind, reset } = useDraft(ticket.title);
+  const { draft, setDraft, behind, reset, keep } = useDraft(ticket.title);
   const dirty = draft !== ticket.title;
   useInlineDirty(dirty);
-  useResolved(actions.resolved, ['title'], (outcome) => {
+  useResolved(actions.resolved, ['title'], (outcome, kept) => {
     if (outcome === 'reloaded') reset();
+    else keep((text) => writes({ title: text }, kept));
   });
 
   function commit() {

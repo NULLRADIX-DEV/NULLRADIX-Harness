@@ -28,29 +28,61 @@ export interface Draft {
   behind: boolean;
   // Drops the draft and shows the saved value.
   reset: () => void;
+  // The draft went out as the saved value that `saved` recognises; text typed since stays.
+  keep: (saved: (text: string) => boolean) => void;
+}
+
+interface DraftState {
+  // the saved value the draft shows
+  base: string;
+  // the saved value the typing started from
+  from: string;
+  draft: string;
+  // set once a kept draft is saved: the saved value that fits becomes the new `from`
+  kept: ((text: string) => boolean) | null;
 }
 
 // A new saved value replaces the draft unless the user typed something else.
 export function useDraft(value: string, normalize: (text: string) => string = same): Draft {
-  const [state, setState] = useState({ base: value, from: value, draft: value });
+  const [state, setState] = useState<DraftState>({
+    base: value,
+    from: value,
+    draft: value,
+    kept: null,
+  });
   let current = state;
   if (state.base !== value) {
     const typed = state.draft !== state.base && normalize(state.draft) !== normalize(value);
-    current = typed ? { ...state, base: value } : { base: value, from: value, draft: value };
+    current = typed
+      ? {
+          ...state,
+          base: value,
+          ...(state.kept?.(value) ? { from: value, kept: null } : {}),
+        }
+      : { base: value, from: value, draft: value, kept: null };
     setState(current);
   }
   const setDraft = useCallback((draft: string) => {
     setState((previous) => ({ ...previous, draft }));
   }, []);
   const reset = useCallback(() => {
-    setState({ base: value, from: value, draft: value });
+    setState({ base: value, from: value, draft: value, kept: null });
   }, [value]);
+  // The kept draft may be saved here already or only a moment later.
+  const keep = (saved: (text: string) => boolean) => {
+    setState((previous) =>
+      saved(previous.base)
+        ? { ...previous, from: previous.base, kept: null }
+        : { ...previous, kept: saved },
+    );
+  };
   const dirty = normalize(current.draft) !== normalize(current.base);
   return {
     draft: current.draft,
     setDraft,
     behind: dirty && normalize(current.base) !== normalize(current.from),
     reset,
+    keep,
   };
 }
 
