@@ -3,6 +3,7 @@ import { useToast } from '../../shared/ui/Toast';
 import type { ActiveWork } from '../runs/activeWork';
 import { COLUMNS } from '../tickets/labels';
 import type { Column, TicketCard } from '../tickets/queries';
+import { scrollAtEdge } from './edgeScroll';
 import { hideGhost, placeGhost, showGhost } from './ghostPlace';
 import { dragStore } from './dragStore';
 import { holdingRun } from './hold';
@@ -18,9 +19,12 @@ interface TouchDragOptions {
 // Fields and open menus keep their own touches.
 const OWN_TOUCH = 'input, textarea, select, [contenteditable], [role="menu"], [role="listbox"]';
 
+function sectionAt(x: number, y: number): HTMLElement | null {
+  return document.elementFromPoint(x, y)?.closest<HTMLElement>('section.db-column') ?? null;
+}
+
 function columnAt(x: number, y: number): Column | null {
-  const section = document.elementFromPoint(x, y)?.closest<HTMLElement>('section.db-column');
-  const status = section?.dataset['status'];
+  const status = sectionAt(x, y)?.dataset['status'];
   return COLUMNS.find((column) => column === status) ?? null;
 }
 
@@ -35,12 +39,15 @@ export function useTouchDrag(board: HTMLElement | null, options: TouchDragOption
 
   useEffect(() => {
     if (board === null) return undefined;
+    const root: HTMLElement = board;
     const gesture = new TouchGesture();
     let listening: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let source: HTMLElement | null = null;
     let carrying = false;
     let swallowClick = false;
+    let frame: number | null = null;
+    const finger = { x: 0, y: 0 };
 
     // Ends the gesture on the page and, when it carried a card, in the store.
     function release() {
@@ -51,15 +58,44 @@ export function useTouchDrag(board: HTMLElement | null, options: TouchDragOption
       source = null;
       if (!carrying) return;
       carrying = false;
-      delete board?.dataset['pointerDrag'];
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
+      delete root.dataset['pointerDrag'];
       hideGhost();
       dragStore.end();
     }
 
-    function hoverAt(x: number, y: number) {
-      placeGhost(x, y);
+    function retarget(x: number, y: number) {
       const column = columnAt(x, y);
       dragStore.hover(column !== null && dragStore.accepts(column) ? column : null);
+    }
+
+    function hoverAt(x: number, y: number) {
+      placeGhost(x, y);
+      retarget(x, y);
+    }
+
+    // Scrolls the board sideways and the column under the finger; true when either moved.
+    function scrollEdges(): boolean {
+      const { x, y } = finger;
+      const bounds = root.getBoundingClientRect();
+      const sideways = scrollAtEdge(root, 'x', x, bounds.left, bounds.right);
+      const column = sectionAt(x, y);
+      if (column === null) return sideways;
+      const box = column.getBoundingClientRect();
+      return scrollAtEdge(column, 'y', y, box.top, box.bottom) || sideways;
+    }
+
+    // One frame of edge scrolling; it asks for the next only while the board still moved.
+    function tick() {
+      frame = null;
+      if (!scrollEdges()) return;
+      retarget(finger.x, finger.y);
+      frame = requestAnimationFrame(tick);
+    }
+
+    function startScrolling() {
+      if (carrying && frame === null) frame = requestAnimationFrame(tick);
     }
 
     function onHold(key: string, element: HTMLElement, x: number, y: number) {
@@ -76,9 +112,10 @@ export function useTouchDrag(board: HTMLElement | null, options: TouchDragOption
       carrying = true;
       source = element;
       element.dataset['dragging'] = 'true';
-      if (board !== null) board.dataset['pointerDrag'] = 'true';
+      root.dataset['pointerDrag'] = 'true';
       dragStore.start(card, groupOf(card));
       showGhost(x, y);
+      startScrolling();
     }
 
     function onLift(x: number, y: number) {
@@ -104,11 +141,11 @@ export function useTouchDrag(board: HTMLElement | null, options: TouchDragOption
       const draggable = element.getAttribute('draggable') === 'true';
       if (!draggable && latest().heldBy(key) === undefined) return;
       const { pointerId } = event;
-      let x = event.clientX;
-      let y = event.clientY;
-      gesture.down(pointerId, x, y);
+      finger.x = event.clientX;
+      finger.y = event.clientY;
+      gesture.down(pointerId, finger.x, finger.y);
       timer = setTimeout(() => {
-        onHold(key, element, x, y);
+        onHold(key, element, finger.x, finger.y);
       }, TOUCH_HOLD_MS);
       const controller = new AbortController();
       listening = controller;
@@ -117,10 +154,14 @@ export function useTouchDrag(board: HTMLElement | null, options: TouchDragOption
         'pointermove',
         (move) => {
           if (!gesture.owns(move.pointerId)) return;
-          x = move.clientX;
-          y = move.clientY;
-          if (gesture.move(move.pointerId, x, y)) clearTimeout(timer);
-          else if (gesture.phase === 'active') hoverAt(x, y);
+          finger.x = move.clientX;
+          finger.y = move.clientY;
+          if (gesture.move(move.pointerId, finger.x, finger.y)) {
+            clearTimeout(timer);
+          } else if (gesture.phase === 'active') {
+            hoverAt(finger.x, finger.y);
+            startScrolling();
+          }
         },
         { signal },
       );

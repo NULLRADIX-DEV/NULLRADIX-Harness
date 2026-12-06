@@ -1,13 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { boardServer, entry, ticket } from '../../test/boardServer';
+import { CARD_HEIGHT, layOut } from '../../test/boardLayout';
 import { renderApp } from '../../test/renderApp';
 import type { Ticket } from '../tickets/queries';
 import { WINDOWED_FROM } from './BoardColumns';
-
-const COLUMN_HEIGHT = 600;
-const CARD_HEIGHT = 100;
 
 function key(number: number): string {
   return `ARC-${String(number).padStart(4, '0')}`;
@@ -23,20 +21,6 @@ function many(count: number, overrides: Partial<Ticket>) {
 
 function column(name: string) {
   return screen.findByRole('region', { name });
-}
-
-// jsdom lays nothing out: a column is a window of fixed height, a card a fixed slot
-function layOut() {
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.classList.contains('db-column') ? COLUMN_HEIGHT : 0;
-  });
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.classList.contains('db-card') ? CARD_HEIGHT : 0;
-  });
 }
 
 describe('BoardColumns', () => {
