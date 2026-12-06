@@ -1135,6 +1135,74 @@
   white-space: pre-wrap;
 }
 
+.tl-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.tl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tl-filters {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  order: 1;
+}
+
+.tl-bar > .btn:last-child {
+  margin-left: auto;
+}
+
+.tl-chip {
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tl-chip.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tl-markdown {
+  margin-top: var(--space-half);
+  font-size: var(--text-ui);
+  overflow-wrap: anywhere;
+}
+
+.tl-fold[data-folded='true'] {
+  max-height: 12em;
+  overflow: hidden;
+}
+
+.tl-fold-button {
+  margin-top: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.tl-action {
+  display: inline-block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+
 /* Dependencies in the side of the panel */
 .db-deps {
   display: flex;

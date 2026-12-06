@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\", repository_id AS \"repository_id: Uuid\", root,\n                      indexed_commit, state, last_error, indexed_at, file_count, symbol_count,\n                      edge_count, skipped_count, created_at, updated_at, version\n               FROM code_indexes WHERE state = 'indexing'",
+  "query": "SELECT id AS \"id!: i64\", repository_id AS \"repository_id: Uuid\", root,\n                      indexed_commit, state, last_error, indexed_at, file_count, symbol_count,\n                      edge_count, skipped_count, stamp_fingerprint, stamp_extractors, created_at,\n                      updated_at, version\n               FROM code_indexes WHERE state = 'indexing'",
   "describe": {
     "columns": [
       {
@@ -125,8 +125,30 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "stamp_fingerprint",
         "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "stamp_fingerprint"
+          }
+        }
+      },
+      {
+        "name": "stamp_extractors",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "stamp_extractors"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +159,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +170,7 @@
       },
       {
         "name": "version",
-        "ordinal": 13,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -173,10 +195,12 @@
       false,
       false,
       false,
+      true,
+      true,
       false,
       false,
       false
     ]
   },
-  "hash": "1e81d8d4e3112ec5a80f11462ebb61aacc386a7a54dedd5e63a7827d9243f1a6"
+  "hash": "12bb54b22359ee5bd8c85bfd08c5e554d6fa5a6d90d79a031aee85e80bc1e8d7"
 }

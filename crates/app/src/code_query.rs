@@ -1018,6 +1018,7 @@ mod tests {
                 edges: 900,
                 skipped: 0,
             },
+            stamp: None,
             created_at: Timestamp::from_millis(1),
             updated_at: Timestamp::from_millis(5),
             version: Version::from_stored(1),

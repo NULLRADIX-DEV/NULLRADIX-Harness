@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\", repository_id AS \"repository_id: Uuid\", root, indexed_commit,\n                  state, last_error, indexed_at, file_count, symbol_count, edge_count,\n                  skipped_count, created_at, updated_at, version\n           FROM code_indexes WHERE repository_id = ?",
+  "query": "SELECT id AS \"id!: i64\", repository_id AS \"repository_id: Uuid\", root, indexed_commit,\n                  state, last_error, indexed_at, file_count, symbol_count, edge_count,\n                  skipped_count, stamp_fingerprint, stamp_extractors, created_at, updated_at,\n                  version\n           FROM code_indexes WHERE repository_id = ?",
   "describe": {
     "columns": [
       {
@@ -125,8 +125,30 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "stamp_fingerprint",
         "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "stamp_fingerprint"
+          }
+        }
+      },
+      {
+        "name": "stamp_extractors",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_indexes",
+            "name": "stamp_extractors"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +159,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +170,7 @@
       },
       {
         "name": "version",
-        "ordinal": 13,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -173,10 +195,12 @@
       false,
       false,
       false,
+      true,
+      true,
       false,
       false,
       false
     ]
   },
-  "hash": "a38186154d084e59a7fc15082cdfc50a2c40b5d86838666b8f46fe57f8591a67"
+  "hash": "2109f552e1631e7c91142330898a3b34a2f550193914bee3d00e87a2f86dfcab"
 }

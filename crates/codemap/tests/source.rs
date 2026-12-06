@@ -374,6 +374,21 @@ fn a_gitdir_on_another_machine_or_a_device_is_not_followed() {
 }
 
 #[test]
+fn a_gitdir_through_a_folder_link_is_followed_to_its_real_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    write(dir.path(), "elsewhere/HEAD", COMMIT);
+    fs::create_dir_all(&root).unwrap();
+    assert!(
+        link(&dir.path().join("elsewhere"), &root.join("meta")),
+        "no folder link possible"
+    );
+    write(&root, ".git", "gitdir: meta\n");
+    let head = FsCodeSource::default().head(&root).unwrap();
+    assert_eq!(head.commit.as_deref(), Some(COMMIT));
+}
+
+#[test]
 fn git_files_are_read_up_to_a_bound_only() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

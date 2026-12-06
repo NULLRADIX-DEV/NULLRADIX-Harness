@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use nullradix_domain::{
     CodeFamily, CodeIndex, CodeIndexId, CodeLanguage, CodeMapError, CodePackage, CodeWorkspace,
     Dependency, DepsQuery, EdgeId, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts,
-    IndexState, IndexedFile, NewCodeIndex, ParsedFile, Repository, Resolver, Runner, SymbolQuery,
-    SymbolRef, TextError, Timestamp, Version, crate_ident, python_roots,
+    IndexStamp, IndexState, IndexedFile, NewCodeIndex, ParsedFile, Repository, Resolver, Runner,
+    SymbolQuery, SymbolRef, TextError, Timestamp, Version, crate_ident, python_roots,
 };
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -31,6 +31,9 @@ pub const CSHARP_EXTRACTOR_VERSION: u32 = 2;
 /// Version of what the Python extraction makes of a file; bump it likewise.
 pub const PYTHON_EXTRACTOR_VERSION: u32 = 2;
 
+/// Version of the rules that pick the files of a checkout; bump it with every change to them.
+pub const SCAN_RULES_VERSION: u32 = 1;
+
 /// The versions of the extraction, mixed into the hash of every file stored under them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtractorVersions {
@@ -38,6 +41,23 @@ pub struct ExtractorVersions {
     pub script: u32,
     pub csharp: u32,
     pub python: u32,
+    /// Which files are taken in; not part of a file's hash, but of what an index stands on.
+    pub scan: u32,
+}
+
+impl ExtractorVersions {
+    /// The versions as one text, kept with an index to tell when one of them changed.
+    #[must_use]
+    pub fn key(&self) -> String {
+        let Self {
+            rust,
+            script,
+            csharp,
+            python,
+            scan,
+        } = self;
+        format!("rust={rust};script={script};csharp={csharp};python={python};scan={scan}")
+    }
 }
 
 impl Default for ExtractorVersions {
@@ -47,6 +67,7 @@ impl Default for ExtractorVersions {
             script: SCRIPT_EXTRACTOR_VERSION,
             csharp: CSHARP_EXTRACTOR_VERSION,
             python: PYTHON_EXTRACTOR_VERSION,
+            scan: SCAN_RULES_VERSION,
         }
     }
 }
@@ -100,6 +121,8 @@ struct Layout {
 pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// Files read, parsed and stored in one step.
 const CHUNK: usize = 200;
+/// Files dropped in one write when an index moves to another folder.
+pub const FORGET_BATCH: u32 = 100;
 /// References matched and written in one step.
 const RESOLVE_PAGE: u32 = 5000;
 /// Changes read from the change feed in one step.
@@ -185,8 +208,8 @@ pub trait CodeIndexRepository: Send + Sync {
     async fn ensure(&self, new: &NewCodeIndex) -> Result<CodeIndex, AppError>;
     /// Writes `next` when the stored version is still `expected`; false when it moved.
     async fn save(&self, next: &CodeIndex, expected: Version) -> Result<bool, AppError>;
-    /// Drops every file of the index, and with them symbols and references.
-    async fn forget_files(&self, index: CodeIndexId) -> Result<(), AppError>;
+    /// Drops up to `limit` files of the index, and with them symbols and references; how many.
+    async fn forget_files(&self, index: CodeIndexId, limit: u32) -> Result<u64, AppError>;
     async fn files(&self, index: CodeIndexId) -> Result<Vec<StoredFile>, AppError>;
     /// Swaps the files at `removed` and the paths of `files` for `files`; dropped names come back.
     async fn replace_files(
@@ -263,6 +286,8 @@ pub struct IndexReport {
     pub unchanged: usize,
     pub removed: usize,
     pub skipped: u64,
+    /// Files that could not be read; an index with any is not stamped.
+    pub unreadable: usize,
     /// References that found a target.
     pub resolved: usize,
     pub counts: IndexCounts,
@@ -364,6 +389,10 @@ enum Processed {
         path: String,
         skipped: bool,
     },
+    /// The file exists but could not be read, which a later run may well manage.
+    Unreadable {
+        path: String,
+    },
 }
 
 impl CodeMapService {
@@ -460,8 +489,17 @@ impl CodeMapService {
             .await;
         let error = match outcome {
             Ok((report, fingerprint)) => {
-                let finished =
-                    claimed.finished(report.commit.as_deref(), report.counts, self.clock.now());
+                // a file that could not be read may work next time, so then nothing is stamped
+                let stamp = fingerprint
+                    .as_deref()
+                    .filter(|_| report.unreadable == 0)
+                    .and_then(|state| IndexStamp::new(state, &self.extractors.key()));
+                let finished = claimed.finished(
+                    report.commit.as_deref(),
+                    report.counts,
+                    stamp,
+                    self.clock.now(),
+                );
                 match self.settle(&finished, claimed.version()).await {
                     Ok(()) => {
                         self.succeeded(repository, fingerprint);
@@ -471,6 +509,7 @@ impl CodeMapService {
                             unchanged = report.unchanged,
                             removed = report.removed,
                             skipped = report.skipped,
+                            unreadable = report.unreadable,
                             files = report.counts.files,
                             symbols = report.counts.symbols,
                             edges = report.counts.edges,
@@ -545,7 +584,7 @@ impl CodeMapService {
         elsewhere: bool,
     ) -> Result<(IndexReport, Option<String>), AppError> {
         if elsewhere {
-            self.indexes.forget_files(index.id()).await?;
+            self.forget_files(index.id()).await?;
         }
         let root_path = PathBuf::from(root);
         let head = self.read_head(&root_path, repository).await?;
@@ -635,6 +674,18 @@ impl CodeMapService {
         Ok((pass.report, pass.fingerprint))
     }
 
+    /// Empties the index a batch at a time; a stop in between leaves it claimed, never complete.
+    async fn forget_files(&self, index: CodeIndexId) -> Result<(), AppError> {
+        loop {
+            if self.shutdown.is_cancelled() {
+                return Err(stopped());
+            }
+            if self.indexes.forget_files(index, FORGET_BATCH).await? < u64::from(FORGET_BATCH) {
+                return Ok(());
+            }
+        }
+    }
+
     /// The state of the checkout.
     async fn read_head(
         &self,
@@ -671,15 +722,22 @@ impl CodeMapService {
         let mut files = Vec::new();
         let mut dropped = Vec::new();
         for item in processed {
-            match item {
-                Processed::Unchanged => pass.report.unchanged += 1,
-                Processed::Changed(file) => files.push(*file),
-                Processed::Dropped { path, skipped } => {
-                    pass.report.skipped += u64::from(skipped);
-                    if known.contains_key(&path) {
-                        dropped.push(path);
-                    }
+            let (path, skipped, unreadable) = match item {
+                Processed::Unchanged => {
+                    pass.report.unchanged += 1;
+                    continue;
                 }
+                Processed::Changed(file) => {
+                    files.push(*file);
+                    continue;
+                }
+                Processed::Dropped { path, skipped } => (path, skipped, false),
+                Processed::Unreadable { path } => (path, true, true),
+            };
+            pass.report.skipped += u64::from(skipped);
+            pass.report.unreadable += usize::from(unreadable);
+            if known.contains_key(&path) {
+                dropped.push(path);
             }
         }
         if files.is_empty() && dropped.is_empty() {
@@ -817,15 +875,52 @@ impl CodeMapService {
         queued
     }
 
+    /// Queues every checkout except those whose last run ended well on the state they are in now.
     async fn request_all(&self) {
         match self.local_roots().await {
             Ok(roots) => {
-                for (repository, _) in roots {
-                    self.request(repository);
+                for (repository, root) in roots {
+                    if !self.untouched(repository, &root).await {
+                        self.request(repository);
+                    }
                 }
             }
             Err(error) => tracing::warn!(%error, "cannot list the checkouts"),
         }
+    }
+
+    /// Whether the stored index stands on the checkout as it is now; keeps the state when so.
+    async fn untouched(&self, repository: Id<Repository>, root: &str) -> bool {
+        let stored = match self.indexes.find(repository).await {
+            Ok(Some(stored)) => stored,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::debug!(%repository, %error, "cannot read the stored index");
+                return false;
+            }
+        };
+        let (source, folder) = (Arc::clone(&self.source), PathBuf::from(root));
+        let head = match task::spawn_blocking(move || source.head(&folder)).await {
+            Ok(Ok(head)) => head,
+            Ok(Err(error)) => {
+                tracing::debug!(%repository, %error, "cannot read the state of the checkout");
+                return false;
+            }
+            Err(error) => {
+                tracing::debug!(%repository, %error, "the check of the checkout did not finish");
+                return false;
+            }
+        };
+        let Some(stamp) = IndexStamp::new(&head.fingerprint, &self.extractors.key()) else {
+            return false;
+        };
+        if !stored.is_unchanged(root, &stamp) {
+            return false;
+        }
+        self.fingerprints
+            .lock()
+            .insert(repository, head.fingerprint);
+        true
     }
 
     /// Queues repositories that were added since `cursor`; the feed position after them.
@@ -988,10 +1083,7 @@ fn read_and_parse(
         }
         Err(error) => {
             tracing::debug!(path = %file.path, %error, "cannot read the file");
-            return Processed::Dropped {
-                path: file.path,
-                skipped: true,
-            };
+            return Processed::Unreadable { path: file.path };
         }
     };
     let hash = content_hash(file.language, &bytes, keys);
@@ -1154,7 +1246,7 @@ mod tests {
         ));
         assert!(matches!(
             read(b"x", &known, "denied.rs"),
-            Processed::Dropped { skipped: true, .. }
+            Processed::Unreadable { .. }
         ));
         assert!(matches!(
             read(b"fail", &known, "a.rs"),
@@ -1176,6 +1268,37 @@ mod tests {
             ..Layout::default()
         };
         HashKeys::new(versions, &layout)
+    }
+
+    #[test]
+    fn every_extractor_version_shows_in_the_key_kept_with_an_index() {
+        let base = ExtractorVersions::default();
+        let bumped = [
+            ExtractorVersions {
+                rust: base.rust + 1,
+                ..base
+            },
+            ExtractorVersions {
+                script: base.script + 1,
+                ..base
+            },
+            ExtractorVersions {
+                csharp: base.csharp + 1,
+                ..base
+            },
+            ExtractorVersions {
+                python: base.python + 1,
+                ..base
+            },
+            ExtractorVersions {
+                scan: base.scan + 1,
+                ..base
+            },
+        ];
+        for versions in bumped {
+            assert_ne!(versions.key(), base.key());
+        }
+        assert_eq!(base.key(), ExtractorVersions::default().key());
     }
 
     #[test]

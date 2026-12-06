@@ -5,9 +5,9 @@ use nullradix_app::AppError;
 use nullradix_app::code_map::{CodeIndexRepository, StoredFile};
 use nullradix_domain::{
     CodeIndex, CodeIndexId, CodeIndexRecord, CodeLanguage, Dependency, DepsQuery, Direction,
-    EdgeEnd, EdgeId, EdgeKind, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexState,
-    IndexedFile, NewCodeIndex, Repository, Resolution, SymbolId, SymbolKind, SymbolQuery,
-    SymbolRef, SymbolSite, Timestamp, Version,
+    EdgeEnd, EdgeId, EdgeKind, EdgeTarget, EdgeToResolve, FoundSymbol, Id, IndexCounts, IndexStamp,
+    IndexState, IndexedFile, NewCodeIndex, Repository, Resolution, SymbolId, SymbolKind,
+    SymbolQuery, SymbolRef, SymbolSite, Timestamp, Version,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection};
 use uuid::Uuid;
@@ -48,6 +48,8 @@ struct IndexRow {
     symbol_count: i64,
     edge_count: i64,
     skipped_count: i64,
+    stamp_fingerprint: Option<String>,
+    stamp_extractors: Option<String>,
     created_at: i64,
     updated_at: i64,
     version: i64,
@@ -69,6 +71,12 @@ impl IndexRow {
                 edges: count(self.edge_count, "edge count")?,
                 skipped: count(self.skipped_count, "skipped count")?,
             },
+            stamp: self.stamp_fingerprint.zip(self.stamp_extractors).map(
+                |(fingerprint, extractors)| IndexStamp {
+                    fingerprint,
+                    extractors,
+                },
+            ),
             created_at: Timestamp::from_millis(self.created_at),
             updated_at: Timestamp::from_millis(self.updated_at),
             version: Version::from_stored(self.version),
@@ -84,7 +92,8 @@ async fn index_of(
         IndexRow,
         r#"SELECT id AS "id!: i64", repository_id AS "repository_id: Uuid", root, indexed_commit,
                   state, last_error, indexed_at, file_count, symbol_count, edge_count,
-                  skipped_count, created_at, updated_at, version
+                  skipped_count, stamp_fingerprint, stamp_extractors, created_at, updated_at,
+                  version
            FROM code_indexes WHERE repository_id = ?"#,
         repository,
     )
@@ -583,11 +592,16 @@ async fn save_index(
         number(record.counts.skipped),
     );
     let expected = expected.value();
+    let fingerprint = record
+        .stamp
+        .as_ref()
+        .map(|stamp| stamp.fingerprint.as_str());
+    let extractors = record.stamp.as_ref().map(|stamp| stamp.extractors.as_str());
     let saved = sqlx::query!(
         "UPDATE code_indexes
          SET root = ?, indexed_commit = ?, state = ?, last_error = ?, indexed_at = ?,
              file_count = ?, symbol_count = ?, edge_count = ?, skipped_count = ?,
-             updated_at = ?, version = ?
+             stamp_fingerprint = ?, stamp_extractors = ?, updated_at = ?, version = ?
          WHERE id = ? AND version = ?",
         record.root,
         record.commit,
@@ -598,6 +612,8 @@ async fn save_index(
         symbols,
         edges,
         skipped,
+        fingerprint,
+        extractors,
         updated_at,
         version,
         id,
@@ -644,15 +660,21 @@ impl CodeIndexRepository for Store {
         save_index(self, next, expected).await.map_err(database)
     }
 
-    async fn forget_files(&self, index: CodeIndexId) -> Result<(), AppError> {
+    async fn forget_files(&self, index: CodeIndexId, limit: u32) -> Result<u64, AppError> {
         let index = index.value();
+        let limit = i64::from(limit);
         let mut tx = self.begin().await?;
-        sqlx::query!("DELETE FROM code_files WHERE index_id = ?", index)
-            .execute(&mut *tx)
-            .await
-            .map_err(database)?;
+        let gone = sqlx::query!(
+            "DELETE FROM code_files
+             WHERE id IN (SELECT id FROM code_files WHERE index_id = ?1 LIMIT ?2)",
+            index,
+            limit,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
         tx.commit().await.map_err(database)?;
-        Ok(())
+        Ok(gone.rows_affected())
     }
 
     async fn files(&self, index: CodeIndexId) -> Result<Vec<StoredFile>, AppError> {
@@ -856,7 +878,8 @@ impl CodeIndexRepository for Store {
             IndexRow,
             r#"SELECT id AS "id!: i64", repository_id AS "repository_id: Uuid", root,
                       indexed_commit, state, last_error, indexed_at, file_count, symbol_count,
-                      edge_count, skipped_count, created_at, updated_at, version
+                      edge_count, skipped_count, stamp_fingerprint, stamp_extractors, created_at,
+                      updated_at, version
                FROM code_indexes WHERE state = 'indexing'"#,
         )
         .fetch_all(&self.reader)
