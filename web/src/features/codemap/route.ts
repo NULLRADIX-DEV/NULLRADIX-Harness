@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 
 export type CodeTab = 'map' | 'modules' | 'search' | 'outline';
+export type ReferencesView = 'list' | 'graph';
 export const CODE_TABS: readonly CodeTab[] = ['map', 'modules', 'search', 'outline'];
 
 // Where the code view stands; all of it lives in the address.
@@ -17,6 +18,8 @@ export interface CodeRoute {
   symbol: string;
   // id of the symbol to take when `symbol` names several, empty for none
   pick: string;
+  // how the references of the symbol are shown
+  references: ReferencesView;
 }
 
 export interface CodeRouteControl extends CodeRoute {
@@ -39,6 +42,7 @@ export function readCodeRoute(params: URLSearchParams): CodeRoute {
     path: params.get('cp') ?? '',
     symbol: params.get('cs') ?? '',
     pick: ID.test(params.get('ci') ?? '') ? (params.get('ci') ?? '') : '',
+    references: params.get('cv') === 'graph' ? 'graph' : 'list',
   };
 }
 
@@ -49,6 +53,7 @@ const NAMES: Readonly<Record<keyof CodeRoute, string>> = {
   path: 'cp',
   symbol: 'cs',
   pick: 'ci',
+  references: 'cv',
 };
 
 export function writeCodeRoute(
@@ -60,14 +65,16 @@ export function writeCodeRoute(
   const full = 'symbol' in change && !('pick' in change) ? { ...change, pick: '' } : change;
   for (const [field, value] of Object.entries(full)) {
     const name = NAMES[field as keyof CodeRoute];
-    // the first tab is the one an address without a tab shows
-    if (value === '' || (field === 'tab' && value === 'map')) next.delete(name);
+    // the first tab and the list are what an address without them shows
+    const first =
+      (field === 'tab' && value === 'map') || (field === 'references' && value === 'list');
+    if (value === '' || first) next.delete(name);
     else next.set(name, value);
   }
   return next;
 }
 
-// Choosing a folder or a symbol is a step the back button undoes; typing, tabs and filters are not.
+// A chosen folder or symbol is a history step; typing, tabs and filters are not.
 export function isStep(change: Partial<CodeRoute>): boolean {
   // another repository clears the folder and symbol of the one before without choosing any
   if ('repository' in change) return false;

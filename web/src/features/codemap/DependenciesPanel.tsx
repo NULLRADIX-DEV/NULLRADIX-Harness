@@ -25,6 +25,8 @@ import {
   type CodeDirection,
   type CodeSite,
 } from './queries';
+import type { ReferencesView } from './route';
+import { SymbolGraphView } from './SymbolGraphView';
 import { WindowedList } from './WindowedList';
 
 const ROW = 76;
@@ -33,6 +35,11 @@ const DIRECTIONS: readonly SegmentedOption<CodeDirection>[] = [
   { value: 'both', label: 'Both' },
   { value: 'in', label: 'Used by' },
   { value: 'out', label: 'Uses' },
+];
+
+const VIEWS: readonly SegmentedOption<ReferencesView>[] = [
+  { value: 'list', label: 'List' },
+  { value: 'graph', label: 'Graph' },
 ];
 
 const DEPTHS = ['1', '2', '3'].map((depth) => ({
@@ -148,6 +155,8 @@ export function DependenciesPanel({
   repository,
   symbol,
   pick,
+  view,
+  onView,
   onSelect,
   onClose,
 }: {
@@ -157,6 +166,8 @@ export function DependenciesPanel({
   symbol: string;
   // id of the symbol to take when `symbol` names several, empty for none
   pick: string;
+  view: ReferencesView;
+  onView: (view: ReferencesView) => void;
   // `id` picks one of the symbols starting at `ref`
   onSelect: (ref: string, id?: number) => void;
   onClose: () => void;
@@ -179,6 +190,7 @@ export function DependenciesPanel({
       </div>
       <p className="cm-meta cm-deps-symbol">{symbol}</p>
       <div className="cm-deps-controls">
+        <Segmented label="View" value={view} options={VIEWS} onChange={onView} />
         <Segmented
           label="Direction"
           value={direction}
@@ -249,6 +261,8 @@ export function DependenciesPanel({
               title="No references."
               hint="Nothing refers to it, or it refers to nothing."
             />
+          ) : view === 'graph' ? (
+            <SymbolGraphView found={found} onSelect={onSelect} />
           ) : (
             <WindowedList
               items={rows}

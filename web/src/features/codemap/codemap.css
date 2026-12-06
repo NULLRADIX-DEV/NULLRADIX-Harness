@@ -347,3 +347,52 @@
 .cm-graph .graph-legend .legend-weight::before {
   border-top-width: 5px;
 }
+
+/* The reference graph of a symbol: guesses dashed, the asked symbol framed */
+.cm-symbol-graph .graph-stage {
+  height: clamp(320px, 55vh, 640px);
+}
+
+.cm-symbol-graph .graph .graph-edge.cm-by-name {
+  stroke-dasharray: 2 4;
+}
+
+.cm-symbol-graph .graph .graph-edge.cm-by-name:not(.is-cycle, .is-upstream, .is-downstream) {
+  stroke: var(--warn);
+}
+
+.cm-symbol-graph .graph .graph-arrow.cm-by-name:not(.is-cycle, .is-upstream, .is-downstream) {
+  fill: var(--warn);
+}
+
+.cm-symbol-graph .graph-node.cm-asked .graph-box,
+.cm-symbol-graph .graph-dot.cm-asked {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.cm-symbol-graph .graph-node.cm-unproven .graph-box,
+.cm-symbol-graph .graph-dot.cm-unproven {
+  stroke: var(--warn);
+  stroke-dasharray: 5 3;
+}
+
+.cm-symbol-graph .graph-node.cm-unproven .cm-graph-stripe {
+  fill: var(--warn);
+}
+
+.cm-symbol-graph .graph-legend .legend-by-name::before {
+  border-top: 2px dotted var(--warn);
+}
+
+.cm-symbol-graph .graph-legend .legend-asked::before,
+.cm-symbol-graph .graph-legend .legend-unproven::before {
+  width: 14px;
+  height: 10px;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+}
+
+.cm-symbol-graph .graph-legend .legend-unproven::before {
+  border: 2px dashed var(--warn);
+}

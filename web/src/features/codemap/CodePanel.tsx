@@ -238,6 +238,10 @@ export function CodePanel({ project }: { project: Project }) {
             repository={name}
             symbol={route.symbol}
             pick={route.pick}
+            view={route.references}
+            onView={(references) => {
+              route.set({ references });
+            }}
             onSelect={(symbol, id) => {
               route.set({ symbol, pick: id === undefined ? '' : String(id) });
             }}

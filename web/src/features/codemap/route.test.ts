@@ -5,7 +5,7 @@ describe('readCodeRoute', () => {
   it('reads every field of the code view from the address', () => {
     const route = readCodeRoute(
       new URLSearchParams(
-        'view=code&repo=arches&ct=outline&cq=run&cp=src%2Fa&cs=src%2Fa.rs%3A4&ci=17',
+        'view=code&repo=arches&ct=outline&cq=run&cp=src%2Fa&cs=src%2Fa.rs%3A4&ci=17&cv=graph',
       ),
     );
     expect(route).toEqual({
@@ -15,6 +15,7 @@ describe('readCodeRoute', () => {
       path: 'src/a',
       symbol: 'src/a.rs:4',
       pick: '17',
+      references: 'graph',
     });
   });
 
@@ -56,6 +57,15 @@ describe('writeCodeRoute', () => {
     });
     expect(next.has('cq')).toBe(false);
     expect(next.has('ct')).toBe(false);
+  });
+
+  it('drops the list of references, which is the view an address without one shows', () => {
+    const graph = writeCodeRoute(new URLSearchParams(), { references: 'graph' });
+    expect(graph.get('cv')).toBe('graph');
+    expect(writeCodeRoute(graph, { references: 'list' }).has('cv')).toBe(false);
+    // only the view drops the word; a search for it stays
+    expect(writeCodeRoute(graph, { query: 'list' }).get('cq')).toBe('list');
+    expect(readCodeRoute(new URLSearchParams('cv=nope')).references).toBe('list');
   });
 
   it('writes the folders as a tab of its own now that the map comes first', () => {
