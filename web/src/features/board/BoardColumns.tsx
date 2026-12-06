@@ -26,6 +26,7 @@ import { Alert } from '../../shared/ui/Alert';
 import { PlainButton } from '../../shared/ui/Button';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { AddIcon } from '../../shared/ui/icons';
+import { ResizeHandle } from '../../shared/ui/ResizeHandle';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useToast } from '../../shared/ui/Toast';
 import { onShellResize } from '../../shared/lib/shellResize';
@@ -35,6 +36,13 @@ import { QuickAdd, canQuickAdd } from './QuickAdd';
 import { TicketCard } from './TicketCard';
 import { compileFilter, filterCards, isFiltering, type BoardFilter } from './boardFilter';
 import { groupStepTarget, stepTarget } from './dragRules';
+import {
+  COLUMN_MAX,
+  COLUMN_MIN,
+  columnTemplate,
+  columnWidthsSetting,
+  withWidth,
+} from './columnWidths';
 import { dragStore } from './dragStore';
 import { useFoldedColumns } from './foldedColumns';
 import { holdOf, holdingRun } from './hold';
@@ -255,6 +263,9 @@ function BoardColumn({
   total,
   folded,
   onFold,
+  width,
+  onLive,
+  onResize,
   openKey,
   onOpen,
   work,
@@ -274,6 +285,10 @@ function BoardColumn({
   total: number;
   folded: boolean;
   onFold: () => void;
+  // the stored width in px; null is the flexible one
+  width: number | null;
+  onLive: (px: number | null) => void;
+  onResize: (px: number | null) => void;
   openKey: string | null;
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
@@ -373,6 +388,16 @@ function BoardColumn({
             {folded ? `Show ${String(cards.length)}` : 'Hide'}
           </button>
         )}
+        <ResizeHandle
+          className="db-column-resize"
+          label={`Resize the ${name} column`}
+          grow={1}
+          bounds={() => ({ min: COLUMN_MIN, max: COLUMN_MAX })}
+          value={width}
+          measure={() => zoneRef.current?.getBoundingClientRect().width ?? COLUMN_MIN}
+          onLive={onLive}
+          onCommit={onResize}
+        />
       </div>
       {!adding && canQuickAdd(column) && shown && (
         <button
@@ -487,6 +512,11 @@ export function BoardColumns({
   const edit = useCardEdit(board.id);
   const autoLabels = useAutoLabels();
   const density = useDensity();
+  const widths = columnWidthsSetting.use();
+  const template = useMemo(
+    () => ({ '--db-columns-template': columnTemplate(widths) }) as CSSProperties,
+    [widths],
+  );
   useShortcut({
     keys: '',
     label: 'Move the focused card, or the selection it is in, to the next or previous column',
@@ -627,7 +657,7 @@ export function BoardColumns({
   const shown = useMemo(() => (data ? byColumn(filterCards(data, filter)) : null), [data, filter]);
   if (status === 'pending') {
     return (
-      <SkeletonGroup label="tickets" className="columns db-columns">
+      <SkeletonGroup label="tickets" className="columns db-columns" style={template}>
         {COLUMNS.map((column) => (
           <section key={column} className="column db-column" data-status={column}>
             <div className="column-head">
@@ -671,6 +701,7 @@ export function BoardColumns({
     <div
       ref={mountBoard}
       className="columns db-columns"
+      style={template}
       data-density={density}
       onFocus={() => {
         refocus.current = null;
@@ -694,6 +725,16 @@ export function BoardColumns({
           folded={foldedColumns.has(column)}
           onFold={() => {
             toggleFold(column);
+          }}
+          width={widths[column] ?? null}
+          onLive={(px) => {
+            container.current?.style.setProperty(
+              '--db-columns-template',
+              columnTemplate(withWidth(widths, column, px)),
+            );
+          }}
+          onResize={(px) => {
+            columnWidthsSetting.set(withWidth(widths, column, px));
           }}
           openKey={openKey}
           onOpen={onOpen}

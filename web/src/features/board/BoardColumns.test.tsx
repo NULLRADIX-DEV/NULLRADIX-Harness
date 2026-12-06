@@ -1,11 +1,14 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { boardServer, entry, ticket } from '../../test/boardServer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { board, boardServer, entry, ticket } from '../../test/boardServer';
 import { CARD_HEIGHT, layOut } from '../../test/boardLayout';
+import { json } from '../../test/fakeApi';
+import { gate } from '../../test/gate';
 import { renderApp } from '../../test/renderApp';
 import type { Ticket } from '../tickets/queries';
 import { WINDOWED_FROM } from './BoardColumns';
+import { chooseBoardId } from './useBoardChoice';
 
 function key(number: number): string {
   return `ARC-${String(number).padStart(4, '0')}`;
@@ -19,8 +22,26 @@ function many(count: number, overrides: Partial<Ticket>) {
   );
 }
 
+const WIDTHS = 'nullradix-column-widths';
+const TEMPLATE = '--db-columns-template';
+const FLEX = 'minmax(180px, 1fr)';
+const OTHER_BOARD = '0190a0b0-0000-7000-8000-0000000000b2';
+
 function column(name: string) {
   return screen.findByRole('region', { name });
+}
+
+function template(node: HTMLElement | null) {
+  return node?.style.getPropertyValue(TEMPLATE);
+}
+
+// jsdom lays nothing out: the Backlog column is 300 px wide
+function measureBacklog() {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this.getAttribute('aria-label') === 'Backlog'
+      ? new DOMRect(0, 0, 300, 600)
+      : new DOMRect();
+  });
 }
 
 describe('BoardColumns', () => {
@@ -177,5 +198,131 @@ describe('BoardColumns', () => {
       'false',
     );
     expect(within(dropped).queryByText('Ticket 1')).not.toBeInTheDocument();
+  });
+  describe('widths', () => {
+    function backlogHandle() {
+      return screen.findByRole('separator', { name: 'Resize the Backlog column' });
+    }
+
+    it('uses the stored widths on the columns and on the loading skeleton', async () => {
+      window.localStorage.setItem(WIDTHS, '{"backlog":300,"planned":250}');
+      const server = boardServer();
+      const held = gate();
+      server.api.set('GET /api/v1/cards', async () => {
+        await held.opened;
+        return json(200, { items: [] });
+      });
+      renderApp('/board');
+      const expected = ['300px', FLEX, FLEX, '250px', FLEX, FLEX, FLEX, FLEX].join(' ');
+
+      const loading = (await screen.findByText('Loading tickets')).parentElement;
+      expect(template(loading)).toBe(expected);
+      held.open();
+      const backlog = await column('Backlog');
+      expect(template(backlog.parentElement)).toBe(expected);
+    });
+
+    it('keeps every column flexible without a stored width', async () => {
+      boardServer();
+      renderApp('/board');
+      const backlog = await column('Backlog');
+      expect(template(backlog.parentElement)).toBe(Array(8).fill(FLEX).join(' '));
+    });
+
+    it.each(['junk', '{"backlog":9999}', '{"backlog":100}', '{"sideways":300}'])(
+      'ignores %j in the storage',
+      async (raw) => {
+        window.localStorage.setItem(WIDTHS, raw);
+        boardServer();
+        renderApp('/board');
+        const backlog = await column('Backlog');
+        expect(template(backlog.parentElement)).toBe(Array(8).fill(FLEX).join(' '));
+      },
+    );
+
+    it('stores 16 px more than the column measures on ArrowRight', async () => {
+      measureBacklog();
+      boardServer();
+      renderApp('/board');
+      const backlog = await column('Backlog');
+      const handle = await backlogHandle();
+      expect(handle).toHaveAttribute('aria-valuetext', 'Automatic width');
+      handle.focus();
+      await userEvent.keyboard('{ArrowRight}');
+      expect(window.localStorage.getItem(WIDTHS)).toBe('{"backlog":316}');
+      expect(template(backlog.parentElement)).toBe(
+        ['316px', FLEX, FLEX, FLEX, FLEX, FLEX, FLEX, FLEX].join(' '),
+      );
+      expect(handle).toHaveAttribute('aria-valuenow', '316');
+    });
+
+    it('returns the column to the flexible width on Enter', async () => {
+      window.localStorage.setItem(WIDTHS, '{"backlog":300,"planned":250}');
+      boardServer();
+      renderApp('/board');
+      const backlog = await column('Backlog');
+      const handle = await backlogHandle();
+      handle.focus();
+      await userEvent.keyboard('{Enter}');
+      expect(window.localStorage.getItem(WIDTHS)).toBe('{"planned":250}');
+      expect(template(backlog.parentElement)).toBe(
+        [FLEX, FLEX, FLEX, '250px', FLEX, FLEX, FLEX, FLEX].join(' '),
+      );
+    });
+
+    it('removes the key when the last stored width is reset', async () => {
+      window.localStorage.setItem(WIDTHS, '{"backlog":300}');
+      boardServer();
+      renderApp('/board');
+      (await backlogHandle()).focus();
+      await userEvent.keyboard('{Enter}');
+      expect(window.localStorage.getItem(WIDTHS)).toBeNull();
+    });
+
+    it('writes a drag to the columns without storing it until the pointer is released', async () => {
+      measureBacklog();
+      Element.prototype.setPointerCapture = vi.fn();
+      boardServer();
+      renderApp('/board');
+      const backlog = await column('Backlog');
+      const handle = await backlogHandle();
+      fireEvent.pointerDown(handle, { pointerId: 1, button: 0, isPrimary: true, clientX: 100 });
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX: 160 });
+      expect(template(backlog.parentElement)?.startsWith('360px ')).toBe(true);
+      expect(window.localStorage.getItem(WIDTHS)).toBeNull();
+      fireEvent.pointerUp(handle, { pointerId: 1, clientX: 160 });
+      expect(window.localStorage.getItem(WIDTHS)).toBe('{"backlog":360}');
+    });
+
+    it('uses a width stored on one board on another board too', async () => {
+      measureBacklog();
+      const other = board({ id: OTHER_BOARD, name: 'Ops' });
+      boardServer({ boards: [board(), other], entries: [entry(ticket())] });
+      renderApp('/board');
+      (await backlogHandle()).focus();
+      await userEvent.keyboard('{ArrowRight}');
+
+      act(() => {
+        chooseBoardId(OTHER_BOARD);
+      });
+      await waitFor(() => {
+        expect(screen.getByRole('combobox', { name: 'Board' })).toHaveTextContent('Ops');
+      });
+      const backlog = await column('Backlog');
+      expect(template(backlog.parentElement)).toBe(
+        ['316px', FLEX, FLEX, FLEX, FLEX, FLEX, FLEX, FLEX].join(' '),
+      );
+    });
+
+    it('resizes a folded column too', async () => {
+      boardServer({ entries: many(2, { status: 'done', column: 'done' }) });
+      renderApp('/board');
+      const done = await column('Done');
+      expect(done).toHaveAttribute('data-folded', 'true');
+      const handle = within(done).getByRole('separator', { name: 'Resize the Done column' });
+      handle.focus();
+      await userEvent.keyboard('{End}');
+      expect(window.localStorage.getItem(WIDTHS)).toBe('{"done":640}');
+    });
   });
 });

@@ -35,14 +35,16 @@ export function Skeleton(props: SkeletonProps) {
 export function SkeletonGroup({
   label,
   className,
+  style,
   children,
 }: {
   label: string;
   className?: string;
+  style?: CSSProperties;
   children: ReactNode;
 }) {
   return (
-    <div className={className} aria-busy="true">
+    <div className={className} style={style} aria-busy="true">
       <span className="visually-hidden">{`Loading ${label}`}</span>
       {children}
     </div>
