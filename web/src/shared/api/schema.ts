@@ -3378,6 +3378,11 @@ export interface components {
             state: components["schemas"]["CodeMapStateKind"];
             /** Format: int64 */
             symbols: number;
+            /**
+             * Format: int64
+             * @description When the state last changed, also on a failure like the one before; none while missing.
+             */
+            updatedAt?: number | null;
         };
         /** @description Repositories asked to be indexed again. */
         CodeIndexRequestedDto: {

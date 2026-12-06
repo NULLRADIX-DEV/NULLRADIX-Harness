@@ -94,8 +94,14 @@ describe('the code map state', () => {
     const api = codeMapServer({
       [STATE_ROUTE]: () => {
         reads += 1;
-        if (!asked) return mapOf(index({ state: 'missing', files: 0, symbols: 0, edges: 0 }));
-        return reads < 4 ? mapOf(index({ state: 'indexing', files: 0 })) : mapOf();
+        if (!asked) {
+          return mapOf(
+            index({ state: 'missing', files: 0, symbols: 0, edges: 0, updatedAt: null }),
+          );
+        }
+        return reads < 4
+          ? mapOf(index({ state: 'indexing', files: 0, updatedAt: 1_700_000_050_000 }))
+          : mapOf(index({ updatedAt: 1_700_000_100_000 }));
       },
       [INDEX_ROUTE]: () => {
         asked = true;
@@ -156,8 +162,8 @@ describe('the code map state', () => {
         // the worker starts late: the first read after the request still shows the old failure
         if (reads < 2) return failed();
         return reads < 3
-          ? mapOf(index({ state: 'indexing' }))
-          : mapOf(index({ indexedAt: 1_700_000_100_000 }));
+          ? mapOf(index({ state: 'indexing', updatedAt: 1_700_000_050_000 }))
+          : mapOf(index({ indexedAt: 1_700_000_100_000, updatedAt: 1_700_000_100_000 }));
       },
       [INDEX_ROUTE]: () => {
         asked = true;
@@ -173,6 +179,38 @@ describe('the code map state', () => {
 
     expect(await screen.findByText('Ready', {}, { timeout: SETTLE })).toBeInTheDocument();
     expect(screen.queryByText('The last indexing failed.')).not.toBeInTheDocument();
+  });
+
+  it('shows a retry that fails again just like before as failed as soon as it is read', async () => {
+    let asked = false;
+    let readsAfter = 0;
+    const failed = (updatedAt: number) =>
+      mapOf(index({ state: 'failed', lastError: 'disk full', updatedAt }));
+    codeMapServer({
+      [STATE_ROUTE]: () => {
+        if (!asked) return failed(1_700_000_000_000);
+        readsAfter += 1;
+        return failed(1_700_000_200_000);
+      },
+      [INDEX_ROUTE]: () => {
+        asked = true;
+        return json(202, { repositories: [REPO] });
+      },
+    });
+    renderApp(CODE);
+
+    const alert = found(
+      (await screen.findByText('The last indexing failed.')).closest<HTMLElement>('[role="alert"]'),
+    );
+    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(readsAfter).toBeGreaterThan(0);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Index now' })).toBeEnabled();
+    });
+    expect(screen.getByText(/disk full/)).toBeVisible();
   });
 
   it('says only a person can ask for an indexing when the daemon refuses', async () => {

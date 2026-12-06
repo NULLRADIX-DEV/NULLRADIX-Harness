@@ -59,6 +59,7 @@ async fn the_state_of_a_project_lists_the_map_of_each_repository() {
         assert_eq!(state["state"], "idle");
         assert_eq!(state["commit"], fixture::COMMIT);
         assert_eq!(state["indexedAt"], fixture::now().as_millis());
+        assert_eq!(state["updatedAt"], fixture::now().as_millis());
         assert_eq!(state["lastError"], Value::Null);
         assert_eq!(
             (
@@ -108,6 +109,7 @@ async fn a_map_being_built_or_failed_or_missing_says_so() {
     let (_, map) = get(&m, &format!("/api/v1/projects/{other}/code-map")).await;
     assert_eq!(map["repositories"][0]["map"]["state"], "missing");
     assert_eq!(map["repositories"][0]["map"]["files"], 0);
+    assert_eq!(map["repositories"][0]["map"]["updatedAt"], Value::Null);
 }
 
 #[tokio::test]

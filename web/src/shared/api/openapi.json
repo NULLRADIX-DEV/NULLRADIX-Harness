@@ -16811,6 +16811,14 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "updatedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the state last changed, also on a failure like the one before; none while missing."
           }
         }
       },

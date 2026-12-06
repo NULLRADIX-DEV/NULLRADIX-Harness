@@ -191,6 +191,8 @@ pub struct CodeIndexDto {
     /// The commit the map was last built at.
     pub commit: Option<String>,
     pub indexed_at: Option<i64>,
+    /// When the state last changed, also on a failure like the one before; none while missing.
+    pub updated_at: Option<i64>,
     /// Why the last indexing failed.
     pub last_error: Option<String>,
     pub files: u64,
@@ -207,6 +209,7 @@ impl From<Option<&CodeIndex>> for CodeIndexDto {
                 state: CodeMapStateKind::Missing,
                 commit: None,
                 indexed_at: None,
+                updated_at: None,
                 last_error: None,
                 files: 0,
                 symbols: 0,
@@ -223,6 +226,7 @@ impl From<Option<&CodeIndex>> for CodeIndexDto {
             },
             commit: record.commit.clone(),
             indexed_at: record.indexed_at.map(Timestamp::as_millis),
+            updated_at: Some(record.updated_at.as_millis()),
             last_error: record.last_error.clone(),
             files: record.counts.files,
             symbols: record.counts.symbols,
