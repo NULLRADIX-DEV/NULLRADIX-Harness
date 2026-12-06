@@ -8,6 +8,8 @@ export interface LogEntry {
   text?: string | null;
   event?: unknown;
   continues?: boolean;
+  // Milliseconds since the epoch when the runner read the line; none in older runs.
+  at?: number | null;
 }
 
 // Pieces of one line are joined up to this many characters; a longer line is named, not shown.
@@ -20,6 +22,8 @@ interface Whole {
   event: unknown;
   // The line was longer than `MAX_JOINED`.
   tooLong: boolean;
+  // When its last piece was read.
+  at: number | null;
 }
 
 interface Open {
@@ -27,6 +31,7 @@ interface Open {
   parts: string[];
   size: number;
   tooLong: boolean;
+  at: number | null;
 }
 
 function parseObject(text: string): unknown {
@@ -48,6 +53,7 @@ function finish(entry: Open, stderr: boolean): Whole {
     text,
     event: text === null ? undefined : parseObject(text),
     tooLong: entry.tooLong,
+    at: entry.at,
   };
 }
 
@@ -70,10 +76,12 @@ class Joiner {
         text: entry.event === undefined || entry.event === null ? piece : null,
         event: entry.event ?? undefined,
         tooLong: false,
+        at: entry.at ?? null,
       };
     }
-    const current = started ?? { seq: entry.seq, parts: [], size: 0, tooLong: false };
+    const current = started ?? { seq: entry.seq, parts: [], size: 0, tooLong: false, at: null };
     this.open[entry.stream] = current;
+    current.at = entry.at ?? null;
     current.size += piece.length;
     if (current.size > MAX_JOINED) {
       current.tooLong = true;
@@ -280,7 +288,7 @@ class Builder {
       key: `${String(line.seq)}.${String(slot)}`,
       seq: line.seq,
       agent,
-      at: time(event),
+      at: time(event) ?? line.at,
       usage: null,
     };
   }
@@ -290,7 +298,7 @@ class Builder {
       key: `${String(line.seq)}.0`,
       seq: line.seq,
       agent: MAIN_AGENT,
-      at: null,
+      at: line.at,
       usage: null,
       kind: 'raw',
       text,
@@ -443,7 +451,7 @@ class Builder {
     const at = id === null ? undefined : this.calls.get(id);
     const call = at === undefined ? undefined : this.items[at];
     if (at !== undefined && call?.kind === 'tool') {
-      const ended = time(event);
+      const ended = time(event) ?? line.at;
       const durationMs =
         ended !== null && call.at !== null ? Math.max(0, ended - call.at) : call.durationMs;
       this.items[at] = { ...call, result, durationMs };

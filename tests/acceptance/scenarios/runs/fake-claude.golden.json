@@ -136,6 +136,7 @@
         "lastSeq": 4,
         "lines": [
           {
+            "at": "<TIME>",
             "event": {
               "model": "fake-opus",
               "subtype": "init",
@@ -145,6 +146,7 @@
             "stream": "stdout"
           },
           {
+            "at": "<TIME>",
             "event": {
               "message": {
                 "content": [
@@ -167,6 +169,7 @@
             "stream": "stdout"
           },
           {
+            "at": "<TIME>",
             "event": {
               "message": {
                 "content": [
@@ -183,6 +186,7 @@
             "stream": "stdout"
           },
           {
+            "at": "<TIME>",
             "event": {
               "duration_ms": 60000,
               "is_error": false,
@@ -220,6 +224,7 @@
         "lastSeq": 3,
         "lines": [
           {
+            "at": "<TIME>",
             "event": {
               "message": {
                 "content": [

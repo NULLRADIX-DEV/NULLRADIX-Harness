@@ -11,7 +11,7 @@ use nullradix_app::dispatch::stream::ClaudeOutput;
 use nullradix_app::runs::{ClaudeReport, OUTPUT_READ_BYTES, OutputLine, OutputStream, RunReport};
 use nullradix_domain::{
     CheckReport, CheckResult, CheckStatus, DeniedTool, ModelUsage, RunEnd, RunOutcome, RunUsage,
-    Screenshot,
+    Screenshot, Timestamp,
 };
 use nullradix_os::{process_alive, write_atomic};
 use serde::{Deserialize, Serialize};
@@ -308,6 +308,9 @@ pub(crate) struct OutputRecord {
     pub(crate) text: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) continues: bool,
+    /// Unix milliseconds the supervisor read the piece; absent in older runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -518,6 +521,7 @@ pub(crate) fn read_output(files: &RunFiles, after: i64, limit: u32) -> io::Resul
             stream,
             text: record.text,
             continues: record.continues,
+            at: record.at.map(Timestamp::from_millis),
         });
     }
     Ok(OutputRead { lines, more })
@@ -531,6 +535,15 @@ mod tests {
 
     /// Writes output the way the supervisor does, and the index entries of its lines.
     fn write_texts(files: &RunFiles, texts: impl Iterator<Item = String>) -> u64 {
+        write_texts_at(files, texts, |_| None)
+    }
+
+    /// Like `write_texts`, with the read time `at` gives for each sequence number.
+    fn write_texts_at(
+        files: &RunFiles,
+        texts: impl Iterator<Item = String>,
+        at: impl Fn(i64) -> Option<i64>,
+    ) -> u64 {
         let mut output = File::create(files.output()).unwrap();
         let mut index = File::create(files.index()).unwrap();
         let mut offset: u64 = 0;
@@ -540,6 +553,7 @@ mod tests {
                 stream: String::from("stdout"),
                 text,
                 continues: false,
+                at: at(seq),
             })
             .unwrap();
             line.push(b'\n');
@@ -578,6 +592,40 @@ mod tests {
         assert_eq!(seqs(-5, 1), vec![1]);
         assert_eq!(seqs(4, 10), Vec::<i64>::new());
         assert_eq!(seqs(i64::MAX, 10), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn the_read_time_of_a_piece_is_returned_and_older_files_without_it_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = RunFiles::at(dir.path());
+        let texts = ["a", "b"].map(String::from);
+        write_texts_at(&files, texts.clone().into_iter(), |seq| {
+            (seq == 1).then_some(1_764_000_000_789)
+        });
+        let times: Vec<_> = read_output(&files, 0, 10)
+            .unwrap()
+            .lines
+            .iter()
+            .map(|line| line.at)
+            .collect();
+        assert_eq!(
+            times,
+            vec![Some(Timestamp::from_millis(1_764_000_000_789)), None]
+        );
+        // a record written before the field existed holds no `at` key
+        write_texts(&files, texts.into_iter());
+        assert!(
+            !fs::read_to_string(files.output())
+                .unwrap()
+                .contains("\"at\"")
+        );
+        assert!(
+            read_output(&files, 0, 10)
+                .unwrap()
+                .lines
+                .iter()
+                .all(|line| line.at.is_none())
+        );
     }
 
     #[test]

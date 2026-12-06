@@ -59,13 +59,23 @@ export function runDetail(overrides: Partial<RunDetail> = {}): RunDetail {
 }
 
 // A line of the log whose text is a stream-json event, as the daemon gives it with its value.
-export function logEvent(seq: number, event: unknown, stream: LogEntry['stream'] = 'stdout') {
-  return { seq, stream, event };
+export function logEvent(
+  seq: number,
+  event: unknown,
+  stream: LogEntry['stream'] = 'stdout',
+  at?: number,
+) {
+  return { seq, stream, event, ...(at === undefined ? {} : { at }) };
 }
 
 // A line of the log that is no event.
-export function logText(seq: number, text: string, stream: LogEntry['stream'] = 'stdout') {
-  return { seq, stream, text };
+export function logText(
+  seq: number,
+  text: string,
+  stream: LogEntry['stream'] = 'stdout',
+  at?: number,
+) {
+  return { seq, stream, text, ...(at === undefined ? {} : { at }) };
 }
 
 export function logPage(lines: readonly unknown[], finished = true) {
