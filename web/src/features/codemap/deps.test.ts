@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dependency, deps, site, symbol } from '../../test/codeMapServer';
-import { candidateRef, flatten, groupDependencies, referenceAt, siteRef } from './deps';
+import { dependency, deps, site } from '../../test/codeMapServer';
+import { flatten, groupDependencies, referenceAt, siteRef } from './deps';
 
 const exact = dependency();
 const byName = dependency({ resolution: 'by-name', targetName: 'build' });
@@ -103,25 +103,6 @@ describe('steps behind a by-name step', () => {
       proven: false,
     });
     expect(groupDependencies(deps({ dependencies: [unproven] }))[0]?.id).toBe('name-only');
-  });
-});
-
-describe('candidateRef', () => {
-  const first = symbol({ id: 1, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 });
-  const second = symbol({ id: 2, qualifiedName: 'b::build', path: 'src/a.rs', line: 2 });
-  const third = symbol({ id: 3, qualifiedName: 'a::build', path: 'src/b.rs', line: 9 });
-
-  it('selects by place when no other candidate starts there', () => {
-    expect(candidateRef(third, [first, second, third])).toBe('src/b.rs:9');
-  });
-
-  it('selects by qualified name when another candidate starts on the same line', () => {
-    expect(candidateRef(second, [first, second])).toBe('b::build');
-  });
-
-  it('has no way to select what shares both place and name with another', () => {
-    const twin = symbol({ id: 4, qualifiedName: 'a::build', path: 'src/a.rs', line: 2 });
-    expect(candidateRef(first, [first, twin])).toBeNull();
   });
 });
 

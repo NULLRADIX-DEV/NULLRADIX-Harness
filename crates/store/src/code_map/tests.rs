@@ -1429,6 +1429,96 @@ mod views {
     }
 
     #[tokio::test]
+    async fn a_symbol_first_reached_by_name_is_proven_by_a_longer_exact_path() {
+        let store = Store::in_memory().await.unwrap();
+        let repository = repository(&store, 1).await;
+        let index = index(&store, repository).await.id();
+        let module =
+            |name: &str, qualified: &str| symbol(SymbolKind::Module, name, qualified, None);
+        let function =
+            |name: &str, qualified: &str| symbol(SymbolKind::Function, name, qualified, Some(0));
+        let file_of = |name: &str, calls: Vec<ParsedEdge>| {
+            file(
+                &format!("{name}.rs"),
+                vec![
+                    module(name, &format!("app::{name}")),
+                    function(name, &format!("app::{name}::{name}")),
+                ],
+                calls,
+            )
+        };
+        // x reaches t by name at once and exactly through y; the files come in edge order
+        let files = [
+            file_of("w", vec![call(1, "x", Some("app::x::x"), 2)]),
+            file_of(
+                "x",
+                vec![
+                    call(1, "t", Some("app::x::t"), 2),
+                    call(1, "y", Some("app::y::y"), 3),
+                ],
+            ),
+            file_of("t", vec![call(1, "leaf", Some("app::leaf::leaf"), 2)]),
+            file_of("y", vec![call(1, "t", Some("app::t::t"), 2)]),
+            file_of("leaf", Vec::new()),
+        ];
+        store.replace_files(index, &[], &files).await.unwrap();
+        resolve(&store, index).await;
+        let walk = |symbol: SymbolId, direction: Direction| {
+            let store = store.clone();
+            async move {
+                store
+                    .dependencies(
+                        index,
+                        &DepsQuery::parse(symbol, direction, Vec::new(), Some(2), None).unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|dependency| {
+                        (
+                            dependency.depth,
+                            dependency.from.qualified_name.clone(),
+                            dependency.target_name.clone(),
+                            dependency.resolution,
+                            dependency.proven,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }
+        };
+        let tuple = |depth: u8, from: &str, target: &str, resolution: Resolution, proven: bool| {
+            (
+                depth,
+                from.to_owned(),
+                target.to_owned(),
+                Some(resolution),
+                proven,
+            )
+        };
+
+        let x = symbol_id(&store, index, "app::x::x").await;
+        assert_eq!(
+            walk(x, Direction::Out).await,
+            vec![
+                tuple(1, "app::x::x", "t", Resolution::ByName, false),
+                tuple(1, "app::x::x", "y", Resolution::Exact, true),
+                tuple(2, "app::t::t", "leaf", Resolution::Exact, true),
+                tuple(2, "app::y::y", "t", Resolution::Exact, true),
+            ]
+        );
+        let t = symbol_id(&store, index, "app::t::t").await;
+        assert_eq!(
+            walk(t, Direction::In).await,
+            vec![
+                tuple(1, "app::x::x", "t", Resolution::ByName, false),
+                tuple(1, "app::y::y", "t", Resolution::Exact, true),
+                tuple(2, "app::w::w", "x", Resolution::Exact, true),
+                tuple(2, "app::x::x", "y", Resolution::Exact, true),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn modules_are_the_folders_with_their_files_and_symbols_in_name_order() {
         let (store, index) = mapped().await;
         let all = store.modules(index, None, 50).await.unwrap();

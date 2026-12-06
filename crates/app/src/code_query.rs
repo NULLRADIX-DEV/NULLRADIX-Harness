@@ -216,6 +216,8 @@ pub enum DepsFound {
 pub struct DepsRequest<'a> {
     /// A name, a qualified name or `path:line`.
     pub symbol: &'a str,
+    /// The symbol to take when `symbol` names several; ignored when it is none of them.
+    pub pick: Option<SymbolId>,
     pub direction: Direction,
     pub kinds: Vec<EdgeKind>,
     pub depth: Option<u8>,
@@ -859,10 +861,14 @@ impl CodeQueryService {
         limit: u32,
     ) -> Result<DepsFound, AppError> {
         let mut candidates = self.views.lookup(index, lookup, CANDIDATES_MAX + 1).await?;
-        let symbol = match candidates.len() {
-            0 => return Ok(DepsFound::Unknown),
-            1 => candidates.remove(0),
-            _ => {
+        let picked = request
+            .pick
+            .and_then(|pick| candidates.iter().position(|symbol| symbol.site.id == pick));
+        let symbol = match (picked, candidates.len()) {
+            (Some(at), _) => candidates.remove(at),
+            (None, 0) => return Ok(DepsFound::Unknown),
+            (None, 1) => candidates.remove(0),
+            (None, _) => {
                 let exact = |symbol: &FoundSymbol| matches!(lookup, SymbolLookup::Named(text) if symbol.site.qualified_name == *text);
                 let named = candidates.iter().filter(|symbol| exact(symbol)).count();
                 if let (1, Some(at)) = (named, candidates.iter().position(exact)) {

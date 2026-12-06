@@ -1,3 +1,4 @@
+import { findNode } from '../graph/find';
 import type { DrawnEdge } from '../graph/view';
 import type { CodeGraph, CodeGraphNode } from './queries';
 
@@ -8,20 +9,30 @@ const ROOT = '.';
 // the widest edge look: references double from one look to the next
 export const WIDTH_LOOKS = 5;
 
+// Characters as a person counts them; a cut never splits a surrogate pair.
+export function charCount(text: string): number {
+  return Array.from(text).length;
+}
+
+// The last `count` characters of `text`.
+export function lastChars(text: string, count: number): string {
+  return Array.from(text).slice(-count).join('');
+}
+
 // The folder as a box shows it: the last segments stay, the front gives way.
 export function shortFolder(folder: string): string {
   if (folder === ROOT) return '. (root)';
-  if (folder.length <= PATH_CHARS) return folder;
+  if (charCount(folder) <= PATH_CHARS) return folder;
   const room = PATH_CHARS - '.../'.length;
   const kept: string[] = [];
   let length = 0;
   for (const segment of folder.split('/').reverse()) {
-    const next = length + segment.length + (kept.length > 0 ? 1 : 0);
+    const next = length + charCount(segment) + (kept.length > 0 ? 1 : 0);
     if (next > room) break;
     kept.unshift(segment);
     length = next;
   }
-  if (kept.length === 0) return `...${folder.slice(-(PATH_CHARS - '...'.length))}`;
+  if (kept.length === 0) return `...${lastChars(folder, PATH_CHARS - '...'.length)}`;
   return `.../${kept.join('/')}`;
 }
 
@@ -51,15 +62,6 @@ export function drawnEdges(graph: CodeGraph): DrawnEdge[] {
 
 // The folder a search means: the exact path, then the end of a path, then the start, then any part.
 export function findFolder(nodes: readonly CodeGraphNode[], query: string): string | null {
-  const asked = query.trim().toLowerCase();
-  if (asked === '') return null;
   const folders = nodes.map((node) => node.folder);
-  const lower = (folder: string) => folder.toLowerCase();
-  return (
-    folders.find((folder) => lower(folder) === asked) ??
-    folders.find((folder) => lower(folder).endsWith(`/${asked}`)) ??
-    folders.find((folder) => lower(folder).startsWith(asked)) ??
-    folders.find((folder) => lower(folder).includes(asked)) ??
-    null
-  );
+  return findNode(folders, folders, query, ['/']);
 }

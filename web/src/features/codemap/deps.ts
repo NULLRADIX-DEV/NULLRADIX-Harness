@@ -1,4 +1,4 @@
-import type { CodeDependency, CodeDeps, CodeSite, CodeSymbol } from './queries';
+import type { CodeDependency, CodeDeps, CodeSite } from './queries';
 
 export type SectionId =
   | 'exact'
@@ -91,19 +91,6 @@ export function groupDependencies(result: CodeDeps): DepSection[] {
       },
     ];
   });
-}
-
-// What selects a candidate of an ambiguous answer, or null when the map cannot tell it apart.
-export function candidateRef(
-  candidate: CodeSymbol,
-  candidates: readonly CodeSymbol[],
-): string | null {
-  const others = candidates.filter((other) => other.id !== candidate.id);
-  if (!others.some((other) => siteRef(other) === siteRef(candidate))) return siteRef(candidate);
-  if (!others.some((other) => other.qualifiedName === candidate.qualifiedName)) {
-    return candidate.qualifiedName;
-  }
-  return null;
 }
 
 // `path:line`, the way the tools and the address name a symbol.
