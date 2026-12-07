@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT label FROM ticket_labels WHERE ticket_id = ? ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "name": "label",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_labels",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "638ff0fcd6c89ea32dd120df236d2d47727e6c5d24fa883e8fe6513f3337f8c4"
+}

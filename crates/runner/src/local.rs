@@ -96,7 +96,7 @@ impl LocalRunner {
         crate::git::refuse_networks(&self.shares, paths)
     }
 
-    fn files(&self, run: Id<Run>) -> RunFiles {
+    pub(crate) fn files(&self, run: Id<Run>) -> RunFiles {
         RunFiles::at(&self.runs.join(run.to_string()))
     }
 }

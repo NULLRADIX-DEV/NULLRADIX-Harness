@@ -44,6 +44,7 @@ mod review;
 mod run_log;
 mod runs;
 mod search;
+mod search_logs;
 mod secrets;
 mod server;
 mod session_detail;
@@ -233,6 +234,7 @@ pub use runs::{
     OutputLineDto, OutputStreamDto, RunDto, RunList, RunOutput, RunStatusDto, StartRun,
 };
 pub use search::{SearchAnswer, SearchFieldDto, SearchHitDto, SearchKindDto, SearchStatusDto};
+pub use search_logs::{LogAnswer, LogHitDto, LogStopDto};
 pub use secrets::{SecretsCauseDto, SecretsHealth, SecretsReset, SecretsStatusDto};
 pub use server::serve;
 pub use session_detail::{
@@ -477,7 +479,9 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
 }
 
 fn search_routes() -> OpenApiRouter<ApiState> {
-    OpenApiRouter::new().routes(routes!(search::search))
+    OpenApiRouter::new()
+        .routes(routes!(search::search))
+        .routes(routes!(search_logs::search_logs))
 }
 
 fn code_map_routes() -> OpenApiRouter<ApiState> {
@@ -1266,7 +1270,7 @@ pub(crate) mod tests {
             accounts.clone(),
             store.clone(),
             store.clone(),
-            runner,
+            runner.clone(),
             "nullradix",
         ));
         let (sessions, favorites) = session_services(&store, &runners, &signal);
@@ -1490,6 +1494,8 @@ pub(crate) mod tests {
                 store.clone(),
                 store.clone(),
                 store.clone(),
+                runner,
+                Arc::new(SystemClock),
             )),
             changes: changes.clone(),
             signal,

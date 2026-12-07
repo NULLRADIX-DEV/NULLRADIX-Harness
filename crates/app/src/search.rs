@@ -1,20 +1,34 @@
-//! Global search over tickets, questions and notes with their comments.
+//! Global search over tickets, questions, notes with their comments, and runs.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Board, Id, Project, SearchError, SearchFilter, SearchRequest, SearchResults,
+    Board, Id, LogBudget, LogCursor, Project, SearchError, SearchFilter, SearchRequest,
+    SearchResults,
 };
 
 use crate::boards::BoardRepository;
 use crate::projects::ProjectRepository;
-use crate::{AppError, FieldProblem};
+use crate::search_logs::{LogRun, RunLogReader};
+use crate::{AppError, Clock, FieldProblem};
 
 #[async_trait]
 pub trait SearchRepository: Send + Sync {
     /// The hits of every kind the filter reads, best first inside a kind; reads only.
     async fn search(&self, filter: &SearchFilter) -> Result<SearchResults, AppError>;
+
+    /// The runs the filter picks, newest first, from the cursor on, at most `limit`; reads only.
+    async fn log_runs(
+        &self,
+        filter: &SearchFilter,
+        from: Option<&LogCursor>,
+        limit: u32,
+    ) -> Result<Vec<LogRun>, AppError>;
+
+    /// The titles of the tickets and questions the keys name; a key without one is left out.
+    async fn subject_titles(&self, keys: &[String]) -> Result<HashMap<String, String>, AppError>;
 }
 
 /// A search as the request names it.
@@ -26,9 +40,12 @@ pub struct SearchInput<'a> {
 }
 
 pub struct SearchService {
-    repository: Arc<dyn SearchRepository>,
+    pub(crate) repository: Arc<dyn SearchRepository>,
     projects: Arc<dyn ProjectRepository>,
     boards: Arc<dyn BoardRepository>,
+    pub(crate) logs: Arc<dyn RunLogReader>,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) budget: LogBudget,
 }
 
 impl std::fmt::Debug for SearchService {
@@ -59,7 +76,10 @@ pub fn search_invalid(error: &SearchError) -> AppError {
         SearchError::ToNegative | SearchError::RangeReversed => {
             field("search-time-invalid", "to", message)
         }
-        SearchError::InvalidLimit(_) => field("search-limit-invalid", "limit", message),
+        SearchError::InvalidLimit(_) | SearchError::InvalidLogLimit(_) => {
+            field("search-limit-invalid", "limit", message)
+        }
+        SearchError::InvalidCursor => field("search-cursor-invalid", "before", message),
     }
 }
 
@@ -73,17 +93,33 @@ impl SearchService {
         repository: Arc<dyn SearchRepository>,
         projects: Arc<dyn ProjectRepository>,
         boards: Arc<dyn BoardRepository>,
+        logs: Arc<dyn RunLogReader>,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             repository,
             projects,
             boards,
+            logs,
+            clock,
+            budget: LogBudget::default(),
         }
     }
 
-    pub async fn search(&self, input: &SearchInput<'_>) -> Result<SearchResults, AppError> {
-        let mut filter = SearchFilter::parse(&input.request).map_err(|e| search_invalid(&e))?;
-        if let Some(project) = input.project
+    /// Gives log searches another budget than the default.
+    #[must_use]
+    pub fn with_log_budget(mut self, budget: LogBudget) -> Self {
+        self.budget = budget;
+        self
+    }
+
+    /// Refuses a project or board that is missing, or a board of another project.
+    pub(crate) async fn check_scope(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+    ) -> Result<(), AppError> {
+        if let Some(project) = project
             && self.projects.get(project).await?.is_none()
         {
             return Err(scope_invalid(
@@ -91,21 +127,24 @@ impl SearchService {
                 format!("there is no project {project}"),
             ));
         }
-        if let Some(board) = input.board {
+        if let Some(board) = board {
             let summary =
                 self.boards.get(board).await?.ok_or_else(|| {
                     scope_invalid("boardId", format!("there is no board {board}"))
                 })?;
-            if input
-                .project
-                .is_some_and(|project| project != summary.board.project())
-            {
+            if project.is_some_and(|project| project != summary.board.project()) {
                 return Err(scope_invalid(
                     "boardId",
                     String::from("the board belongs to another project"),
                 ));
             }
         }
+        Ok(())
+    }
+
+    pub async fn search(&self, input: &SearchInput<'_>) -> Result<SearchResults, AppError> {
+        let mut filter = SearchFilter::parse(&input.request).map_err(|e| search_invalid(&e))?;
+        self.check_scope(input.project, input.board).await?;
         filter.project = input.project;
         filter.board = input.board;
         if filter.kinds_in_play().is_empty() {
@@ -167,6 +206,16 @@ mod tests {
                 SearchError::InvalidLimit(0),
                 "search-limit-invalid",
                 "limit",
+            ),
+            (
+                SearchError::InvalidLogLimit(51),
+                "search-limit-invalid",
+                "limit",
+            ),
+            (
+                SearchError::InvalidCursor,
+                "search-cursor-invalid",
+                "before",
             ),
         ];
         for (error, code, name) in cases {

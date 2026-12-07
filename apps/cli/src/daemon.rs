@@ -313,7 +313,7 @@ async fn serve(
         start_code_map(config, &store, &runners, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
         &store,
-        runner,
+        runner.clone(),
         &dispatcher_config,
         &account_services.accounts,
         &signal,
@@ -460,6 +460,8 @@ async fn serve(
             Arc::new(store.clone()),
             Arc::new(store.clone()),
             Arc::new(store.clone()),
+            runner,
+            Arc::new(SystemClock),
         )),
         changes: Arc::new(store.clone()),
         signal,

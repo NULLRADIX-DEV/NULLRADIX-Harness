@@ -1851,11 +1851,11 @@
     "response": {
       "json": {
         "code": "search-kind-invalid",
-        "detail": "kind comment is invalid; allowed: ticket, question, note",
+        "detail": "kind comment is invalid; allowed: ticket, question, note, run",
         "errors": [
           {
             "field": "kinds",
-            "message": "kind comment is invalid; allowed: ticket, question, note"
+            "message": "kind comment is invalid; allowed: ticket, question, note, run"
           }
         ],
         "status": 422,
@@ -1874,11 +1874,11 @@
     "response": {
       "json": {
         "code": "search-status-invalid",
-        "detail": "status finished is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded",
+        "detail": "status finished is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded, starting, running, succeeded, failed, cancelled, timed-out, lost",
         "errors": [
           {
             "field": "status",
-            "message": "status finished is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded"
+            "message": "status finished is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded, starting, running, succeeded, failed, cancelled, timed-out, lost"
           }
         ],
         "status": 422,
