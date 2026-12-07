@@ -1,0 +1,885 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a project without runs",
+    "request": {
+      "body": {
+        "key": "OTH",
+        "name": "Others"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "key": "OTH",
+        "name": "Others",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-3>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-4>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "first commit",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "git commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "committed",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "name": "long paths on already, so every platform prints the same",
+    "request": {
+      "body": {
+        "args": [
+          "config",
+          "core.longpaths",
+          "true"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git config",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-7>",
+        "label": "git config",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "configured",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-7>"
+  },
+  {
+    "cli": [
+      "board",
+      "repo",
+      "<ID-3>",
+      "<WORK>/arches"
+    ],
+    "exitCode": 0,
+    "name": "bind the board",
+    "stderr": "",
+    "stdout": "board <ID-3> works in arches at <WORK>/arches\n"
+  },
+  {
+    "cli": [
+      "question",
+      "add",
+      "Does the discount apply to shipping too?",
+      "--project",
+      "ARC",
+      "--description",
+      "The price list names both apart."
+    ],
+    "exitCode": 0,
+    "name": "an open question",
+    "stderr": "",
+    "stdout": "Question ARC-Q0001 created: Does the discount apply to shipping too?\n"
+  },
+  {
+    "cli": [
+      "research",
+      "start",
+      "arc-q1"
+    ],
+    "exitCode": 0,
+    "name": "the research of the question, a run that echoes its prompt",
+    "stderr": "",
+    "stdout": "Research started: run <ID-8>.\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the research ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?questionKey=ARC-Q1&kind=research"
+  },
+  {
+    "name": "a run by hand that echoes its arguments",
+    "request": {
+      "body": {
+        "args": [
+          "--note",
+          "the ledger of the harbour"
+        ],
+        "cwd": "<WORK>",
+        "label": "shipping notes",
+        "program": "<FAKE_CLAUDE>",
+        "timeoutSeconds": 60
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-9>",
+        "label": "shipping notes",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-9>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the notes run ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-9>"
+  },
+  {
+    "name": "a run by hand that fails",
+    "request": {
+      "body": {
+        "args": [
+          "no-such-subcommand"
+        ],
+        "cwd": "<WORK>",
+        "label": "broken command",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-10>",
+        "label": "broken command",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-10>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the broken run ended",
+    "reached": "failed",
+    "wait": "/api/v1/runs/<ID-10>"
+  },
+  {
+    "name": "runs by label",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=shipping&kinds=run"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "label",
+            "id": "<ID-9>",
+            "key": null,
+            "kind": "run",
+            "labels": [],
+            "number": null,
+            "projectId": null,
+            "projectKey": null,
+            "snippet": "\u0002shipping\u0003 notes",
+            "status": "succeeded",
+            "title": "shipping notes"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the research run shows the question it belongs to",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=research&kinds=run"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "label",
+            "id": "<ID-8>",
+            "key": "ARC-Q0001",
+            "kind": "run",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002research\u0003 ARC-Q0001",
+            "status": "succeeded",
+            "title": "Does the discount apply to shipping too?"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a question and a run of one word, the runs last",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=shipping"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "title",
+            "id": "<ID-11>",
+            "key": "ARC-Q0001",
+            "kind": "question",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "Does the discount apply to \u0002shipping\u0003 too?",
+            "status": "open",
+            "title": "Does the discount apply to shipping too?"
+          },
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "label",
+            "id": "<ID-9>",
+            "key": null,
+            "kind": "run",
+            "labels": [],
+            "number": null,
+            "projectId": null,
+            "projectKey": null,
+            "snippet": "\u0002shipping\u0003 notes",
+            "status": "succeeded",
+            "title": "shipping notes"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "runs by status",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=command&kinds=run&status=failed"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "label",
+            "id": "<ID-10>",
+            "key": null,
+            "kind": "run",
+            "labels": [],
+            "number": null,
+            "projectId": null,
+            "projectKey": null,
+            "snippet": "broken \u0002command\u0003",
+            "status": "failed",
+            "title": "broken command"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no run of that status",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=command&kinds=run&status=succeeded"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "runs by project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=research&kinds=run&projectId=<ID-1>"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "boardId": null,
+            "boardName": null,
+            "commentId": null,
+            "field": "label",
+            "id": "<ID-8>",
+            "key": "ARC-Q0001",
+            "kind": "run",
+            "labels": [],
+            "number": null,
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "snippet": "\u0002research\u0003 ARC-Q0001",
+            "status": "succeeded",
+            "title": "Does the discount apply to shipping too?"
+          }
+        ],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no run of a project without runs",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=research&kinds=run&projectId=<ID-2>"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "more": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an unknown run status is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search?q=research&kinds=run&status=queued"
+    },
+    "response": {
+      "json": {
+        "code": "search-status-invalid",
+        "detail": "status queued is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded, starting, running, succeeded, failed, cancelled, timed-out, lost",
+        "errors": [
+          {
+            "field": "status",
+            "message": "status queued is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, done, not-needed, open, promoted, dropped, answered, discarded, starting, running, succeeded, failed, cancelled, timed-out, lost"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-status-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "output of runs, the newest run first",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [
+          {
+            "at": "<TIME>",
+            "runId": "<ID-9>",
+            "runKind": null,
+            "seq": 1,
+            "snippet": "{\"is_error\":false,\"result\":\"ticket=undefined key=- args=--note \u0002the\u0003 ledger of \u0002the\u0003 harbour prompt=\",\"subtype\":\"success\",\"type\":\"result\"}",
+            "subjectKey": null,
+            "title": "shipping notes"
+          },
+          {
+            "at": "<TIME>",
+            "runId": "<ID-8>",
+            "runKind": "research",
+            "seq": 1,
+            "snippet": "...Research question ARC-Q0001 (\\\"Does \u0002the\u0003 discount apply to shipping too?\\\").\\n\\nWork by \u0002the\u0003 skill \\\"nullradix:question\\\" (section Researching).\\n\\nSteps:\\n1....",
+            "subjectKey": "ARC-Q0001",
+            "title": "Does the discount apply to shipping too?"
+          }
+        ],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the output of the research run",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=discount%20shipping"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [
+          {
+            "at": "<TIME>",
+            "runId": "<ID-8>",
+            "runKind": "research",
+            "seq": 1,
+            "snippet": "...Research question ARC-Q0001 (\\\"Does the \u0002discount\u0003 apply to \u0002shipping\u0003 too?\\\").\\n\\nWork by the skill \\\"nullradix:question\\\" (section Researching).\\n\\nSteps:\\n1....",
+            "subjectKey": "ARC-Q0001",
+            "title": "Does the discount apply to shipping too?"
+          }
+        ],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the output of a run by hand",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=harbour%20ledger"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [
+          {
+            "at": "<TIME>",
+            "runId": "<ID-9>",
+            "runKind": null,
+            "seq": 1,
+            "snippet": "{\"is_error\":false,\"result\":\"ticket=undefined key=- args=--note the \u0002ledger\u0003 of the \u0002harbour\u0003 prompt=\",\"subtype\":\"success\",\"type\":\"result\"}",
+            "subjectKey": null,
+            "title": "shipping notes"
+          }
+        ],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the error output of a failed run",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=subcommand&status=failed"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [
+          {
+            "at": "<TIME>",
+            "runId": "<ID-10>",
+            "runKind": null,
+            "seq": 1,
+            "snippet": "git: 'no-such-\u0002subcommand\u0003' is not a git command. See 'git --help'.",
+            "subjectKey": null,
+            "title": "broken command"
+          }
+        ],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no failed run said that",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=harbour&status=failed"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "output of one project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the&projectId=<ID-1>"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [
+          {
+            "at": "<TIME>",
+            "runId": "<ID-8>",
+            "runKind": "research",
+            "seq": 1,
+            "snippet": "...Research question ARC-Q0001 (\\\"Does \u0002the\u0003 discount apply to shipping too?\\\").\\n\\nWork by \u0002the\u0003 skill \\\"nullradix:question\\\" (section Researching).\\n\\nSteps:\\n1....",
+            "subjectKey": "ARC-Q0001",
+            "title": "Does the discount apply to shipping too?"
+          }
+        ],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "output of a project without runs",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the&projectId=<ID-2>"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the first page of one hit",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the&limit=1"
+    },
+    "response": {
+      "json": {
+        "before": "<TIME>.<ID-9>.1",
+        "items": [
+          {
+            "at": "<TIME>",
+            "runId": "<ID-9>",
+            "runKind": null,
+            "seq": 1,
+            "snippet": "{\"is_error\":false,\"result\":\"ticket=undefined key=- args=--note \u0002the\u0003 ledger of \u0002the\u0003 harbour prompt=\",\"subtype\":\"success\",\"type\":\"result\"}",
+            "subjectKey": null,
+            "title": "shipping notes"
+          }
+        ],
+        "skippedRuns": 0,
+        "stoppedBy": "hits"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the second page goes on after the first hit",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the&limit=1&before=<TIME>.<ID-9>.1"
+    },
+    "response": {
+      "json": {
+        "before": "<TIME>.<ID-8>.1",
+        "items": [
+          {
+            "at": "<TIME>",
+            "runId": "<ID-8>",
+            "runKind": "research",
+            "seq": 1,
+            "snippet": "...Research question ARC-Q0001 (\\\"Does \u0002the\u0003 discount apply to shipping too?\\\").\\n\\nWork by \u0002the\u0003 skill \\\"nullradix:question\\\" (section Researching).\\n\\nSteps:\\n1....",
+            "subjectKey": "ARC-Q0001",
+            "title": "Does the discount apply to shipping too?"
+          }
+        ],
+        "skippedRuns": 0,
+        "stoppedBy": "hits"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the third page",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the&limit=1&before=<TIME>.<ID-8>.1"
+    },
+    "response": {
+      "json": {
+        "before": null,
+        "items": [],
+        "skippedRuns": 0,
+        "stoppedBy": "done"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a cursor that is none is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the&before=garbage"
+    },
+    "response": {
+      "json": {
+        "code": "search-cursor-invalid",
+        "detail": "the cursor is not one this search gave",
+        "errors": [
+          {
+            "field": "before",
+            "message": "the cursor is not one this search gave"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-cursor-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a search without words is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs"
+    },
+    "response": {
+      "json": {
+        "code": "search-query-empty",
+        "detail": "the search is empty; give at least one word",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search is empty; give at least one word"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-query-empty"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a limit over fifty is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the&limit=51"
+    },
+    "response": {
+      "json": {
+        "code": "search-limit-invalid",
+        "detail": "the limit 51 is invalid; use 1 to 50",
+        "errors": [
+          {
+            "field": "limit",
+            "message": "the limit 51 is invalid; use 1 to 50"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:search-limit-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the search needs the token",
+    "request": {
+      "auth": "none",
+      "method": "GET",
+      "path": "/api/v1/search/logs?q=the"
+    },
+    "response": {
+      "json": {
+        "code": "credentials-missing",
+        "detail": "this route needs a token or a session",
+        "status": 401,
+        "title": "Unauthorized",
+        "type": "urn:nullradix:problem:credentials-missing"
+      },
+      "status": 401
+    }
+  }
+]

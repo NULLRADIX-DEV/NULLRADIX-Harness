@@ -9644,7 +9644,7 @@
           {
             "name": "kinds",
             "in": "query",
-            "description": "Comma list of `ticket`, `question` and `note`; all when left out.",
+            "description": "Comma list of `ticket`, `question`, `note` and `run`; all when left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9663,7 +9663,7 @@
           {
             "name": "boardId",
             "in": "query",
-            "description": "Only this board; leaves out questions; must belong to `projectId` when both are given.",
+            "description": "Only this board, which leaves out questions and their runs.",
             "required": false,
             "schema": {
               "type": "string",
@@ -9673,7 +9673,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Comma list of statuses and states; each kind keeps hits with a listed value of its own.",
+            "description": "Comma list of statuses and run statuses; each kind keeps hits with a value it has.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9711,7 +9711,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Hits per kind, 1 to 100, 20 when left out.",
+            "description": "Hits per kind, 1 to 100, 20 when left out; at most 5000 runs are looked at.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -9741,6 +9741,144 @@
           },
           "422": {
             "description": "Empty or bad search, filter or scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search/logs": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Looks through the output of the runs the filters pick, newest run first.",
+        "description": "Stops at the hit limit, 64 MiB read or 3 seconds, whichever comes first. A stop inside a run goes on in that run after the last line looked at, so no line is read twice and none is left out.",
+        "operationId": "search_logs",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words every line contains, at most 20 and 500 characters; a missing one is a 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "Only runs of this project.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "query",
+            "description": "Only runs of this board, which leaves out runs of questions.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Comma list of run statuses; any other status picks no run.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Comma list of labels or tags the ticket or question of a run must have all of.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Unix milliseconds, inclusive start of the creation time of a run.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Unix milliseconds, exclusive end of the creation time of a run.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Hits, 1 to 50, 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `before` of an earlier answer: go on where it stopped.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hits, why the search stopped and where to go on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty or bad search, filter, scope or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
             "content": {
               "application/json": {
                 "schema": {
@@ -20084,6 +20222,94 @@
           "raw"
         ]
       },
+      "LogAnswer": {
+        "type": "object",
+        "description": "Hits from the newest run on, why the search stopped and where it goes on.",
+        "required": [
+          "items",
+          "stoppedBy",
+          "skippedRuns"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` to go on; null when `stoppedBy` is `done`."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogHitDto"
+            }
+          },
+          "skippedRuns": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Runs the filters picked whose output folder or file is gone or cannot be read.",
+            "minimum": 0
+          },
+          "stoppedBy": {
+            "$ref": "#/components/schemas/LogStopDto"
+          }
+        }
+      },
+      "LogHitDto": {
+        "type": "object",
+        "description": "A line of the output of a run that holds every word of the search.",
+        "required": [
+          "runId",
+          "title",
+          "seq",
+          "snippet"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds the runner read the line; null in runs written before it noted that."
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunKindDto",
+                "description": "Null for runs that no dispatcher started."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The sequence number of the line, as `GET /runs/{id}/log` gives it."
+          },
+          "snippet": {
+            "type": "string",
+            "description": "Text of the line around the first match, matches between U+0002 and U+0003."
+          },
+          "subjectKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ticket or question of the run; null when it has none."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title of the ticket or question, else the label of the run."
+          }
+        }
+      },
       "LogLevelDto": {
         "type": "string",
         "enum": [
@@ -20156,6 +20382,16 @@
             "description": "Pass as `before` for the older lines; none on the last page."
           }
         }
+      },
+      "LogStopDto": {
+        "type": "string",
+        "description": "What ended a log search.",
+        "enum": [
+          "hits",
+          "bytes",
+          "time",
+          "done"
+        ]
       },
       "LoginCode": {
         "type": "object",
@@ -23967,20 +24203,21 @@
           "decision-text",
           "decision-reason",
           "body",
-          "comment"
+          "comment",
+          "label",
+          "error",
+          "abort-reason"
         ]
       },
       "SearchHitDto": {
         "type": "object",
-        "description": "One item found, once; timestamps are Unix milliseconds.",
+        "description": "One item found, once; a run has its own `id`, and `key` and `title` of its ticket or question.",
         "required": [
           "kind",
           "id",
           "title",
           "field",
           "snippet",
-          "projectId",
-          "projectKey",
           "status",
           "labels",
           "at"
@@ -23997,7 +24234,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Null for questions, which belong to no board."
+            "description": "Null for questions, which belong to no board, and for runs of questions."
           },
           "boardName": {
             "type": [
@@ -24019,14 +24256,14 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "Id of the ticket, question or note."
+            "description": "Id of the ticket, question, note or run."
           },
           "key": {
             "type": [
               "string",
               "null"
             ],
-            "description": "`ARC-0042` or `ARC-Q0007`; null for notes."
+            "description": "`ARC-0042` or `ARC-Q0007`; null for notes and for runs without a ticket or question."
           },
           "kind": {
             "$ref": "#/components/schemas/SearchKindDto"
@@ -24047,11 +24284,18 @@
             "description": "The number of a note; null for tickets and questions."
           },
           "projectId": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for a run without a ticket or question, or whose ticket or question is gone."
           },
           "projectKey": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "snippet": {
             "type": "string",
@@ -24071,12 +24315,13 @@
         "enum": [
           "ticket",
           "question",
-          "note"
+          "note",
+          "run"
         ]
       },
       "SearchStatusDto": {
         "type": "string",
-        "description": "The status of a ticket, the state of a question or the state of a note.",
+        "description": "The status of a ticket or a run, the state of a question or the state of a note.",
         "enum": [
           "backlog",
           "in-planning",
@@ -24089,7 +24334,14 @@
           "promoted",
           "dropped",
           "answered",
-          "discarded"
+          "discarded",
+          "starting",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "timed-out",
+          "lost"
         ]
       },
       "SecretsCauseDto": {

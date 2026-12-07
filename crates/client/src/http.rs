@@ -1964,7 +1964,7 @@ mod tests {
             accounts.clone(),
             store.clone(),
             store.clone(),
-            runner,
+            runner.clone(),
             "nullradix",
         ));
         let (sessions, favorites, hooks) = hook_services(&store, &runners, &signal);
@@ -2224,6 +2224,8 @@ mod tests {
                 store.clone(),
                 store.clone(),
                 store.clone(),
+                runner.clone(),
+                Arc::new(SystemClock),
             )),
             changes: store,
             signal,

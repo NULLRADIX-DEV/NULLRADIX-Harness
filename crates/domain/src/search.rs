@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 use uuid::Uuid;
 
+use crate::search_logs::LOG_HITS_MAX;
 use crate::{Board, Id, Project, RuleError, Timestamp, normalize_labels, utf16_len};
 
 pub const SEARCH_QUERY_MAX: usize = 500;
@@ -143,6 +144,7 @@ pub enum SearchKind {
     Ticket,
     Question,
     Note,
+    Run,
 }
 
 impl SearchKind {
@@ -152,7 +154,7 @@ impl SearchKind {
     }
 }
 
-/// The status of a hit: a ticket status, a question state or a note state.
+/// The status of a hit: a ticket status, a question state, a note state or a run status.
 #[derive(
     Debug,
     Clone,
@@ -181,6 +183,13 @@ pub enum SearchStatus {
     Dropped,
     Answered,
     Discarded,
+    Starting,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    TimedOut,
+    Lost,
 }
 
 impl SearchStatus {
@@ -200,9 +209,16 @@ impl SearchStatus {
             | Self::Blocked
             | Self::Done
             | Self::NotNeeded => kind == SearchKind::Ticket,
-            Self::Open => kind != SearchKind::Ticket,
+            Self::Open => matches!(kind, SearchKind::Question | SearchKind::Note),
             Self::Promoted | Self::Dropped => kind == SearchKind::Note,
             Self::Answered | Self::Discarded => kind == SearchKind::Question,
+            Self::Starting
+            | Self::Running
+            | Self::Succeeded
+            | Self::Failed
+            | Self::Cancelled
+            | Self::TimedOut
+            | Self::Lost => kind == SearchKind::Run,
         }
     }
 }
@@ -232,6 +248,11 @@ pub enum SearchField {
     DecisionReason,
     Body,
     Comment,
+    /// The label of a run.
+    Label,
+    /// The error a run ended with.
+    Error,
+    AbortReason,
 }
 
 impl SearchField {
@@ -247,11 +268,12 @@ pub enum SearchError {
     QueryEmpty,
     #[error(transparent)]
     Query(#[from] SearchQueryError),
-    #[error("kind {0} is invalid; allowed: ticket, question, note")]
+    #[error("kind {0} is invalid; allowed: ticket, question, note, run")]
     InvalidKind(String),
     #[error(
         "status {0} is invalid; allowed: backlog, in-planning, planned, in-progress, blocked, \
-         done, not-needed, open, promoted, dropped, answered, discarded"
+         done, not-needed, open, promoted, dropped, answered, discarded, starting, running, \
+         succeeded, failed, cancelled, timed-out, lost"
     )]
     InvalidStatus(String),
     #[error("the search names more than {SEARCH_LABELS_MAX} labels")]
@@ -266,6 +288,10 @@ pub enum SearchError {
     RangeReversed,
     #[error("the limit {0} is invalid; use {SEARCH_LIMIT_DEFAULT} or 1 to {SEARCH_LIMIT_MAX}")]
     InvalidLimit(i64),
+    #[error("the limit {0} is invalid; use 1 to {LOG_HITS_MAX}")]
+    InvalidLogLimit(i64),
+    #[error("the cursor is not one this search gave")]
+    InvalidCursor,
 }
 
 /// A request as typed: comma lists stay text.
@@ -408,8 +434,9 @@ pub struct SearchHit {
     pub comment_id: Option<Uuid>,
     /// Text around the first match, matches between [`MATCH_START`] and [`MATCH_END`].
     pub snippet: String,
-    pub project_id: Id<Project>,
-    pub project_key: String,
+    /// None for a run without a ticket or question.
+    pub project_id: Option<Id<Project>>,
+    pub project_key: Option<String>,
     pub board_id: Option<Id<Board>>,
     pub board_name: Option<String>,
     pub status: SearchStatus,
@@ -444,6 +471,9 @@ const FOLDED_TO: [(char, char); 12] = [
 
 /// A letter whose lowercase is one character is lowered; any other character stays.
 fn fold_char(letter: char) -> char {
+    if letter.is_ascii() {
+        return letter.to_ascii_lowercase();
+    }
     if let Some((_, folded)) = FOLDED_TO.iter().find(|(from, _)| *from == letter) {
         return *folded;
     }
@@ -459,6 +489,7 @@ fn folded(text: &str) -> Vec<char> {
 }
 
 /// A word to find in folded text in one linear pass (Knuth-Morris-Pratt).
+#[derive(Debug)]
 struct Pattern {
     word: Vec<char>,
     /// Length of the longest border of each prefix of the word.
@@ -575,6 +606,86 @@ pub fn locate(query: &SearchQuery, fields: &[(SearchField, &str)]) -> Located {
     Located {
         field,
         snippet: render(&letters, 0, end, &[]),
+    }
+}
+
+/// The words of a query, built once to find them in many texts.
+#[derive(Debug)]
+pub struct TextMatcher {
+    patterns: Vec<Pattern>,
+}
+
+impl TextMatcher {
+    #[must_use]
+    pub fn new(query: &SearchQuery) -> Self {
+        let patterns = query
+            .terms()
+            .iter()
+            .map(|term| Pattern::new(folded(term)))
+            .filter(|pattern| !pattern.word.is_empty())
+            .collect();
+        Self { patterns }
+    }
+
+    /// The first field holding every word, with the text around the first match.
+    #[must_use]
+    pub fn find(&self, fields: &[(SearchField, &str)]) -> Option<Located> {
+        if self.patterns.is_empty() {
+            return None;
+        }
+        for (field, text) in fields {
+            if text.is_empty() {
+                continue;
+            }
+            let letters = folded(text);
+            let mut first = usize::MAX;
+            let mut every = true;
+            for pattern in &self.patterns {
+                if let Some(at) = pattern.first_in(&letters) {
+                    first = first.min(at);
+                } else {
+                    every = false;
+                    break;
+                }
+            }
+            if every {
+                let fit = Fit {
+                    index: 0,
+                    words: self.patterns.len(),
+                    first,
+                    text: letters,
+                };
+                return Some(Located {
+                    field: *field,
+                    snippet: snippet(text, &fit, &self.patterns),
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether every word is in some text, as the words of one row may be split between texts.
+    #[must_use]
+    pub fn covers(&self, texts: &[&str]) -> bool {
+        if self.patterns.is_empty() {
+            return false;
+        }
+        let mut missing: Vec<&Pattern> = self.patterns.iter().collect();
+        for text in texts.iter().filter(|text| !text.is_empty()) {
+            let letters = folded(text);
+            missing.retain(|pattern| pattern.first_in(&letters).is_none());
+            if missing.is_empty() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The text around the first match when the text holds every word.
+    #[must_use]
+    pub fn snippet_of(&self, text: &str) -> Option<String> {
+        self.find(&[(SearchField::Body, text)])
+            .map(|located| located.snippet)
     }
 }
 
@@ -795,7 +906,7 @@ mod tests {
         };
         assert_eq!(
             SearchFilter::parse(&blank).unwrap().kinds_in_play().len(),
-            3
+            4
         );
     }
 
@@ -810,8 +921,8 @@ mod tests {
             SearchFilter::parse(&request).unwrap_err()
         };
         assert_eq!(
-            with(|r| r.kinds = Some("run")),
-            SearchError::InvalidKind(String::from("run"))
+            with(|r| r.kinds = Some("run,plan")),
+            SearchError::InvalidKind(String::from("plan"))
         );
         assert_eq!(
             with(|r| r.status = Some("done,late")),
@@ -878,7 +989,10 @@ mod tests {
             Some(vec![SearchStatus::Done])
         );
         let filter = parse("open,planned");
-        assert_eq!(filter.kinds_in_play(), SearchKind::VARIANTS);
+        assert_eq!(
+            filter.kinds_in_play(),
+            [SearchKind::Ticket, SearchKind::Question, SearchKind::Note]
+        );
         assert_eq!(
             filter.statuses_for(SearchKind::Question),
             Some(vec![SearchStatus::Open])
@@ -888,10 +1002,26 @@ mod tests {
             Some(vec![SearchStatus::Planned])
         );
         assert_eq!(parse("promoted").kinds_in_play(), [SearchKind::Note]);
+        let filter = parse("failed,timed-out,done");
+        assert_eq!(
+            filter.kinds_in_play(),
+            [SearchKind::Ticket, SearchKind::Run]
+        );
+        assert_eq!(
+            filter.statuses_for(SearchKind::Run),
+            Some(vec![SearchStatus::Failed, SearchStatus::TimedOut])
+        );
+        assert_eq!(parse("lost").kinds_in_play(), [SearchKind::Run]);
         assert_eq!(parse("answered").kinds_in_play(), [SearchKind::Question]);
         let mut filter = parse("open");
         filter.board = Some(Id::from_uuid(Uuid::from_u128(1)));
         assert_eq!(filter.kinds_in_play(), [SearchKind::Note]);
+        let mut filter = SearchFilter::parse(&request("wal")).unwrap();
+        filter.board = Some(Id::from_uuid(Uuid::from_u128(1)));
+        assert_eq!(
+            filter.kinds_in_play(),
+            [SearchKind::Ticket, SearchKind::Note, SearchKind::Run]
+        );
     }
 
     #[test]
@@ -907,6 +1037,54 @@ mod tests {
         }
         assert_eq!(SearchStatus::NotNeeded.as_str(), "not-needed");
         assert_eq!(SearchField::DecisionReason.as_str(), "decision-reason");
+        assert_eq!(SearchField::AbortReason.as_str(), "abort-reason");
+        assert_eq!(SearchStatus::TimedOut.as_str(), "timed-out");
+    }
+
+    #[test]
+    fn the_matcher_wants_every_word_in_one_text() {
+        let matcher = TextMatcher::new(&query("harbour GATE"));
+        let found = matcher
+            .find(&[
+                (SearchField::Label, "only the harbour"),
+                (SearchField::Error, "the Gate of the HARBOUR failed"),
+                (SearchField::AbortReason, "harbour gate"),
+            ])
+            .unwrap();
+        assert_eq!(found.field, SearchField::Error);
+        assert_eq!(found.snippet, mark("the [Gate] of the [HARBOUR] failed"));
+        assert_eq!(matcher.find(&[(SearchField::Label, "harbour")]), None);
+        let apart = [
+            (SearchField::Label, "harbour"),
+            (SearchField::Error, "gate"),
+        ];
+        assert_eq!(matcher.find(&apart), None);
+        assert_eq!(matcher.find(&[(SearchField::Label, "")]), None);
+        assert_eq!(
+            matcher.snippet_of("gate to the harbour"),
+            Some(mark("[gate] to the [harbour]"))
+        );
+        assert_eq!(matcher.snippet_of("gate"), None);
+    }
+
+    #[test]
+    fn the_words_of_a_row_may_be_split_between_its_texts() {
+        let matcher = TextMatcher::new(&query("harbour GATE"));
+        assert!(matcher.covers(&["the harbour", "", "a Gate"]));
+        assert!(matcher.covers(&["gate harbour"]));
+        assert!(!matcher.covers(&["harbour", "harbour harbour"]));
+        assert!(!matcher.covers(&[]));
+        assert!(!matcher.covers(&["", ""]));
+    }
+
+    #[test]
+    fn the_matcher_folds_like_locate() {
+        let matcher = TextMatcher::new(&query("stra\u{df}e \u{3c3}"));
+        assert_eq!(
+            matcher.snippet_of("Stra\u{df}e \u{3a3}x"),
+            Some(mark("[Stra\u{df}e] [\u{3a3}]x"))
+        );
+        assert_eq!(matcher.snippet_of("STRASSE \u{3c3}"), None);
     }
 
     #[test]

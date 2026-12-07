@@ -1801,6 +1801,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Looks through the output of the runs the filters pick, newest run first.
+         * @description Stops at the hit limit, 64 MiB read or 3 seconds, whichever comes first. A stop inside a run goes on in that run after the last line looked at, so no line is read twice and none is left out.
+         */
+        get: operations["search_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/secrets/reset": {
         parameters: {
             query?: never;
@@ -4357,6 +4377,40 @@ export interface components {
          * @enum {string}
          */
         LineKindDto: "start" | "say" | "read" | "edit" | "search" | "test" | "run" | "todo" | "tool" | "ok" | "fail" | "done" | "abort" | "raw";
+        /** @description Hits from the newest run on, why the search stopped and where it goes on. */
+        LogAnswer: {
+            /** @description Pass as `before` to go on; null when `stoppedBy` is `done`. */
+            before?: string | null;
+            items: components["schemas"]["LogHitDto"][];
+            /**
+             * Format: int32
+             * @description Runs the filters picked whose output folder or file is gone or cannot be read.
+             */
+            skippedRuns: number;
+            stoppedBy: components["schemas"]["LogStopDto"];
+        };
+        /** @description A line of the output of a run that holds every word of the search. */
+        LogHitDto: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds the runner read the line; null in runs written before it noted that.
+             */
+            at?: number | null;
+            /** Format: uuid */
+            runId: string;
+            runKind?: components["schemas"]["RunKindDto"] | null;
+            /**
+             * Format: int64
+             * @description The sequence number of the line, as `GET /runs/{id}/log` gives it.
+             */
+            seq: number;
+            /** @description Text of the line around the first match, matches between U+0002 and U+0003. */
+            snippet: string;
+            /** @description The ticket or question of the run; null when it has none. */
+            subjectKey?: string | null;
+            /** @description The title of the ticket or question, else the label of the run. */
+            title: string;
+        };
         /** @enum {string} */
         LogLevelDto: "debug" | "info" | "warn" | "error";
         /** @description One decision of the dispatcher. */
@@ -4382,6 +4436,11 @@ export interface components {
             /** @description Pass as `before` for the older lines; none on the last page. */
             next?: string | null;
         };
+        /**
+         * @description What ended a log search.
+         * @enum {string}
+         */
+        LogStopDto: "hits" | "bytes" | "time" | "done";
         /** @description The code the browser shows after logging in. */
         LoginCode: {
             /** Format: password */
@@ -5579,8 +5638,8 @@ export interface components {
          * @description The text a hit was found in.
          * @enum {string}
          */
-        SearchFieldDto: "title" | "description" | "acceptance" | "plan" | "handbook" | "decision-text" | "decision-reason" | "body" | "comment";
-        /** @description One item found, once; timestamps are Unix milliseconds. */
+        SearchFieldDto: "title" | "description" | "acceptance" | "plan" | "handbook" | "decision-text" | "decision-reason" | "body" | "comment" | "label" | "error" | "abort-reason";
+        /** @description One item found, once; a run has its own `id`, and `key` and `title` of its ticket or question. */
         SearchHitDto: {
             /**
              * Format: int64
@@ -5589,7 +5648,7 @@ export interface components {
             at: number;
             /**
              * Format: uuid
-             * @description Null for questions, which belong to no board.
+             * @description Null for questions, which belong to no board, and for runs of questions.
              */
             boardId?: string | null;
             boardName?: string | null;
@@ -5601,10 +5660,10 @@ export interface components {
             field: components["schemas"]["SearchFieldDto"];
             /**
              * Format: uuid
-             * @description Id of the ticket, question or note.
+             * @description Id of the ticket, question, note or run.
              */
             id: string;
-            /** @description `ARC-0042` or `ARC-Q0007`; null for notes. */
+            /** @description `ARC-0042` or `ARC-Q0007`; null for notes and for runs without a ticket or question. */
             key?: string | null;
             kind: components["schemas"]["SearchKindDto"];
             /** @description Labels of a ticket or note, tags of a question. */
@@ -5614,9 +5673,12 @@ export interface components {
              * @description The number of a note; null for tickets and questions.
              */
             number?: number | null;
-            /** Format: uuid */
-            projectId: string;
-            projectKey: string;
+            /**
+             * Format: uuid
+             * @description Null for a run without a ticket or question, or whose ticket or question is gone.
+             */
+            projectId?: string | null;
+            projectKey?: string | null;
             /** @description Text around the first match, matches between U+0002 and U+0003. */
             snippet: string;
             status: components["schemas"]["SearchStatusDto"];
@@ -5626,12 +5688,12 @@ export interface components {
          * @description What a search finds.
          * @enum {string}
          */
-        SearchKindDto: "ticket" | "question" | "note";
+        SearchKindDto: "ticket" | "question" | "note" | "run";
         /**
-         * @description The status of a ticket, the state of a question or the state of a note.
+         * @description The status of a ticket or a run, the state of a question or the state of a note.
          * @enum {string}
          */
-        SearchStatusDto: "backlog" | "in-planning" | "planned" | "in-progress" | "blocked" | "done" | "not-needed" | "open" | "promoted" | "dropped" | "answered" | "discarded";
+        SearchStatusDto: "backlog" | "in-planning" | "planned" | "in-progress" | "blocked" | "done" | "not-needed" | "open" | "promoted" | "dropped" | "answered" | "discarded" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "timed-out" | "lost";
         /**
          * @description Why stored secrets cannot be read or written now.
          * @enum {string}
@@ -13950,13 +14012,13 @@ export interface operations {
             query: {
                 /** @description Words every hit contains, at most 20 and 500 characters; a missing one is a 422. */
                 q: string;
-                /** @description Comma list of `ticket`, `question` and `note`; all when left out. */
+                /** @description Comma list of `ticket`, `question`, `note` and `run`; all when left out. */
                 kinds?: string;
                 /** @description Only this project. */
                 projectId?: string;
-                /** @description Only this board; leaves out questions; must belong to `projectId` when both are given. */
+                /** @description Only this board, which leaves out questions and their runs. */
                 boardId?: string;
-                /** @description Comma list of statuses and states; each kind keeps hits with a listed value of its own. */
+                /** @description Comma list of statuses and run statuses; each kind keeps hits with a value it has. */
                 status?: string;
                 /** @description Comma list of labels or tags a hit must have all of. */
                 label?: string;
@@ -13964,7 +14026,7 @@ export interface operations {
                 from?: number;
                 /** @description Unix milliseconds, exclusive end of the time of a hit. */
                 to?: number;
-                /** @description Hits per kind, 1 to 100, 20 when left out. */
+                /** @description Hits per kind, 1 to 100, 20 when left out; at most 5000 runs are looked at. */
                 limit?: number;
             };
             header?: never;
@@ -13992,6 +14054,70 @@ export interface operations {
             };
             /** @description Empty or bad search, filter or scope */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_logs: {
+        parameters: {
+            query: {
+                /** @description Words every line contains, at most 20 and 500 characters; a missing one is a 422. */
+                q: string;
+                /** @description Only runs of this project. */
+                projectId?: string;
+                /** @description Only runs of this board, which leaves out runs of questions. */
+                boardId?: string;
+                /** @description Comma list of run statuses; any other status picks no run. */
+                status?: string;
+                /** @description Comma list of labels or tags the ticket or question of a run must have all of. */
+                label?: string;
+                /** @description Unix milliseconds, inclusive start of the creation time of a run. */
+                from?: number;
+                /** @description Unix milliseconds, exclusive end of the creation time of a run. */
+                to?: number;
+                /** @description Hits, 1 to 50, 50 when left out. */
+                limit?: number;
+                /** @description The `before` of an earlier answer: go on where it stopped. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hits, why the search stopped and where to go on */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogAnswer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Empty or bad search, filter, scope or cursor */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

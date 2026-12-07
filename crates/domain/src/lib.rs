@@ -39,6 +39,7 @@ mod repository;
 mod review;
 mod run;
 mod search;
+mod search_logs;
 mod session;
 mod snippet;
 pub mod step;
@@ -217,7 +218,11 @@ pub use search::{
     Located, MATCH_END, MATCH_START, SEARCH_LABELS_MAX, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX,
     SEARCH_QUERY_MAX, SEARCH_SHORT_TERMS_MAX, SEARCH_TERMS_MAX, SearchError, SearchField,
     SearchFilter, SearchHit, SearchKind, SearchQuery, SearchQueryError, SearchRequest,
-    SearchResults, SearchStatus, locate,
+    SearchResults, SearchStatus, TextMatcher, locate,
+};
+pub use search_logs::{
+    LOG_BYTES_MAX, LOG_HITS_MAX, LOG_TIME_MAX, LogBudget, LogCursor, LogFilter, LogHit, LogRequest,
+    LogResults, LogStop,
 };
 pub use session::{
     DisplayState, SESSION_RETENTION, SESSION_STALE, Session, SessionClient, SessionRecord,

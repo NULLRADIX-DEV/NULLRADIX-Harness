@@ -26,6 +26,9 @@ static BACKUP: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\bnullradix-\d{8}-\d{6}-\d{3}-").ok());
 /// A memory page cursor of a list without search: it holds the time of a change.
 static CURSOR: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\bc\d+-\d+\b").ok());
+/// The time of a log search cursor, such as `1764000000123.0190a0b0-0000-7000-8000-000000000001.5`.
+static LOG_CURSOR: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\b\d{10,}(\.[0-9a-f]{8}-[0-9a-f]{4}-)").ok());
 /// The rest of a path behind a placeholder; Windows and Unix record the same separators.
 static PATH_TAIL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"(<[A-Z]+>)((?:[\\/][^\s"'<>]*)+)"#).ok());
@@ -91,6 +94,9 @@ impl Normalizer {
         }
         if let Some(resume) = POWERSHELL_RESUME.as_ref() {
             text = resume.replace_all(&text, "cd $1 && claude").into_owned();
+        }
+        if let Some(cursor) = LOG_CURSOR.as_ref() {
+            text = cursor.replace_all(&text, "<TIME>$1").into_owned();
         }
         if let Some(uuid) = UUID.as_ref() {
             let mut result = String::new();
@@ -250,6 +256,12 @@ mod tests {
         assert_eq!(
             normalizer.text("/api/v1/memory?before=c1764000000123-3 r3fd0-2 abc1-2"),
             "/api/v1/memory?before=<CURSOR> r3fd0-2 abc1-2"
+        );
+        assert_eq!(
+            normalizer.text(&format!(
+                "/search/logs?before=1764000000123.{first}.5 and 1764000000123.7"
+            )),
+            "/search/logs?before=<TIME>.<ID-1>.5 and 1764000000123.7"
         );
         // literals match whole words only, secrets whole words of exactly 64 digits
         assert_eq!(normalizer.text("at 127.0.0.19"), "at 127.0.0.19");

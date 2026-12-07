@@ -14,6 +14,7 @@ mod git;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod launch;
 mod local;
+mod log_scan;
 mod login_process;
 mod merge;
 mod oauth_refresh;

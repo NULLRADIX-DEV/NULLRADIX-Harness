@@ -510,21 +510,76 @@ pub(crate) fn read_output(files: &RunFiles, after: i64, limit: u32) -> io::Resul
             break;
         }
         read = read.saturating_add(buffer.len());
-        let record: OutputRecord = serde_json::from_slice(&buffer)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let stream = record
-            .stream
-            .parse::<OutputStream>()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "unknown output stream"))?;
-        lines.push(OutputLine {
-            seq: record.seq,
-            stream,
-            text: record.text,
-            continues: record.continues,
-            at: record.at.map(Timestamp::from_millis),
-        });
+        lines.push(output_line(&buffer)?);
     }
     Ok(OutputRead { lines, more })
+}
+
+/// The output line a record of `output.jsonl` holds.
+fn output_line(record: &[u8]) -> io::Result<OutputLine> {
+    let record: OutputRecord = serde_json::from_slice(record)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let stream = record
+        .stream
+        .parse::<OutputStream>()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "unknown output stream"))?;
+    Ok(OutputLine {
+        seq: record.seq,
+        stream,
+        text: record.text,
+        continues: record.continues,
+        at: record.at.map(Timestamp::from_millis),
+    })
+}
+
+/// The output file of a run opened at the line after `after`, or at its start without an index.
+pub(crate) fn open_output_after(
+    files: &RunFiles,
+    after: i64,
+) -> io::Result<Option<BufReader<File>>> {
+    let Some(output) = open_existing(&files.output())? else {
+        return Ok(None);
+    };
+    let mut reader = BufReader::new(output);
+    let after = u64::try_from(after).unwrap_or(0);
+    if after == 0 {
+        return Ok(Some(reader));
+    }
+    let Some(mut index) = open_existing(&files.index())? else {
+        // without an index the reader starts at the first line and the caller skips to `after`
+        return Ok(Some(reader));
+    };
+    let position = after.saturating_mul(INDEX_ENTRY);
+    // an entry still being written counts as missing: nothing follows the line
+    if position.saturating_add(INDEX_ENTRY) > index.metadata()?.len() {
+        reader.seek(SeekFrom::End(0))?;
+        return Ok(Some(reader));
+    }
+    index.seek(SeekFrom::Start(position))?;
+    let mut entry = [0; 8];
+    index.read_exact(&mut entry)?;
+    reader.seek(SeekFrom::Start(u64::from_le_bytes(entry)))?;
+    Ok(Some(reader))
+}
+
+/// The next whole line with its newline; none at the end or a torn line, an error beyond `max`.
+pub(crate) fn next_output_line(
+    reader: &mut BufReader<File>,
+    buffer: &mut Vec<u8>,
+    max: u64,
+) -> io::Result<Option<OutputLine>> {
+    buffer.clear();
+    let bytes = reader.by_ref().take(max).read_until(b'\n', buffer)?;
+    if bytes == 0 || buffer.last() != Some(&b'\n') {
+        if buffer.len() as u64 >= max {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "output line too long",
+            ));
+        }
+        return Ok(None);
+    }
+    output_line(buffer).map(Some)
 }
 
 #[cfg(test)]

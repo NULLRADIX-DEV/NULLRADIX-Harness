@@ -1,18 +1,20 @@
-//! Global search over the FTS5 indexes of tickets, questions, notes and comments.
+//! Global search over the FTS5 indexes of tickets, questions, notes and comments, and over runs.
 
 use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::search::SearchRepository;
+use nullradix_app::search_logs::LogRun;
 use nullradix_domain::{
-    Board, Id, Project, ProjectKey, QuestionKey, SearchField, SearchFilter, SearchHit, SearchKind,
-    SearchResults, SearchStatus, Timestamp, locate,
+    Board, Id, LogCursor, Project, ProjectKey, QuestionKey, SearchField, SearchFilter, SearchHit,
+    SearchKind, SearchResults, SearchStatus, Timestamp, locate,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection};
 use uuid::Uuid;
 
 use crate::error::database;
+use crate::search_runs;
 use crate::tickets::ticket_key;
 use crate::{Store, StoreError, id_list};
 
@@ -21,7 +23,7 @@ fn corrupt(what: &str) -> StoreError {
 }
 
 /// The SQL pieces of one kind; every piece is a literal, values are bound.
-struct Shape {
+pub(crate) struct Shape {
     fts: &'static str,
     weights: &'static str,
     /// The table of the items with its alias.
@@ -41,7 +43,7 @@ struct Shape {
     comment_of: Option<&'static str>,
 }
 
-const TICKET: Shape = Shape {
+pub(crate) const TICKET: Shape = Shape {
     fts: "ticket_search",
     weights: "10.0, 2.0, 2.0, 1.0, 1.0",
     items: "tickets t",
@@ -58,7 +60,7 @@ const TICKET: Shape = Shape {
     comment_of: Some("c.ticket_id = t.id"),
 };
 
-const QUESTION: Shape = Shape {
+pub(crate) const QUESTION: Shape = Shape {
     fts: "question_search",
     weights: "10.0, 2.0, 2.0, 1.0",
     items: "questions q",
@@ -91,11 +93,13 @@ const NOTE: Shape = Shape {
     comment_of: None,
 };
 
-fn shape(kind: SearchKind) -> &'static Shape {
+/// The shape of the kinds the full text indexes hold; runs are read by `search_runs`.
+fn shape(kind: SearchKind) -> Option<&'static Shape> {
     match kind {
-        SearchKind::Ticket => &TICKET,
-        SearchKind::Question => &QUESTION,
-        SearchKind::Note => &NOTE,
+        SearchKind::Ticket => Some(&TICKET),
+        SearchKind::Question => Some(&QUESTION),
+        SearchKind::Note => Some(&NOTE),
+        SearchKind::Run => None,
     }
 }
 
@@ -121,6 +125,13 @@ fn push_conditions(
         }
         builder.push(")");
     }
+    push_scope(builder, shape, filter);
+    push_status(builder, shape.status, kind, filter);
+    push_time(builder, at, filter);
+}
+
+/// The conditions on the project, the board and the labels of an item.
+pub(crate) fn push_scope(builder: &mut QueryBuilder<Sqlite>, shape: &Shape, filter: &SearchFilter) {
     if let Some(project) = filter.project {
         builder
             .push(format!(" AND {} = ", shape.project))
@@ -130,14 +141,6 @@ fn push_conditions(
         builder
             .push(format!(" AND {column} = "))
             .push_bind(board.as_uuid());
-    }
-    if let Some(statuses) = filter.statuses_for(kind) {
-        builder.push(format!(" AND {} IN (", shape.status));
-        let mut list = builder.separated(", ");
-        for status in statuses {
-            list.push_bind(status.as_str());
-        }
-        builder.push(")");
     }
     let (table, key, label) = shape.labels;
     for wanted in &filter.labels {
@@ -149,6 +152,27 @@ fn push_conditions(
             .push_bind(wanted.clone())
             .push(" COLLATE NOCASE)");
     }
+}
+
+/// The condition on the statuses listed for `kind`.
+pub(crate) fn push_status(
+    builder: &mut QueryBuilder<Sqlite>,
+    column: &str,
+    kind: SearchKind,
+    filter: &SearchFilter,
+) {
+    if let Some(statuses) = filter.statuses_for(kind) {
+        builder.push(format!(" AND {column} IN ("));
+        let mut list = builder.separated(", ");
+        for status in statuses {
+            list.push_bind(status.as_str());
+        }
+        builder.push(")");
+    }
+}
+
+/// The conditions on the time of a hit.
+pub(crate) fn push_time(builder: &mut QueryBuilder<Sqlite>, at: &str, filter: &SearchFilter) {
     if let Some(from) = filter.from {
         builder
             .push(format!(" AND {at} >= "))
@@ -162,8 +186,7 @@ fn push_conditions(
 }
 
 /// The hits as candidates: an item by its own text (source 0) and by each of its comments (1).
-fn candidates(kind: SearchKind, filter: &SearchFilter) -> QueryBuilder<Sqlite> {
-    let shape = shape(kind);
+fn candidates(shape: &Shape, kind: SearchKind, filter: &SearchFilter) -> QueryBuilder<Sqlite> {
     let expression = filter.query.fts_match();
     let mut builder =
         QueryBuilder::<Sqlite>::new("WITH hit(rid, iid, source, comment, score, at) AS (");
@@ -395,6 +418,7 @@ async fn labels(
         .into_iter()
         .map(|row| (row.rid, row.label))
         .collect(),
+        SearchKind::Run => Vec::new(),
     };
     let mut found: HashMap<i64, Vec<String>> = HashMap::new();
     for (rid, label) in pairs {
@@ -442,10 +466,11 @@ struct Found {
 
 async fn found(
     connection: &mut SqliteConnection,
+    shape: &Shape,
     kind: SearchKind,
     filter: &SearchFilter,
 ) -> Result<Vec<Found>, StoreError> {
-    let rows = candidates(kind, filter)
+    let rows = candidates(shape, kind, filter)
         .build()
         .fetch_all(&mut *connection)
         .await?;
@@ -466,7 +491,10 @@ async fn hits(
     kind: SearchKind,
     filter: &SearchFilter,
 ) -> Result<(Vec<SearchHit>, bool), StoreError> {
-    let mut rows = found(connection, kind, filter).await?;
+    let Some(shape) = shape(kind) else {
+        return Ok((Vec::new(), false));
+    };
+    let mut rows = found(connection, shape, kind, filter).await?;
     let limit = filter.limit as usize;
     let more = rows.len() > limit;
     rows.truncate(limit);
@@ -478,6 +506,7 @@ async fn hits(
         SearchKind::Ticket => tickets(connection, &item_rids).await?,
         SearchKind::Question => questions(connection, &item_rids).await?,
         SearchKind::Note => notes(connection, &item_rids).await?,
+        SearchKind::Run => Vec::new(),
     }
     .into_iter()
     .map(|item| (item.rid, item))
@@ -517,8 +546,8 @@ async fn hits(
             field: located.field,
             comment_id: comment.map(|comment| comment.id),
             snippet: located.snippet,
-            project_id: Id::<Project>::from_uuid(item.project_id),
-            project_key: item.project_key,
+            project_id: Some(Id::<Project>::from_uuid(item.project_id)),
+            project_key: Some(item.project_key),
             board_id: item
                 .board
                 .as_ref()
@@ -541,7 +570,11 @@ async fn search(
 ) -> Result<SearchResults, StoreError> {
     let mut results = SearchResults::default();
     for kind in filter.kinds_in_play() {
-        let (items, more) = hits(connection, kind, filter).await?;
+        let (items, more) = if kind == SearchKind::Run {
+            search_runs::hits(connection, filter).await?
+        } else {
+            hits(connection, kind, filter).await?
+        };
         results.items.extend(items);
         if more {
             results.more.push(kind);
@@ -557,5 +590,24 @@ impl SearchRepository for Store {
         let results = search(&mut read, filter).await?;
         read.commit().await.map_err(database)?;
         Ok(results)
+    }
+
+    async fn log_runs(
+        &self,
+        filter: &SearchFilter,
+        from: Option<&LogCursor>,
+        limit: u32,
+    ) -> Result<Vec<LogRun>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let runs = search_runs::log_runs(&mut read, filter, from, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(runs)
+    }
+
+    async fn subject_titles(&self, keys: &[String]) -> Result<HashMap<String, String>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let titles = search_runs::subject_titles(&mut read, keys).await?;
+        read.commit().await.map_err(database)?;
+        Ok(titles)
     }
 }

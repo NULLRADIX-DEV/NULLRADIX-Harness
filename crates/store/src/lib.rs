@@ -35,6 +35,7 @@ mod repositories;
 mod reviews;
 mod runs;
 mod search;
+mod search_runs;
 mod secrets;
 mod sessions;
 mod snippets;
@@ -56,6 +57,7 @@ use sqlx::sqlite::{
 use sqlx::{Sqlite, Transaction};
 
 pub use error::StoreError;
+pub use search_runs::RUN_SCAN_MAX;
 
 /// Row ids as a JSON list for `json_each`; printing a JSON value cannot fail.
 pub(crate) fn id_list(ids: &[i64]) -> String {

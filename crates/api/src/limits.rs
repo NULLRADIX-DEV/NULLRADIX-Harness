@@ -23,6 +23,8 @@ const MAX_CONNECTIONS: usize = 128;
 const MAX_EVENT_STREAMS: usize = 32;
 /// Pages of run output built at once; each holds up to 8 MiB read, plus its copies and its JSON.
 pub(crate) const RUN_PAGES: usize = 4;
+/// Searches in run output at once; each may read files for seconds, so they keep to themselves.
+pub(crate) const LOG_SEARCHES: usize = 2;
 
 /// Time and count limits of the HTTP edge.
 #[derive(Debug, Clone)]
@@ -35,6 +37,7 @@ pub struct Limits {
     pub max_connections: usize,
     streams: Arc<Semaphore>,
     pages: Arc<Semaphore>,
+    log_searches: Arc<Semaphore>,
     /// Requests waiting for a page.
     waiting: Arc<AtomicUsize>,
 }
@@ -70,6 +73,7 @@ impl Limits {
             max_connections: max_connections.max(1),
             streams: Arc::new(Semaphore::new(max_event_streams)),
             pages: Arc::new(Semaphore::new(RUN_PAGES)),
+            log_searches: Arc::new(Semaphore::new(LOG_SEARCHES)),
             waiting: Arc::default(),
         }
     }
@@ -84,6 +88,14 @@ impl Limits {
         let (_waiting, count) = Waiting::join(&self.waiting);
         tracing::debug!(waiting = count, "a run page waits for a free slot");
         Arc::clone(&self.pages)
+            .acquire_owned()
+            .await
+            .map_err(AppError::internal)
+    }
+
+    /// Waits for the right to search the output of runs, apart from the pages of run output.
+    pub(crate) async fn log_search(&self) -> Result<OwnedSemaphorePermit, AppError> {
+        Arc::clone(&self.log_searches)
             .acquire_owned()
             .await
             .map_err(AppError::internal)
