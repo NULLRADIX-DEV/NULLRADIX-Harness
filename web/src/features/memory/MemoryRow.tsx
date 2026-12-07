@@ -1,8 +1,8 @@
+import { Snippet, snippetParts } from '../../shared/lib/snippet';
 import { Badge } from '../../shared/ui/Badge';
 import { KIND_LABELS } from './filter';
 import type { MemorySummary } from './queries';
 import { rowText, sourceLabel } from './row';
-import { Snippet, snippetParts } from './snippet';
 
 // One line per entry: title and muted summary, then kind, always and where it comes from.
 export function MemoryRow({

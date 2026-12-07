@@ -44,6 +44,7 @@ const defaults: Record<string, Handler> = {
   'GET /api/v1/secrets/status': () => json(200, { status: 'ready', backend: 'memory' }),
   'GET /api/v1/auth/me': signedIn,
   'GET /api/v1/settings/step-up': () => json(200, { required: true }),
+  'GET /api/v1/search': () => json(200, { items: [], more: [] }),
 };
 
 // Routes by "METHOD /path"; unknown routes answer 404.

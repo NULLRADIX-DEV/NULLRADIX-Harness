@@ -271,6 +271,7 @@ function ConflictBar({
 
 function TicketView({
   detail,
+  commentId,
   loadError,
   onClose,
   onDeleted,
@@ -279,6 +280,7 @@ function TicketView({
   hasDrafts,
 }: {
   detail: TicketDetail;
+  commentId: string | null;
   loadError: string | null;
   onClose: () => void;
   onDeleted: () => void;
@@ -289,7 +291,7 @@ function TicketView({
   const { ticket } = detail;
   const actions = useTicketActions(ticket, pendingSave);
   const [askAcceptance, setAskAcceptance] = useState(false);
-  const [tab, setTab] = useState<TabKey>('description');
+  const [tab, setTab] = useState<TabKey>(commentId === null ? 'description' : 'comments');
   let saveState: SaveState = 'saved';
   if (actions.saving) saveState = 'saving';
   else if (actions.saveFailed || actions.choice !== null) saveState = 'error';
@@ -321,7 +323,13 @@ function TicketView({
             <ConflictBar ticket={ticket} actions={actions} choice={actions.choice} />
           )}
           <FormError message={loadError ?? ticketProblem(actions.failure, ticket)} />
-          <TicketTabs detail={detail} actions={actions} active={tab} onActive={setTab} />
+          <TicketTabs
+            detail={detail}
+            actions={actions}
+            active={tab}
+            onActive={setTab}
+            commentId={commentId}
+          />
           <TicketProperties ticket={ticket} actions={actions} onStatus={changeStatus} />
         </div>
         <div className="db-panel-side">
@@ -361,11 +369,14 @@ function TicketView({
 export function TicketPanel({
   ticketKey,
   neighbours,
+  commentId,
   onClose,
   onOpen,
 }: {
   ticketKey: string;
   neighbours?: Neighbours;
+  // a comment a link points at; the panel opens on the comments with it marked
+  commentId?: string | null;
   onClose: () => void;
   onOpen: (key: string) => void;
 }) {
@@ -588,6 +599,7 @@ export function TicketPanel({
           {data ? (
             <TicketView
               detail={data}
+              commentId={commentId ?? null}
               loadError={status === 'error' ? loadProblem(error) : null}
               onClose={close}
               onDeleted={() => {

@@ -1,6 +1,6 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { boardServer, comment, entry, ticket } from '../../test/boardServer';
 import { problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
@@ -48,6 +48,26 @@ describe('TicketComments', () => {
     expect(body.textContent).toBe('Step 1 done\n  tests pass');
     expect(within(items[0] ?? document.body).getByText('agent')).toBeInTheDocument();
     expect(within(items[1] ?? document.body).queryByText('agent')).not.toBeInTheDocument();
+  });
+
+  it('opens on the comment a link points at and marks it', async () => {
+    server();
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    renderApp(`/board?ticket=${KEY}&comment=${comment(KEY, 1, '').id}`);
+    const panel = within(await screen.findByRole('dialog', { name: `Ticket ${KEY}` }));
+    const items = await panel.findAllByRole('listitem');
+    const marked = items.filter((item) => item.getAttribute('aria-current') === 'true');
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toHaveTextContent('Please check the login');
+    expect(marked[0]).toHaveClass('marked');
+    expect(panel.getByRole('tab', { name: 'Comments (2)' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await waitFor(() => {
+      expect(scrolled).toHaveBeenCalled();
+    });
+    scrolled.mockRestore();
   });
 
   it('adds a comment with Ctrl+Enter and empties the box', async () => {

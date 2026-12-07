@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BOARD_ID, PROJECT_ID, USER_ID, boardServer } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
 import { BOARD_VALUES, knownValueRoutes, optionNames } from '../../test/knownValues';
@@ -216,6 +216,27 @@ describe('NotesDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.queryByRole('dialog', { name: 'Notes on Main' })).not.toBeInTheDocument();
     expect(await screen.findByRole('dialog', { name: 'Ticket ARC-0001' })).toBeInTheDocument();
+  });
+
+  it('opens on the note a link points at, whatever its state, and marks it', async () => {
+    noteServer([
+      note(1, { title: 'Cache never expires' }),
+      note(2, { title: 'Old idea', state: 'dropped', reason: 'not worth it' }),
+    ]);
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    renderApp(`/board?board=${BOARD_ID}&notes=1&note=2`);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Notes on Main' }));
+    expect(dialog.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    const list = within(dialog.getByRole('list', { name: 'Notes' }));
+    const shown = (await list.findByText('Old idea')).closest('li');
+    expect(shown).toHaveAttribute('aria-current', 'true');
+    expect(shown).toHaveClass('marked');
+    expect(list.getByText('Cache never expires').closest('li')).not.toHaveAttribute('aria-current');
+    expect(dialog.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      expect(scrolled).toHaveBeenCalled();
+    });
+    scrolled.mockRestore();
   });
 
   it('shows the first body line for notes without a title', () => {
