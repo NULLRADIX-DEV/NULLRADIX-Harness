@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { cardsQuery, type Comment } from '../tickets/queries';
 import { dayLabel } from './timeline';
 import type { TicketActions } from './useTicketActions';
@@ -105,12 +105,20 @@ export function TicketComments({
   comments,
   actions,
   boardId,
+  markedId = null,
 }: {
   comments: readonly Comment[];
   actions: TicketActions;
   boardId?: string | undefined;
+  // the comment a link points at: scrolled into view and marked
+  markedId?: string | null;
 }) {
   const now = useNow(false);
+  const marked = useRef<HTMLLIElement>(null);
+  const found = markedId !== null && comments.some((comment) => comment.id === markedId);
+  useEffect(() => {
+    if (found) marked.current?.scrollIntoView({ block: 'center' });
+  }, [found, markedId]);
   return (
     <section className="db-comments" aria-label="Comments">
       <Composer actions={actions} boardId={boardId} />
@@ -119,7 +127,12 @@ export function TicketComments({
       ) : (
         <ol className="db-comment-list">
           {[...comments].reverse().map((comment) => (
-            <li key={comment.id} className="db-comment">
+            <li
+              key={comment.id}
+              ref={comment.id === markedId ? marked : undefined}
+              className={comment.id === markedId ? 'db-comment marked' : 'db-comment'}
+              aria-current={comment.id === markedId ? 'true' : undefined}
+            >
               <span className="db-avatar" aria-hidden="true">
                 {initials(comment.authorName)}
               </span>

@@ -5,6 +5,7 @@ import { InboxPage } from '../features/inbox/InboxPage';
 import { MemoryPage } from '../features/memory/MemoryPage';
 import { OpenLinkPage } from '../features/open/OpenLinkPage';
 import { QuestionsPage } from '../features/questions/QuestionsPage';
+import { SearchPage } from '../features/search/SearchPage';
 import { SessionDetailPage } from '../features/sessions/SessionDetailPage';
 import { SessionsPage } from '../features/sessions/SessionsPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
@@ -29,6 +30,7 @@ export const routes: RouteObject[] = [
       },
       { path: 'questions', element: <QuestionsPage /> },
       { path: 'memory', element: <MemoryPage /> },
+      { path: 'search', element: <SearchPage /> },
       { path: 'sessions', element: <SessionsPage /> },
       { path: 'sessions/:sessionId', element: <SessionDetailPage /> },
       { path: 'settings', element: <SettingsPage /> },

@@ -30,6 +30,10 @@ import { DENSITIES, DENSITY_LABELS, densitySetting, toggleDensity } from './dens
 
 export const NOTICE_MS = 4000;
 export const TICKET_PARAM = 'ticket';
+// A comment of the open ticket the panel scrolls to; it goes with the ticket.
+export const COMMENT_PARAM = 'comment';
+// With `notes`, the number of the note the dialog shows; read once, then dropped.
+export const NOTE_PARAM = 'note';
 // Opens the page on this board; read once, then dropped from the address.
 export const BOARD_PARAM = 'board';
 // Opens the notes dialog of the board; read once, then dropped from the address.
@@ -96,6 +100,7 @@ export function BoardPage() {
   const refocus = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const [noting, setNoting] = useState(false);
+  const [noteNumber, setNoteNumber] = useState<number | null>(null);
   const [overview, setOverview] = useState(false);
   const [graphing, setGraphing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -126,7 +131,11 @@ export function BoardPage() {
     setOpened(location.key);
     if (asked(NEW_PARAM) && board) setCreating(true);
     if (asked(NEW_PARAM) && !board) setNotice(NO_BOARD_NOTICE);
-    if (asked(NOTES_PARAM) && board) setNoting(true);
+    if (asked(NOTES_PARAM) && board) {
+      setNoting(true);
+      const number = Number(searchParams.get(NOTE_PARAM));
+      setNoteNumber(Number.isSafeInteger(number) && number > 0 ? number : null);
+    }
     if (asked(NEW_BOARD_PARAM)) setDialog({ kind: 'new', projectId: board?.projectId ?? null });
     if (asked(OVERVIEW_PARAM)) setOverview(true);
   }
@@ -141,6 +150,8 @@ export function BoardPage() {
     const next = new URLSearchParams(searchParams);
     next.delete(BOARD_PARAM);
     for (const param of linkedKey.split(',')) next.delete(param);
+    // the note number waits for its dialog, which opens once the boards are known
+    if (linkedKey.split(',').includes(NOTES_PARAM)) next.delete(NOTE_PARAM);
     setSearchParams(next, { replace: true });
   }, [linkedBoard, linkedKey, searchParams, setSearchParams]);
 
@@ -182,6 +193,7 @@ export function BoardPage() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set(TICKET_PARAM, key);
+      next.delete(COMMENT_PARAM);
       return next;
     });
   }
@@ -190,6 +202,7 @@ export function BoardPage() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete(TICKET_PARAM);
+      next.delete(COMMENT_PARAM);
       return next;
     });
   }
@@ -329,6 +342,7 @@ export function BoardPage() {
       {noting && board && (
         <NotesDialog
           board={board}
+          shownNumber={noteNumber}
           onClose={() => {
             setNoting(false);
           }}
@@ -381,6 +395,7 @@ export function BoardPage() {
         <TicketPanel
           key={openKey}
           ticketKey={openKey}
+          commentId={searchParams.get(COMMENT_PARAM)}
           neighbours={neighbours}
           onClose={closeTicket}
           onOpen={openTicket}

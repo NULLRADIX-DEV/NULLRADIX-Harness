@@ -41,11 +41,13 @@ export function TicketTabs({
   actions,
   active,
   onActive: setActive,
+  commentId = null,
 }: {
   detail: TicketDetail;
   actions: TicketActions;
   active: TabKey;
   onActive: (key: TabKey) => void;
+  commentId?: string | null;
 }) {
   const { ticket, steps, history, comments } = detail;
   const { data: runs = [] } = useQuery(ticketRunsQuery(ticket.key));
@@ -123,7 +125,14 @@ export function TicketTabs({
       key: 'comments',
       label: `Comments (${String(comments.length)})`,
       filled: false,
-      content: <TicketComments comments={comments} actions={actions} boardId={ticket.boardId} />,
+      content: (
+        <TicketComments
+          comments={comments}
+          actions={actions}
+          boardId={ticket.boardId}
+          markedId={commentId}
+        />
+      ),
     },
     {
       key: 'activity',

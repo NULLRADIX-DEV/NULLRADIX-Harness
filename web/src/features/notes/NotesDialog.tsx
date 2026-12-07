@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
-import { useId, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import { ApiProblemError, type SimilarNote } from '../../shared/api/errors';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
@@ -71,14 +71,18 @@ interface Dropping {
 // Notes of a board: filter, add, promote, drop with a reason; unsaved input is asked about.
 export function NotesDialog({
   board,
+  shownNumber = null,
   onClose,
   onOpenTicket,
 }: {
   board: Board;
+  // a note a link points at: every state is listed and the note is marked
+  shownNumber?: number | null;
   onClose: () => void;
   onOpenTicket: (key: string) => void;
 }) {
-  const [filter, setFilter] = useState<NoteFilter>('open');
+  const [filter, setFilter] = useState<NoteFilter>(shownNumber === null ? 'open' : 'all');
+  const marked = useRef<HTMLLIElement>(null);
   const notes = useQuery({
     ...notesQuery(board.projectId, board.id, filter),
     placeholderData: keepPreviousData,
@@ -107,6 +111,10 @@ export function NotesDialog({
     (dropping?.reason.trim() ?? '') !== '' ||
     (promoting !== null && promoting.title.trim() !== promoting.initial.trim());
   const list = notes.data ?? [];
+  const found = shownNumber !== null && list.some((note) => note.number === shownNumber);
+  useEffect(() => {
+    if (found) marked.current?.scrollIntoView({ block: 'center' });
+  }, [found]);
 
   function leave(action: () => void) {
     if (dirty) setLeaving(() => action);
@@ -350,7 +358,12 @@ export function NotesDialog({
       )}
       <ul className="db-notes" aria-label="Notes" aria-busy={notes.isFetching}>
         {list.map((note) => (
-          <li key={note.number} className="db-note">
+          <li
+            key={note.number}
+            ref={note.number === shownNumber ? marked : undefined}
+            className={note.number === shownNumber ? 'db-note marked' : 'db-note'}
+            aria-current={note.number === shownNumber ? 'true' : undefined}
+          >
             <div className="chips">
               <span className="tag mono">#{note.number}</span>
               {note.state === 'open' && <Badge tone="waiting">open</Badge>}
