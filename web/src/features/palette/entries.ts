@@ -7,17 +7,31 @@ import {
   NOTES_PARAM,
   OVERVIEW_PARAM,
   TICKET_PARAM,
+  type BoardVisit,
 } from '../board/BoardPage';
 import type { Board } from '../boards/queries';
 import type { DispatcherCommand, DispatcherStatus } from '../dispatcher/statusQueries';
+import { FIELD_LABELS } from '../search/messages';
+import type { SearchHit } from '../search/queries';
+import { hitName, openTarget } from '../search/target';
 import { SECTIONS, sectionText, subPageText } from '../settings/sections';
 import { canStartPlanning } from '../board/TicketPlanning';
 import { COLUMN_LABELS, PRIORITIES, PRIORITY_LABELS, STATUSES } from '../tickets/labels';
 import type { Priority, Ticket, TicketCard, TicketStatus } from '../tickets/queries';
 
 export type PaletteGroup =
-  'this' | 'recent' | 'actions' | 'pages' | 'boards' | 'tickets' | 'settings';
+  | 'this'
+  | 'recent'
+  | 'actions'
+  | 'pages'
+  | 'boards'
+  | 'tickets'
+  | 'settings'
+  // the two groups of the text search of the daemon, which come after the ranked ones
+  | 'text'
+  | 'everywhere';
 
+// The groups the entries of the palette are ranked in.
 export const GROUPS: readonly PaletteGroup[] = [
   'this',
   'recent',
@@ -36,6 +50,8 @@ export const GROUP_TITLES: Readonly<Record<PaletteGroup, string>> = {
   boards: 'Boards',
   tickets: 'Tickets',
   settings: 'Settings',
+  text: 'Found in text',
+  everywhere: 'Search',
 };
 
 // Hits a group shows at most; the rest asks for a narrower search.
@@ -48,7 +64,7 @@ export type TicketAction =
   | { type: 'plan' };
 
 export type PaletteTarget =
-  | { kind: 'go'; to: string }
+  | { kind: 'go'; to: string; state?: BoardVisit }
   | { kind: 'dispatcher'; command: DispatcherCommand }
   | { kind: 'ticket'; action: TicketAction };
 
@@ -75,6 +91,8 @@ export interface PaletteEntry {
   // set on a ticket: the key shows its preview, the number finds it alone
   ticketKey?: string;
   number?: number;
+  // a text found by the daemon, with its marks between U+0002 and U+0003
+  snippet?: string;
   target: PaletteTarget;
 }
 
@@ -248,6 +266,51 @@ export function thisTicketEntries(ticket: Ticket): PaletteEntry[] {
     entries.push(own('plan', 'Start planning', 'plan', { type: 'plan' }));
   }
   return entries;
+}
+
+const KIND_NAMES: Readonly<Record<SearchHit['kind'], string>> = {
+  ticket: 'Ticket',
+  question: 'Question',
+  note: 'Note',
+  run: 'Run',
+};
+
+// The daemon's text hits in its order, without runs and without tickets the title search shows.
+export function textEntries(
+  hits: readonly SearchHit[],
+  shownTickets: ReadonlySet<string>,
+): PaletteEntry[] {
+  return hits.flatMap((hit) => {
+    if (hit.kind === 'run') return [];
+    if (hit.kind === 'ticket' && hit.key && shownTickets.has(hit.key)) return [];
+    const open = openTarget(hit);
+    if (open?.kind !== 'go') return [];
+    const name = hitName(hit);
+    return [
+      {
+        id: `text:${hit.kind}:${hit.id}`,
+        group: 'text',
+        label: hit.title,
+        ...(name === '' ? {} : { key: name }),
+        detail: `${KIND_NAMES[hit.kind]} - ${FIELD_LABELS[hit.field]}`,
+        text: '',
+        snippet: hit.snippet,
+        ...(hit.kind === 'ticket' && hit.key ? { ticketKey: hit.key } : {}),
+        target: { kind: 'go', to: open.to, ...(open.state ? { state: open.state } : {}) },
+      } satisfies PaletteEntry,
+    ];
+  });
+}
+
+// Leads to the search page with the words of the palette.
+export function everywhereEntry(words: string): PaletteEntry {
+  return {
+    id: 'everywhere',
+    group: 'everywhere',
+    label: `Search everywhere for "${words}"`,
+    text: '',
+    target: go(`/search?${new URLSearchParams({ q: words }).toString()}`),
+  };
 }
 
 export interface EntryMarks {

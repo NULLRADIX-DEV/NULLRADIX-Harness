@@ -260,6 +260,15 @@ describe('CommandPalette', () => {
     await openWithKeys();
     await userEvent.type(field(), 'zzzz');
     expect(await screen.findByText('Nothing found.')).toBeInTheDocument();
+    // the only way left is the search page
+    const options = within(screen.getByRole('listbox', { name: 'Results' })).getAllByRole('option');
+    expect(options.map((option) => option.getAttribute('aria-label'))).toEqual([
+      'Search everywhere for "zzzz"',
+    ]);
+    await userEvent.clear(field());
+    // inside the scope of the tickets there is no text search and so no way out
+    await userEvent.type(field(), '#zzzz');
+    expect(await screen.findByText('Nothing found.')).toBeInTheDocument();
     expect(field()).toHaveAttribute('aria-expanded', 'false');
     expect(field()).not.toHaveAttribute('aria-activedescendant');
     await userEvent.keyboard('{Enter}');

@@ -112,6 +112,17 @@
   color: var(--accent);
 }
 
+.palette-option-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
 .palette-more,
 .palette-empty {
   margin: 0;
