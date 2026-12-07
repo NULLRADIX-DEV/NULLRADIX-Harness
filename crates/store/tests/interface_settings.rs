@@ -125,7 +125,7 @@ async fn a_patch_is_kept_answered_whole_and_recorded_once_in_the_feed() {
     assert_eq!(f.feed().await.len(), 1, "an equal patch changes nothing");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn patches_of_different_fields_that_overlap_keep_each_other() {
     let f = fixture().await;
     let patches = [
