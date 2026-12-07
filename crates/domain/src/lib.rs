@@ -38,6 +38,7 @@ mod question;
 mod repository;
 mod review;
 mod run;
+mod search;
 mod session;
 mod snippet;
 pub mod step;
@@ -212,6 +213,12 @@ pub use review::{
     returned_comment, review_reason, test_summary, waits_for_review,
 };
 pub use run::{Run, RunEnd, RunError, RunLabel, RunOutcome, RunRecord, RunStatus};
+pub use search::{
+    Located, MATCH_END, MATCH_START, SEARCH_LABELS_MAX, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX,
+    SEARCH_QUERY_MAX, SEARCH_SHORT_TERMS_MAX, SEARCH_TERMS_MAX, SearchError, SearchField,
+    SearchFilter, SearchHit, SearchKind, SearchQuery, SearchQueryError, SearchRequest,
+    SearchResults, SearchStatus, locate,
+};
 pub use session::{
     DisplayState, SESSION_RETENTION, SESSION_STALE, Session, SessionClient, SessionRecord,
     SessionState, SessionView, Subagent, SubagentState, path_within, session_label,

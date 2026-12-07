@@ -1785,6 +1785,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/secrets/reset": {
         parameters: {
             query?: never;
@@ -5553,6 +5569,69 @@ export interface components {
         ScreenshotList: {
             items: components["schemas"]["ScreenshotDto"][];
         };
+        /** @description The hits ordered by kind, then best first. */
+        SearchAnswer: {
+            items: components["schemas"]["SearchHitDto"][];
+            /** @description The kinds that had more hits than the limit. */
+            more: components["schemas"]["SearchKindDto"][];
+        };
+        /**
+         * @description The text a hit was found in.
+         * @enum {string}
+         */
+        SearchFieldDto: "title" | "description" | "acceptance" | "plan" | "handbook" | "decision-text" | "decision-reason" | "body" | "comment";
+        /** @description One item found, once; timestamps are Unix milliseconds. */
+        SearchHitDto: {
+            /**
+             * Format: int64
+             * @description When the item changed; when the comment was written for a hit in a comment.
+             */
+            at: number;
+            /**
+             * Format: uuid
+             * @description Null for questions, which belong to no board.
+             */
+            boardId?: string | null;
+            boardName?: string | null;
+            /**
+             * Format: uuid
+             * @description The comment the hit was found in, when `field` is `comment`.
+             */
+            commentId?: string | null;
+            field: components["schemas"]["SearchFieldDto"];
+            /**
+             * Format: uuid
+             * @description Id of the ticket, question or note.
+             */
+            id: string;
+            /** @description `ARC-0042` or `ARC-Q0007`; null for notes. */
+            key?: string | null;
+            kind: components["schemas"]["SearchKindDto"];
+            /** @description Labels of a ticket or note, tags of a question. */
+            labels: string[];
+            /**
+             * Format: int64
+             * @description The number of a note; null for tickets and questions.
+             */
+            number?: number | null;
+            /** Format: uuid */
+            projectId: string;
+            projectKey: string;
+            /** @description Text around the first match, matches between U+0002 and U+0003. */
+            snippet: string;
+            status: components["schemas"]["SearchStatusDto"];
+            title: string;
+        };
+        /**
+         * @description What a search finds.
+         * @enum {string}
+         */
+        SearchKindDto: "ticket" | "question" | "note";
+        /**
+         * @description The status of a ticket, the state of a question or the state of a note.
+         * @enum {string}
+         */
+        SearchStatusDto: "backlog" | "in-planning" | "planned" | "in-progress" | "blocked" | "done" | "not-needed" | "open" | "promoted" | "dropped" | "answered" | "discarded";
         /**
          * @description Why stored secrets cannot be read or written now.
          * @enum {string}
@@ -11272,7 +11351,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` */
+            /** @description `query-empty`, `query-control`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11487,7 +11566,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
+            /** @description `path-empty`, `path-control`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11543,7 +11622,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `query-empty`, `limit-invalid`, `code-kind-invalid` */
+            /** @description `query-empty`, `query-control`, `limit-invalid`, `code-kind-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13857,6 +13936,62 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                /** @description Words every hit contains, at most 20 and 500 characters; a missing one is a 422. */
+                q: string;
+                /** @description Comma list of `ticket`, `question` and `note`; all when left out. */
+                kinds?: string;
+                /** @description Only this project. */
+                projectId?: string;
+                /** @description Only this board; leaves out questions; must belong to `projectId` when both are given. */
+                boardId?: string;
+                /** @description Comma list of statuses and states; each kind keeps hits with a listed value of its own. */
+                status?: string;
+                /** @description Comma list of labels or tags a hit must have all of. */
+                label?: string;
+                /** @description Unix milliseconds, inclusive start of the time of a hit. */
+                from?: number;
+                /** @description Unix milliseconds, exclusive end of the time of a hit. */
+                to?: number;
+                /** @description Hits per kind, 1 to 100, 20 when left out. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One hit per item, by kind and then best first; `more` names the kinds with hits left */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchAnswer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Empty or bad search, filter or scope */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

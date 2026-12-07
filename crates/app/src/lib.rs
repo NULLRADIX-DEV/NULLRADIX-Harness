@@ -37,6 +37,7 @@ pub mod questions;
 pub mod repositories;
 pub mod review;
 pub mod runs;
+pub mod search;
 pub mod secrets;
 pub mod session_detail;
 pub mod sessions;

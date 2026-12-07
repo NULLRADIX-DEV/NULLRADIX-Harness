@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT n.rid AS \"rid!\", l.label\n               FROM notes n JOIN note_labels l ON l.note_id = n.id\n               WHERE n.rid IN (SELECT value FROM json_each(?1))\n               ORDER BY n.rid, l.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "notes",
+            "name": "rid"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "note_labels",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "fca893845ff3450f9be07453a7cde968091ad6979c4186ca4779b9d77e864bba"
+}

@@ -5997,7 +5997,7 @@
             }
           },
           "422": {
-            "description": "`query-empty`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid`",
+            "description": "`query-empty`, `query-control`, `limit-invalid`, `depth-invalid`, `code-direction-invalid`, `code-edge-kind-invalid`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6313,7 +6313,7 @@
             }
           },
           "422": {
-            "description": "`path-empty`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`",
+            "description": "`path-empty`, `path-control`, `limit-invalid`, `code-repository-unknown` or `code-after-needs-repository`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6402,7 +6402,7 @@
             }
           },
           "422": {
-            "description": "`query-empty`, `limit-invalid`, `code-kind-invalid`",
+            "description": "`query-empty`, `query-control`, `limit-invalid`, `code-kind-invalid`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9614,6 +9614,133 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words every hit contains, at most 20 and 500 characters; a missing one is a 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "description": "Comma list of `ticket`, `question` and `note`; all when left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "Only this project.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "query",
+            "description": "Only this board; leaves out questions; must belong to `projectId` when both are given.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Comma list of statuses and states; each kind keeps hits with a listed value of its own.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Comma list of labels or tags a hit must have all of.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Unix milliseconds, inclusive start of the time of a hit.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Unix milliseconds, exclusive end of the time of a hit.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Hits per kind, 1 to 100, 20 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One hit per item, by kind and then best first; `more` names the kinds with hits left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty or bad search, filter or scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -23804,6 +23931,166 @@
             }
           }
         }
+      },
+      "SearchAnswer": {
+        "type": "object",
+        "description": "The hits ordered by kind, then best first.",
+        "required": [
+          "items",
+          "more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchHitDto"
+            }
+          },
+          "more": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchKindDto"
+            },
+            "description": "The kinds that had more hits than the limit."
+          }
+        }
+      },
+      "SearchFieldDto": {
+        "type": "string",
+        "description": "The text a hit was found in.",
+        "enum": [
+          "title",
+          "description",
+          "acceptance",
+          "plan",
+          "handbook",
+          "decision-text",
+          "decision-reason",
+          "body",
+          "comment"
+        ]
+      },
+      "SearchHitDto": {
+        "type": "object",
+        "description": "One item found, once; timestamps are Unix milliseconds.",
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "field",
+          "snippet",
+          "projectId",
+          "projectKey",
+          "status",
+          "labels",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the item changed; when the comment was written for a hit in a comment."
+          },
+          "boardId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for questions, which belong to no board."
+          },
+          "boardName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment the hit was found in, when `field` is `comment`."
+          },
+          "field": {
+            "$ref": "#/components/schemas/SearchFieldDto"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id of the ticket, question or note."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`ARC-0042` or `ARC-Q0007`; null for notes."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SearchKindDto"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels of a ticket or note, tags of a question."
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The number of a note; null for tickets and questions."
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectKey": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string",
+            "description": "Text around the first match, matches between U+0002 and U+0003."
+          },
+          "status": {
+            "$ref": "#/components/schemas/SearchStatusDto"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchKindDto": {
+        "type": "string",
+        "description": "What a search finds.",
+        "enum": [
+          "ticket",
+          "question",
+          "note"
+        ]
+      },
+      "SearchStatusDto": {
+        "type": "string",
+        "description": "The status of a ticket, the state of a question or the state of a note.",
+        "enum": [
+          "backlog",
+          "in-planning",
+          "planned",
+          "in-progress",
+          "blocked",
+          "done",
+          "not-needed",
+          "open",
+          "promoted",
+          "dropped",
+          "answered",
+          "discarded"
+        ]
       },
       "SecretsCauseDto": {
         "type": "string",

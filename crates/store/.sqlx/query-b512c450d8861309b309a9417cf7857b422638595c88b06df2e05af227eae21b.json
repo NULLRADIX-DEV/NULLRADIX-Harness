@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT q.rid AS \"rid!\", l.tag AS label\n               FROM questions q JOIN question_tags l ON l.question_id = q.id\n               WHERE q.rid IN (SELECT value FROM json_each(?1))\n               ORDER BY q.rid, l.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "questions",
+            "name": "rid"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "question_tags",
+            "name": "tag"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "b512c450d8861309b309a9417cf7857b422638595c88b06df2e05af227eae21b"
+}

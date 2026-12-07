@@ -259,6 +259,13 @@
       }
     },
     {
+      "name": "a search with a control character",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?q=abc%00def"
+      }
+    },
+    {
       "name": "an unknown state filter",
       "http": {
         "method": "GET",

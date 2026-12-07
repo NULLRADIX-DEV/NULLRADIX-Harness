@@ -549,6 +549,29 @@
     }
   },
   {
+    "name": "a search with a control character",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?q=abc%00def"
+    },
+    "response": {
+      "json": {
+        "code": "memory-query-invalid",
+        "detail": "the search holds a control character",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the search holds a control character"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
     "name": "an unknown state filter",
     "request": {
       "method": "GET",

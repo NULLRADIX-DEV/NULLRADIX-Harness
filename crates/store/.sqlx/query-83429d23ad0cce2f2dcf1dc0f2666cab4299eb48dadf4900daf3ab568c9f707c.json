@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.rid AS \"rid!\", l.label\n               FROM tickets t JOIN ticket_labels l ON l.ticket_id = t.id\n               WHERE t.rid IN (SELECT value FROM json_each(?1))\n               ORDER BY t.rid, l.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "rid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "rid"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_labels",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "83429d23ad0cce2f2dcf1dc0f2666cab4299eb48dadf4900daf3ab568c9f707c"
+}

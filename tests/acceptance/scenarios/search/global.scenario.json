@@ -1,0 +1,487 @@
+{
+  "title": "Search finds tickets, comments, notes and questions and narrows them by filters",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "second board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Side"
+        }
+      },
+      "save": {
+        "side": "json.id"
+      }
+    },
+    {
+      "name": "other project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "BRG",
+          "name": "Bridges"
+        }
+      },
+      "save": {
+        "other": "json.id"
+      }
+    },
+    {
+      "name": "other board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{other}}/boards",
+        "body": {
+          "name": "Span"
+        }
+      },
+      "save": {
+        "span": "json.id"
+      }
+    },
+    {
+      "name": "ticket with the word in its title and description",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": {
+          "title": "Rebuild the harbour login",
+          "description": "The harbour gate rejects tokens",
+          "labels": ["auth"]
+        }
+      }
+    },
+    {
+      "name": "ticket whose only hit is a comment",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": {
+          "title": "Tidy the docs",
+          "description": "Nothing special here",
+          "status": "in-progress"
+        }
+      }
+    },
+    {
+      "name": "the comment",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/tickets/ARC-2/comments",
+        "body": {
+          "body": "The harbour cache is stale again"
+        }
+      }
+    },
+    {
+      "name": "ticket on the side board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": {
+          "title": "Harbour dredging",
+          "acceptance": "The channel is deep",
+          "labels": ["auth", "ops"],
+          "status": "done"
+        }
+      }
+    },
+    {
+      "name": "ticket with a short word",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": {
+          "title": "UI colours",
+          "description": "Fix the contrast"
+        }
+      }
+    },
+    {
+      "name": "ticket of the other project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{other}}/boards/{{span}}/tickets",
+        "body": {
+          "title": "Harbour bridge"
+        }
+      }
+    },
+    {
+      "name": "note",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/notes",
+        "body": {
+          "title": "Lights flicker",
+          "body": "The harbour lights flicker at night",
+          "labels": ["ops"]
+        }
+      }
+    },
+    {
+      "name": "question",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/questions",
+        "body": {
+          "title": "Which harbour store?",
+          "description": "Files or a database",
+          "tags": ["ops"]
+        }
+      }
+    },
+    {
+      "name": "question comment",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/questions/ARC-Q1/comments",
+        "body": {
+          "body": "Lighthouse data goes there too"
+        }
+      }
+    },
+    {
+      "name": "answer",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/questions/ARC-Q1/answer",
+        "body": {
+          "text": "Use the SQLite database",
+          "reason": "One file to back up"
+        }
+      }
+    },
+    {
+      "name": "every kind finds the word",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour"
+      }
+    },
+    {
+      "name": "a word in no text",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=zeppelin"
+      }
+    },
+    {
+      "name": "only notes",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&kinds=note"
+      }
+    },
+    {
+      "name": "tickets and questions",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&kinds=ticket,question"
+      }
+    },
+    {
+      "name": "the answer of a question",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=sqlite"
+      }
+    },
+    {
+      "name": "the reason of a question",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=back"
+      }
+    },
+    {
+      "name": "a comment of a question",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=lighthouse"
+      }
+    },
+    {
+      "name": "a comment of a ticket",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=cache"
+      }
+    },
+    {
+      "name": "a note body",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=night"
+      }
+    },
+    {
+      "name": "two words must both occur",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour+gate"
+      }
+    },
+    {
+      "name": "case does not matter",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=HARBOUR+Login"
+      }
+    },
+    {
+      "name": "a short word",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=ui"
+      }
+    },
+    {
+      "name": "a short word with a longer one",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=ui+colours"
+      }
+    },
+    {
+      "name": "one project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&projectId={{other}}"
+      }
+    },
+    {
+      "name": "one board leaves out questions",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&boardId={{side}}"
+      }
+    },
+    {
+      "name": "a board of the project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&projectId={{project}}&boardId={{board}}"
+      }
+    },
+    {
+      "name": "a status",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&status=done"
+      }
+    },
+    {
+      "name": "statuses of several kinds",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&status=in-progress,answered"
+      }
+    },
+    {
+      "name": "a label",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&label=ops"
+      }
+    },
+    {
+      "name": "two labels need both",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&label=auth,ops"
+      }
+    },
+    {
+      "name": "from the beginning",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&from=0"
+      }
+    },
+    {
+      "name": "from the far future",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&from=99999999999999"
+      }
+    },
+    {
+      "name": "before the beginning",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&to=1"
+      }
+    },
+    {
+      "name": "a limit of one",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&limit=1"
+      }
+    },
+    {
+      "name": "no query",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?"
+      }
+    },
+    {
+      "name": "a blank query",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=+++"
+      }
+    },
+    {
+      "name": "an unknown kind",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&kinds=ticket,comment"
+      }
+    },
+    {
+      "name": "an unknown status",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&status=finished"
+      }
+    },
+    {
+      "name": "a status of no chosen kind",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&kinds=note&status=done"
+      }
+    },
+    {
+      "name": "a limit of zero",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&limit=0"
+      }
+    },
+    {
+      "name": "a limit over the maximum",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&limit=101"
+      }
+    },
+    {
+      "name": "a limit that is no number",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&limit=many"
+      }
+    },
+    {
+      "name": "a reversed range",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&from=5&to=2"
+      }
+    },
+    {
+      "name": "a negative start",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&from=-1"
+      }
+    },
+    {
+      "name": "too many words",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=word0+word1+word2+word3+word4+word5+word6+word7+word8+word9+word10+word11+word12+word13+word14+word15+word16+word17+word18+word19+word20"
+      }
+    },
+    {
+      "name": "too many short words",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=aa+bb+cc+dd+ee"
+      }
+    },
+    {
+      "name": "a control character",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=abc%00def"
+      }
+    },
+    {
+      "name": "a control character after a good word",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour+%02lights"
+      }
+    },
+    {
+      "name": "an unknown project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&projectId=00000000-0000-4000-8000-000000000000"
+      }
+    },
+    {
+      "name": "an unknown board",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&boardId=00000000-0000-4000-8000-000000000000"
+      }
+    },
+    {
+      "name": "a board of another project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&projectId={{project}}&boardId={{span}}"
+      }
+    },
+    {
+      "name": "an id that is no id",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour&projectId=nope"
+      }
+    },
+    {
+      "name": "no token",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/search?q=harbour",
+        "auth": "none"
+      }
+    }
+  ]
+}
