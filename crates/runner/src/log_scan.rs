@@ -11,8 +11,9 @@ use nullradix_domain::TextMatcher;
 use crate::local::LocalRunner;
 use crate::protocol::{RunFiles, next_output_line, open_output_after};
 
-/// Lines, or bytes of lines, between two looks at the clock.
+/// Lines between two looks at the clock.
 const CLOCK_EVERY: u32 = 64;
+/// Bytes of lines between two looks at the clock, for runs with long lines.
 const CLOCK_BYTES: u64 = 1024 * 1024;
 /// A record longer than this is none a supervisor wrote.
 const RECORD_MAX: u64 = 2 * 1024 * 1024;
@@ -56,7 +57,8 @@ fn scan_lines(reader: &mut BufReader<File>, scan: &LogScan, read: &mut LogRead) 
                 return other.map(|_| ());
             }
         };
-        // a file without an index starts at its first line; the lines up to `after` cost no budget
+        // a file without an index starts at its first line; the lines up to `after` cost no
+        // budget and skip the clock, since a stop there would hand back the same cursor again
         if line.seq <= scan.after {
             continue;
         }
@@ -84,6 +86,7 @@ fn scan_lines(reader: &mut BufReader<File>, scan: &LogScan, read: &mut LogRead) 
         }
     }
 }
+
 #[async_trait]
 impl RunLogReader for LocalRunner {
     async fn scan(&self, scan: LogScan) -> Result<LogRead, AppError> {

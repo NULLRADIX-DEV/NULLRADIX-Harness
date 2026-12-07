@@ -2014,6 +2014,7 @@ async fn a_time_that_is_up_before_the_first_run_still_reads_it_and_every_page_mo
     assert_eq!((cursor.run(), cursor.after()), (run_id(3), Some(1)));
     assert_eq!(logs.read_runs(), [3]);
 }
+
 #[tokio::test]
 async fn the_byte_budget_is_shared_by_the_runs_and_the_cursor_goes_on_after_the_last_line() {
     // each line costs 10 bytes more than its text: 14 bytes
