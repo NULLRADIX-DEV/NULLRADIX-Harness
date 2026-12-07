@@ -65,11 +65,9 @@ pub enum LogEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRead {
     pub hits: Vec<LineHit>,
-    /// Bytes of lines read after the cursor, the newline of each included, and of a torn
-    /// or overlong record at the end.
+    /// Bytes of lines after the cursor with newlines, a torn or overlong last record included.
     pub bytes: u64,
-    /// The last line looked at, hit or not; where a read that stopped goes on. A read
-    /// that did not finish its run must end past the incoming cursor, or paging stalls.
+    /// The last line looked at; a read that stopped goes on there, so it lies past the cursor.
     pub last_seq: i64,
     pub end: LogEnd,
 }

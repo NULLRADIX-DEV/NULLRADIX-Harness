@@ -57,8 +57,7 @@ fn scan_lines(reader: &mut BufReader<File>, scan: &LogScan, read: &mut LogRead) 
                 return other.map(|_| ());
             }
         };
-        // a file without an index starts at its first line; the lines up to `after` cost no
-        // budget and skip the clock, since a stop there would hand back the same cursor again
+        // no index: read from line one; a stop before `after` would not move the cursor
         if line.seq <= scan.after {
             continue;
         }
