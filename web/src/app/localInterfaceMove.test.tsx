@@ -1,4 +1,5 @@
 import { screen, waitFor } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BOARD_ID, boardServer } from '../test/boardServer';
 import { interfaceServer, problem } from '../test/fakeApi';
@@ -157,5 +158,67 @@ describe('the one-time move of the browser values', () => {
       expect(document.querySelector('.db-columns')).toHaveAttribute('data-density', 'comfortable');
     });
     expect(window.localStorage.getItem('nullradix-density')).toBe('compact');
+  });
+
+  it('drops the old values when another window saved while the boards were loading', async () => {
+    keep({
+      'nullradix-density': 'compact',
+      [`nullradix-folded-${BOARD_ID}`]: '["backlog"]',
+    });
+    const { server, board } = serve();
+    const boards = board.api.get('GET /api/v1/boards');
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    board.api.set('GET /api/v1/boards', async (request) => {
+      await gate;
+      return boards ? boards(request) : problem(500, 'none', 'none');
+    });
+    renderApp('/board');
+    await waitFor(() => {
+      expect(board.api.requests('GET /api/v1/settings/interface')).toHaveLength(1);
+    });
+    server.saveElsewhere({ fontScale: 'large' });
+    release();
+    await screen.findByRole('region', { name: 'Backlog' });
+    await waitFor(() => {
+      expect(window.localStorage.getItem('nullradix-density')).toBeNull();
+    });
+    expect(window.localStorage.getItem(`nullradix-folded-${BOARD_ID}`)).toBeNull();
+    expect(server.patches).toEqual([]);
+    expect(server.state().density).toBe('comfortable');
+  });
+
+  it('drops the old values when a choice of this window is on its way', async () => {
+    const user = userEvent.setup();
+    keep({ 'nullradix-font-scale': 'large' });
+    const { server, board } = serve();
+    const read = board.api.get('GET /api/v1/settings/interface');
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    board.api.set('GET /api/v1/settings/interface', async (request) => {
+      reads += 1;
+      // the second read is the one just before the move
+      if (reads === 2) await gate;
+      return read ? read(request) : problem(500, 'none', 'none');
+    });
+    renderApp('/board');
+    await screen.findByRole('region', { name: 'Backlog' });
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+    await user.keyboard('d');
+    release();
+    await waitFor(() => {
+      expect(window.localStorage.getItem('nullradix-font-scale')).toBeNull();
+    });
+    await waitFor(() => {
+      expect(server.patches).toEqual([{ density: 'compact' }]);
+    });
+    expect(server.state().fontScale).toBe('default');
   });
 });

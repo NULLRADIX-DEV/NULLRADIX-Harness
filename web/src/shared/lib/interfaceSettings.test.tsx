@@ -116,6 +116,25 @@ describe('useInterfaceSettings', () => {
     expect(cached()?.fontScale).toBe('large');
   });
 
+  it('shows the old browser values until an answer is cached', () => {
+    window.localStorage.setItem('nullradix-density', 'compact');
+    window.localStorage.setItem('nullradix-font-scale', 'huge');
+    fakeApi({ 'GET /api/v1/settings/interface': () => new Promise<Response>(() => undefined) });
+    const { result } = setup();
+    expect(result.current.settings).toEqual({ ...INTERFACE_DEFAULTS, density: 'compact' });
+  });
+
+  it('prefers a cached answer over the old browser values', () => {
+    window.localStorage.setItem('nullradix-density', 'compact');
+    window.localStorage.setItem(
+      INTERFACE_CACHE_KEY,
+      JSON.stringify({ ...INTERFACE_DEFAULTS, density: 'comfortable', saved: true }),
+    );
+    fakeApi({ 'GET /api/v1/settings/interface': () => new Promise<Response>(() => undefined) });
+    const { result } = setup();
+    expect(result.current.settings.density).toBe('comfortable');
+  });
+
   it('ignores a cache that is junk', () => {
     window.localStorage.setItem(INTERFACE_CACHE_KEY, '{oops');
     fakeApi({ 'GET /api/v1/settings/interface': () => new Promise<Response>(() => undefined) });

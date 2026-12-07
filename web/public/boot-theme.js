@@ -14,12 +14,15 @@
       mode = 'nullradix';
     }
   }
-  // the last answer of the interface settings, so the text size does not jump
+  // the last answer of the interface settings, or the old key before there is one
   try {
-    var cached = JSON.parse(localStorage.getItem('nullradix-interface-cache') || 'null');
-    if (cached && ['small', 'default', 'large'].indexOf(cached.fontScale) >= 0) {
-      document.documentElement.dataset.fontScale = cached.fontScale;
-    }
+    var scales = ['small', 'default', 'large'];
+    var raw = localStorage.getItem('nullradix-interface-cache');
+    var scale =
+      raw === null
+        ? localStorage.getItem('nullradix-font-scale')
+        : (JSON.parse(raw) || {}).fontScale;
+    if (scales.indexOf(scale) >= 0) document.documentElement.dataset.fontScale = scale;
   } catch (e) {}
   var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   // safe mode: an installed theme shows light or dark by the system, without its CSS

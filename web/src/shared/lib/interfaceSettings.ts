@@ -97,10 +97,34 @@ export function normalizeSettings(raw: unknown): InterfaceSettings {
   };
 }
 
+// Where the density and the text size lived in this browser before the daemon kept them.
+export const DENSITY_KEY = 'nullradix-density';
+export const FONT_SCALE_KEY = 'nullradix-font-scale';
+
+function readKey(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+// Before the first answer of the daemon has been cached, the old browser values show instead.
+function readLegacySettings(): InterfaceSettings | undefined {
+  const density = DENSITIES.find((value) => value === readKey(DENSITY_KEY));
+  const fontScale = FONT_SCALES.find((value) => value === readKey(FONT_SCALE_KEY));
+  if (!density && !fontScale) return undefined;
+  return {
+    ...INTERFACE_DEFAULTS,
+    density: density ?? INTERFACE_DEFAULTS.density,
+    fontScale: fontScale ?? INTERFACE_DEFAULTS.fontScale,
+  };
+}
+
 export function readCachedSettings(): InterfaceSettings | undefined {
   try {
     const raw = window.localStorage.getItem(INTERFACE_CACHE_KEY);
-    return raw === null ? undefined : normalizeSettings(JSON.parse(raw));
+    return raw === null ? readLegacySettings() : normalizeSettings(JSON.parse(raw));
   } catch {
     return undefined;
   }
@@ -153,6 +177,11 @@ const saving = new WeakMap<QueryClient, number>();
 
 function savingCount(client: QueryClient): number {
   return saving.get(client) ?? 0;
+}
+
+// Whether a patch of this client is still on its way to the daemon.
+export function hasPendingPatch(client: QueryClient): boolean {
+  return savingCount(client) > 0;
 }
 
 export function interfaceQuery() {

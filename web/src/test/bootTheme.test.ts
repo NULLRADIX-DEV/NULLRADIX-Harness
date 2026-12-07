@@ -83,6 +83,24 @@ describe('boot-theme.js', () => {
     }
   });
 
+  it('falls back to the old font scale key while there is no cache yet', () => {
+    window.localStorage.setItem('nullradix-font-scale', 'large');
+    boot();
+    expect(document.documentElement.dataset['fontScale']).toBe('large');
+  });
+
+  it('prefers the cache over the old key, and ignores an old key it does not know', () => {
+    window.localStorage.setItem('nullradix-font-scale', 'large');
+    window.localStorage.setItem('nullradix-interface-cache', '{"fontScale":"small"}');
+    boot();
+    expect(document.documentElement.dataset['fontScale']).toBe('small');
+    window.localStorage.removeItem('nullradix-interface-cache');
+    window.localStorage.setItem('nullradix-font-scale', 'huge');
+    delete document.documentElement.dataset['fontScale'];
+    boot();
+    expect(document.documentElement.dataset['fontScale']).toBeUndefined();
+  });
+
   it('leaves the font scale alone without a cache or with a cache it does not know', () => {
     boot();
     expect(document.documentElement.dataset['fontScale']).toBeUndefined();

@@ -1,13 +1,13 @@
 import {
   DENSITIES,
+  DENSITY_KEY,
   FONT_SCALES,
+  FONT_SCALE_KEY,
   type FoldedColumn,
   type InterfacePatch,
 } from '../shared/lib/interfaceSettings';
 
-// Where the settings lived in this browser before the daemon kept them.
-export const DENSITY_KEY = 'nullradix-density';
-export const FONT_SCALE_KEY = 'nullradix-font-scale';
+// Where the folded columns lived in this browser before the daemon kept them.
 export const FOLDED_PREFIX = 'nullradix-folded-';
 
 const COLUMNS: readonly FoldedColumn[] = [

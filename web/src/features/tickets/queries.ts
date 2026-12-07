@@ -30,10 +30,11 @@ export const ticketKeys = {
 
 const TICKET_LISTS = ticketKeys.lists();
 
-// A ticket change also moves the open ticket count of its board; comments live in the detail.
+// A ticket also moves its board's open count; a worktree decides if a done card awaits its merge.
 export const ticketsLive: ChangeRegistry = {
   ticket: [ticketKeys.all, boardKeys.all],
   comment: [ticketKeys.all],
+  worktree: [TICKET_LISTS],
 };
 
 // The cards of a board; a ticket loads its long texts only when it opens.
