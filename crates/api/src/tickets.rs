@@ -1142,7 +1142,7 @@ fn version(value: Option<i64>) -> Result<Option<Version>, AppError> {
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, or remove a dependency that is still open", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "Stale version", body = Problem),
-        (status = 422, body = Problem),
+        (status = 422, description = "A field is refused; a board move also fails with `ticket-already-on-board`, `board-other-project` or `ticket-worktree-other-repository` (a started ticket stays in its repository)", body = Problem),
     )
 )]
 pub(crate) async fn update_ticket(
@@ -1801,7 +1801,7 @@ pub(crate) async fn claim_next_planning(
         (status = 200, description = "The tickets on their new board", body = ImportedTickets),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 422, body = Problem),
+        (status = 422, description = "`input-invalid`, `ticket-already-on-board`, `board-other-project` or `ticket-worktree-other-repository` (a started ticket stays in its repository); no ticket moves", body = Problem),
     )
 )]
 pub(crate) async fn import_tickets(
