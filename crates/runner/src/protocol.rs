@@ -532,7 +532,7 @@ fn output_line(record: &[u8]) -> io::Result<OutputLine> {
     })
 }
 
-/// The output file of a run opened at the line after `after`; none when it is gone.
+/// The output file of a run opened at the line after `after`, or at its start without an index.
 pub(crate) fn open_output_after(
     files: &RunFiles,
     after: i64,
@@ -546,7 +546,8 @@ pub(crate) fn open_output_after(
         return Ok(Some(reader));
     }
     let Some(mut index) = open_existing(&files.index())? else {
-        return Ok(None);
+        // without an index the reader starts at the first line and the caller skips to `after`
+        return Ok(Some(reader));
     };
     let position = after.saturating_mul(INDEX_ENTRY);
     // an entry still being written counts as missing: nothing follows the line

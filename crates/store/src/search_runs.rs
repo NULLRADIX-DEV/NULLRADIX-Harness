@@ -6,7 +6,7 @@ use std::str::FromStr as _;
 use nullradix_app::search_logs::LogRun;
 use nullradix_domain::{
     Board, Id, LogCursor, Project, QuestionKey, RunKind, SearchField, SearchFilter, SearchHit,
-    SearchKind, SearchStatus, TextMatcher, TicketKey, Timestamp,
+    SearchKind, SearchStatus, TextMatcher, TicketKey, Timestamp, locate,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection};
 use uuid::Uuid;
@@ -182,13 +182,14 @@ pub(crate) async fn hits(
                 abort.as_deref().unwrap_or_default(),
             ),
         ];
-        let Some(located) = matcher.find(&fields) else {
+        if !matcher.covers(&fields.map(|(_, text)| text)) {
             continue;
-        };
+        }
         if found.len() == limit {
             more = true;
             break;
         }
+        let located = locate(&filter.query, &fields);
         let id: Uuid = row.try_get(0)?;
         let key: Option<String> = row.try_get(4)?;
         let status: String = row.try_get(5)?;
@@ -265,11 +266,19 @@ pub(crate) async fn subject_titles(
     connection: &mut SqliteConnection,
     keys: &[String],
 ) -> Result<HashMap<String, String>, StoreError> {
-    let mut titles = HashMap::new();
-    for key in keys {
-        if let Some(subject) = subject_of(connection, key).await? {
-            titles.insert(key.clone(), subject.title);
-        }
-    }
-    Ok(titles)
+    let list = crate::text_list(keys);
+    let rows = sqlx::query!(
+        r#"SELECT p.key || '-' || printf('%04d', t.number) AS "key!: String",
+                  t.title AS "title!: String"
+           FROM tickets t JOIN projects p ON p.id = t.project_id
+           WHERE p.key || '-' || printf('%04d', t.number) IN (SELECT value FROM json_each(?1))
+           UNION ALL
+           SELECT p.key || '-Q' || printf('%04d', q.number), q.title
+           FROM questions q JOIN projects p ON p.id = q.project_id
+           WHERE p.key || '-Q' || printf('%04d', q.number) IN (SELECT value FROM json_each(?1))"#,
+        list,
+    )
+    .fetch_all(connection)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.key, row.title)).collect())
 }

@@ -150,8 +150,8 @@ pub(crate) async fn search_logs(
         project: params.project_id.map(Id::from_uuid),
         board: params.board_id.map(Id::from_uuid),
     };
-    // reads files like a page of a run log does, so it shares their places
-    let _page = state.limits.run_page().await?;
+    // reads files for seconds; its own places keep the pages of live run logs free
+    let _search = state.limits.log_search().await?;
     Ok(Json(state.search.search_logs(&input).await?.into()))
 }
 
@@ -299,5 +299,45 @@ mod tests {
             let response = api.router.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), 401, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn log_searches_and_run_log_pages_do_not_wait_for_each_other() {
+        use std::time::Duration;
+
+        use crate::limits::{LOG_SEARCHES, RUN_PAGES};
+        let limits = crate::Limits::default();
+        let api = crate::tests::test_api_with(None, limits.clone()).await;
+        let id = run_with_output(&api, "a run", 1_764_000_000_000, &["harbour"]).await;
+        let answers = async |path: String| {
+            tokio::time::timeout(Duration::from_secs(5), get(&api, &path))
+                .await
+                .map(|(status, _)| status)
+        };
+        let log = format!("/api/v1/runs/{id}/log");
+        let search = String::from("/api/v1/search/logs?q=harbour");
+
+        let mut searches = Vec::new();
+        for _ in 0..LOG_SEARCHES {
+            searches.push(limits.log_search().await.unwrap());
+        }
+        assert_eq!(
+            answers(log.clone()).await.unwrap(),
+            200,
+            "searches hold no page"
+        );
+        let waiting = tokio::time::timeout(Duration::from_millis(200), get(&api, &search)).await;
+        assert!(
+            waiting.is_err(),
+            "a search waits when the searches are taken"
+        );
+        drop(searches);
+        assert_eq!(answers(search.clone()).await.unwrap(), 200);
+
+        let mut pages = Vec::new();
+        for _ in 0..RUN_PAGES {
+            pages.push(limits.run_page().await.unwrap());
+        }
+        assert_eq!(answers(search).await.unwrap(), 200, "pages hold no search");
     }
 }

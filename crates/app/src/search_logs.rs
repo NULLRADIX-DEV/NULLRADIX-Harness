@@ -142,6 +142,8 @@ impl SearchService {
         let mut bytes_left = self.budget.bytes;
         // where a search that stops now goes on: after the last run read to its end
         let mut resume = filter.before;
+        // the first run is always read, so every answer that is not the last moves on
+        let mut scanned_any = false;
         loop {
             let runs = self
                 .repository
@@ -149,7 +151,9 @@ impl SearchService {
                 .await?;
             let full = runs.len() == RUN_PAGE as usize;
             for run in runs {
-                let out_of = if stop() {
+                let out_of = if !scanned_any {
+                    None
+                } else if stop() {
                     Some(LogStop::Time)
                 } else if bytes_left == 0 {
                     Some(LogStop::Bytes)
@@ -177,6 +181,7 @@ impl SearchService {
                         stop: Arc::clone(&stop),
                     })
                     .await?;
+                scanned_any = true;
                 bytes_left = bytes_left.saturating_sub(scanned.bytes);
                 let cut = match scanned.end {
                     LogEnd::Finished => None,

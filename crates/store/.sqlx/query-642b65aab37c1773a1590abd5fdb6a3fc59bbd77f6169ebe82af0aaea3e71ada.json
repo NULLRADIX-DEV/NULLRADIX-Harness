@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.key || '-' || printf('%04d', t.number) AS \"key!: String\",\n                  t.title AS \"title!: String\"\n           FROM tickets t JOIN projects p ON p.id = t.project_id\n           WHERE p.key || '-' || printf('%04d', t.number) IN (SELECT value FROM json_each(?1))\n           UNION ALL\n           SELECT p.key || '-Q' || printf('%04d', q.number), q.title\n           FROM questions q JOIN projects p ON p.id = q.project_id\n           WHERE p.key || '-Q' || printf('%04d', q.number) IN (SELECT value FROM json_each(?1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "key!: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "642b65aab37c1773a1590abd5fdb6a3fc59bbd77f6169ebe82af0aaea3e71ada"
+}

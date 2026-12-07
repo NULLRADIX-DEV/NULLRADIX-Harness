@@ -1166,7 +1166,7 @@ async fn runs_are_found_by_label_error_or_abort_reason_with_their_subject() {
 }
 
 #[tokio::test]
-async fn a_run_matches_when_one_of_its_texts_holds_every_word_and_folds_case_like_the_rest() {
+async fn a_run_matches_when_its_texts_together_hold_every_word_and_folds_case_like_the_rest() {
     let f = fixture().await;
     f.add_run(
         1,
@@ -1198,15 +1198,40 @@ async fn a_run_matches_when_one_of_its_texts_holds_every_word_and_folds_case_lik
         },
     )
     .await;
-    assert!(f.runs_named("alpha harbour", |_| ()).await.items.is_empty());
-    let found = f.runs_named("harbour GATE", |_| ()).await;
-    assert_eq!(ids(&found), [2], "no text of run 1 holds both");
+    f.add_run(
+        4,
+        &NewRun {
+            label: "nightly build",
+            error: Some("the linker failed"),
+            created_at: 0,
+            ..NewRun::default()
+        },
+    )
+    .await;
+    assert!(f.runs_named("alpha zulu", |_| ()).await.items.is_empty());
+    let split = f.runs_named("nightly linker", |_| ()).await;
     assert_eq!(
-        found.items[0].field,
+        ids(&split),
+        [4],
+        "the words are in the label and in the error"
+    );
+    assert_eq!(
+        split.items[0].field,
+        SearchField::Label,
+        "the text with most words"
+    );
+    assert_eq!(split.items[0].snippet, mark("[nightly] build"));
+    assert_eq!(ids(&f.runs_named("alpha harbour", |_| ()).await), [1, 2]);
+    let found = f.runs_named("harbour GATE", |_| ()).await;
+    assert_eq!(ids(&found), [1, 2], "run 1 holds one word in each text");
+    assert_eq!(found.items[0].field, SearchField::Label);
+    assert_eq!(found.items[0].snippet, mark("alpha [gate]"));
+    assert_eq!(
+        found.items[1].field,
         SearchField::Error,
         "the first text with every word"
     );
-    assert_eq!(found.items[0].snippet, mark("[Gate] [HARBOUR]"));
+    assert_eq!(found.items[1].snippet, mark("[Gate] [HARBOUR]"));
     let folded = f.runs_named("stra\u{df}e \u{3c3}", |_| ()).await;
     assert_eq!(ids(&folded), [3]);
     assert_eq!(folded.items[0].snippet, mark("[Stra\u{df}e] [\u{3a3}]"));
@@ -1945,6 +1970,50 @@ async fn the_time_budget_stops_between_runs_and_inside_a_run_and_the_cursor_goes
     assert_eq!(hit_runs(&second), [(2, 4), (2, 5), (1, 1)]);
 }
 
+#[tokio::test]
+async fn a_time_that_is_up_before_the_first_run_still_reads_it_and_every_page_moves_on() {
+    let budget = LogBudget {
+        time: Duration::ZERO,
+        ..LogBudget::default()
+    };
+    let (f, logs) = with_logs(budget, 0, 0).await;
+    for n in 1..=3 {
+        f.add_run(
+            n,
+            &NewRun {
+                created_at: i64::try_from(n).unwrap(),
+                ..NewRun::default()
+            },
+        )
+        .await;
+        logs.put(n, &["hit a", "hit b"]);
+    }
+    let mut seen = Vec::new();
+    let mut incoming: Option<String> = None;
+    for _ in 0..12 {
+        let page = f.logs("hit", |r| r.before = incoming.as_deref()).await;
+        seen.extend(hit_runs(&page));
+        if page.stopped_by == LogStop::Done {
+            break;
+        }
+        assert_eq!(page.stopped_by, LogStop::Time);
+        let next = page.before.unwrap().to_string();
+        assert_ne!(incoming.as_deref(), Some(next.as_str()), "a page moves on");
+        incoming = Some(next);
+    }
+    assert_eq!(
+        seen,
+        [(3, 1), (3, 2), (2, 1), (2, 2), (1, 1), (1, 2)],
+        "every line once, however little time there is"
+    );
+    // the first page alone: one line of the newest run, and a cursor inside that run
+    logs.reads.lock().unwrap().clear();
+    let first = f.logs("hit", |_| ()).await;
+    assert_eq!(hit_runs(&first), [(3, 1)]);
+    let cursor = first.before.unwrap();
+    assert_eq!((cursor.run(), cursor.after()), (run_id(3), Some(1)));
+    assert_eq!(logs.read_runs(), [3]);
+}
 #[tokio::test]
 async fn the_byte_budget_is_shared_by_the_runs_and_the_cursor_goes_on_after_the_last_line() {
     // each line costs 10 bytes more than its text: 14 bytes

@@ -11,8 +11,9 @@ use nullradix_domain::TextMatcher;
 use crate::local::LocalRunner;
 use crate::protocol::{RunFiles, next_output_line, open_output_after};
 
-/// Lines between two looks at the clock.
+/// Lines, or bytes of lines, between two looks at the clock.
 const CLOCK_EVERY: u32 = 64;
+const CLOCK_BYTES: u64 = 1024 * 1024;
 /// A record longer than this is none a supervisor wrote.
 const RECORD_MAX: u64 = 2 * 1024 * 1024;
 
@@ -39,16 +40,27 @@ fn scan_run(files: &RunFiles, scan: &LogScan) -> LogRead {
 fn scan_lines(reader: &mut BufReader<File>, scan: &LogScan, read: &mut LogRead) -> io::Result<()> {
     let matcher = TextMatcher::new(&scan.query);
     let mut buffer = Vec::new();
-    let mut since_look: u32 = 0;
+    let (mut lines_since, mut bytes_since) = (0_u32, 0_u64);
     loop {
         if read.bytes >= scan.bytes {
             read.end = LogEnd::Bytes;
             return Ok(());
         }
-        let Some(line) = next_output_line(reader, &mut buffer, RECORD_MAX)? else {
-            return Ok(());
+        let next = next_output_line(reader, &mut buffer, RECORD_MAX);
+        let size = buffer.len() as u64;
+        let line = match next {
+            Ok(Some(line)) => line,
+            // a torn or overlong record was read all the same
+            other => {
+                read.bytes = read.bytes.saturating_add(size);
+                return other.map(|_| ());
+            }
         };
-        read.bytes = read.bytes.saturating_add(buffer.len() as u64);
+        // a file without an index starts at its first line; the lines up to `after` cost no budget
+        if line.seq <= scan.after {
+            continue;
+        }
+        read.bytes = read.bytes.saturating_add(size);
         read.last_seq = line.seq;
         if let Some(snippet) = matcher.snippet_of(&line.text) {
             read.hits.push(LineHit {
@@ -61,9 +73,10 @@ fn scan_lines(reader: &mut BufReader<File>, scan: &LogScan, read: &mut LogRead) 
                 return Ok(());
             }
         }
-        since_look += 1;
-        if since_look >= CLOCK_EVERY {
-            since_look = 0;
+        lines_since += 1;
+        bytes_since = bytes_since.saturating_add(size);
+        if lines_since >= CLOCK_EVERY || bytes_since >= CLOCK_BYTES {
+            (lines_since, bytes_since) = (0, 0);
             if (scan.stop)() {
                 read.end = LogEnd::Stopped;
                 return Ok(());
@@ -71,7 +84,6 @@ fn scan_lines(reader: &mut BufReader<File>, scan: &LogScan, read: &mut LogRead) 
         }
     }
 }
-
 #[async_trait]
 impl RunLogReader for LocalRunner {
     async fn scan(&self, scan: LogScan) -> Result<LogRead, AppError> {
@@ -305,13 +317,69 @@ mod tests {
     }
 
     #[test]
-    fn a_run_without_an_index_is_read_from_its_start_only() {
+    fn a_run_without_an_index_is_read_from_its_start_and_skipped_up_to_the_cursor() {
         let (_dir, files) = files();
-        write(&files, &[piece("hit"), piece("hit")]);
+        write(&files, &[piece("hit"), piece("hit"), piece("hit")]);
         fs::remove_file(files.index()).unwrap();
-        assert_eq!(seqs(&scan_run(&files, &request("hit"))), [1, 2]);
+        assert_eq!(seqs(&scan_run(&files, &request("hit"))), [1, 2, 3]);
         let mut second = request("hit");
         second.after = 1;
-        assert_eq!(scan_run(&files, &second).end, LogEnd::Gone);
+        let read = scan_run(&files, &second);
+        assert_eq!(
+            (read.end, seqs(&read), read.last_seq),
+            (LogEnd::Finished, vec![2, 3], 3)
+        );
+        // the skipped line costs no budget, so a small one still reaches the next line
+        let sizes = write(&files, &[piece("hit"), piece("hit"), piece("hit")]);
+        fs::remove_file(files.index()).unwrap();
+        second.bytes = 1;
+        let read = scan_run(&files, &second);
+        assert_eq!(
+            (read.end, seqs(&read), read.bytes),
+            (LogEnd::Bytes, vec![2], sizes[1])
+        );
+        second.after = 3;
+        let none = scan_run(&files, &second);
+        assert_eq!(
+            (none.end, none.hits.len(), none.last_seq),
+            (LogEnd::Finished, 0, 3)
+        );
+    }
+
+    #[test]
+    fn the_clock_is_also_looked_at_after_a_megabyte_of_lines() {
+        let (_dir, files) = files();
+        let big = format!("hit {}", "x".repeat(1024 * 1024));
+        write(&files, &(0..5).map(|_| piece(&big)).collect::<Vec<_>>());
+        let looks = Arc::new(AtomicU32::new(0));
+        let mut scan = request("hit");
+        let counter = Arc::clone(&looks);
+        scan.stop = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            true
+        });
+        let read = scan_run(&files, &scan);
+        // five lines are far below 64, yet the first megabyte asks for the time
+        assert_eq!(
+            (read.end, read.last_seq, looks.load(Ordering::SeqCst)),
+            (LogEnd::Stopped, 1, 1)
+        );
+    }
+
+    #[test]
+    fn the_bytes_of_a_torn_line_and_of_an_overlong_record_are_counted() {
+        let (_dir, files) = files();
+        let sizes = write(&files, &[piece("a hit")]);
+        let mut output = File::options().append(true).open(files.output()).unwrap();
+        let torn = br#"{"seq":2,"stream":"std"#;
+        output.write_all(torn).unwrap();
+        let read = scan_run(&files, &request("hit"));
+        assert_eq!(read.end, LogEnd::Finished);
+        assert_eq!(read.bytes, sizes[0] + torn.len() as u64);
+        let long = "x".repeat(usize::try_from(RECORD_MAX).unwrap() + 10);
+        output.write_all(long.as_bytes()).unwrap();
+        let read = scan_run(&files, &request("hit"));
+        assert_eq!(read.end, LogEnd::Unreadable);
+        assert_eq!(read.bytes, sizes[0] + RECORD_MAX);
     }
 }

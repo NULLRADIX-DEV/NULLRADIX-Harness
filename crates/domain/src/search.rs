@@ -664,6 +664,23 @@ impl TextMatcher {
         None
     }
 
+    /// Whether every word is in some text, as the words of one row may be split between texts.
+    #[must_use]
+    pub fn covers(&self, texts: &[&str]) -> bool {
+        if self.patterns.is_empty() {
+            return false;
+        }
+        let mut missing: Vec<&Pattern> = self.patterns.iter().collect();
+        for text in texts.iter().filter(|text| !text.is_empty()) {
+            let letters = folded(text);
+            missing.retain(|pattern| pattern.first_in(&letters).is_none());
+            if missing.is_empty() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The text around the first match when the text holds every word.
     #[must_use]
     pub fn snippet_of(&self, text: &str) -> Option<String> {
@@ -1048,6 +1065,16 @@ mod tests {
             Some(mark("[gate] to the [harbour]"))
         );
         assert_eq!(matcher.snippet_of("gate"), None);
+    }
+
+    #[test]
+    fn the_words_of_a_row_may_be_split_between_its_texts() {
+        let matcher = TextMatcher::new(&query("harbour GATE"));
+        assert!(matcher.covers(&["the harbour", "", "a Gate"]));
+        assert!(matcher.covers(&["gate harbour"]));
+        assert!(!matcher.covers(&["harbour", "harbour harbour"]));
+        assert!(!matcher.covers(&[]));
+        assert!(!matcher.covers(&["", ""]));
     }
 
     #[test]
