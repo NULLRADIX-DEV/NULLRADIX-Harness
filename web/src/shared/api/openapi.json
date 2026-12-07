@@ -178,6 +178,7 @@
         ],
         "responses": {
           "200": {
+            "description": "While the Claude usage is off, `enabled` is false and no login is read and Anthropic is not asked",
             "content": {
               "application/json": {
                 "schema": {
@@ -10853,6 +10854,91 @@
         }
       }
     },
+    "/api/v1/settings/interface": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "interface_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterfaceSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "patch_interface_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchInterfaceSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The whole saved state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterfaceSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent; `claude-usage-needs-person` for a token turning the usage on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`settings-invalid`: a field is null, out of range or names a board that does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/step-up": {
       "get": {
         "tags": [
@@ -15294,9 +15380,14 @@
       "AccountStatusList": {
         "type": "object",
         "required": [
+          "enabled",
           "items"
         ],
         "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the person turned the Claude usage on; while off nothing is read or asked."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -16004,7 +16095,8 @@
           "dependsOpen",
           "stepsDone",
           "stepsTotal",
-          "openQuestions"
+          "openQuestions",
+          "awaitingMerge"
         ],
         "properties": {
           "assignee": {
@@ -16012,6 +16104,10 @@
               "string",
               "null"
             ]
+          },
+          "awaitingMerge": {
+            "type": "boolean",
+            "description": "Done, and a work worktree of the ticket is still live."
           },
           "blockedReason": {
             "type": [
@@ -16027,6 +16123,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "doneAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the ticket last entered done, in Unix milliseconds; null while it is not done."
           },
           "key": {
             "type": "string",
@@ -16056,6 +16160,13 @@
           },
           "priority": {
             "$ref": "#/components/schemas/PriorityDto"
+          },
+          "spec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The spec the ticket belongs to; null when none."
           },
           "status": {
             "$ref": "#/components/schemas/TicketStatusDto"
@@ -18437,6 +18548,13 @@
           }
         }
       },
+      "DensityDto": {
+        "type": "string",
+        "enum": [
+          "comfortable",
+          "compact"
+        ]
+      },
       "DependencyGraphDto": {
         "type": "object",
         "required": [
@@ -19106,6 +19224,13 @@
           "stale"
         ]
       },
+      "DoneGroupingDto": {
+        "type": "string",
+        "enum": [
+          "time",
+          "spec"
+        ]
+      },
       "DropNote": {
         "type": "object",
         "properties": {
@@ -19463,6 +19588,14 @@
             "$ref": "#/components/schemas/TicketDto"
           }
         }
+      },
+      "FontScaleDto": {
+        "type": "string",
+        "enum": [
+          "small",
+          "default",
+          "large"
+        ]
       },
       "GraphEdgeDto": {
         "type": "object",
@@ -20086,6 +20219,71 @@
           "runs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "InterfaceSettingsDto": {
+        "type": "object",
+        "description": "Every interface setting, with defaults filled in.",
+        "required": [
+          "density",
+          "fontScale",
+          "hideNotNeeded",
+          "hideInPlanning",
+          "doneGrouping",
+          "doneArchiveDays",
+          "railHover",
+          "claudeUsage",
+          "foldedColumns",
+          "saved"
+        ],
+        "properties": {
+          "claudeUsage": {
+            "type": "boolean",
+            "description": "Whether the daemon may read the Claude login and ask Anthropic for the limits."
+          },
+          "density": {
+            "$ref": "#/components/schemas/DensityDto"
+          },
+          "doneArchiveDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days after which a done card is archived; 0 never archives.",
+            "maximum": 365,
+            "minimum": 0
+          },
+          "doneGrouping": {
+            "$ref": "#/components/schemas/DoneGroupingDto"
+          },
+          "foldedColumns": {
+            "type": "object",
+            "description": "Folded columns of the boards that saved a choice; the others fold `done` and `not-needed`.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ColumnDto"
+              }
+            },
+            "propertyNames": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "fontScale": {
+            "$ref": "#/components/schemas/FontScaleDto"
+          },
+          "hideInPlanning": {
+            "type": "boolean"
+          },
+          "hideNotNeeded": {
+            "type": "boolean"
+          },
+          "railHover": {
+            "$ref": "#/components/schemas/RailHoverDto"
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "False while nothing was ever saved."
           }
         }
       },
@@ -21716,6 +21914,97 @@
           }
         }
       },
+      "PatchInterfaceSettings": {
+        "type": "object",
+        "description": "The fields to change; the others stay as they are.",
+        "properties": {
+          "claudeUsage": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Turning it on needs the person in the app."
+          },
+          "density": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DensityDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "doneArchiveDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "0 to 365; 0 never archives."
+          },
+          "doneGrouping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DoneGroupingDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "foldedColumns": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The boards named here replace their folded columns; the others stay.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ColumnDto"
+              }
+            },
+            "propertyNames": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "fontScale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FontScaleDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hideInPlanning": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hideNotNeeded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "railHover": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RailHoverDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PatchOpDto": {
         "type": "object",
         "description": "One change of a suggestion.",
@@ -22824,6 +23113,13 @@
             "description": "The ticket owning the worktree."
           }
         }
+      },
+      "RailHoverDto": {
+        "type": "string",
+        "enum": [
+          "liquid",
+          "icons"
+        ]
       },
       "RebaseCustomization": {
         "type": "object",
@@ -27420,6 +27716,7 @@
       "UsageReasonDto": {
         "type": "string",
         "enum": [
+          "off",
           "disabled",
           "no-login",
           "token-expired",

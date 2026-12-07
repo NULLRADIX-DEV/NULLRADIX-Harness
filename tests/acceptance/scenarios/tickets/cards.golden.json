@@ -369,16 +369,19 @@
       "json": {
         "items": [
           {
+            "awaitingMerge": false,
             "column": "waiting",
             "dependsOpen": [
               "ARC-0001"
             ],
+            "doneAt": null,
             "key": "ARC-0002",
             "labels": [],
             "needsPlanning": true,
             "number": 2,
             "openQuestions": [],
             "priority": "normal",
+            "spec": null,
             "status": "planned",
             "stepsDone": 0,
             "stepsTotal": 0,
@@ -388,8 +391,10 @@
             "waiting": true
           },
           {
+            "awaitingMerge": false,
             "column": "planned",
             "dependsOpen": [],
+            "doneAt": null,
             "key": "ARC-0001",
             "labels": [
               "ui"
@@ -398,6 +403,7 @@
             "number": 1,
             "openQuestions": [],
             "priority": "high",
+            "spec": null,
             "status": "planned",
             "stepsDone": 0,
             "stepsTotal": 2,
@@ -409,14 +415,17 @@
             "waiting": false
           },
           {
+            "awaitingMerge": false,
             "column": "done",
             "dependsOpen": [],
+            "doneAt": "<TIME>",
             "key": "ARC-0003",
             "labels": [],
             "needsPlanning": true,
             "number": 3,
             "openQuestions": [],
             "priority": "normal",
+            "spec": null,
             "status": "done",
             "stepsDone": 0,
             "stepsTotal": 0,

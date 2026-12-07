@@ -16,8 +16,8 @@ function status(usage: object) {
   };
 }
 
-function renderMeter(items: object[]) {
-  const api = fakeApi({ 'GET /api/v1/accounts/usage': () => json(200, { items }) });
+function renderMeter(items: object[], enabled = true) {
+  const api = fakeApi({ 'GET /api/v1/accounts/usage': () => json(200, { enabled, items }) });
   const client = createQueryClient({ retry: false });
   const view = render(
     <QueryClientProvider client={client}>
@@ -55,6 +55,26 @@ describe('UsageMeter', () => {
       }),
     ]);
     expect(await screen.findByText('Claude usage unavailable')).toBeVisible();
+  });
+
+  it('shows nothing while the usage is switched off', async () => {
+    const { container, client } = renderMeter(
+      [
+        status({
+          available: false,
+          reason: 'off',
+          plan: null,
+          fiveHour: null,
+          sevenDay: null,
+          fetchedAt: null,
+        }),
+      ],
+      false,
+    );
+    await waitFor(() => {
+      expect(client.getQueryState(usageQuery().queryKey)?.status).toBe('success');
+    });
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('shows nothing without an account', async () => {

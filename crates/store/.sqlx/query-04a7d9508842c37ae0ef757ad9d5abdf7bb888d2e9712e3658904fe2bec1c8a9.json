@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.number, t.title, t.status,\n                  t.priority, t.assignee, t.needs_planning, t.blocked_reason,\n                  trim(t.plan, ?2) <> '' AS \"has_plan!: bool\",\n                  trim(t.handbook, ?2) <> '' AS \"has_handbook!: bool\",\n                  trim(t.diagram, ?2) <> '' AS \"has_diagram!: bool\",\n                  t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))",
+  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.number, t.title, t.status,\n                  t.priority, t.assignee, t.needs_planning, t.blocked_reason,\n                  trim(t.plan, ?2) <> '' AS \"has_plan!: bool\",\n                  trim(t.handbook, ?2) <> '' AS \"has_handbook!: bool\",\n                  trim(t.diagram, ?2) <> '' AS \"has_diagram!: bool\",\n                  t.done_at, t.spec,\n                  (t.status = 'done' AND EXISTS (\n                     SELECT 1 FROM worktree_tickets l JOIN worktrees w ON w.id = l.worktree_id\n                     WHERE l.ticket_id = t.id AND l.released_at IS NULL AND w.purpose = 'work'\n                       AND w.desired_state = 'present' AND w.actual_state <> 'removed'\n                  )) AS \"awaiting_merge!: bool\",\n                  t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))",
   "describe": {
     "columns": [
       {
@@ -121,8 +121,36 @@
         "origin": "Expression"
       },
       {
-        "name": "version",
+        "name": "done_at",
         "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "done_at"
+          }
+        }
+      },
+      {
+        "name": "spec",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "spec"
+          }
+        }
+      },
+      {
+        "name": "awaiting_merge!: bool",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "version",
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,8 +176,11 @@
       false,
       false,
       false,
+      true,
+      true,
+      false,
       false
     ]
   },
-  "hash": "cb3e754ae59be7b29abd9a1dde87af89004263c75471059b80f5b1dd3e669ff1"
+  "hash": "04a7d9508842c37ae0ef757ad9d5abdf7bb888d2e9712e3658904fe2bec1c8a9"
 }

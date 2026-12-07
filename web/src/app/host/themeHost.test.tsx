@@ -187,7 +187,7 @@ describe('usage', () => {
 
   it('is off without an account', async () => {
     renderShell(ocean, {
-      routes: { 'GET /api/v1/accounts/usage': () => json(200, { items: [] }) },
+      routes: { 'GET /api/v1/accounts/usage': () => json(200, { enabled: true, items: [] }) },
     });
     await waitFor(() => {
       expect(last().boards.loading).toBe(false);

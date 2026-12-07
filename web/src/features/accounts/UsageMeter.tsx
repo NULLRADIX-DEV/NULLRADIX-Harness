@@ -6,7 +6,7 @@ import './usageMeter.css';
 // The five hour limit of the first account, for a theme shell.
 export function UsageMeter() {
   const statuses = useQuery(usageQuery());
-  const usage = statuses.data?.[0]?.usage;
+  const usage = statuses.data?.enabled ? statuses.data.items[0]?.usage : undefined;
   if (!usage) return null;
   if (!usage.available || !usage.fiveHour) {
     return <span className="usage-meter">Claude usage unavailable</span>;

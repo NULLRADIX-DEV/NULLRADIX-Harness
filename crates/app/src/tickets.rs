@@ -251,6 +251,12 @@ pub struct CardRow {
     pub depends_on: Vec<TicketKey>,
     pub steps: StepProgress,
     pub open_questions: Vec<OpenQuestion>,
+    /// When the ticket last entered done; none while it is not done.
+    pub done_at: Option<Timestamp>,
+    /// The spec the ticket belongs to.
+    pub spec: Option<String>,
+    /// Done, and a work worktree of the ticket is still live.
+    pub awaiting_merge: bool,
     pub version: Version,
 }
 

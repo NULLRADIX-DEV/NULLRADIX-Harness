@@ -35,6 +35,7 @@ export const shellApi: Record<string, Handler> = {
     json(200, { items: [project('ARC', 'Arches'), project('OPS', 'Operations')] }),
   'GET /api/v1/accounts/usage': () =>
     json(200, {
+      enabled: true,
       items: [
         {
           accountId: '0190a0b0-0000-7000-8000-0000000000a1',

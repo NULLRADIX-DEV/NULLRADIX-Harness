@@ -26,7 +26,7 @@ import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Segmented } from '../../shared/ui/Segmented';
 import { useShortcut } from '../palette/shortcuts';
-import { DENSITIES, DENSITY_LABELS, densitySetting, toggleDensity } from './density';
+import { DENSITIES, DENSITY_LABELS, useDensity, useSetDensity } from './density';
 
 export const NOTICE_MS = 4000;
 export const TICKET_PARAM = 'ticket';
@@ -71,12 +71,15 @@ function NoBoard({ onCreate }: { onCreate: () => void }) {
 }
 
 export function BoardPage() {
-  const density = densitySetting.use();
+  const density = useDensity();
+  const setDensity = useSetDensity();
   useShortcut({
     keys: 'd',
     label: 'Switch between comfortable and compact cards',
     group: 'Board',
-    run: toggleDensity,
+    run: () => {
+      setDensity(density === 'compact' ? 'comfortable' : 'compact');
+    },
   });
   const boards = useQuery(boardsQuery());
   const [searchParams, setSearchParams] = useSearchParams();
@@ -304,7 +307,7 @@ export function BoardPage() {
             label="Card density"
             value={density}
             options={DENSITIES.map((value) => ({ value, label: DENSITY_LABELS[value] }))}
-            onChange={densitySetting.set}
+            onChange={setDensity}
           />
         </div>
       )}

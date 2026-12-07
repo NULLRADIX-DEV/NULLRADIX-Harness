@@ -72,7 +72,7 @@ pub(crate) fn play(scenario: &Scenario, binaries: &Binaries) -> anyhow::Result<V
     Ok(recording)
 }
 
-/// Replaces `{{name}}` with saved values, in text and inside JSON.
+/// Replaces `{{name}}` with saved values, in text and inside JSON, keys included.
 fn fill(text: &str, saved: &BTreeMap<String, String>) -> String {
     let mut text = text.to_owned();
     for (name, value) in saved {
@@ -87,7 +87,7 @@ fn fill_value(value: &Value, saved: &BTreeMap<String, String>) -> Value {
         Value::Array(items) => items.iter().map(|item| fill_value(item, saved)).collect(),
         Value::Object(fields) => fields
             .iter()
-            .map(|(key, field)| (key.clone(), fill_value(field, saved)))
+            .map(|(key, field)| (fill(key, saved), fill_value(field, saved)))
             .collect(),
         other => other.clone(),
     }

@@ -1,0 +1,514 @@
+[
+  {
+    "name": "nothing is saved yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "comfortable",
+        "doneArchiveDays": 0,
+        "doneGrouping": "time",
+        "foldedColumns": {},
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "usage is off and asks nobody",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/accounts/usage?fresh=true"
+    },
+    "response": {
+      "json": {
+        "enabled": false,
+        "items": [
+          {
+            "accountId": "<ID-1>",
+            "email": null,
+            "folder": "<HOME>/data/.claude",
+            "loggedIn": false,
+            "login": null,
+            "slug": "default",
+            "usage": {
+              "available": false,
+              "fetchedAt": null,
+              "fiveHour": null,
+              "plan": null,
+              "reason": "off",
+              "sevenDay": null
+            }
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-2>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-3>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-4>",
+        "ownerName": "tester",
+        "projectId": "<ID-2>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>/boards/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a patch changes only its fields",
+    "request": {
+      "body": {
+        "density": "compact",
+        "doneArchiveDays": 14
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "compact",
+        "doneArchiveDays": 14,
+        "doneGrouping": "time",
+        "foldedColumns": {},
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": true
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "folded columns of a board",
+    "request": {
+      "body": {
+        "foldedColumns": {
+          "<ID-3>": [
+            "blocked",
+            "done"
+          ]
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "compact",
+        "doneArchiveDays": 14,
+        "doneGrouping": "time",
+        "foldedColumns": {
+          "<ID-3>": [
+            "blocked",
+            "done"
+          ]
+        },
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": true
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the choice is read back",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "compact",
+        "doneArchiveDays": 14,
+        "doneGrouping": "time",
+        "foldedColumns": {
+          "<ID-3>": [
+            "blocked",
+            "done"
+          ]
+        },
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": true
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a board that does not exist is refused",
+    "request": {
+      "body": {
+        "foldedColumns": {
+          "<ID-5>": [
+            "done"
+          ]
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the interface settings are not valid",
+        "errors": [
+          {
+            "field": "foldedColumns",
+            "message": "board <ID-5> does not exist"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a null is refused",
+    "request": {
+      "body": {
+        "density": null
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the interface settings are not valid",
+        "errors": [
+          {
+            "field": "density",
+            "message": "must not be null; leave the field out to keep it"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a value out of range is refused",
+    "request": {
+      "body": {
+        "doneArchiveDays": 366
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the interface settings are not valid",
+        "errors": [
+          {
+            "field": "doneArchiveDays",
+            "message": "must be between 0 and 365"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a field nobody knows is refused",
+    "request": {
+      "body": {
+        "theme": "dark"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: theme: unknown field `theme`, expected one of `density`, `fontScale`, `hideNotNeeded`, `hideInPlanning`, `doneGrouping`, `doneArchiveDays`, `railHover`, `claudeUsage`, `foldedColumns` at line 2 column 9",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a token cannot turn the usage on",
+    "request": {
+      "body": {
+        "claudeUsage": true
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "claude-usage-needs-person",
+        "detail": "only the person in the app can turn the Claude usage on; tokens may only turn it off",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:claude-usage-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot change anything",
+    "request": {
+      "body": {
+        "density": "comfortable"
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "changing the interface settings stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person turns the usage on",
+    "request": {
+      "auth": "session",
+      "body": {
+        "claudeUsage": true
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": true,
+        "density": "compact",
+        "doneArchiveDays": 14,
+        "doneGrouping": "time",
+        "foldedColumns": {
+          "<ID-3>": [
+            "blocked",
+            "done"
+          ]
+        },
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": true
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "usage is on and reads the login",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/accounts/usage?fresh=true"
+    },
+    "response": {
+      "json": {
+        "enabled": true,
+        "items": [
+          {
+            "accountId": "<ID-1>",
+            "email": null,
+            "folder": "<HOME>/data/.claude",
+            "loggedIn": false,
+            "login": null,
+            "slug": "default",
+            "usage": {
+              "available": false,
+              "fetchedAt": null,
+              "fiveHour": null,
+              "plan": null,
+              "reason": "no-login",
+              "sevenDay": null
+            }
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a token may turn it off",
+    "request": {
+      "body": {
+        "claudeUsage": false
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "compact",
+        "doneArchiveDays": 14,
+        "doneGrouping": "time",
+        "foldedColumns": {
+          "<ID-3>": [
+            "blocked",
+            "done"
+          ]
+        },
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": true
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the card of a done ticket carries its done time",
+    "request": {
+      "body": {
+        "acceptance": "It ships",
+        "spec": "interface",
+        "status": "done",
+        "title": "Ship it"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-2>/boards/<ID-3>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "It ships",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-3>",
+        "branch": null,
+        "column": "done",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-4>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-6>",
+        "key": "ARC-0001",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-2>",
+        "spec": "interface",
+        "specTask": null,
+        "status": "done",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Ship it",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "cards show done time, spec and merge wait",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/cards?boardId=<ID-3>"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "awaitingMerge": false,
+            "key": "ARC-0001",
+            "spec": "interface",
+            "status": "done"
+          }
+        }
+      },
+      "status": 200
+    }
+  }
+]

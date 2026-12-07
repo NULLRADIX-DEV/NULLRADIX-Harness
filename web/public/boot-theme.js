@@ -14,6 +14,13 @@
       mode = 'nullradix';
     }
   }
+  // the last answer of the interface settings, so the text size does not jump
+  try {
+    var cached = JSON.parse(localStorage.getItem('nullradix-interface-cache') || 'null');
+    if (cached && ['small', 'default', 'large'].indexOf(cached.fontScale) >= 0) {
+      document.documentElement.dataset.fontScale = cached.fontScale;
+    }
+  } catch (e) {}
   var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   // safe mode: an installed theme shows light or dark by the system, without its CSS
   var safe = look !== null && new URLSearchParams(location.search).has('safe-theme');

@@ -25,6 +25,8 @@ pub const RATE_LIMIT_TTL: Duration = Duration::from_mins(5);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum UsageReason {
+    /// The person did not turn the Claude usage on.
+    Off,
     Disabled,
     NoLogin,
     TokenExpired,
@@ -229,6 +231,21 @@ impl UsageService {
                 .map(|account| self.account_status(account, fresh)),
         )
         .await
+    }
+
+    /// What the accounts show while the usage is off: no file is read and nobody is asked.
+    #[must_use]
+    pub fn switched_off(&self, accounts: &[Account]) -> Vec<AccountStatus> {
+        accounts
+            .iter()
+            .map(|account| AccountStatus {
+                account: account.id(),
+                logged_in: false,
+                email: None,
+                folder: self.logins.folder(account.config_dir()),
+                usage: AccountUsage::unavailable(UsageReason::Off, None),
+            })
+            .collect()
     }
 
     /// Which accounts have a login, from Claude's files alone; Anthropic is not asked.

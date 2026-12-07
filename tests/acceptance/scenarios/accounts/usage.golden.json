@@ -1,5 +1,31 @@
 [
   {
+    "name": "the person turns the usage on",
+    "request": {
+      "auth": "session",
+      "body": {
+        "claudeUsage": true
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": true,
+        "density": "comfortable",
+        "doneArchiveDays": 0,
+        "doneGrouping": "time",
+        "foldedColumns": {},
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": true
+      },
+      "status": 200
+    }
+  },
+  {
     "cli": [
       "account",
       "usage"
@@ -17,6 +43,7 @@
     },
     "response": {
       "json": {
+        "enabled": true,
         "items": [
           {
             "accountId": "<ID-1>",

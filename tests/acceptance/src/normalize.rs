@@ -157,6 +157,12 @@ impl Normalizer {
     }
 
     fn object(&mut self, fields: &mut Map<String, Value>) {
+        // a key may hold an id as well, such as the boards of the folded columns
+        let keyed = std::mem::take(fields);
+        for (key, field) in keyed {
+            let key = self.text(&key);
+            fields.insert(key, field);
+        }
         for (key, field) in fields.iter_mut() {
             let moment = key == "at" || key.ends_with("At") || key.ends_with("Until");
             if moment && field.is_number() {

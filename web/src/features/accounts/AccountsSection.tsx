@@ -85,6 +85,7 @@ export const DATABASE_FAILED =
   'The database did not answer, so the stored tokens cannot be checked now. Try again in a moment; nothing needs to be reset.';
 
 export const REASONS = {
+  off: 'Claude usage is switched off, so no limits are read.',
   disabled: 'No limits are read while the account is disabled.',
   'no-login': 'Log in with Claude to see usage.',
   'token-expired': 'The login expired. Log in again with Claude Code.',
@@ -964,7 +965,7 @@ function AccountList() {
           key={account.id}
           account={account}
           accountsDir={data.accountsDir}
-          status={usage?.find((entry) => entry.accountId === account.id)}
+          status={usage?.items.find((entry) => entry.accountId === account.id)}
         />
       ))}
     </ul>

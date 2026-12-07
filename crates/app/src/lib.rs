@@ -25,6 +25,7 @@ pub mod hooks;
 mod ids;
 pub mod images;
 pub mod inbox;
+pub mod interface_settings;
 pub mod known_values;
 pub mod login;
 pub mod memory;

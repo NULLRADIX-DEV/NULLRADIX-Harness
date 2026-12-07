@@ -83,6 +83,15 @@
       "http": { "method": "GET", "path": "/api/v1/accounts/{{max}}/login" }
     },
     {
+      "name": "the person turns the usage on",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "claudeUsage": true },
+        "auth": "session"
+      }
+    },
+    {
       "name": "the account is logged in",
       "http": { "method": "GET", "path": "/api/v1/accounts/usage" }
     },

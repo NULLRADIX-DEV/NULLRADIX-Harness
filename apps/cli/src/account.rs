@@ -379,6 +379,7 @@ fn window(name: &str, window: Option<UsageWindowDto>) -> String {
 
 const fn reason_text(reason: UsageReasonDto) -> &'static str {
     match reason {
+        UsageReasonDto::Off => "the Claude usage is switched off in the interface settings",
         UsageReasonDto::Disabled => "the account is disabled",
         UsageReasonDto::NoLogin => "no Claude login found in the account's folder",
         UsageReasonDto::TokenExpired => "the login expired, log in again with Claude Code",

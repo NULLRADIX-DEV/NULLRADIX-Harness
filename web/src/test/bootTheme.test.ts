@@ -29,6 +29,7 @@ afterEach(() => {
   delete document.documentElement.dataset['theme'];
   delete document.documentElement.dataset['themeMode'];
   document.documentElement.style.removeProperty('--start-bg');
+  delete document.documentElement.dataset['fontScale'];
   window.history.replaceState(null, '', '/');
 });
 
@@ -72,6 +73,24 @@ describe('boot-theme.js', () => {
     boot();
     expect(document.documentElement.dataset['theme']).toBe('dark');
     expect(link()).toBeNull();
+  });
+
+  it('applies the cached font scale before the first paint', () => {
+    for (const fontScale of ['small', 'default', 'large']) {
+      window.localStorage.setItem('nullradix-interface-cache', JSON.stringify({ fontScale }));
+      boot();
+      expect(document.documentElement.dataset['fontScale']).toBe(fontScale);
+    }
+  });
+
+  it('leaves the font scale alone without a cache or with a cache it does not know', () => {
+    boot();
+    expect(document.documentElement.dataset['fontScale']).toBeUndefined();
+    for (const cached of ['{oops', '{"fontScale":"huge"}', '{"fontScale":3}', 'null', '[]']) {
+      window.localStorage.setItem('nullradix-interface-cache', cached);
+      boot();
+      expect(document.documentElement.dataset['fontScale']).toBeUndefined();
+    }
   });
 
   it('leaves built-in themes alone in safe mode', () => {

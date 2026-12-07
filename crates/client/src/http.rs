@@ -2201,6 +2201,13 @@ mod tests {
                 Arc::new(SystemClock),
                 signal.clone(),
             )),
+            interface_settings: Arc::new(
+                nullradix_app::interface_settings::InterfaceSettingsService::new(
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    signal.clone(),
+                ),
+            ),
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 nullradix_app::autostart::NoAutostart,
             ))),
@@ -2294,6 +2301,11 @@ mod tests {
     }
 
     fn spawn_daemon() -> TestDaemon {
+        spawn_daemon_with(false)
+    }
+
+    // The person turns the Claude usage on in the app; a token cannot, so the test does it first.
+    fn spawn_daemon_with(usage_on: bool) -> TestDaemon {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -2308,6 +2320,13 @@ mod tests {
             runtime.block_on(async move {
                 let scratch = tempfile::tempdir().unwrap();
                 let state = test_state(ready, scratch.path()).await;
+                if usage_on {
+                    let patch = nullradix_domain::InterfacePatch {
+                        claude_usage: Some(true),
+                        ..nullradix_domain::InterfacePatch::default()
+                    };
+                    state.interface_settings.patch(&patch).await.unwrap();
+                }
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 let shutdown = async {
                     let _ = stopped.await;
@@ -2744,10 +2763,11 @@ mod tests {
 
     #[test]
     fn reads_the_login_and_limits_of_the_accounts() {
-        let daemon = spawn_daemon();
+        let daemon = spawn_daemon_with(true);
         let client = Client::new(daemon.address, PATIENT, PATIENT).with_token(daemon.token.clone());
         for fresh in [false, true] {
             let status = client.account_usage(fresh).unwrap();
+            assert!(status.enabled);
             assert_eq!(status.items.len(), 1);
             let default = &status.items[0];
             assert_eq!(default.slug, "default");
@@ -2758,6 +2778,19 @@ mod tests {
                 Some(nullradix_api::UsageReasonDto::NoLogin)
             );
         }
+    }
+
+    #[test]
+    fn reads_no_limits_while_the_usage_is_off() {
+        let daemon = spawn_daemon();
+        let client = Client::new(daemon.address, PATIENT, PATIENT).with_token(daemon.token.clone());
+        let status = client.account_usage(true).unwrap();
+        assert!(!status.enabled);
+        assert_eq!(status.items.len(), 1);
+        assert_eq!(
+            status.items[0].usage.reason,
+            Some(nullradix_api::UsageReasonDto::Off)
+        );
     }
 
     #[test]

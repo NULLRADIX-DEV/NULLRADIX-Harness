@@ -1,49 +1,42 @@
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
+import {
+  INTERFACE_DEFAULTS,
+  interfaceKeys,
+  readCachedSettings,
+  useInterfaceSettings,
+  useUpdateInterface,
+  type InterfaceSettings,
+} from '../../shared/lib/interfaceSettings';
 import type { Column } from '../tickets/queries';
 
 // Columns that start folded away until a board remembers its own choice.
 export const FOLDED_BY_DEFAULT: readonly Column[] = ['done', 'not-needed'];
 
-export function foldKey(boardId: string): string {
-  return `nullradix-folded-${boardId}`;
+function foldedOf(settings: InterfaceSettings, boardId: string): readonly Column[] {
+  return settings.foldedColumns[boardId] ?? FOLDED_BY_DEFAULT;
 }
 
-export function readFolded(boardId: string): ReadonlySet<Column> {
-  try {
-    const raw = window.localStorage.getItem(foldKey(boardId));
-    if (raw === null) return new Set(FOLDED_BY_DEFAULT);
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set(FOLDED_BY_DEFAULT);
-    return new Set(parsed.filter((item): item is Column => typeof item === 'string'));
-  } catch {
-    return new Set(FOLDED_BY_DEFAULT);
-  }
-}
-
-function saveFolded(boardId: string, folded: ReadonlySet<Column>) {
-  try {
-    window.localStorage.setItem(foldKey(boardId), JSON.stringify([...folded]));
-  } catch {
-    // nothing to keep it in
-  }
-}
-
-// Folded columns of one board, kept in this browser; blocked storage keeps them for the visit.
+// Folded columns of one board, kept with the interface settings of the installation.
 export function useFoldedColumns(boardId: string): [ReadonlySet<Column>, (column: Column) => void] {
-  const [state, setState] = useState(() => ({ boardId, folded: readFolded(boardId) }));
-  let current = state;
-  if (state.boardId !== boardId) {
-    current = { boardId, folded: readFolded(boardId) };
-    setState(current);
-  }
-  function toggle(column: Column) {
-    // the write is idempotent, so a repeated call of the updater is harmless
-    setState((before) => {
-      const next = new Set(before.folded);
-      if (!next.delete(column)) next.add(column);
-      saveFolded(before.boardId, next);
-      return { boardId: before.boardId, folded: next };
-    });
-  }
-  return [current.folded, toggle];
+  const settings = useInterfaceSettings();
+  const queryClient = useQueryClient();
+  const update = useUpdateInterface();
+  const folded = useMemo(() => new Set(foldedOf(settings, boardId)), [settings, boardId]);
+  const toggle = useCallback(
+    (column: Column) => {
+      // the latest answer, so two quick toggles both count
+      const latest =
+        queryClient.getQueryData<InterfaceSettings>(interfaceKeys.all) ??
+        readCachedSettings() ??
+        INTERFACE_DEFAULTS;
+      const before = foldedOf(latest, boardId);
+      const next = before.includes(column)
+        ? before.filter((item) => item !== column)
+        : [...before, column];
+      update({ foldedColumns: { [boardId]: next } });
+    },
+    [queryClient, update, boardId],
+  );
+  return [folded, toggle];
 }

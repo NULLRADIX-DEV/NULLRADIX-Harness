@@ -1,0 +1,299 @@
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { liveRegistry } from '../../app/liveRegistry';
+import { createQueryClient } from '../../app/queryClient';
+import { FakeEventSource } from '../../test/eventSource';
+import { fakeApi, interfaceServer, json, problem } from '../../test/fakeApi';
+import { ChangeStreamConnection } from '../live/connection';
+import {
+  INTERFACE_CACHE_KEY,
+  INTERFACE_DEFAULTS,
+  applyPatch,
+  interfaceKeys,
+  normalizeSettings,
+  useInterfaceSettings,
+  useUpdateInterface,
+  type InterfaceSettings,
+} from './interfaceSettings';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function setup() {
+  const queryClient = createQueryClient({ retry: false });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const hook = renderHook(
+    () => ({ settings: useInterfaceSettings(), update: useUpdateInterface() }),
+    { wrapper },
+  );
+  return { ...hook, queryClient };
+}
+
+function cached(): InterfaceSettings | null {
+  const raw = window.localStorage.getItem(INTERFACE_CACHE_KEY);
+  return raw === null ? null : (JSON.parse(raw) as InterfaceSettings);
+}
+
+describe('normalizeSettings', () => {
+  it('reads a field that is not valid as its default and keeps the valid ones', () => {
+    const read = normalizeSettings({
+      density: 'huge',
+      fontScale: 'large',
+      hideNotNeeded: 'yes',
+      hideInPlanning: true,
+      doneGrouping: 3,
+      doneArchiveDays: 366,
+      railHover: null,
+      claudeUsage: 1,
+      foldedColumns: { b1: ['done', 'sideways'], b2: 'done' },
+      saved: true,
+    });
+    expect(read).toEqual({
+      ...INTERFACE_DEFAULTS,
+      fontScale: 'large',
+      hideInPlanning: true,
+      foldedColumns: { b1: ['done'] },
+      saved: true,
+    });
+  });
+
+  it('reads anything that is not an object as the defaults', () => {
+    for (const junk of [null, undefined, 7, 'text', []]) {
+      expect(normalizeSettings(junk)).toEqual(INTERFACE_DEFAULTS);
+    }
+  });
+
+  it('accepts the days from 0 to 365 and no others', () => {
+    for (const [days, expected] of [
+      [0, 0],
+      [365, 365],
+      [366, 0],
+      [-1, 0],
+      [1.5, 0],
+    ] as const) {
+      expect(normalizeSettings({ doneArchiveDays: days }).doneArchiveDays).toBe(expected);
+    }
+  });
+});
+
+describe('applyPatch', () => {
+  it('changes the named fields and replaces the lists of the named boards only', () => {
+    const base: InterfaceSettings = {
+      ...INTERFACE_DEFAULTS,
+      foldedColumns: { b1: ['done'], b2: ['blocked'] },
+    };
+    const next = applyPatch(base, { density: 'compact', foldedColumns: { b1: ['planned'] } });
+    expect(next.density).toBe('compact');
+    expect(next.foldedColumns).toEqual({ b1: ['planned'], b2: ['blocked'] });
+    expect(base.density).toBe('comfortable');
+  });
+});
+
+describe('useInterfaceSettings', () => {
+  it('reads the defaults while nothing answered and nothing is cached', () => {
+    fakeApi({ 'GET /api/v1/settings/interface': () => new Promise<Response>(() => undefined) });
+    const { result } = setup();
+    expect(result.current.settings).toEqual(INTERFACE_DEFAULTS);
+  });
+
+  it('shows the last answer at once and takes the new one when it arrives', async () => {
+    window.localStorage.setItem(
+      INTERFACE_CACHE_KEY,
+      JSON.stringify({ ...INTERFACE_DEFAULTS, density: 'compact', saved: true }),
+    );
+    fakeApi(interfaceServer({ density: 'comfortable', fontScale: 'large', saved: true }).routes);
+    const { result } = setup();
+    expect(result.current.settings.density).toBe('compact');
+    await waitFor(() => {
+      expect(result.current.settings.fontScale).toBe('large');
+    });
+    expect(result.current.settings.density).toBe('comfortable');
+    expect(cached()?.fontScale).toBe('large');
+  });
+
+  it('ignores a cache that is junk', () => {
+    window.localStorage.setItem(INTERFACE_CACHE_KEY, '{oops');
+    fakeApi({ 'GET /api/v1/settings/interface': () => new Promise<Response>(() => undefined) });
+    const { result } = setup();
+    expect(result.current.settings).toEqual(INTERFACE_DEFAULTS);
+  });
+});
+
+describe('useUpdateInterface', () => {
+  it('shows the patch at once, sends only the named fields and keeps the answer', async () => {
+    const server = interfaceServer();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const api = fakeApi(server.routes);
+    const patch = api.get('PATCH /api/v1/settings/interface');
+    api.set('PATCH /api/v1/settings/interface', async (request) => {
+      await gate;
+      return patch ? patch(request) : problem(500, 'none', 'none');
+    });
+    const { result } = setup();
+    await waitFor(() => {
+      expect(api.requests('GET /api/v1/settings/interface')).toHaveLength(1);
+    });
+    act(() => {
+      result.current.update({ density: 'compact' });
+    });
+    await waitFor(() => {
+      expect(result.current.settings.density).toBe('compact');
+    });
+    expect(server.patches).toEqual([]);
+    expect(cached()?.density).toBe('compact');
+    release();
+    await waitFor(() => {
+      expect(server.patches).toEqual([{ density: 'compact' }]);
+    });
+    await waitFor(() => {
+      expect(result.current.settings.saved).toBe(true);
+    });
+    expect(result.current.settings.density).toBe('compact');
+  });
+
+  it('puts back only the fields of the refused patch', async () => {
+    const server = interfaceServer();
+    const api = fakeApi(server.routes);
+    const accept = api.get('PATCH /api/v1/settings/interface');
+    api.set('PATCH /api/v1/settings/interface', async (request) => {
+      const body = (await request.clone().json()) as Record<string, unknown>;
+      if ('density' in body) return problem(422, 'settings-invalid', 'refused');
+      return accept ? accept(request) : problem(500, 'none', 'none');
+    });
+    const { result } = setup();
+    await waitFor(() => {
+      expect(api.requests('GET /api/v1/settings/interface')).toHaveLength(1);
+    });
+    act(() => {
+      result.current.update({ density: 'compact' });
+      result.current.update({ fontScale: 'large' });
+    });
+    await waitFor(() => {
+      expect(result.current.settings.density).toBe('comfortable');
+    });
+    await waitFor(() => {
+      expect(result.current.settings.fontScale).toBe('large');
+    });
+    expect(cached()?.density).toBe('comfortable');
+    expect(server.state().fontScale).toBe('large');
+  });
+
+  it('puts back a folded list of a board that had none', async () => {
+    const api = fakeApi({
+      'PATCH /api/v1/settings/interface': () => problem(422, 'settings-invalid', 'refused'),
+    });
+    const { result } = setup();
+    await waitFor(() => {
+      expect(api.requests('GET /api/v1/settings/interface')).toHaveLength(1);
+    });
+    act(() => {
+      result.current.update({ foldedColumns: { b1: ['blocked'] } });
+    });
+    await waitFor(() => {
+      expect(api.requests('PATCH /api/v1/settings/interface')).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(result.current.settings.foldedColumns).toEqual({});
+    });
+  });
+
+  it('sends the patches of a burst one after the other, in the order they were made', async () => {
+    const server = interfaceServer();
+    fakeApi(server.routes);
+    const { result } = setup();
+    act(() => {
+      result.current.update({ density: 'compact' });
+      result.current.update({ fontScale: 'small' });
+      result.current.update({ density: 'comfortable' });
+    });
+    await waitFor(() => {
+      expect(server.patches).toHaveLength(3);
+    });
+    expect(server.patches).toEqual([
+      { density: 'compact' },
+      { fontScale: 'small' },
+      { density: 'comfortable' },
+    ]);
+    await waitFor(() => {
+      expect(result.current.settings.density).toBe('comfortable');
+    });
+    expect(result.current.settings.fontScale).toBe('small');
+  });
+
+  it('calls onSuccess only after the daemon accepted the patch', async () => {
+    const server = interfaceServer();
+    fakeApi(server.routes);
+    const { result } = setup();
+    const done = vi.fn();
+    act(() => {
+      result.current.update({ density: 'compact' }, { onSuccess: done });
+    });
+    expect(done).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(done).toHaveBeenCalledOnce();
+    });
+    expect(server.state().density).toBe('compact');
+  });
+
+  it('does not call onSuccess for a refused patch', async () => {
+    fakeApi({ 'PATCH /api/v1/settings/interface': () => json(422, { code: 'settings-invalid' }) });
+    const { result } = setup();
+    const done = vi.fn();
+    act(() => {
+      result.current.update({ density: 'compact' }, { onSuccess: done });
+    });
+    await waitFor(() => {
+      expect(result.current.settings.density).toBe('comfortable');
+    });
+    expect(done).not.toHaveBeenCalled();
+  });
+});
+
+describe('the change feed', () => {
+  function connect(queryClient: QueryClient) {
+    const connection = new ChangeStreamConnection({
+      queryClient,
+      registry: liveRegistry,
+      onError: () => undefined,
+    });
+    connection.open();
+    return FakeEventSource.latest();
+  }
+
+  it('refreshes the settings when another window saved a setting', async () => {
+    const server = interfaceServer();
+    fakeApi(server.routes);
+    const { result, queryClient } = setup();
+    await waitFor(() => {
+      expect(queryClient.getQueryData(interfaceKeys.all)).toBeDefined();
+    });
+    expect(result.current.settings.density).toBe('comfortable');
+    const source = connect(queryClient);
+    server.saveElsewhere({ density: 'compact' });
+    act(() => {
+      source.emit(
+        'change',
+        {
+          seq: 5,
+          entity: 'setting',
+          entityId: '6e756c6c-7261-4469-7800-696661636500',
+          op: 'update',
+          at: 1,
+        },
+        '5',
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.settings.density).toBe('compact');
+    });
+    expect(result.current.settings.saved).toBe(true);
+  });
+});

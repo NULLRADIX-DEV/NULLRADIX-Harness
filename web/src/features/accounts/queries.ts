@@ -28,9 +28,9 @@ export const LOGIN_POLL_MS = 2_000;
 export function usageQuery() {
   return queryOptions({
     queryKey: [...accountKeys.all, 'usage'] as const,
-    queryFn: async () => unwrap(await api.GET('/api/v1/accounts/usage')).items,
+    queryFn: async () => unwrap(await api.GET('/api/v1/accounts/usage')),
     refetchInterval: (query) => {
-      const statuses = query.state.data ?? [];
+      const statuses = query.state.data?.items ?? [];
       if (statuses.some((status) => status.login?.state === 'running')) return LOGIN_POLL_MS;
       const transient = statuses.some((status) => {
         const reason = status.usage.reason;

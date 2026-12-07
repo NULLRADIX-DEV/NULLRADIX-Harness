@@ -1,8 +1,13 @@
-import { useEffect } from 'react';
-import { localSetting } from './localSetting';
+import { useCallback, useEffect } from 'react';
+import {
+  FONT_SCALES,
+  useInterfaceSettings,
+  useUpdateInterface,
+  type FontScale,
+} from './interfaceSettings';
 
-export const FONT_SCALES = ['small', 'default', 'large'] as const;
-export type FontScale = (typeof FONT_SCALES)[number];
+export { FONT_SCALES };
+export type { FontScale };
 
 export const FONT_SCALE_LABELS: Readonly<Record<FontScale, string>> = {
   small: 'Small',
@@ -10,15 +15,24 @@ export const FONT_SCALE_LABELS: Readonly<Record<FontScale, string>> = {
   large: 'Large',
 };
 
-export const fontScaleSetting = localSetting<FontScale>(
-  'nullradix-font-scale',
-  FONT_SCALES,
-  'default',
-);
+export function useFontScale(): FontScale {
+  return useInterfaceSettings().fontScale;
+}
+
+// Saves the font scale with the other interface settings of the installation.
+export function useSetFontScale(): (scale: FontScale) => void {
+  const update = useUpdateInterface();
+  return useCallback(
+    (fontScale) => {
+      update({ fontScale });
+    },
+    [update],
+  );
+}
 
 // Writes the choice to the root element, where variables.css scales the text sizes.
 export function useApplyFontScale(): void {
-  const scale = fontScaleSetting.use();
+  const scale = useFontScale();
   useEffect(() => {
     document.documentElement.dataset['fontScale'] = scale;
   }, [scale]);

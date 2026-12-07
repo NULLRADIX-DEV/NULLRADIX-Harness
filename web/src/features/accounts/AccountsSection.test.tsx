@@ -589,7 +589,7 @@ describe('AccountsSection', () => {
 describe('AccountsSection usage', () => {
   it('shows email, plan and both limit windows with their reset time', async () => {
     const { api } = accountsServer();
-    api.set('GET /api/v1/accounts/usage', () => json(200, { items: [status()] }));
+    api.set('GET /api/v1/accounts/usage', () => json(200, { enabled: true, items: [status()] }));
     renderApp('/settings#accounts');
     const max = await row('Max');
     const usage = within(await max.findByLabelText('Usage of Max'));
@@ -606,6 +606,7 @@ describe('AccountsSection usage', () => {
     const { api } = accountsServer();
     api.set('GET /api/v1/accounts/usage', () =>
       json(200, {
+        enabled: true,
         items: [
           noNumbers('no-login', {
             accountId: DEFAULT_ID,
@@ -627,7 +628,7 @@ describe('AccountsSection usage', () => {
 
   it('marks a window that reached the limit of the account', async () => {
     const { api } = accountsServer([defaultAccount(), account({ limitFiveHour: 40 })]);
-    api.set('GET /api/v1/accounts/usage', () => json(200, { items: [status()] }));
+    api.set('GET /api/v1/accounts/usage', () => json(200, { enabled: true, items: [status()] }));
     renderApp('/settings#accounts');
     const max = await row('Max');
     const usage = within(await max.findByLabelText('Usage of Max'));
@@ -648,7 +649,7 @@ function loginServer(initial: AccountStatus['login'] = null) {
   let login = initial;
   const server = accountsServer();
   server.api.set('GET /api/v1/accounts/usage', () =>
-    json(200, { items: [status({ login, loggedIn: login?.state === 'done' })] }),
+    json(200, { enabled: true, items: [status({ login, loggedIn: login?.state === 'done' })] }),
   );
   server.api.set(`POST /api/v1/accounts/${MAX_ID}/login`, () => {
     login = { state: 'running', startedAt: 1, url: null, output: '' };

@@ -12,6 +12,8 @@ use crate::{ApiError, ApiQuery, ApiState, Problem};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum UsageReasonDto {
+    /// The Claude usage is switched off in the interface settings.
+    Off,
     Disabled,
     NoLogin,
     TokenExpired,
@@ -22,6 +24,7 @@ pub enum UsageReasonDto {
 impl From<UsageReason> for UsageReasonDto {
     fn from(reason: UsageReason) -> Self {
         match reason {
+            UsageReason::Off => Self::Off,
             UsageReason::Disabled => Self::Disabled,
             UsageReason::NoLogin => Self::NoLogin,
             UsageReason::TokenExpired => Self::TokenExpired,
@@ -93,6 +96,8 @@ pub struct AccountStatusDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct AccountStatusList {
+    /// Whether the person turned the Claude usage on; while off nothing is read or asked.
+    pub enabled: bool,
     pub items: Vec<AccountStatusDto>,
 }
 
@@ -124,7 +129,7 @@ pub(crate) struct UsageQuery {
     tag = "accounts",
     params(UsageQuery),
     responses(
-        (status = 200, body = AccountStatusList),
+        (status = 200, description = "While the Claude usage is off, `enabled` is false and no login is read and Anthropic is not asked", body = AccountStatusList),
         (status = 401, body = Problem),
         (status = 422, body = Problem),
     )
@@ -134,7 +139,12 @@ pub(crate) async fn account_usage(
     ApiQuery(query): ApiQuery<UsageQuery>,
 ) -> Result<Json<AccountStatusList>, ApiError> {
     let accounts = state.accounts.list().await?;
-    let statuses = state.usage.status(&accounts, query.fresh).await;
+    let enabled = state.interface_settings.claude_usage().await?;
+    let statuses = if enabled {
+        state.usage.status(&accounts, query.fresh).await
+    } else {
+        state.usage.switched_off(&accounts)
+    };
     let items = statuses
         .into_iter()
         .zip(&accounts)
@@ -143,13 +153,16 @@ pub(crate) async fn account_usage(
             AccountStatusDto::new(status, account.slug().to_string(), login)
         })
         .collect();
-    Ok(Json(AccountStatusList { items }))
+    Ok(Json(AccountStatusList { enabled, items }))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use axum::body::Body;
     use axum::http::Request;
+    use nullradix_domain::InterfacePatch;
 
     use crate::tests::{TestApi, bearer, send, test_api};
 
@@ -161,11 +174,64 @@ mod tests {
         (status, json)
     }
 
+    /// Turns the Claude usage on in the interface settings, as the person does in the app.
+    async fn switch_on(api: &TestApi) {
+        api.interface_settings
+            .patch(&InterfacePatch {
+                claude_usage: Some(true),
+                ..InterfacePatch::default()
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn while_off_it_answers_off_and_reads_no_login_and_asks_nobody() {
+        let api = test_api().await;
+        let (status, json) = get(&api, "/api/v1/accounts/usage?fresh=true").await;
+        assert_eq!(status, 200);
+        assert_eq!(json["enabled"], false);
+        let items = json["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["slug"], "default");
+        assert_eq!(items[0]["loggedIn"], false);
+        assert_eq!(items[0]["email"], serde_json::Value::Null);
+        assert_eq!(items[0]["usage"]["available"], false);
+        assert_eq!(items[0]["usage"]["reason"], "off");
+        assert_eq!(api.claude.reads.load(Ordering::SeqCst), 0);
+        assert_eq!(api.claude.fetches.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn turning_it_off_again_stops_the_reading() {
+        let api = test_api().await;
+        switch_on(&api).await;
+        let (_, on) = get(&api, "/api/v1/accounts/usage?fresh=true").await;
+        assert_eq!(on["enabled"], true);
+        let reads = api.claude.reads.load(Ordering::SeqCst);
+        let fetches = api.claude.fetches.load(Ordering::SeqCst);
+        assert!(reads > 0 && fetches > 0);
+        api.interface_settings
+            .patch(&InterfacePatch {
+                claude_usage: Some(false),
+                ..InterfacePatch::default()
+            })
+            .await
+            .unwrap();
+        let (_, off) = get(&api, "/api/v1/accounts/usage?fresh=true").await;
+        assert_eq!(off["enabled"], false);
+        assert_eq!(off["items"][0]["usage"]["reason"], "off");
+        assert_eq!(api.claude.reads.load(Ordering::SeqCst), reads);
+        assert_eq!(api.claude.fetches.load(Ordering::SeqCst), fetches);
+    }
+
     #[tokio::test]
     async fn shows_the_login_and_the_limits_of_every_account() {
         let api = test_api().await;
+        switch_on(&api).await;
         let (status, json) = get(&api, "/api/v1/accounts/usage").await;
         assert_eq!(status, 200);
+        assert_eq!(json["enabled"], true);
         let items = json["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         let first = &items[0];
@@ -188,6 +254,7 @@ mod tests {
     #[tokio::test]
     async fn disabled_accounts_show_why_there_are_no_numbers() {
         let api = test_api().await;
+        switch_on(&api).await;
         let default = api.accounts.find("default").await.unwrap();
         api.accounts
             .update(
