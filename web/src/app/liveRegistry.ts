@@ -13,6 +13,7 @@ import { mergeLive } from '../features/merge/queries';
 import { reviewLive } from '../features/review/queries';
 import { runsLive } from '../features/runs/queries';
 import { searchLive } from '../features/search/queries';
+import { interfaceLive } from '../shared/lib/interfaceSettings';
 import { catalogLive } from '../shared/query/themeCatalog';
 import { themesLive } from '../shared/query/themes';
 import { customizationsLive } from '../features/customizations/queries';
@@ -51,6 +52,7 @@ export const liveRegistry = defineChangeRegistry(
   customizationsLive,
   snippetsLive,
   stepUpLive,
+  interfaceLive,
   backupsLive,
   pluginLive,
   memorySourcesLive,

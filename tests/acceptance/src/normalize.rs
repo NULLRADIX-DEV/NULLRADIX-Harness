@@ -143,20 +143,30 @@ impl Normalizer {
         text
     }
 
-    pub(crate) fn value(&mut self, value: &mut Value) {
+    pub(crate) fn value(&mut self, value: &mut Value) -> anyhow::Result<()> {
         match value {
             Value::String(text) => *text = self.text(text),
             Value::Array(items) => {
                 for item in items {
-                    self.value(item);
+                    self.value(item)?;
                 }
             }
-            Value::Object(fields) => self.object(fields),
+            Value::Object(fields) => self.object(fields)?,
             _ => {}
         }
+        Ok(())
     }
 
-    fn object(&mut self, fields: &mut Map<String, Value>) {
+    fn object(&mut self, fields: &mut Map<String, Value>) -> anyhow::Result<()> {
+        // a key may hold an id as well, such as the boards of the folded columns
+        let keyed = std::mem::take(fields);
+        for (key, field) in keyed {
+            let renamed = self.text(&key);
+            if fields.contains_key(&renamed) {
+                anyhow::bail!("the keys of an object both read `{renamed}` once normalized");
+            }
+            fields.insert(renamed, field);
+        }
         for (key, field) in fields.iter_mut() {
             let moment = key == "at" || key.ends_with("At") || key.ends_with("Until");
             if moment && field.is_number() {
@@ -170,9 +180,10 @@ impl Normalizer {
             } else if key == "version" && field.is_string() {
                 *field = Value::from("<VERSION>");
             } else {
-                self.value(field);
+                self.value(field)?;
             }
         }
+        Ok(())
     }
 }
 
@@ -207,6 +218,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_are_normalized_and_two_that_collide_fail_loudly() {
+        let home = std::env::temp_dir();
+        let mut normalizer = Normalizer::new(&[("HOME", &home)], &[]);
+        let id = "0190a0b0-0000-7000-8000-000000000001";
+        let mut value = json!({ id: [1], "plain": 2 });
+        normalizer.value(&mut value).unwrap();
+        assert_eq!(value, json!({ "<ID-1>": [1], "plain": 2 }));
+        let spelled = format!("{}/x", home.to_string_lossy().replace('\\', "/"));
+        let mut clash = json!({ spelled: 1, "<HOME>/x": 2 });
+        let error = normalizer.value(&mut clash).unwrap_err().to_string();
+        assert!(error.contains("<HOME>/x"), "{error}");
+    }
+
+    #[test]
     fn ids_keep_their_identity_and_volatile_fields_become_stable() {
         let home = std::env::temp_dir();
         let mut normalizer = Normalizer::new(
@@ -225,7 +250,7 @@ mod tests {
             "cwd": format!("{}/work", home.to_string_lossy().replace('\\', "/")),
             "code": "a".repeat(64),
         });
-        normalizer.value(&mut value);
+        normalizer.value(&mut value).unwrap();
         assert_eq!(
             value,
             json!({

@@ -14,9 +14,12 @@ test('the palette finds text the titles do not hold and leads to the search page
   });
   await daemon.api('POST', `${board}/notes`, { title: 'A quokka leaks memory', labels: [] });
   await page.goto('/inbox');
+  // the shortcut listens only once the shell is there
+  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 
   await page.keyboard.press('Control+K');
   const palette = page.getByRole('dialog', { name: 'Search and commands' });
+  await expect(palette).toBeVisible();
   const field = palette.getByRole('combobox');
   await field.fill('quokka');
 

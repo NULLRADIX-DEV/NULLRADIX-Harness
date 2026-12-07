@@ -34,12 +34,23 @@ test('a card is renamed and re-prioritised in place and the board goes compact a
   await page.reload();
   await expect(backlog.getByRole('button', { name: /Renamed in place/ })).toBeVisible();
   const density = page.getByRole('radiogroup', { name: 'Card density' });
+  // the density is kept on the daemon, so the reload waits for the save to be answered
+  const saved = () =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/settings/interface') &&
+        response.request().method() === 'PATCH',
+    );
+  const compactSaved = saved();
   await density.getByRole('radio', { name: 'Compact' }).click();
   await expect(page.locator('.db-columns')).toHaveAttribute('data-density', 'compact');
+  expect((await compactSaved).status()).toBe(200);
   await page.reload();
   await expect(page.locator('.db-columns')).toHaveAttribute('data-density', 'compact');
+  const comfortableSaved = saved();
   await density.getByRole('radio', { name: 'Comfortable' }).click();
   await expect(page.locator('.db-columns')).toHaveAttribute('data-density', 'comfortable');
+  expect((await comfortableSaved).status()).toBe(200);
 });
 
 test('a label is added from the card and is still a chip after a reload', async ({

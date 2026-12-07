@@ -411,6 +411,10 @@ static WHITESPACE: LazyLock<String> = LazyLock::new(|| {
         .collect()
 });
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one column per fact the card shows"
+)]
 struct CardColumns {
     id: Uuid,
     project_key: String,
@@ -424,6 +428,9 @@ struct CardColumns {
     has_plan: bool,
     has_handbook: bool,
     has_diagram: bool,
+    done_at: Option<i64>,
+    spec: Option<String>,
+    awaiting_merge: bool,
     version: i64,
 }
 
@@ -446,6 +453,9 @@ impl CardColumns {
             depends_on: lists.depends_on.remove(&self.id).unwrap_or_default(),
             steps: lists.progress.remove(&self.id).unwrap_or_default(),
             open_questions: lists.open_questions.remove(&self.id).unwrap_or_default(),
+            done_at: self.done_at.map(Timestamp::from_millis),
+            spec: self.spec,
+            awaiting_merge: self.awaiting_merge,
             version: Version::from_stored(self.version),
         })
     }
@@ -464,6 +474,12 @@ async fn card_columns(
                   trim(t.plan, ?2) <> '' AS "has_plan!: bool",
                   trim(t.handbook, ?2) <> '' AS "has_handbook!: bool",
                   trim(t.diagram, ?2) <> '' AS "has_diagram!: bool",
+                  t.done_at, t.spec,
+                  (t.status = 'done' AND EXISTS (
+                     SELECT 1 FROM worktree_tickets l JOIN worktrees w ON w.id = l.worktree_id
+                     WHERE l.ticket_id = t.id AND l.released_at IS NULL AND w.purpose = 'work'
+                       AND w.desired_state = 'present' AND w.actual_state <> 'removed'
+                  )) AS "awaiting_merge!: bool",
                   t.version
            FROM tickets t
            JOIN projects p ON p.id = t.project_id

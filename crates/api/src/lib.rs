@@ -26,6 +26,7 @@ mod hooks;
 mod host;
 mod images;
 mod inbox;
+mod interface_settings;
 mod known_values;
 mod limits;
 mod login;
@@ -86,6 +87,7 @@ use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::inbox::InboxService;
+use nullradix_app::interface_settings::InterfaceSettingsService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::notes::NoteService;
@@ -185,6 +187,10 @@ pub use host::AllowedHosts;
 pub use images::ImageDto;
 pub use inbox::{
     InboxCounts, InboxItemDto, InboxItemTypeDto, InboxKindDto, InboxList, InboxOrder, InboxRefDto,
+};
+pub use interface_settings::{
+    DensityDto, DoneGroupingDto, FontScaleDto, InterfaceSettingsDto, PatchInterfaceSettings,
+    RailHoverDto,
 };
 pub use known_values::{
     BoardKnownValues, BranchList, KnownKeys, KnownValues, ProjectKnownValues, TitledKeyDto,
@@ -352,6 +358,7 @@ pub struct ApiState {
     pub images: Arc<nullradix_app::images::ImageService>,
     pub catalog: Arc<CatalogService>,
     pub claude_theme: Arc<ClaudeThemeService>,
+    pub interface_settings: Arc<InterfaceSettingsService>,
     pub autostart: Arc<AutostartService>,
     pub plugin: Arc<PluginService>,
     pub backups: Arc<BackupService>,
@@ -408,6 +415,10 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
         .routes(routes!(
             claude_theme::claude_theme,
             claude_theme::set_claude_theme
+        ))
+        .routes(routes!(
+            interface_settings::interface_settings,
+            interface_settings::patch_interface_settings
         ))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
         .routes(routes!(plugin::plugin))
@@ -866,6 +877,9 @@ pub(crate) mod tests {
         pub(crate) index_requests: Arc<IndexRequestLog>,
         pub(crate) sessions: Arc<SessionService>,
         pub(crate) slots: Arc<crate::claude_theme::fake::Slots>,
+        pub(crate) interface_settings: Arc<InterfaceSettingsService>,
+        /// The fake Claude login and usage endpoint, with the calls it saw.
+        pub(crate) claude: Arc<FakeClaude>,
         pub(crate) plugin: Arc<crate::plugin::fake::Installer>,
         pub(crate) backups: Arc<BackupService>,
         pub(crate) backups_dir: tempfile::TempDir,
@@ -1016,8 +1030,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// A logged in account with a fixed answer from the usage endpoint.
-    struct FakeClaude;
+    /// A logged in account with a fixed answer from the usage endpoint; counts what it is asked.
+    #[derive(Default)]
+    pub(crate) struct FakeClaude {
+        /// Reads of the credentials.
+        pub(crate) reads: std::sync::atomic::AtomicUsize,
+        /// Calls to the usage endpoint.
+        pub(crate) fetches: std::sync::atomic::AtomicUsize,
+    }
 
     #[async_trait::async_trait]
     impl nullradix_app::usage::ClaudeLogins for FakeClaude {
@@ -1025,6 +1045,7 @@ pub(crate) mod tests {
             &self,
             _dir: Option<&nullradix_domain::ConfigDir>,
         ) -> nullradix_app::usage::LoginRead {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             nullradix_app::usage::LoginRead::Found(nullradix_app::usage::ClaudeLogin {
                 token: nullradix_app::secrets::SecretValue::new("sk-ant-oat01-api-test"),
                 expires_at: None,
@@ -1048,6 +1069,8 @@ pub(crate) mod tests {
             _token: &nullradix_app::secrets::SecretValue,
         ) -> Result<nullradix_app::usage::UsageReply, AppError> {
             use nullradix_app::usage::UsageWindow;
+            self.fetches
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(nullradix_app::usage::UsageReply {
                 status: 200,
                 five_hour: Some(UsageWindow {
@@ -1095,15 +1118,15 @@ pub(crate) mod tests {
         Arc::new(LoginService::new(
             Arc::new(IdleLogin),
             accounts.clone(),
-            Arc::new(FakeClaude),
+            Arc::new(FakeClaude::default()),
             Arc::new(SystemClock),
         ))
     }
 
-    fn test_usage() -> Arc<UsageService> {
+    fn test_usage(claude: &Arc<FakeClaude>) -> Arc<UsageService> {
         Arc::new(UsageService::new(
-            Arc::new(FakeClaude),
-            Arc::new(FakeClaude),
+            claude.clone(),
+            claude.clone(),
             Arc::new(SystemClock),
         ))
     }
@@ -1365,7 +1388,13 @@ pub(crate) mod tests {
             memory.clone(),
             dispatch_runs.files(),
         ));
-        let usage = test_usage();
+        let claude = Arc::new(FakeClaude::default());
+        let usage = test_usage(&claude);
+        let interface_settings = Arc::new(InterfaceSettingsService::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            signal.clone(),
+        ));
         let assembled = nullradix_app::dispatch::assemble::assemble(
             nullradix_app::dispatch::assemble::DispatcherDeps {
                 config: dispatcher_config.clone(),
@@ -1474,6 +1503,7 @@ pub(crate) mod tests {
                 Arc::new(SystemClock),
                 signal.clone(),
             )),
+            interface_settings: interface_settings.clone(),
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 crate::autostart::fake::Entry::default(),
             ))),
@@ -1524,6 +1554,8 @@ pub(crate) mod tests {
             index_requests,
             sessions,
             slots,
+            interface_settings,
+            claude,
             plugin,
             backups,
             backups_dir,

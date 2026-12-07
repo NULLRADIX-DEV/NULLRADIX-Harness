@@ -1,5 +1,10 @@
 import { vi } from 'vitest';
 import type { Confirmation } from '../shared/api/errors';
+import {
+  INTERFACE_DEFAULTS,
+  type InterfacePatch,
+  type InterfaceSettings,
+} from '../shared/lib/interfaceSettings';
 
 export type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -47,9 +52,38 @@ const defaults: Record<string, Handler> = {
   'GET /api/v1/search': () => json(200, { items: [], more: [] }),
 };
 
-// Routes by "METHOD /path"; unknown routes answer 404.
+// The interface settings as the daemon keeps them: a patch changes the fields it names.
+export function interfaceServer(seed: Partial<InterfaceSettings> = {}) {
+  let state: InterfaceSettings = { ...INTERFACE_DEFAULTS, ...seed };
+  const patches: InterfacePatch[] = [];
+  const routes: Record<string, Handler> = {
+    'GET /api/v1/settings/interface': () => json(200, state),
+    'PATCH /api/v1/settings/interface': async (request) => {
+      const body = (await request.json()) as InterfacePatch;
+      patches.push(body);
+      state = {
+        ...state,
+        ...body,
+        foldedColumns: { ...state.foldedColumns, ...body.foldedColumns },
+        saved: true,
+      };
+      return json(200, state);
+    },
+  };
+  return {
+    routes,
+    patches,
+    state: () => state,
+    // what another window saved: the next read shows it
+    saveElsewhere(change: Partial<InterfaceSettings>) {
+      state = { ...state, ...change, saved: true };
+    },
+  };
+}
+
+// Routes by "METHOD /path"; unknown routes answer 404. The interface settings start unsaved.
 export function fakeApi(handlers: Record<string, Handler> = {}) {
-  const routes = { ...defaults, ...handlers };
+  const routes = { ...defaults, ...interfaceServer().routes, ...handlers };
   const fetch = vi.fn((input: Request) => {
     const route = `${input.method} ${new URL(input.url).pathname}`;
     const handler = routes[route];

@@ -24,7 +24,7 @@ function windowOf(found: Window): UsageWindow | null {
 export function useHostUsage(active: boolean): UsageState {
   const statuses = useQuery({ ...usageQuery(), enabled: active });
   return useMemo(() => {
-    const first = statuses.data?.[0];
+    const first = statuses.data?.enabled ? statuses.data.items[0] : undefined;
     if (!first) return NO_USAGE;
     const { available, reason, fiveHour, sevenDay } = first.usage;
     return {

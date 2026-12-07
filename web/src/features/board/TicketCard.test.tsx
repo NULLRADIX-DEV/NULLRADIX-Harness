@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { cardOf, ticket } from '../../test/boardServer';
+import { renderWithQuery as render } from '../../test/renderWithQuery';
 import type { ActiveWork } from '../runs/activeWork';
 import type { Ticket } from '../tickets/queries';
 import { TicketCard } from './TicketCard';

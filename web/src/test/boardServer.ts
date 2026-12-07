@@ -104,6 +104,9 @@ export function cardOf(item: Ticket): TicketCard {
     stepsDone: item.stepsDone,
     stepsTotal: item.stepsTotal,
     openQuestions: item.openQuestions.map((question) => question.key),
+    doneAt: item.status === 'done' ? item.updatedAt : null,
+    spec: item.spec ?? null,
+    awaitingMerge: false,
   };
 }
 

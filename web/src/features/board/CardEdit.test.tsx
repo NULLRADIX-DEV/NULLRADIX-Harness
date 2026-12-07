@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boardServer, cardOf, entry, ticket } from '../../test/boardServer';
 import { problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { renderWithQuery as render } from '../../test/renderWithQuery';
 import type { Ticket } from '../tickets/queries';
 import { TicketCard } from './TicketCard';
 import { cardEdit } from './editStore';

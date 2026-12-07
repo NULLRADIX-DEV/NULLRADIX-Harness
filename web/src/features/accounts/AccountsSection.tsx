@@ -85,6 +85,7 @@ export const DATABASE_FAILED =
   'The database did not answer, so the stored tokens cannot be checked now. Try again in a moment; nothing needs to be reset.';
 
 export const REASONS = {
+  off: 'Claude usage is switched off, so no limits are read.',
   disabled: 'No limits are read while the account is disabled.',
   'no-login': 'Log in with Claude to see usage.',
   'token-expired': 'The login expired. Log in again with Claude Code.',
@@ -189,7 +190,8 @@ function LoginBox({
 }: {
   account: Account;
   login: LoginStatus | null | undefined;
-  loggedIn: boolean;
+  // null while the Claude usage is off: the login was not looked at
+  loggedIn: boolean | null;
 }) {
   const [code, setCode] = useState('');
   useUnsavedChanges(code !== '');
@@ -201,14 +203,14 @@ function LoginBox({
       <div className="account-login account-login-action">
         <Button
           type="button"
-          variant={loggedIn ? 'secondary' : 'primary'}
+          variant={loggedIn === false ? 'primary' : 'secondary'}
           disabled={start.isPending || !account.enabled}
           aria-label={`Log in ${account.name} with Claude`}
           onClick={() => {
             start.mutate({ id: account.id });
           }}
         >
-          {loggedIn ? 'Log in again' : 'Log in with Claude'}
+          {loggedIn === true ? 'Log in again' : 'Log in with Claude'}
         </Button>
         <FormError message={problemMessage(start.error, MESSAGES, 'Could not start the login.')} />
       </div>
@@ -298,6 +300,19 @@ function LoginBox({
   );
 }
 
+function loginTone(status: AccountStatus): string {
+  if (status.login?.state === 'running') return 'waiting';
+  if (typeof status.loggedIn !== 'boolean') return 'unchecked';
+  return status.loggedIn ? 'connected' : 'disconnected';
+}
+
+// A login nobody looked at is no missing login: the usage switch keeps the files unread.
+function loginText(status: AccountStatus): string {
+  if (status.login?.state === 'running') return 'login in progress';
+  if (typeof status.loggedIn !== 'boolean') return 'login not checked while Claude usage is off';
+  return status.loggedIn ? 'logged in' : 'not logged in';
+}
+
 // Login, plan and limits of an account; without numbers the reason says why.
 function UsageLine({ account, status }: { account: Account; status: AccountStatus | undefined }) {
   if (!status) return <p className="account-usage-note muted">Usage unavailable</p>;
@@ -309,15 +324,7 @@ function UsageLine({ account, status }: { account: Account; status: AccountStatu
         {status.email && <span className="account-email muted">{status.email}</span>}
         {usage.plan && <Badge>{usage.plan}</Badge>}
         {account.enabled && (
-          <span
-            className={`account-login-state ${status.login?.state === 'running' ? 'waiting' : status.loggedIn ? 'connected' : 'disconnected'}`}
-          >
-            {status.login?.state === 'running'
-              ? 'login in progress'
-              : status.loggedIn
-                ? 'logged in'
-                : 'not logged in'}
-          </span>
+          <span className={`account-login-state ${loginTone(status)}`}>{loginText(status)}</span>
         )}
       </div>
       {reason === null && account.enabled ? (
@@ -892,7 +899,7 @@ function AccountRow({
         />
       </div>
       <div className="account-tools">
-        <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? false} />
+        <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? null} />
         <div className="account-actions">
           {paused && (
             <Button
@@ -964,7 +971,7 @@ function AccountList() {
           key={account.id}
           account={account}
           accountsDir={data.accountsDir}
-          status={usage?.find((entry) => entry.accountId === account.id)}
+          status={usage?.items.find((entry) => entry.accountId === account.id)}
         />
       ))}
     </ul>

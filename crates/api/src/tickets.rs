@@ -286,6 +286,12 @@ pub struct CardDto {
     pub steps_total: u32,
     /// Keys of the open questions about the ticket.
     pub open_questions: Vec<String>,
+    /// When the ticket last entered done, in Unix milliseconds; null while it is not done.
+    pub done_at: Option<i64>,
+    /// The spec the ticket belongs to; null when none.
+    pub spec: Option<String>,
+    /// Done, and a work worktree of the ticket is still live.
+    pub awaiting_merge: bool,
 }
 
 impl From<CardView> for CardDto {
@@ -320,6 +326,9 @@ impl From<CardView> for CardDto {
                 .iter()
                 .map(|question| question.key.to_string())
                 .collect(),
+            done_at: card.done_at.map(nullradix_domain::Timestamp::as_millis),
+            spec: card.spec,
+            awaiting_merge: card.awaiting_merge,
         }
     }
 }
@@ -1980,6 +1989,74 @@ mod tests {
             (status.as_u16(), problem["code"].as_str()),
             (422, Some("value-too-long"))
         );
+    }
+
+    #[tokio::test]
+    async fn a_card_carries_its_done_time_its_spec_and_no_merge_wait_without_a_worktree() {
+        let api = test_api().await;
+        let project = api.projects.create("ARC", "Arches").await.unwrap();
+        let board = api
+            .boards
+            .create(project.id(), "Main", &api.person)
+            .await
+            .unwrap()
+            .board;
+        let path = format!(
+            "/api/v1/projects/{}/boards/{}/tickets",
+            project.id().as_uuid(),
+            board.id().as_uuid()
+        );
+        let call = |request: axum::http::request::Builder, body: serde_json::Value| {
+            bearer(request, &api.token)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let body = json!({ "title": "Specced", "spec": "search" });
+        let (status, _, _) = send(&api.router, call(Request::post(path.as_str()), body)).await;
+        assert_eq!(status, 201);
+        let (_, _, _) = send(
+            &api.router,
+            call(Request::post(path.as_str()), json!({ "title": "Plain" })),
+        )
+        .await;
+        let cards = || async {
+            let request = bearer(
+                Request::get(format!("/api/v1/cards?boardId={}", board.id().as_uuid())),
+                &api.token,
+            )
+            .body(Body::empty())
+            .unwrap();
+            let (status, _, json) = send(&api.router, request).await;
+            assert_eq!(status, 200, "{json}");
+            json["items"].as_array().unwrap().clone()
+        };
+        let by_key = |items: &[serde_json::Value], key: &str| {
+            items
+                .iter()
+                .find(|card| card["key"] == key)
+                .unwrap()
+                .clone()
+        };
+        let open = by_key(&cards().await, "ARC-0001");
+        assert_eq!(
+            (&open["doneAt"], &open["spec"], &open["awaitingMerge"]),
+            (&json!(null), &json!("search"), &json!(false))
+        );
+        let plain = by_key(&cards().await, "ARC-0002");
+        assert_eq!(plain["spec"], json!(null));
+
+        let moved = json!({ "status": "done", "acceptance": "Works", "version": 1 });
+        let (status, _, _) = send(
+            &api.router,
+            call(Request::patch("/api/v1/tickets/arc-1"), moved),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let done = by_key(&cards().await, "ARC-0001");
+        assert!(done["doneAt"].as_i64().unwrap() > 1_700_000_000_000);
+        assert_eq!(done["awaitingMerge"], false);
+        assert_eq!(by_key(&cards().await, "ARC-0002")["doneAt"], json!(null));
     }
 
     #[tokio::test]

@@ -17,7 +17,11 @@ const PAGES: readonly (readonly [string, (page: Page) => Locator])[] = [
   [
     'accounts',
     (page) =>
-      page.getByRole('listitem', { name: 'Work' }).getByText('not logged in', { exact: true }),
+      page
+        .getByRole('listitem', { name: 'Work' })
+        .getByText('login not checked while Claude usage is off', {
+          exact: true,
+        }),
   ],
   ['customizations', (page) => page.getByText('Nothing is customized yet.')],
   ['security', (page) => page.getByText(/Not confirmed|Confirmed until/)],

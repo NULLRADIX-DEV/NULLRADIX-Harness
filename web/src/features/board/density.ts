@@ -1,20 +1,30 @@
-import { localSetting } from '../../shared/lib/localSetting';
+import { useCallback } from 'react';
+import {
+  DENSITIES,
+  useInterfaceSettings,
+  useUpdateInterface,
+  type Density,
+} from '../../shared/lib/interfaceSettings';
 
-export const DENSITIES = ['comfortable', 'compact'] as const;
-export type Density = (typeof DENSITIES)[number];
+export { DENSITIES };
+export type { Density };
 
 export const DENSITY_LABELS: Readonly<Record<Density, string>> = {
   comfortable: 'Comfortable',
   compact: 'Compact',
 };
 
-// Kept per viewer in this browser until user settings live on the server.
-export const densitySetting = localSetting<Density>('nullradix-density', DENSITIES, 'comfortable');
-
-export function toggleDensity() {
-  densitySetting.set(densitySetting.get() === 'compact' ? 'comfortable' : 'compact');
+export function useDensity(): Density {
+  return useInterfaceSettings().density;
 }
 
-export function useDensity(): Density {
-  return densitySetting.use();
+// Saves the density with the other interface settings of the installation.
+export function useSetDensity(): (density: Density) => void {
+  const update = useUpdateInterface();
+  return useCallback(
+    (density) => {
+      update({ density });
+    },
+    [update],
+  );
 }

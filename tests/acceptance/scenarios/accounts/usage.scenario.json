@@ -1,6 +1,15 @@
 {
   "title": "Accounts without a Claude login or switched off show why they have no limits",
   "steps": [
+    {
+      "name": "the person turns the usage on",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "claudeUsage": true },
+        "auth": "session"
+      }
+    },
     { "name": "usage in the CLI", "cli": { "args": ["account", "usage"] } },
     { "name": "usage over HTTP", "http": { "method": "GET", "path": "/api/v1/accounts/usage" } },
     { "name": "add an account", "cli": { "args": ["account", "add", "Max"] } },

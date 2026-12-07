@@ -4,6 +4,7 @@ import { SessionRequired } from '../features/session/SessionRequired';
 import { SnippetsStylesheet } from '../features/snippets/SnippetsStylesheet';
 import { recheckSession, sessionQuery } from '../features/session/queries';
 import { ChangeStream } from '../shared/live/ChangeStream';
+import { InterfaceSync } from './InterfaceSync';
 import { AppLayout } from './layout/AppLayout';
 import { liveRegistry } from './liveRegistry';
 
@@ -20,6 +21,7 @@ export function AppShell() {
       onError={() => void recheckSession(queryClient)}
     >
       <>
+        <InterfaceSync />
         <SnippetsStylesheet />
         <GlobalShortcuts />
         <AppLayout />

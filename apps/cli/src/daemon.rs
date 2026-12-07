@@ -448,6 +448,13 @@ async fn serve(
         images: start_images(config, &store),
         catalog,
         claude_theme,
+        interface_settings: Arc::new(
+            nullradix_app::interface_settings::InterfaceSettingsService::new(
+                Arc::new(store.clone()),
+                Arc::new(SystemClock),
+                signal.clone(),
+            ),
+        ),
         autostart,
         plugin,
         customizations,

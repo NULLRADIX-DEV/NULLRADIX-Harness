@@ -2031,6 +2031,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/interface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["interface_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_interface_settings"];
+        trace?: never;
+    };
     "/api/v1/settings/step-up": {
         parameters: {
             query?: never;
@@ -2820,12 +2836,15 @@ export interface components {
             email?: string | null;
             /** @description The folder Claude Code uses for the account. */
             folder: string;
-            loggedIn: boolean;
+            /** @description Null while the Claude usage is off: the login was not looked at. */
+            loggedIn?: boolean | null;
             login?: components["schemas"]["LoginDto"] | null;
             slug: string;
             usage: components["schemas"]["UsageDto"];
         };
         AccountStatusList: {
+            /** @description Whether the usage is on; while off this route reads no login and asks Anthropic nothing. */
+            enabled: boolean;
             items: components["schemas"]["AccountStatusDto"][];
         };
         /** @enum {string} */
@@ -3061,9 +3080,16 @@ export interface components {
         /** @description What a board card shows of a ticket; the ticket itself loads when it opens. */
         CardDto: {
             assignee?: string | null;
+            /** @description Done, and a work worktree of the ticket is still live. */
+            awaitingMerge: boolean;
             blockedReason?: string | null;
             column: components["schemas"]["ColumnDto"];
             dependsOpen: string[];
+            /**
+             * Format: int64
+             * @description When the ticket last entered done, in Unix milliseconds; null while it is not done.
+             */
+            doneAt?: number | null;
             /** @description Human key such as `ARC-0007`. */
             key: string;
             labels: string[];
@@ -3076,6 +3102,8 @@ export interface components {
             /** @description Keys of the open questions about the ticket. */
             openQuestions: string[];
             priority: components["schemas"]["PriorityDto"];
+            /** @description The spec the ticket belongs to; null when none. */
+            spec?: string | null;
             status: components["schemas"]["TicketStatusDto"];
             /** Format: int32 */
             stepsDone: number;
@@ -3813,6 +3841,8 @@ export interface components {
             count: number;
             tool: string;
         };
+        /** @enum {string} */
+        DensityDto: "comfortable" | "compact";
         DependencyGraphDto: {
             /** @description Open tickets of the longest chain, from the first dependency to the end. */
             criticalPath: string[];
@@ -4024,6 +4054,8 @@ export interface components {
          * @enum {string}
          */
         DisplayStateDto: "idle" | "running" | "waiting" | "ended" | "stale";
+        /** @enum {string} */
+        DoneGroupingDto: "time" | "spec";
         DropNote: {
             /** @description Why nothing comes of it; required. */
             reason?: string;
@@ -4139,6 +4171,8 @@ export interface components {
             readyToMerge: boolean;
             ticket: components["schemas"]["TicketDto"];
         };
+        /** @enum {string} */
+        FontScaleDto: "small" | "default" | "large";
         /** @description The edge `to` depends on `from`. */
         GraphEdgeDto: {
             from: string;
@@ -4342,6 +4376,28 @@ export interface components {
             profile: string;
             /** Format: int64 */
             runs: number;
+        };
+        /** @description Every interface setting, with defaults filled in. */
+        InterfaceSettingsDto: {
+            /** @description Whether the usage route may read the Claude login and ask Anthropic; not the dispatcher. */
+            claudeUsage: boolean;
+            density: components["schemas"]["DensityDto"];
+            /**
+             * Format: int32
+             * @description Days after which a done card is archived; 0 never archives.
+             */
+            doneArchiveDays: number;
+            doneGrouping: components["schemas"]["DoneGroupingDto"];
+            /** @description Folded columns of the boards that saved a choice; the others fold `done` and `not-needed`. */
+            foldedColumns: {
+                [key: string]: components["schemas"]["ColumnDto"][];
+            };
+            fontScale: components["schemas"]["FontScaleDto"];
+            hideInPlanning: boolean;
+            hideNotNeeded: boolean;
+            railHover: components["schemas"]["RailHoverDto"];
+            /** @description False while nothing was ever saved. */
+            saved: boolean;
         };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
@@ -4863,6 +4919,26 @@ export interface components {
             research?: string[];
             started: string[];
         };
+        /** @description The fields to change; the others stay as they are. */
+        PatchInterfaceSettings: {
+            /** @description Turning it on needs the person in the app. */
+            claudeUsage?: boolean | null;
+            density?: components["schemas"]["DensityDto"] | null;
+            /**
+             * Format: int64
+             * @description 0 to 365; 0 never archives.
+             */
+            doneArchiveDays?: number | null;
+            doneGrouping?: components["schemas"]["DoneGroupingDto"] | null;
+            /** @description The boards named here replace their folded columns; the others stay. */
+            foldedColumns?: {
+                [key: string]: components["schemas"]["ColumnDto"][];
+            } | null;
+            fontScale?: components["schemas"]["FontScaleDto"] | null;
+            hideInPlanning?: boolean | null;
+            hideNotNeeded?: boolean | null;
+            railHover?: components["schemas"]["RailHoverDto"] | null;
+        };
         /** @description One change of a suggestion. */
         PatchOpDto: {
             /** @description The value the suggestion was worked out on. */
@@ -5207,6 +5283,8 @@ export interface components {
             /** @description The ticket owning the worktree. */
             ticket?: string | null;
         };
+        /** @enum {string} */
+        RailHoverDto: "liquid" | "icons";
         RebaseCustomization: {
             /** Format: int64 */
             version: number;
@@ -6640,7 +6718,7 @@ export interface components {
             sevenDay?: components["schemas"]["UsageWindowDto"] | null;
         };
         /** @enum {string} */
-        UsageReasonDto: "disabled" | "no-login" | "token-expired" | "request-failed" | "rate-limited";
+        UsageReasonDto: "off" | "disabled" | "no-login" | "token-expired" | "request-failed" | "rate-limited";
         /** @description How much of a limit window is used. */
         UsageWindowDto: {
             /** Format: int64 */
@@ -6848,6 +6926,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description While the Claude usage is off, `enabled` is false, `loggedIn` is null, and this route reads no login and asks Anthropic nothing */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14899,6 +14978,83 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    interface_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterfaceSettingsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_interface_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchInterfaceSettings"];
+            };
+        };
+        responses: {
+            /** @description The whole saved state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterfaceSettingsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent; `claude-usage-needs-person` for a token turning the usage on */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `settings-invalid`: a field is null, out of range or names a board that does not exist */
             422: {
                 headers: {
                     [name: string]: unknown;

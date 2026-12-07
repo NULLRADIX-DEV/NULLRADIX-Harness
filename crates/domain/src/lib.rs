@@ -26,6 +26,7 @@ mod hook;
 mod id;
 mod image;
 mod inbox;
+mod interface_settings;
 mod memory;
 mod memory_source;
 mod memory_summary;
@@ -161,6 +162,10 @@ pub use image::{
 pub use inbox::{
     INBOX_DETAIL_MAX, INBOX_ORDER_MAX, INBOX_TITLE_MAX, InboxCounts, InboxError, InboxItem,
     InboxKind, InboxRef, SETUP_REASON, apply_order, clip, compare, note_text, order,
+};
+pub use interface_settings::{
+    DONE_ARCHIVE_DAYS_MAX, Density, DoneGrouping, FOLDED_BY_DEFAULT, FOLDED_COLUMNS_MAX, FontScale,
+    InterfacePatch, InterfaceSettings, RailHover, folded_fit,
 };
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,

@@ -105,7 +105,7 @@ const routes = {
       version: 1,
     }),
   'GET /api/v1/accounts': () => json(200, { items: [account], accountsDir: '/data/accounts' }),
-  'GET /api/v1/accounts/usage': () => json(200, { items: [status] }),
+  'GET /api/v1/accounts/usage': () => json(200, { enabled: true, items: [status] }),
   'GET /api/v1/projects': () => json(200, { items: [project] }),
   'GET /api/v1/customizations': () => json(200, { items: [customization] }),
   'GET /api/v1/snippets': () => json(200, { items: [snippet] }),

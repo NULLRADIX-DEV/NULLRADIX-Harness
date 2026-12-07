@@ -1,0 +1,152 @@
+{
+  "title": "The interface settings start unsaved, patch field by field and keep the Claude usage off until the person turns it on",
+  "steps": [
+    {
+      "name": "nothing is saved yet",
+      "http": { "method": "GET", "path": "/api/v1/settings/interface" }
+    },
+    {
+      "name": "an empty patch saves nothing",
+      "http": { "method": "PATCH", "path": "/api/v1/settings/interface", "body": {} }
+    },
+    {
+      "name": "usage is off and asks nobody",
+      "http": { "method": "GET", "path": "/api/v1/accounts/usage?fresh=true" }
+    },
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "board": "json.id" }
+    },
+    {
+      "name": "a patch changes only its fields",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "density": "compact", "doneArchiveDays": 14 }
+      }
+    },
+    {
+      "name": "folded columns of a board",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "foldedColumns": { "{{board}}": ["blocked", "done"] } }
+      }
+    },
+    {
+      "name": "the choice is read back",
+      "http": { "method": "GET", "path": "/api/v1/settings/interface" }
+    },
+    {
+      "name": "a board that does not exist is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "foldedColumns": { "00000000-0000-7000-8000-000000000063": ["done"] } }
+      }
+    },
+    {
+      "name": "a null is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "density": null }
+      }
+    },
+    {
+      "name": "a value out of range is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "doneArchiveDays": 366 }
+      }
+    },
+    {
+      "name": "a field nobody knows is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "theme": "dark" }
+      }
+    },
+    {
+      "name": "a token cannot turn the usage on",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "claudeUsage": true }
+      }
+    },
+    {
+      "name": "an agent cannot change anything",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "density": "comfortable" },
+        "headers": { "X-Nullradix-Run": "run-1" }
+      }
+    },
+    {
+      "name": "the person turns the usage on",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "claudeUsage": true },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "usage is on and reads the login",
+      "http": { "method": "GET", "path": "/api/v1/accounts/usage?fresh=true" }
+    },
+    {
+      "name": "a token may turn it off",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "claudeUsage": false }
+      }
+    },
+    {
+      "name": "the card of a done ticket carries its done time",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": {
+          "title": "Ship it",
+          "spec": "interface",
+          "acceptance": "It ships",
+          "status": "done"
+        }
+      }
+    },
+    {
+      "name": "cards show done time, spec and merge wait",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/cards?boardId={{board}}",
+        "keep": [
+          "items.0.key",
+          "items.0.status",
+          "items.0.doneAt",
+          "items.0.spec",
+          "items.0.awaitingMerge"
+        ]
+      }
+    }
+  ]
+}

@@ -24,6 +24,7 @@ mod favorites;
 mod hooks;
 mod images;
 mod inbox;
+mod interface_settings;
 mod known_values;
 mod memory;
 mod memory_sources;
