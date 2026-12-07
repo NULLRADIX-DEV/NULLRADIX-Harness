@@ -26,7 +26,7 @@ export function fakeHost(overrides: Partial<ThemeHost> = {}): ThemeHost {
       sevenDay: null,
     },
     settings: {
-      values: { theme: 'dark' },
+      values: { theme: 'dark', density: 'comfortable', claudeUsage: false },
       loading: false,
       update: vi.fn(() => Promise.resolve()),
     },

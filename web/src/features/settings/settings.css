@@ -793,3 +793,25 @@
     outline: 2px solid Highlight;
   }
 }
+
+/* The warning and the agreement above the usage switch */
+.usage-warning {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.usage-warning .alert {
+  align-self: stretch;
+}
+
+.usage-warning .alert-text p {
+  margin: 0 0 var(--space-2);
+}
+
+.usage-warning .alert-text ul {
+  margin: 0;
+  padding-left: var(--space-5);
+}

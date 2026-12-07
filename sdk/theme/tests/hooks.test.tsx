@@ -77,6 +77,23 @@ describe('SDK hooks', () => {
     expect(host.settings.update).toHaveBeenCalledWith({ theme: 'light' });
   });
 
+  it('useSettings reads and changes the density and the usage switch', () => {
+    const host = fakeHost();
+    function Settings() {
+      const settings = useSettings();
+      const density = settings.values?.density;
+      const usage = settings.values?.claudeUsage;
+      return (
+        <button
+          onClick={() => void settings.update({ density: 'compact', claudeUsage: false })}
+        >{`${String(density)}|${String(usage)}`}</button>
+      );
+    }
+    renderWithHost(host, <Settings />);
+    fireEvent.click(screen.getByRole('button', { name: 'comfortable|false' }));
+    expect(host.settings.update).toHaveBeenCalledWith({ density: 'compact', claudeUsage: false });
+  });
+
   it('useColorScheme returns the color scheme', () => {
     function Scheme() {
       const scheme = useColorScheme();

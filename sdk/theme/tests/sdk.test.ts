@@ -22,8 +22,8 @@ describe('SDK_VERSION', () => {
     expect(SDK_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it('is 2.0.0 (breaking: string board ids, user settings reduced to the theme)', () => {
-    expect(SDK_VERSION).toBe('2.0.0');
+  it('is 2.1.0 (additive: the settings gain density and claudeUsage)', () => {
+    expect(SDK_VERSION).toBe('2.1.0');
   });
 
   it('matches the version in package.json', () => {

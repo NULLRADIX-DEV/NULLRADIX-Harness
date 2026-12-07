@@ -3,6 +3,22 @@ export const GENERAL_LABEL = {
   autostart: 'Start NULLRADIX when I log in',
 } as const;
 
+// Texts of the interface settings: shown there and found by the filter.
+export const INTERFACE_LABEL = {
+  density: 'Density',
+  fontScale: 'Font size',
+  hideNotNeeded: 'Hide the Not needed column',
+  hideInPlanning: 'Hide the In planning column',
+  archive: 'Archive done tickets',
+  railHover: 'Collapsed sidebar under the pointer',
+} as const;
+
+// Texts of the usage settings: shown there and found by the filter.
+export const USAGE_LABEL = {
+  switch: 'Read Claude usage limits',
+  understood: 'Understood',
+} as const;
+
 // Texts of the Claude plugin settings: shown there and found by the filter.
 export const PLUGIN_LABEL = {
   install: 'Install plugin',

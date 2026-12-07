@@ -49,6 +49,10 @@ export interface UsageState {
 /** User settings a theme may read and change; a theme can switch only to a built-in theme */
 export interface ThemeSettings {
   theme: string;
+  /** Card density of the board */
+  density: 'comfortable' | 'compact';
+  /** Reads the Claude usage limits; a theme can turn it off but not on */
+  claudeUsage: boolean;
 }
 
 /** User settings; `values` is null while they load */

@@ -234,7 +234,10 @@ export function useUpdateInterface() {
     },
   });
   return useCallback(
-    (patch: InterfacePatch, options?: { onSuccess?: () => void }) => {
+    (
+      patch: InterfacePatch,
+      options?: { onSuccess?: () => void; onError?: (error: Error) => void },
+    ) => {
       // on screen before anything else, so the next patch of a burst builds on this one
       void queryClient.cancelQueries({ queryKey: interfaceKeys.all }, { revert: false });
       const before =
