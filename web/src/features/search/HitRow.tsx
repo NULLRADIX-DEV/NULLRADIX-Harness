@@ -4,16 +4,9 @@ import { Badge } from '../../shared/ui/Badge';
 import { STATUS_LABELS } from './filter';
 import { FIELD_LABELS } from './messages';
 import type { SearchHit } from './queries';
-import { openTarget } from './target';
+import { hitName, openTarget } from './target';
 
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-// What names a hit: the key of a ticket or question, the number of a note.
-function hitName(hit: SearchHit): string {
-  if (hit.kind === 'note')
-    return hit.number === null || hit.number === undefined ? '' : `#${String(hit.number)}`;
-  return hit.key ?? '';
-}
 
 // One hit: name, title and status, the text it was found in with its marks, and where it lives.
 export function HitRow({

@@ -13,6 +13,13 @@ import type { SearchHit } from './queries';
 export type OpenTarget =
   { kind: 'go'; to: string; state?: BoardVisit } | { kind: 'run'; runId: string };
 
+// What names a hit: the key of a ticket or question, the number of a note.
+export function hitName(hit: SearchHit): string {
+  if (hit.kind === 'note')
+    return hit.number === null || hit.number === undefined ? '' : `#${String(hit.number)}`;
+  return hit.key ?? '';
+}
+
 // A ticket opens on its board, a comment hit on that comment; questions and notes open as links do.
 export function openTarget(hit: SearchHit): OpenTarget | null {
   if (hit.kind === 'run') return { kind: 'run', runId: hit.id };

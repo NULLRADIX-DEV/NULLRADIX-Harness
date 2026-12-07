@@ -11,8 +11,10 @@ import {
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router';
+import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import type { Range } from '../../shared/lib/fuzzy';
+import { Snippet, snippetParts } from '../../shared/lib/snippet';
 import { queryWords } from '../../shared/lib/words';
 import { Badge } from '../../shared/ui/Badge';
 import { FormError } from '../../shared/ui/FormError';
@@ -20,20 +22,24 @@ import { SearchIcon } from '../../shared/ui/icons';
 import { Dialog } from '../../shared/ui/Dialog';
 import { boardsQuery, type Board } from '../boards/queries';
 import { dispatcherStatusQuery, useDispatcherCommands } from '../dispatcher/statusQueries';
+import { NO_SCOPE, searchQuery } from '../search/queries';
 import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
 import { cardsQuery, ticketQuery, type TicketCard } from '../tickets/queries';
 import {
   GROUP_TITLES,
   actionEntries,
   boardEntries,
+  everywhereEntry,
   pageEntries,
   searchEntries,
   settingsEntries,
   SCOPE_GROUPS,
+  textEntries,
   thisTicketEntries,
   ticketEntries,
   type EntryMarks,
   type PaletteEntry,
+  type PaletteHits,
   type PaletteScope,
 } from './entries';
 import { loadRecents, recentEntries } from './recents';
@@ -73,6 +79,17 @@ function useTicketSearch(boards: readonly Board[], enabled: boolean): TicketSear
 }
 
 const NO_BOARDS: readonly Board[] = [];
+
+// The text of tickets, questions and notes is asked of the daemon from two characters on.
+export const TEXT_MIN_CHARS = 2;
+export const TEXT_DELAY_MS = 250;
+const TEXT_LIMIT = 5;
+const TEXT_KINDS = ['ticket', 'question', 'note'] as const;
+
+// A refusal of the words (too many, control characters) is the search page's to explain.
+function isFailure(error: unknown): boolean {
+  return error !== null && !(error instanceof ApiProblemError && error.status < 500);
+}
 
 function markRanges(text: string, ranges: readonly Range[]) {
   const parts: ReactNode[] = [];
@@ -189,11 +206,44 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     ],
     [own, recents, words.length, scope, boardList, status.data, searching, tickets.entries],
   );
-  const groups = useMemo(() => {
+  const ranked = useMemo(() => {
     const allowed = scope === null ? null : SCOPE_GROUPS[scope];
     const scoped = allowed ? entries.filter((entry) => allowed.includes(entry.group)) : entries;
     return searchEntries(scoped, words);
   }, [entries, scope, words]);
+
+  // the daemon's text search: only for the words as typed, so an answer to older words never shows
+  const typed = query.trim();
+  const wanted = scope === null && typed.length >= TEXT_MIN_CHARS ? typed : '';
+  const settledText = useSettled(wanted, TEXT_DELAY_MS);
+  const asked = wanted !== '' && settledText === wanted ? wanted : '';
+  const text = useQuery({
+    ...searchQuery({ ...NO_SCOPE, q: asked, kinds: TEXT_KINDS, limit: TEXT_LIMIT }),
+    enabled: asked !== '',
+  });
+  const found = asked === '' ? undefined : text.data?.items;
+  const textFailed = asked !== '' && isFailure(text.error);
+  const groups = useMemo(() => {
+    const shown = new Set(
+      ranked
+        .find((group) => group.group === 'tickets')
+        ?.entries.flatMap((entry) => (entry.ticketKey === undefined ? [] : [entry.ticketKey])),
+    );
+    const extra: PaletteHits[] = [];
+    const hitEntries = textEntries(found ?? [], shown);
+    if (hitEntries.length > 0) {
+      extra.push({ group: 'text', entries: hitEntries, marks: [], more: false });
+    }
+    if (asked !== '') {
+      extra.push({
+        group: 'everywhere',
+        entries: [everywhereEntry(asked)],
+        marks: [],
+        more: false,
+      });
+    }
+    return [...ranked, ...extra];
+  }, [ranked, found, asked]);
   const hits = groups.flatMap((group) => group.entries);
   const marks = useMemo(() => {
     const byId = new Map<string, EntryMarks>();
@@ -225,7 +275,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     if (target.kind === 'go') {
       // closed first: a guard of the page left may ask before the address changes
       onClose();
-      void navigate(target.to);
+      void navigate(target.to, target.state ? { state: target.state } : undefined);
       return;
     }
     if (target.kind === 'ticket') {
@@ -268,7 +318,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     count += group.entries.length;
   }
   const more = groups.some((group) => group.more);
-  const resultCount = `${String(hits.length)} ${hits.length === 1 ? 'result' : 'results'}`;
+  // the way to the search page is no result
+  const counted = hits.filter((entry) => entry.group !== 'everywhere').length;
+  // the daemon has not answered the words yet
+  const textWaiting = wanted !== '' && (asked === '' || text.isPending);
+  const resultCount = `${String(counted)} ${counted === 1 ? 'result' : 'results'}`;
 
   return (
     <Dialog
@@ -342,7 +396,18 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                     key={entry.id}
                     id={optionId(at)}
                     role="option"
-                    aria-label={[entry.label, entry.key, entry.detail].filter(Boolean).join(' ')}
+                    aria-label={[
+                      entry.label,
+                      entry.key,
+                      entry.detail,
+                      entry.snippet === undefined
+                        ? undefined
+                        : snippetParts(entry.snippet)
+                            .map((part) => part.text)
+                            .join(''),
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                     aria-selected={at === current}
                     aria-disabled={entry.target.kind === 'dispatcher' && commands.busy}
                     className={at === current ? 'palette-option active' : 'palette-option'}
@@ -374,6 +439,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                         )}
                       </span>
                     )}
+                    {entry.snippet !== undefined && (
+                      <span className="palette-option-snippet">
+                        <Snippet text={entry.snippet} />
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -386,17 +456,20 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         {showPreview && <TicketPreview ticketKey={previewKey} />}
-        {searching && hits.length === 0 && !tickets.loading && (
+        {searching && counted === 0 && !tickets.loading && !textWaiting && (
           <p className="palette-empty muted">Nothing found.</p>
         )}
       </div>
       {tickets.failed && <p className="form-error">Could not load the tickets of every board.</p>}
+      {textFailed && <p className="form-error">Could not search the text.</p>}
       <footer className="palette-footer">
         <span role="status">
           {searching &&
             (tickets.loading
               ? 'Loading tickets...'
-              : `${scope ? `${SCOPE_TITLES[scope]} only: ` : ''}${resultCount}${more ? ', more match a narrower search' : ''}`)}
+              : asked !== '' && text.isPending
+                ? 'Searching the text...'
+                : `${scope ? `${SCOPE_TITLES[scope]} only: ` : ''}${resultCount}${more ? ', more match a narrower search' : ''}`)}
         </span>
         <span className="palette-help" id={`${id}-help`}>
           Tickets show after typing. <kbd>&uarr;</kbd> <kbd>&darr;</kbd> Select <kbd>Enter</kbd>{' '}
