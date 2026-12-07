@@ -122,7 +122,12 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
-        "body": { "title": "Ship it", "spec": "interface", "acceptance": "It ships", "status": "done" }
+        "body": {
+          "title": "Ship it",
+          "spec": "interface",
+          "acceptance": "It ships",
+          "status": "done"
+        }
       }
     },
     {
