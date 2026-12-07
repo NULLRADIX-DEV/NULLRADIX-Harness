@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query';
 import {
   useEffect,
   useId,
   useRef,
+  useState,
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -10,7 +12,8 @@ import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
-import type { ActiveWork } from '../runs/activeWork';
+import { accountsQuery } from '../accounts/queries';
+import { KIND_LABELS, type ActiveWork } from '../runs/activeWork';
 import { RunningRow } from '../runs/RunningRow';
 import { waitsForReview } from '../review/reason';
 import { isAuto, type AutoLabels } from '../tickets/autoLabel';
@@ -20,9 +23,11 @@ import { holdOf, holdingRun } from './hold';
 import { dragStore } from './dragStore';
 import { AutoIcon, CheckIcon } from '../../shared/ui/icons';
 import { useDensity } from './density';
-import { cardEdit, useIsEditing } from './editStore';
+import { ClaudeMark } from './ClaudeMark';
+import { cardEdit, useIsEditing, useIsEditingLabels } from './editStore';
 import { LabelEdit } from './LabelEdit';
 import { PriorityMenu } from './PriorityMenu';
+import { initials } from './TicketComments';
 import { TitleEdit } from './TitleEdit';
 import type { CardEdit } from './useCardEdit';
 import { selection, useIsSelected } from './selectionStore';
@@ -97,6 +102,46 @@ function leadingStatus(ticket: Card) {
 
 const AUTO_TITLE = 'Runs on its own';
 
+// The compact card's agent badge: the Claude mark, pulsing with the account while work is active.
+function CompactAgent({
+  id,
+  work,
+  auto,
+}: {
+  id: string;
+  work: ActiveWork | undefined;
+  auto: boolean;
+}) {
+  const accountId = work?.accountId ?? null;
+  const { data: account } = useQuery({
+    ...accountsQuery(),
+    enabled: accountId !== null,
+    select: (list) => list.items.find((each) => each.id === accountId)?.name,
+  });
+  return (
+    <span className="card-agent" title={work ? KIND_LABELS[work.kind] : AUTO_TITLE}>
+      {account !== undefined && (
+        <span className="card-agent-account" title={`Account: ${account}`} aria-hidden="true">
+          {initials(account)}
+        </span>
+      )}
+      <span className={work ? 'card-agent-logo active' : 'card-agent-logo'}>
+        <ClaudeMark />
+      </span>
+      {work && (
+        <span className="visually-hidden" id={`${id}-running`}>
+          {KIND_LABELS[work.kind]}
+        </span>
+      )}
+      {auto && (
+        <span className="visually-hidden" id={`${id}-auto`}>
+          {AUTO_TITLE}
+        </span>
+      )}
+    </span>
+  );
+}
+
 const ATTACHMENTS = [
   { field: 'plan', label: 'Plan' },
   { field: 'handbook', label: 'Handbook' },
@@ -138,13 +183,22 @@ export function TicketCard({
   // A run under way holds the ticket, so the board does not move it; a session does not.
   const held = holdOf(work);
   const drag = held === undefined && onStep !== undefined;
-  const attachments = ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
+  const [labelsOpen, setLabelsOpen] = useState(false);
+  const editingLabels = useIsEditingLabels(ticket.key);
+  // the compact card keeps to the title, the priority and its labels
+  const attachments = compact
+    ? []
+    : ATTACHMENTS.filter(({ field }) => ticket.texts.includes(field));
+  const assignee = compact ? undefined : ticket.assignee;
+  const steps = !compact && ticket.stepsTotal > 0;
+  const hasLabels = ticket.labels.length > 0;
+  const foldLabels = compact && hasLabels && !labelsOpen && !editingLabels;
   const hasFooter =
     ticket.priority !== 'normal' ||
-    Boolean(ticket.assignee) ||
-    ticket.labels.length > 0 ||
+    Boolean(assignee) ||
+    hasLabels ||
     attachments.length > 0 ||
-    ticket.stepsTotal > 0;
+    steps;
   const description = [
     ...(work ? [`${id}-running`] : []),
     ...(held ? [`${id}-held`] : []),
@@ -209,7 +263,8 @@ export function TicketCard({
         <span className="card-id" id={`${id}-key`}>
           {ticket.key}
         </span>
-        {auto && (
+        {compact && (auto || work) && <CompactAgent id={id} work={work} auto={auto} />}
+        {!compact && auto && (
           <span className="card-auto" title={AUTO_TITLE}>
             <AutoIcon />
             <span className="visually-hidden" id={`${id}-auto`}>
@@ -257,11 +312,13 @@ export function TicketCard({
   );
   const running = work && (
     <>
-      <RunningRow
-        work={work}
-        id={`${id}-running`}
-        title={held ? holdingRun(held, ticket.key) : undefined}
-      />
+      {!compact && (
+        <RunningRow
+          work={work}
+          id={`${id}-running`}
+          title={held ? holdingRun(held, ticket.key) : undefined}
+        />
+      )}
       {held && (
         <span className="visually-hidden" id={`${id}-held`}>
           {holdingRun(held, ticket.key)}
@@ -330,23 +387,35 @@ export function TicketCard({
                   {PRIORITY_LABELS[ticket.priority]}
                 </Badge>
               ))}
-            {ticket.assignee && <Badge>@{ticket.assignee}</Badge>}
+            {assignee && <Badge>@{assignee}</Badge>}
             {attachments.map(({ field, label }) => (
               <Badge key={field}>{label}</Badge>
             ))}
-            {edit ? (
-              <LabelEdit ticket={ticket} edit={edit} floating={false} />
-            ) : (
-              ticket.labels.map((label) => (
-                <span key={label} className="tag">
-                  {label}
-                </span>
-              ))
+            {compact && hasLabels && !editingLabels && (
+              <button
+                type="button"
+                className="card-labels-toggle"
+                aria-expanded={labelsOpen}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setLabelsOpen((open) => !open);
+                }}
+              >
+                {`Labels (${String(ticket.labels.length)})`}
+              </button>
             )}
+            {!foldLabels &&
+              (edit ? (
+                <LabelEdit ticket={ticket} edit={edit} floating={false} />
+              ) : (
+                ticket.labels.map((label) => (
+                  <span key={label} className="tag">
+                    {label}
+                  </span>
+                ))
+              ))}
           </span>
-          {ticket.stepsTotal > 0 && (
-            <StepsProgress done={ticket.stepsDone} total={ticket.stepsTotal} />
-          )}
+          {steps && <StepsProgress done={ticket.stepsDone} total={ticket.stepsTotal} />}
         </div>
       )}
       {!hasFooter && edit && <LabelEdit ticket={ticket} edit={edit} floating />}
