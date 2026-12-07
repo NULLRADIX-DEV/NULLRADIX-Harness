@@ -221,6 +221,10 @@ impl InterfaceSettingsService {
 
     /// Applies the patch to what is stored right now, so two writers of different fields keep both.
     pub async fn patch(&self, patch: &InterfacePatch) -> Result<InterfaceState, AppError> {
+        // nothing to save must not make the settings look saved
+        if patch.is_empty() {
+            return self.get().await;
+        }
         let edit = |text: Option<&str>, boards: &BTreeSet<Id<Board>>| {
             let current = text.map_or_else(InterfaceSettings::default, |text| {
                 parse_stored(text, boards)

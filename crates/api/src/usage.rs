@@ -85,7 +85,8 @@ impl From<AccountUsage> for UsageDto {
 pub struct AccountStatusDto {
     pub account_id: Uuid,
     pub slug: String,
-    pub logged_in: bool,
+    /// Null while the Claude usage is off: the login was not looked at.
+    pub logged_in: Option<bool>,
     pub email: Option<String>,
     /// The folder Claude Code uses for the account.
     pub folder: String,
@@ -96,17 +97,17 @@ pub struct AccountStatusDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct AccountStatusList {
-    /// Whether the person turned the Claude usage on; while off nothing is read or asked.
+    /// Whether the usage is on; while off this route reads no login and asks Anthropic nothing.
     pub enabled: bool,
     pub items: Vec<AccountStatusDto>,
 }
 
 impl AccountStatusDto {
-    fn new(status: AccountStatus, slug: String, login: Option<LoginStatus>) -> Self {
+    fn new(status: AccountStatus, slug: String, login: Option<LoginStatus>, checked: bool) -> Self {
         Self {
             account_id: status.account.as_uuid(),
             slug,
-            logged_in: status.logged_in,
+            logged_in: checked.then_some(status.logged_in),
             email: status.email,
             folder: status.folder,
             usage: status.usage.into(),
@@ -129,7 +130,7 @@ pub(crate) struct UsageQuery {
     tag = "accounts",
     params(UsageQuery),
     responses(
-        (status = 200, description = "While the Claude usage is off, `enabled` is false and no login is read and Anthropic is not asked", body = AccountStatusList),
+        (status = 200, description = "While the Claude usage is off, `enabled` is false, `loggedIn` is null, and this route reads no login and asks Anthropic nothing", body = AccountStatusList),
         (status = 401, body = Problem),
         (status = 422, body = Problem),
     )
@@ -150,7 +151,7 @@ pub(crate) async fn account_usage(
         .zip(&accounts)
         .map(|(status, account)| {
             let login = state.logins.status(account.id());
-            AccountStatusDto::new(status, account.slug().to_string(), login)
+            AccountStatusDto::new(status, account.slug().to_string(), login, enabled)
         })
         .collect();
     Ok(Json(AccountStatusList { enabled, items }))
@@ -194,7 +195,8 @@ mod tests {
         let items = json["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["slug"], "default");
-        assert_eq!(items[0]["loggedIn"], false);
+        // not looked at is no missing login
+        assert_eq!(items[0]["loggedIn"], serde_json::Value::Null);
         assert_eq!(items[0]["email"], serde_json::Value::Null);
         assert_eq!(items[0]["usage"]["available"], false);
         assert_eq!(items[0]["usage"]["reason"], "off");

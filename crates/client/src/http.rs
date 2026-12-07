@@ -2771,7 +2771,7 @@ mod tests {
             assert_eq!(status.items.len(), 1);
             let default = &status.items[0];
             assert_eq!(default.slug, "default");
-            assert!(!default.logged_in);
+            assert_eq!(default.logged_in, Some(false));
             assert!(!default.usage.available);
             assert_eq!(
                 default.usage.reason,
@@ -2787,6 +2787,7 @@ mod tests {
         let status = client.account_usage(true).unwrap();
         assert!(!status.enabled);
         assert_eq!(status.items.len(), 1);
+        assert_eq!(status.items[0].logged_in, None);
         assert_eq!(
             status.items[0].usage.reason,
             Some(nullradix_api::UsageReasonDto::Off)

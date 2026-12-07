@@ -22,6 +22,29 @@
     }
   },
   {
+    "name": "an empty patch saves nothing",
+    "request": {
+      "body": {},
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "comfortable",
+        "doneArchiveDays": 0,
+        "doneGrouping": "time",
+        "foldedColumns": {},
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "railHover": "liquid",
+        "saved": false
+      },
+      "status": 200
+    }
+  },
+  {
     "name": "usage is off and asks nobody",
     "request": {
       "method": "GET",
@@ -35,7 +58,7 @@
             "accountId": "<ID-1>",
             "email": null,
             "folder": "<HOME>/data/.claude",
-            "loggedIn": false,
+            "loggedIn": null,
             "login": null,
             "slug": "default",
             "usage": {
@@ -502,6 +525,7 @@
         "items": {
           "0": {
             "awaitingMerge": false,
+            "doneAt": "<TIME>",
             "key": "ARC-0001",
             "spec": "interface",
             "status": "done"

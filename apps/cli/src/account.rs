@@ -392,8 +392,9 @@ const fn reason_text(reason: UsageReasonDto) -> &'static str {
 fn describe_usage(status: &AccountStatusDto) -> String {
     let login = match (&status.email, status.logged_in) {
         (Some(email), _) => email.clone(),
-        (None, true) => String::from("logged in"),
-        (None, false) => String::from("not logged in"),
+        (None, Some(true)) => String::from("logged in"),
+        (None, Some(false)) => String::from("not logged in"),
+        (None, None) => String::from("login not checked"),
     };
     let numbers = match status.usage.reason {
         Some(reason) => format!("no limits: {}", reason_text(reason)),
@@ -520,7 +521,7 @@ mod tests {
         AccountStatusDto {
             account_id: Uuid::from_u128(1),
             slug: String::from("max"),
-            logged_in: true,
+            logged_in: Some(true),
             email: Some(String::from("max@example.com")),
             folder: String::from("/a"),
             login: None,
@@ -660,13 +661,19 @@ mod tests {
         assert!(!none.contains("5h"));
         let mut quiet = status(None);
         quiet.email = None;
-        quiet.logged_in = false;
+        quiet.logged_in = Some(false);
         quiet.usage.five_hour = None;
         quiet.usage.plan = None;
         let line = describe_usage(&quiet);
         assert!(line.contains("not logged in"));
         assert!(line.contains("plan -"));
         assert!(line.contains("5h -"));
+        // a login nobody looked at is no missing login
+        quiet.logged_in = None;
+        quiet.usage.reason = Some(UsageReasonDto::Off);
+        let line = describe_usage(&quiet);
+        assert!(line.contains("login not checked"));
+        assert!(!line.contains("not logged in"));
     }
     #[test]
     fn limits_are_numbers_or_none() {

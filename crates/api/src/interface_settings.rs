@@ -150,7 +150,7 @@ pub struct InterfaceSettingsDto {
     #[schema(minimum = 0, maximum = 365)]
     pub done_archive_days: u32,
     pub rail_hover: RailHoverDto,
-    /// Whether the daemon may read the Claude login and ask Anthropic for the limits.
+    /// Whether the usage route may read the Claude login and ask Anthropic; not the dispatcher.
     pub claude_usage: bool,
     /// Folded columns of the boards that saved a choice; the others fold `done` and `not-needed`.
     pub folded_columns: BTreeMap<Uuid, Vec<ColumnDto>>,
@@ -603,6 +603,22 @@ mod tests {
         assert_eq!(settings(&api).await, 1, "nothing changed");
         patch(&api, &json!({ "density": "comfortable" })).await;
         assert_eq!(settings(&api).await, 2);
+    }
+
+    #[tokio::test]
+    async fn an_empty_patch_saves_nothing_so_the_settings_stay_unsaved() {
+        let api = test_api().await;
+        for body in [json!({}), json!({ "foldedColumns": {} })] {
+            let (status, answer) = patch(&api, &body).await;
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(answer, defaults(), "{body}");
+            assert_eq!(get(&api).await["saved"], false, "{body}");
+        }
+        let feed = api.changes.changes_since(0, 1000).await.unwrap();
+        assert!(feed.iter().all(|change| change.entity != Entity::Setting));
+        // a field left at its default is a choice and does save
+        let (_, answer) = patch(&api, &json!({ "density": "comfortable" })).await;
+        assert_eq!(answer["saved"], true);
     }
 
     #[tokio::test]

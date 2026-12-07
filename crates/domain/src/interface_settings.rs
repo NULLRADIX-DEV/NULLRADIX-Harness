@@ -93,6 +93,22 @@ pub struct InterfacePatch {
     pub folded_columns: Option<BTreeMap<Id<Board>, Vec<Column>>>,
 }
 
+impl InterfacePatch {
+    /// Whether the patch names no field at all, so applying it changes nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.density.is_none()
+            && self.font_scale.is_none()
+            && self.hide_not_needed.is_none()
+            && self.hide_in_planning.is_none()
+            && self.done_grouping.is_none()
+            && self.done_archive_days.is_none()
+            && self.rail_hover.is_none()
+            && self.claude_usage.is_none()
+            && self.folded_columns.as_ref().is_none_or(BTreeMap::is_empty)
+    }
+}
+
 /// The columns a board may keep folded: known, each once, at most [`FOLDED_COLUMNS_MAX`].
 #[must_use]
 pub fn folded_fit(columns: &[Column]) -> bool {
@@ -209,6 +225,26 @@ mod tests {
             settings.folded(board(1)),
             vec![Column::Done, Column::NotNeeded]
         );
+    }
+
+    #[test]
+    fn a_patch_without_a_field_is_empty() {
+        assert!(InterfacePatch::default().is_empty());
+        let no_boards = InterfacePatch {
+            folded_columns: Some(BTreeMap::new()),
+            ..InterfacePatch::default()
+        };
+        assert!(no_boards.is_empty());
+        let one = InterfacePatch {
+            claude_usage: Some(false),
+            ..InterfacePatch::default()
+        };
+        assert!(!one.is_empty());
+        let folded = InterfacePatch {
+            folded_columns: Some(BTreeMap::from([(board(1), Vec::new())])),
+            ..InterfacePatch::default()
+        };
+        assert!(!folded.is_empty());
     }
 
     #[test]

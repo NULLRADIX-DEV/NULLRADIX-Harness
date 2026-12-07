@@ -144,6 +144,7 @@ pub trait UsageApi: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountStatus {
     pub account: Id<Account>,
+    /// Not looked at, so false, in what `switched_off` answers.
     pub logged_in: bool,
     pub email: Option<String>,
     pub folder: String,

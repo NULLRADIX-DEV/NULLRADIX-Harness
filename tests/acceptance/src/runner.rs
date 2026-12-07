@@ -62,7 +62,9 @@ pub(crate) fn play(scenario: &Scenario, binaries: &Binaries) -> anyhow::Result<V
                 .with_context(|| format!("step \"{}\" has no {source} to save", step.name))?;
             saved.insert(name.clone(), value);
         }
-        normalizer.value(&mut entry);
+        normalizer
+            .value(&mut entry)
+            .with_context(|| format!("step \"{}\" cannot be normalized", step.name))?;
         let mut named = json!({ "name": step.name });
         if let (Some(target), Some(fields)) = (named.as_object_mut(), entry.as_object()) {
             target.extend(fields.clone());

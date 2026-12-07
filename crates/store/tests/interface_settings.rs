@@ -15,13 +15,15 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::interface_settings::{INTERFACE_FEED_ID, InterfaceSettingsService};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{ChangeFeed, ChangeOp, ChangeSignal, Entity, SystemClock, UuidV7Generator};
-use nullradix_domain::{Board, Column, Density, FontScale, Id, InterfacePatch};
+use nullradix_domain::{
+    Board, Column, Density, DoneGrouping, FontScale, Id, InterfacePatch, RailHover,
+};
 use nullradix_store::Store;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 struct Fixture {
-    service: InterfaceSettingsService,
+    service: Arc<InterfaceSettingsService>,
     store: Arc<Store>,
     board: Board,
     raw: SqlitePool,
@@ -64,7 +66,7 @@ async fn fixture() -> Fixture {
         .unwrap()
         .board;
     Fixture {
-        service: InterfaceSettingsService::new(store.clone(), clock, signal),
+        service: Arc::new(InterfaceSettingsService::new(store.clone(), clock, signal)),
         store,
         board,
         raw,
@@ -123,26 +125,83 @@ async fn a_patch_is_kept_answered_whole_and_recorded_once_in_the_feed() {
     assert_eq!(f.feed().await.len(), 1, "an equal patch changes nothing");
 }
 
-#[tokio::test]
-async fn patches_of_different_fields_keep_each_other() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn patches_of_different_fields_that_overlap_keep_each_other() {
     let f = fixture().await;
-    f.service
-        .patch(&InterfacePatch {
+    let patches = [
+        InterfacePatch {
             density: Some(Density::Compact),
             ..InterfacePatch::default()
-        })
-        .await
-        .unwrap();
-    let state = f
-        .service
-        .patch(&InterfacePatch {
+        },
+        InterfacePatch {
             font_scale: Some(FontScale::Large),
             ..InterfacePatch::default()
-        })
-        .await
-        .unwrap();
+        },
+        InterfacePatch {
+            hide_not_needed: Some(true),
+            ..InterfacePatch::default()
+        },
+        InterfacePatch {
+            hide_in_planning: Some(true),
+            ..InterfacePatch::default()
+        },
+        InterfacePatch {
+            done_grouping: Some(DoneGrouping::Spec),
+            ..InterfacePatch::default()
+        },
+        InterfacePatch {
+            done_archive_days: Some(30),
+            ..InterfacePatch::default()
+        },
+        InterfacePatch {
+            rail_hover: Some(RailHover::Icons),
+            ..InterfacePatch::default()
+        },
+        InterfacePatch {
+            folded_columns: Some(BTreeMap::from([(f.board.id(), vec![Column::Blocked])])),
+            ..InterfacePatch::default()
+        },
+    ];
+    let writers = patches.map(|patch| {
+        let service = f.service.clone();
+        tokio::spawn(async move { service.patch(&patch).await })
+    });
+    for writer in writers {
+        writer.await.unwrap().unwrap();
+    }
+    let state = f.service.get().await.unwrap();
+    assert!(state.saved);
     assert_eq!(state.settings.density, Density::Compact);
     assert_eq!(state.settings.font_scale, FontScale::Large);
+    assert!(state.settings.hide_not_needed);
+    assert!(state.settings.hide_in_planning);
+    assert_eq!(state.settings.done_grouping, DoneGrouping::Spec);
+    assert_eq!(state.settings.done_archive_days, 30);
+    assert_eq!(state.settings.rail_hover, RailHover::Icons);
+    assert_eq!(state.settings.folded(f.board.id()), vec![Column::Blocked]);
+    assert_eq!(f.feed().await.len(), 8, "every patch changed something");
+}
+
+#[tokio::test]
+async fn an_empty_patch_saves_nothing_and_leaves_the_settings_unsaved() {
+    let f = fixture().await;
+    for patch in [
+        InterfacePatch::default(),
+        InterfacePatch {
+            folded_columns: Some(BTreeMap::new()),
+            ..InterfacePatch::default()
+        },
+    ] {
+        let state = f.service.patch(&patch).await.unwrap();
+        assert!(!state.saved);
+    }
+    assert!(!f.service.get().await.unwrap().saved);
+    assert!(f.feed().await.is_empty());
+    let rows: (i64,) = sqlx::query_as("SELECT count(*) FROM settings WHERE key = 'interface'")
+        .fetch_one(&f.raw)
+        .await
+        .unwrap();
+    assert_eq!(rows.0, 0, "no row was created");
 }
 
 #[tokio::test]

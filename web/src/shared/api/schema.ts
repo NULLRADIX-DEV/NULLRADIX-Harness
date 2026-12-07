@@ -2836,13 +2836,14 @@ export interface components {
             email?: string | null;
             /** @description The folder Claude Code uses for the account. */
             folder: string;
-            loggedIn: boolean;
+            /** @description Null while the Claude usage is off: the login was not looked at. */
+            loggedIn?: boolean | null;
             login?: components["schemas"]["LoginDto"] | null;
             slug: string;
             usage: components["schemas"]["UsageDto"];
         };
         AccountStatusList: {
-            /** @description Whether the person turned the Claude usage on; while off nothing is read or asked. */
+            /** @description Whether the usage is on; while off this route reads no login and asks Anthropic nothing. */
             enabled: boolean;
             items: components["schemas"]["AccountStatusDto"][];
         };
@@ -4378,7 +4379,7 @@ export interface components {
         };
         /** @description Every interface setting, with defaults filled in. */
         InterfaceSettingsDto: {
-            /** @description Whether the daemon may read the Claude login and ask Anthropic for the limits. */
+            /** @description Whether the usage route may read the Claude login and ask Anthropic; not the dispatcher. */
             claudeUsage: boolean;
             density: components["schemas"]["DensityDto"];
             /**
@@ -6925,7 +6926,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description While the Claude usage is off, `enabled` is false and no login is read and Anthropic is not asked */
+            /** @description While the Claude usage is off, `enabled` is false, `loggedIn` is null, and this route reads no login and asks Anthropic nothing */
             200: {
                 headers: {
                     [name: string]: unknown;
