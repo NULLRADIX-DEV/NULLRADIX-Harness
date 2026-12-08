@@ -1,0 +1,478 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "a board without repository lists nothing",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "source": {
+          "repositoryName": null,
+          "root": null,
+          "state": "no-repository"
+        },
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a board without repository cannot read",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=GLOSSARY.md"
+    },
+    "response": {
+      "json": {
+        "code": "board-repository-missing",
+        "detail": "board Main points to no repository",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:board-repository-missing"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "init a repository",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "init a repository",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init a repository finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/2026-01-02-login-design.md",
+    "lines": 0,
+    "name": "a spec"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/plans/2026-01-03-login.md",
+    "lines": 0,
+    "name": "a plan"
+  },
+  {
+    "file": "<WORK>/arches/GLOSSARY.md",
+    "lines": 0,
+    "name": "the glossary"
+  },
+  {
+    "file": "<WORK>/arches/docs/adr/0001-record.md",
+    "lines": 0,
+    "name": "an adr"
+  },
+  {
+    "file": "<WORK>/arches/docs/clarification/map.md",
+    "lines": 0,
+    "name": "a map"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/notes.txt",
+    "lines": 0,
+    "name": "a text file that is no document"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/sub/x.md",
+    "lines": 0,
+    "name": "a file in a subfolder that is no document"
+  },
+  {
+    "file": "<WORK>/arches/secret.md",
+    "lines": 0,
+    "name": "a file outside the folders"
+  },
+  {
+    "name": "repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-5>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": "<ID-6>",
+        "repositoryName": "arches",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the list",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "date": null,
+            "editable": false,
+            "group": "glossary",
+            "modifiedAt": "<TIME>",
+            "path": "GLOSSARY.md",
+            "size": 38,
+            "specNames": [
+              "GLOSSARY.md",
+              "GLOSSARY"
+            ],
+            "title": "Glossary",
+            "tooLarge": false,
+            "topic": "GLOSSARY"
+          },
+          {
+            "date": null,
+            "editable": false,
+            "group": "adr",
+            "modifiedAt": "<TIME>",
+            "path": "docs/adr/0001-record.md",
+            "size": 19,
+            "specNames": [
+              "docs/adr/0001-record.md",
+              "0001-record"
+            ],
+            "title": "Record decisions",
+            "tooLarge": false,
+            "topic": "0001-record"
+          },
+          {
+            "date": null,
+            "editable": true,
+            "group": "map",
+            "modifiedAt": "<TIME>",
+            "path": "docs/clarification/map.md",
+            "size": 23,
+            "specNames": [
+              "docs/clarification/map.md",
+              "map"
+            ],
+            "title": "map",
+            "tooLarge": false,
+            "topic": "map"
+          },
+          {
+            "date": "2026-01-03",
+            "editable": true,
+            "group": "plan",
+            "modifiedAt": "<TIME>",
+            "path": "docs/superpowers/plans/2026-01-03-login.md",
+            "size": 26,
+            "specNames": [
+              "docs/superpowers/plans/2026-01-03-login.md",
+              "2026-01-03-login",
+              "login"
+            ],
+            "title": "Login plan",
+            "tooLarge": false,
+            "topic": "login"
+          },
+          {
+            "date": "2026-01-02",
+            "editable": true,
+            "group": "spec",
+            "modifiedAt": "<TIME>",
+            "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+            "size": 113,
+            "specNames": [
+              "docs/superpowers/specs/2026-01-02-login-design.md",
+              "2026-01-02-login-design",
+              "login"
+            ],
+            "title": "Login",
+            "tooLarge": false,
+            "topic": "login"
+          }
+        ],
+        "source": {
+          "repositoryName": "arches",
+          "root": "<WORK>/arches",
+          "state": "ready"
+        },
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "read the spec",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=docs/superpowers/specs/2026-01-02-login-design.md"
+    },
+    "response": {
+      "json": {
+        "content": "# Login\n\nIntro with the word Alpha.\n\n## Flow\n\n```\n# not a heading\n```\n\nabc in the flow\n\n## Limits\n\nNothing more.\n",
+        "editable": true,
+        "group": "spec",
+        "hash": "<SECRET>",
+        "modifiedAt": "<TIME>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "sections": [
+          {
+            "endLine": 16,
+            "heading": "Login",
+            "level": 1,
+            "startLine": 1
+          },
+          {
+            "endLine": 12,
+            "heading": "Flow",
+            "level": 2,
+            "startLine": 5
+          },
+          {
+            "endLine": 16,
+            "heading": "Limits",
+            "level": 2,
+            "startLine": 13
+          }
+        ],
+        "title": "Login"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "read outside the checkout",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=../secret.md"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-found",
+        "detail": "the path is not a document of this board",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:doc-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "read a file that is no document",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=secret.md"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-found",
+        "detail": "the path is not a document of this board",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:doc-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "read a missing document",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=docs/superpowers/specs/missing.md"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-found",
+        "detail": "the path is not a document of this board",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:doc-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "read without a path",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file"
+    },
+    "response": {
+      "json": {
+        "code": "query-invalid",
+        "detail": "Failed to deserialize query string: missing field `path`",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "search",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/search?q=ab"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "excerpt": "- build ABC",
+            "line": 3,
+            "path": "docs/superpowers/plans/2026-01-03-login.md"
+          },
+          {
+            "excerpt": "abc in the flow",
+            "line": 11,
+            "path": "docs/superpowers/specs/2026-01-02-login-design.md"
+          }
+        ],
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "search with one character",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/search?q=a"
+    },
+    "response": {
+      "json": {
+        "code": "doc-query-invalid",
+        "detail": "the query has 2 to 200 characters after trimming",
+        "errors": [
+          {
+            "field": "q",
+            "message": "the query has 2 to 200 characters after trimming"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:doc-query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a missing board",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-7>/docs"
+    },
+    "response": {
+      "json": {
+        "code": "board-not-found",
+        "detail": "board <ID-7> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:board-not-found"
+      },
+      "status": 404
+    }
+  }
+]

@@ -20,6 +20,7 @@ mod dispatcher_config;
 mod dispatcher_control;
 mod dispatcher_overview;
 mod dispatcher_prompts;
+mod docs;
 mod events;
 mod extract;
 mod favorites;
@@ -90,6 +91,7 @@ use nullradix_app::dispatch::runs::DispatchRuns;
 use nullradix_app::dispatch::stats::DispatchStatsService;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
+use nullradix_app::docs::DocsService;
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::inbox::InboxService;
@@ -189,6 +191,10 @@ pub use dispatcher_overview::{
 pub use dispatcher_prompts::{
     PlaceholderDto, PreviewPrompt, PromptDetail, PromptDto, PromptKindDto, PromptListDto,
     PromptPreviewDto, SetPrompt,
+};
+pub use docs::{
+    DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,
+    DocSourceDto, DocSourceStateDto,
 };
 pub use events::{ChangeDto, ChangeOpDto, EntityDto, StreamPosition};
 pub use extract::{ApiJson, ApiPath, ApiQuery};
@@ -351,6 +357,7 @@ pub struct ApiState {
     pub usage: Arc<UsageService>,
     pub logins: Arc<LoginService>,
     pub boards: Arc<BoardService>,
+    pub docs: Arc<DocsService>,
     pub tickets: Arc<TicketService>,
     pub dependency_graph: Arc<DependencyGraphService>,
     pub comments: Arc<CommentService>,
@@ -522,6 +529,13 @@ fn known_value_routes() -> OpenApiRouter<ApiState> {
             known_values::board_branches,
             known_values::create_board_branch
         ))
+}
+
+fn doc_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(docs::list_docs))
+        .routes(routes!(docs::read_doc))
+        .routes(routes!(docs::search_docs))
 }
 
 fn search_routes() -> OpenApiRouter<ApiState> {
@@ -740,6 +754,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(memory_source_routes())
         .merge(known_value_routes())
         .merge(search_routes())
+        .merge(doc_routes())
         .merge(code_map_routes());
     let mut doc = ApiDoc::openapi();
     doc.info.version = API_VERSION.to_string();
@@ -1544,6 +1559,11 @@ pub(crate) mod tests {
             usage,
             logins: logins.clone(),
             boards: boards.clone(),
+            docs: Arc::new(DocsService::new(
+                boards.clone(),
+                runners.clone(),
+                store.clone(),
+            )),
             tickets,
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
             comments,

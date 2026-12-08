@@ -7697,6 +7697,235 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "list_docs",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Empty with a `source.state` naming the cause when the board has no checkout here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/file": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "read_doc",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Path of the document relative to the checkout, such as `docs/adr/0001-x.md`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocFileDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/search": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "search_docs",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "2 to 200 characters after trimming; the case is ignored.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocSearchDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
       "get": {
         "tags": [
@@ -20673,6 +20902,255 @@
           "waiting",
           "ended",
           "stale"
+        ]
+      },
+      "DocDto": {
+        "type": "object",
+        "description": "A document of the board; timestamps are Unix milliseconds.",
+        "required": [
+          "path",
+          "title",
+          "group",
+          "editable",
+          "topic",
+          "modifiedAt",
+          "size",
+          "tooLarge",
+          "specNames"
+        ],
+        "properties": {
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD` when the file name starts with a date and a dash."
+          },
+          "editable": {
+            "type": "boolean",
+            "description": "Specs, plans and maps may be changed through the app."
+          },
+          "group": {
+            "$ref": "#/components/schemas/DocGroupDto"
+          },
+          "modifiedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative to the checkout, with `/`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "specNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The values of a ticket's `spec` that point at this document."
+          },
+          "title": {
+            "type": "string",
+            "description": "The first level-1 heading in the first 4 KiB, else the file name without `.md`."
+          },
+          "tooLarge": {
+            "type": "boolean",
+            "description": "Over 2 MiB; such a document cannot be read."
+          },
+          "topic": {
+            "type": "string",
+            "description": "The file name without date, `-design` and `.md`."
+          }
+        }
+      },
+      "DocFileDto": {
+        "type": "object",
+        "required": [
+          "path",
+          "title",
+          "group",
+          "editable",
+          "content",
+          "hash",
+          "sections",
+          "modifiedAt"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "With LF line ends and without a byte order mark, as the sections and the hash count."
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "group": {
+            "$ref": "#/components/schemas/DocGroupDto"
+          },
+          "hash": {
+            "type": "string",
+            "description": "SHA-256 of the content as lower-case hex."
+          },
+          "modifiedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocSectionDto"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DocGroupDto": {
+        "type": "string",
+        "description": "The kind of a document, named after the folder it lives in.",
+        "enum": [
+          "spec",
+          "plan",
+          "map",
+          "glossary",
+          "adr"
+        ]
+      },
+      "DocHitDto": {
+        "type": "object",
+        "required": [
+          "path",
+          "line",
+          "excerpt"
+        ],
+        "properties": {
+          "excerpt": {
+            "type": "string",
+            "description": "At most 160 characters of the line around the hit."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "DocListDto": {
+        "type": "object",
+        "required": [
+          "source",
+          "items",
+          "truncated"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocDto"
+            },
+            "description": "By path; at most 500."
+          },
+          "source": {
+            "$ref": "#/components/schemas/DocSourceDto"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More documents than the limit were there; the newest are listed."
+          }
+        }
+      },
+      "DocSearchDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "truncated"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocHitDto"
+            },
+            "description": "By path and line; at most 100."
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DocSectionDto": {
+        "type": "object",
+        "description": "A heading with the lines of its section; lines count from 1 and the end is included.",
+        "required": [
+          "heading",
+          "level",
+          "startLine",
+          "endLine"
+        ],
+        "properties": {
+          "endLine": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "heading": {
+            "type": "string"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "startLine": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "DocSourceDto": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "repositoryName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The checkout of the board's repository on this machine."
+          },
+          "state": {
+            "$ref": "#/components/schemas/DocSourceStateDto"
+          }
+        }
+      },
+      "DocSourceStateDto": {
+        "type": "string",
+        "description": "Where the documents of a board stand.",
+        "enum": [
+          "ready",
+          "no-repository",
+          "no-checkout",
+          "checkout-gone"
         ]
       },
       "DoneGroupingDto": {

@@ -20,6 +20,7 @@ pub mod dependency_graph;
 pub mod dispatch;
 pub mod dispatcher_config;
 pub mod dispatcher_prompts;
+pub mod docs;
 mod error;
 pub mod favorites;
 mod flights;
