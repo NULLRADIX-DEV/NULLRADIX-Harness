@@ -371,6 +371,42 @@
     }
   },
   {
+    "name": "a new branch in a folder of another case",
+    "request": {
+      "body": {
+        "name": "Release/2"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "branch-case-clash",
+        "detail": "branch release/1 exists already in another case",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:branch-case-clash"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the branch list stays as it was",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "items": [
+          "main",
+          "release/1"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
     "name": "a missing board",
     "request": {
       "body": {

@@ -408,10 +408,13 @@ async fn creating_a_branch_needs_a_valid_name_and_a_checkout_and_maps_every_outc
         code(fx.boards.create_branch(arc, main.id(), "Release/1").await),
         "branch-case-clash"
     );
-    assert_eq!(
-        code(fx.boards.create_branch(arc, empty.id(), "next").await),
-        "no-commit"
-    );
+    let no_commit = fx
+        .boards
+        .create_branch(arc, empty.id(), "next")
+        .await
+        .unwrap_err();
+    assert_eq!(no_commit.code(), "no-commit");
+    assert!(no_commit.message().contains("start the branch from"));
     assert_eq!(
         code(fx.boards.create_branch(arc, main.id(), "  ").await),
         "branch-name-empty"

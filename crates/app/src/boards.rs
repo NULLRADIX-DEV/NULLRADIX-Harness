@@ -11,7 +11,6 @@ use nullradix_domain::{
 use crate::projects::{self, ProjectRepository};
 use crate::repositories::{BranchCreation, RunnerService, refusal_on};
 use crate::tickets::{self, TicketRepository};
-use crate::worktrees::no_commit;
 use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
 
 #[async_trait]
@@ -90,6 +89,14 @@ pub fn checkout_missing(board: &str) -> AppError {
     AppError::invalid(
         "checkout-missing",
         format!("the repository of board {board} has no checkout on this machine"),
+    )
+}
+
+#[must_use]
+pub fn branch_no_commit() -> AppError {
+    AppError::invalid(
+        "no-commit",
+        "the repository has no commit to start the branch from",
     )
 }
 
@@ -262,7 +269,7 @@ impl BoardService {
                 from: None,
             }),
             BranchCreation::CaseClash { existing } => Err(branch_case_clash(&existing)),
-            BranchCreation::NoCommit => Err(no_commit()),
+            BranchCreation::NoCommit => Err(branch_no_commit()),
         }
     }
 

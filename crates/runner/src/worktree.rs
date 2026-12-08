@@ -1,5 +1,6 @@
 //! Git steps of a ticket start: checks, target branch, long paths and `worktree add`.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
@@ -113,11 +114,21 @@ pub(crate) async fn create(
 
 /// Creates a missing target branch locally and says from where; never fetches or pushes.
 pub(crate) async fn ensure_target(root: &Path, name: &str) -> Result<Option<String>, AppError> {
+    ensure_target_after(root, name, async {}).await
+}
+
+/// [`ensure_target`] awaiting `gap` once the start is chosen and before the branch is made.
+async fn ensure_target_after(
+    root: &Path,
+    name: &str,
+    gap: impl Future<Output = ()>,
+) -> Result<Option<String>, AppError> {
     if has_ref(root, &format!("refs/heads/{name}")).await? {
         return Ok(None);
     }
     let remote = format!("refs/remotes/origin/{name}");
     if has_ref(root, &remote).await? {
+        gap.await;
         let made = branch_from(root, name, &remote).await?;
         return Ok(made.then(|| format!("origin/{name}")));
     }
@@ -127,6 +138,7 @@ pub(crate) async fn ensure_target(root: &Path, name: &str) -> Result<Option<Stri
     } else {
         current
     };
+    gap.await;
     let made = branch_from(root, name, "HEAD").await?;
     Ok(made.then_some(from))
 }
@@ -291,6 +303,34 @@ mod tests {
             .unwrap();
         assert!(!upstream.status.success());
         assert_eq!(ensure_target(&root, "release").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_target_made_by_another_writer_meanwhile_is_reused_from_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("arches");
+        repository(&root);
+        let gap = async {
+            git_sync(&root, &["branch", "release"]);
+        };
+        let made = ensure_target_after(&root, "release", gap).await;
+        assert_eq!(made.unwrap(), None);
+        assert!(has_ref(&root, "refs/heads/release").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_target_made_by_another_writer_meanwhile_is_reused_from_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = dir.path().join("origin");
+        repository(&origin);
+        git_sync(&origin, &["branch", "release"]);
+        git_sync(dir.path(), &["clone", "-q", &text(&origin), "arches"]);
+        let root = dir.path().join("arches");
+        let gap = async {
+            git_sync(&root, &["branch", "release", "main"]);
+        };
+        let made = ensure_target_after(&root, "release", gap).await;
+        assert_eq!(made.unwrap(), None);
     }
 
     #[tokio::test]

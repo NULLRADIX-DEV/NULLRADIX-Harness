@@ -209,6 +209,23 @@
       }
     },
     {
+      "name": "a new branch in a folder of another case",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "Release/2"
+        }
+      }
+    },
+    {
+      "name": "the branch list stays as it was",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches"
+      }
+    },
+    {
       "name": "a missing board",
       "http": {
         "method": "POST",
