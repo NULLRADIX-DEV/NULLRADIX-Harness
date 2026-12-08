@@ -141,22 +141,64 @@ describe('Toast', () => {
     expect(shown).toEqual(['four', 'three', 'two']);
   });
 
-  it('moves the focus to the action when asked, and leaves it alone otherwise', async () => {
+  it('leaves the focus alone when not asked to move it', async () => {
     const user = userEvent.setup();
-    const action = { label: 'Undo', onAction: vi.fn() };
-    setup({ message: 'Plain', action });
+    setup({ message: 'Plain', action: { label: 'Undo', onAction: vi.fn() } });
     await user.click(screen.getByRole('button', { name: 'Show' }));
     expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveFocus();
   });
 
-  it('puts the focus on the action so the keyboard reaches it', async () => {
+  it('puts the focus on the action, which reads the message, so the keyboard reaches it', async () => {
     const user = userEvent.setup();
     const onAction = vi.fn();
     setup({ message: 'Deleted', action: { label: 'Undo', onAction }, focusAction: true });
     await user.click(screen.getByRole('button', { name: 'Show' }));
-    expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    expect(undo).toHaveFocus();
+    expect(undo).toHaveAccessibleDescription('Deleted');
     await user.keyboard('{Enter}');
     expect(onAction).toHaveBeenCalledOnce();
+  });
+
+  describe('with the focus moved to the action', () => {
+    const focused = (onLeave: () => void): ToastOptions => ({
+      message: 'Deleted',
+      action: { label: 'Undo', onAction: vi.fn() },
+      focusAction: true,
+      onLeave,
+    });
+
+    it('still ends after its time, as our own focus does not pause it', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const onLeave = vi.fn();
+      setup(focused(onLeave));
+      await user.click(screen.getByRole('button', { name: 'Show' }));
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+      act(() => {
+        vi.advanceTimersByTime(8_100);
+      });
+      expect(onLeave).toHaveBeenCalledOnce();
+    });
+
+    it('is paused by a focus the person moves, and goes on when it leaves', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const onLeave = vi.fn();
+      setup(focused(onLeave));
+      await user.click(screen.getByRole('button', { name: 'Show' }));
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveFocus();
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(onLeave).not.toHaveBeenCalled();
+      await user.tab();
+      act(() => {
+        vi.advanceTimersByTime(8_100);
+      });
+      expect(onLeave).toHaveBeenCalledOnce();
+    });
   });
 
   describe('onLeave', () => {

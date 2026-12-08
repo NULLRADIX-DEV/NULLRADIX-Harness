@@ -1,9 +1,10 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { boardServer, entry, ticket } from '../../test/boardServer';
+import { board, boardServer, entry, ticket } from '../../test/boardServer';
 import { problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { chooseBoardId } from '../board/useBoardChoice';
 import { pending } from './pendingStore';
 import { ticketKeys, type TicketCard } from './queries';
 
@@ -247,5 +248,54 @@ describe('a deferred ticket delete', () => {
 
     expect(await backlog().findByText(TITLE)).toBeInTheDocument();
     expect(api.requests(`DELETE ${BASE}`)).toHaveLength(0);
+  });
+
+  it('brings the card back on Undo even when the delete that left with the page was refused', async () => {
+    const fake = server();
+    renderApp('/board');
+    await deleteFromPanel(KEY);
+    fake.bumpElsewhere(KEY, { description: 'Changed elsewhere' });
+    window.dispatchEvent(new Event('pagehide'));
+    await waitFor(() => {
+      expect(fake.api.requests(`DELETE ${BASE}`)).toHaveLength(1);
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+    expect(await backlog().findByText(TITLE)).toBeInTheDocument();
+    expect(screen.queryByText(`${KEY} was already deleted`)).not.toBeInTheDocument();
+    expect(fake.entries.has(KEY)).toBe(true);
+  });
+
+  it('moves the focus to the card that comes back on Undo', async () => {
+    server();
+    renderApp('/board');
+    await deleteFromPanel(KEY);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+    await backlog().findByText(TITLE);
+    await waitFor(() => {
+      expect(document.activeElement?.closest('[data-key]')).toHaveAttribute('data-key', KEY);
+    });
+  });
+
+  it('closes the address of a waiting ticket when another board is chosen', async () => {
+    const other = board({
+      id: '0190a0b0-0000-7000-8000-0000000000b2',
+      projectId: '0190a0b0-0000-7000-8000-000000000002',
+      projectKey: 'OPS',
+      name: 'Ops',
+    });
+    boardServer({ boards: [board(), other], entries: [entry(ticket())] });
+    const { router } = renderApp('/board');
+    await deleteFromPanel(KEY);
+    await act(() => router.navigate(`/board?ticket=${KEY}`));
+    expect(router.state.location.search).toContain('ticket=');
+    act(() => {
+      chooseBoardId('0190a0b0-0000-7000-8000-0000000000b2');
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('ticket=');
+    });
   });
 });

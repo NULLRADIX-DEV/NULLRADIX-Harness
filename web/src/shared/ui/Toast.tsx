@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -66,9 +67,18 @@ function ToastCard({
   const sticky = tone === 'danger';
   const expire = useEffectEvent(onClose);
   const card = useRef<HTMLDivElement>(null);
+  const messageId = useId();
+  // our own focus must not pause the toast, or it would never end until the person moves on
+  const ownFocus = useRef(false);
 
   useEffect(() => {
-    if (item.focusAction) card.current?.querySelector<HTMLElement>('.toast-action')?.focus();
+    if (!item.focusAction) return;
+    ownFocus.current = true;
+    try {
+      card.current?.querySelector<HTMLElement>('.toast-action')?.focus();
+    } finally {
+      ownFocus.current = false;
+    }
   }, [item.focusAction]);
 
   useEffect(() => {
@@ -92,7 +102,7 @@ function ToastCard({
         setPaused(false);
       }}
       onFocus={() => {
-        setPaused(true);
+        if (!ownFocus.current) setPaused(true);
       }}
       onBlur={() => {
         setPaused(false);
@@ -103,11 +113,14 @@ function ToastCard({
         onClose();
       }}
     >
-      <span className="toast-message">{message}</span>
+      <span className="toast-message" id={messageId}>
+        {message}
+      </span>
       {action && (
         <PlainButton
           variant="ghost"
           className="toast-action"
+          aria-describedby={messageId}
           onClick={() => {
             action.onAction();
             onAct();

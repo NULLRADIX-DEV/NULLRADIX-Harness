@@ -66,6 +66,16 @@ export function useBoardCards(boardId: string, enabled = true) {
   return useQuery({ ...cardsQuery(boardId), enabled, select });
 }
 
+// After Undo the card comes back a moment later; the focus goes to it unless the person moved on.
+function focusCardOnceBack(key: string, attempts = 10) {
+  window.setTimeout(() => {
+    if (document.activeElement !== document.body && document.activeElement !== null) return;
+    const card = document.querySelector<HTMLElement>(`[data-key="${key}"] .db-card-open`);
+    if (card) card.focus();
+    else if (attempts > 1) focusCardOnceBack(key, attempts - 1);
+  }, 30);
+}
+
 interface Result {
   item: Pending;
   // why the ticket was not deleted, or null when it is gone
@@ -83,9 +93,10 @@ export function useScheduleDelete() {
       for (const item of mine) pending.set(item.key, item);
       publish();
 
-      const release = () => {
+      const release = (back: readonly string[] = []) => {
         for (const item of mine) pending.delete(item.key);
         publish();
+        if (back[0] !== undefined) focusCardOnceBack(back[0]);
       };
 
       // Lists of boards off screen are not refetched; they must not bring a deleted card back.
@@ -104,13 +115,11 @@ export function useScheduleDelete() {
         forget(gone);
         if (undone) for (const key of gone) toast({ message: `${key} was already deleted` });
         else for (const r of refused) toast({ message: r.reason, tone: 'danger' });
+        const returning = refused.map((r) => r.item.key);
         try {
-          await refetch(
-            queryClient,
-            refused.map((r) => r.item.key),
-          );
+          await refetch(queryClient, returning);
         } finally {
-          release();
+          release(undone ? returning : []);
         }
       };
 
@@ -126,7 +135,7 @@ export function useScheduleDelete() {
       const undo = async () => {
         const left = mine.filter((item) => item.sent !== null);
         if (left.length === 0) {
-          release();
+          release(mine.map((item) => item.key));
           return;
         }
         const results = await Promise.all(

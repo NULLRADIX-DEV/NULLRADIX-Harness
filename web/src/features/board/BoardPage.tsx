@@ -172,8 +172,16 @@ export function BoardPage() {
     setDialog(null);
     setNoting(false);
     setGraphing(false);
-    if (openKey !== null) closeTicket();
-    setFilter(NO_FILTER);
+    // one change of the address: two would both start from the old one, and the last would win
+    setSearchParams(
+      (prev) => {
+        const next = writeFilter(prev, NO_FILTER);
+        next.delete(TICKET_PARAM);
+        next.delete(COMMENT_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
   });
   useEffect(() => {
     const before = shownBoard.current;
