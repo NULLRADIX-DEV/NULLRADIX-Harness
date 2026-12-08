@@ -2,13 +2,14 @@ import type { Board } from '../boards/queries';
 import { BoardRepositoryDialog } from './BoardRepositoryDialog';
 import { ticketCount } from './boardMessages';
 import { DeleteBoardDialog } from './DeleteBoardDialog';
+import { FetchTicketsDialog } from './FetchTicketsDialog';
 import { NewBoardDialog } from './NewBoardDialog';
 import { RenameBoardDialog } from './RenameBoardDialog';
 import { chooseBoardId } from './useBoardChoice';
 
 export type BoardDialogState =
   | { kind: 'new'; projectId: string | null }
-  | { kind: 'rename' | 'repository' | 'delete'; boardId: string };
+  | { kind: 'rename' | 'repository' | 'fetch' | 'delete'; boardId: string };
 
 // The dialog of one board change. A new board becomes the shown one.
 export function BoardDialogs({
@@ -62,6 +63,18 @@ export function BoardDialogs({
                 ? `Repository of ${changed.name} set.`
                 : `Repository of ${changed.name} removed.`,
             );
+          }}
+        />
+      );
+    case 'fetch':
+      return (
+        <FetchTicketsDialog
+          board={board}
+          boards={boards}
+          onClose={onClose}
+          onFetched={(count) => {
+            onClose();
+            onDone(`${ticketCount(count)} fetched.`);
           }}
         />
       );

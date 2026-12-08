@@ -195,6 +195,30 @@ export function useDeleteTicket() {
   });
 }
 
+export interface ImportTicketsVars {
+  projectId: string;
+  boardId: string;
+  ticketKeys: string[];
+}
+
+// The tickets leave their old board and join this one: every list and board count refetches.
+export function useImportTickets() {
+  const changed = useTicketsChanged();
+  return useMutation({
+    mutationFn: async ({ projectId, boardId, ticketKeys }: ImportTicketsVars) =>
+      unwrap(
+        await api.POST('/api/v1/projects/{projectId}/boards/{boardId}/ticket-imports', {
+          params: { path: { projectId, boardId } },
+          body: { ticketKeys },
+        }),
+      ),
+    // the caller closes first; the lists refetch behind it
+    onSettled: () => {
+      void changed();
+    },
+  });
+}
+
 export interface AddStepVars {
   key: string;
   text: string;

@@ -132,6 +132,19 @@ export function boardAdminServer(options: Options = {}) {
         tickets = tickets.filter((item) => item.boardId !== each.id);
         return json(200, { deletedTickets: doomed.map((item) => item.key) });
       });
+      api.set(`POST ${path}/ticket-imports`, async (request) => {
+        const body = (await request.json()) as { ticketKeys: string[] };
+        const response = refused('POST import');
+        if (response) return response;
+        const moved: Ticket[] = [];
+        for (const key of body.ticketKeys) {
+          const found = tickets.find((item) => item.key === key);
+          if (found === undefined) return problem(404, 'ticket-not-found', `no ${key}`);
+          moved.push({ ...found, boardId: each.id, version: found.version + 1 });
+        }
+        tickets = tickets.map((item) => moved.find((next) => next.key === item.key) ?? item);
+        return json(200, { moved });
+      });
       api.set(`PUT ${path}/repository`, async (request) => {
         const body = (await request.json()) as { runnerId: string; path: string; version: number };
         const response = refused('PUT repository') ?? stale(each.id, body.version);
@@ -167,6 +180,10 @@ export function boardAdminServer(options: Options = {}) {
     // Another client changed the board; the next request based on the old version fails.
     bumpElsewhere(id: string, change: Partial<Board> = {}) {
       patch(id, change);
+    },
+    // Another client moved the ticket to a board; the next list of cards shows it there.
+    moveTicket(key: string, boardId: string) {
+      tickets = tickets.map((item) => (item.key === key ? { ...item, boardId } : item));
     },
     // A ticket another client made; the daemon counts it on the next list of boards.
     addTicket(overrides: Partial<Ticket> = {}) {

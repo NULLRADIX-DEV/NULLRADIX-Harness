@@ -26,7 +26,7 @@ export function DoneSectionHead({
         aria-label={`${title} (${String(count)})`}
         onClick={fixed ? undefined : onSwitch}
       >
-        <span className="db-done-head-caret" aria-hidden="true" />
+        <span className="fold-caret" aria-hidden="true" />
         <span className="db-done-head-title">{title}</span>
         <span className="db-done-head-count">{count}</span>
       </button>
