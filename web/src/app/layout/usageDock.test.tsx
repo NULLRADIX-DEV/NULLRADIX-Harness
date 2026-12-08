@@ -1,10 +1,11 @@
 import type { ShellProps } from '@nullradix/theme-sdk';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { usageQuery } from '../../features/accounts/queries';
 import {
   INTERFACE_CACHE_KEY,
   INTERFACE_DEFAULTS,
+  interfaceKeys,
   type InterfaceSettings,
 } from '../../shared/lib/interfaceSettings';
 import { fakeApi, interfaceServer, json, type Handler } from '../../test/fakeApi';
@@ -12,9 +13,9 @@ import { mockMatchMedia } from '../../test/matchMedia';
 import { renderApp } from '../../test/renderApp';
 import { renderShell } from '../../test/renderShell';
 import { SIDEBAR_STORAGE_KEY, NARROW_QUERY } from './sidebar';
-import { initials } from './UsageDock';
 
 const USAGE = 'GET /api/v1/accounts/usage';
+const ACCOUNTS = 'GET /api/v1/accounts';
 const SETTINGS = 'GET /api/v1/settings/interface';
 
 function status(slug: string, usage: object) {
@@ -47,10 +48,42 @@ function nothing(reason: string) {
   };
 }
 
-function renderSidebar(seed: Partial<InterfaceSettings>, usage: Handler | undefined) {
+// The accounts the page lists, with the names and limits the rings draw from.
+function listing(...accounts: object[]): Handler {
+  return () => json(200, { items: accounts, accountsDir: '/data/accounts' });
+}
+
+function account(slug: string, overrides: object = {}) {
+  return {
+    id: status(slug, NUMBERS).accountId,
+    slug,
+    name: slug,
+    configDir: `/accounts/${slug}`,
+    enabled: true,
+    fallback: false,
+    limitFiveHour: null,
+    limitWeek: null,
+    kind: 'claude',
+    hasRunToken: false,
+    createdAt: 1,
+    updatedAt: 1,
+    version: 1,
+    ...overrides,
+  };
+}
+
+function renderSidebar(
+  seed: Partial<InterfaceSettings>,
+  usage: Handler | undefined,
+  accounts?: Handler,
+) {
   const settings = { ...INTERFACE_DEFAULTS, ...seed, saved: true };
   window.localStorage.setItem(INTERFACE_CACHE_KEY, JSON.stringify(settings));
-  const api = fakeApi({ ...interfaceServer(settings).routes, ...(usage && { [USAGE]: usage }) });
+  const api = fakeApi({
+    ...interfaceServer(settings).routes,
+    ...(usage && { [USAGE]: usage }),
+    ...(accounts && { [ACCOUNTS]: accounts }),
+  });
   const view = renderApp('/board');
   return { api, ...view };
 }
@@ -109,6 +142,41 @@ describe('the usage dock', () => {
     expect(calm.querySelector('.crit')).toBeNull();
   });
 
+  it('turns an arc orange from the limit of its account, marks the limit and names the ring from the account', async () => {
+    renderSidebar(
+      { claudeUsage: true },
+      items(
+        status('max', { ...NUMBERS, fiveHour: { percent: 60, resetsAt: null } }),
+        status('pro', NUMBERS),
+      ),
+      listing(
+        account('max', { name: 'Private Max', limitFiveHour: 50 }),
+        account('pro', { limitFiveHour: 50, limitWeek: 5 }),
+      ),
+    );
+    const dock = await screen.findByRole('region', { name: 'Claude usage' });
+    const over = await within(dock).findByRole('link', { name: /^max: .*over its limit of 50 %/ });
+    // 60 of a limit of 50 is over, the week has no limit and is not
+    expect(over.querySelector('.usage-ring-arc.outer')).toHaveClass('over');
+    expect(over.querySelector('.usage-ring-arc.inner')).not.toHaveClass('over');
+    expect(over.querySelectorAll('.usage-ring-limit')).toHaveLength(1);
+    expect(over.querySelector('.usage-ring-initials')).toHaveTextContent('PM');
+    // 42 of 50 is calm, 7 of 5 is over
+    const pro = within(dock).getByRole('link', { name: /^pro: / });
+    expect(pro.querySelector('.usage-ring-arc.outer')).not.toHaveClass('over');
+    expect(pro.querySelector('.usage-ring-arc.inner')).toHaveClass('over');
+    expect(pro.querySelectorAll('.usage-ring-limit')).toHaveLength(2);
+    expect(pro).toHaveAccessibleName(/week 7 %, over its limit of 5 %/);
+  });
+
+  it('draws the rings from the slug while the accounts are not there', async () => {
+    renderSidebar({ claudeUsage: true }, items(status('max', NUMBERS)));
+    const dock = await screen.findByRole('region', { name: 'Claude usage' });
+    expect(dock.querySelector('.usage-ring-initials')).toHaveTextContent('MA');
+    expect(dock.querySelector('.usage-ring-limit')).toBeNull();
+    expect(dock.querySelector('.usage-ring-arc.over')).toBeNull();
+  });
+
   it('keeps an account whose limits fail for now as an empty ring and drops one without a login', async () => {
     renderSidebar(
       { claudeUsage: true },
@@ -131,8 +199,7 @@ describe('the usage dock', () => {
     expect(screen.queryByRole('region', { name: 'Claude usage' })).not.toBeInTheDocument();
   });
 
-  it('shows in the collapsed sidebar and on a narrow window without the collapse button', async () => {
-    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, 'collapsed');
+  it('shows on a narrow window, where the sidebar is a bar without a collapse button', async () => {
     mockMatchMedia((query) => query === NARROW_QUERY);
     renderSidebar({ claudeUsage: true }, items(status('max', NUMBERS)));
     const dock = await screen.findByRole('region', { name: 'Claude usage' });
@@ -170,11 +237,36 @@ describe('a theme shell', () => {
   });
 });
 
-describe('initials', () => {
-  it('takes the first letters of two words or the first two of one', () => {
-    expect(initials('Private Max')).toBe('PM');
-    expect(initials('support')).toBe('SU');
-    expect(initials('ada@example.com')).toBe('AD');
-    expect(initials('')).toBe('');
+describe('the usage switch while the sidebar is open', () => {
+  function setting(change: Partial<InterfaceSettings>) {
+    return { ...INTERFACE_DEFAULTS, ...change, saved: true };
+  }
+
+  it('reads the usage anew when it is switched on, and stops asking when it is switched off', async () => {
+    const { api, queryClient } = renderSidebar(
+      { claudeUsage: false },
+      items(status('max', NUMBERS)),
+    );
+    await waitFor(() => {
+      expect(queryClient.getQueryState(interfaceKeys.all)?.status).toBe('success');
+    });
+    // the daemon said "off" a moment ago: that reading is fresh and says nothing is there
+    queryClient.setQueryData(usageQuery().queryKey, { enabled: false, items: [] });
+    expect(screen.queryByRole('region', { name: 'Claude usage' })).not.toBeInTheDocument();
+
+    act(() => {
+      queryClient.setQueryData(interfaceKeys.all, setting({ claudeUsage: true }));
+    });
+    expect(await screen.findByRole('region', { name: 'Claude usage' })).toBeInTheDocument();
+    expect(api.requests(USAGE)).toHaveLength(1);
+
+    act(() => {
+      queryClient.setQueryData(interfaceKeys.all, setting({ claudeUsage: false }));
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Claude usage' })).not.toBeInTheDocument();
+    });
+    await queryClient.invalidateQueries({ queryKey: usageQuery().queryKey });
+    expect(api.requests(USAGE)).toHaveLength(1);
   });
 });

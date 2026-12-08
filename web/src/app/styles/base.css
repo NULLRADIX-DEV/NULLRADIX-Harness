@@ -1143,7 +1143,9 @@ input[type='file']::file-selector-button {
     scroll-behavior: auto !important;
   }
 
-  .shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
+  .shell-sidebar.collapsed:not(.rail-liquid)
+    :is(.nav a, .btn.ghost):is(:hover, :focus-visible)
+    svg {
     transform: none;
   }
 }

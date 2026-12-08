@@ -49,6 +49,13 @@ test('the sidebar collapses to icons and remembers it', async ({ page }) => {
   await page.goto('/board');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   const iconBefore = await box(nav.getByRole('link', { name: 'Inbox' }).locator('svg'));
+  // the icons of the actions and of the toggle must neither move nor shrink with the collapse
+  const actionIcons = [
+    page.getByRole('button', { name: 'Search' }).locator('svg'),
+    page.getByRole('button', { name: 'Manage boards' }).locator('svg'),
+    sidebar(page).locator('.sidebar-toggle svg'),
+  ];
+  const actionsBefore = await Promise.all(actionIcons.map(box));
   await expect(sidebar(page).locator('.shell-brand')).toHaveText('NULLRADIX');
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
@@ -60,6 +67,10 @@ test('the sidebar collapses to icons and remembers it', async ({ page }) => {
   // the pill of the hover names the entry, so no tooltip repeats it
   await expect(nav.getByRole('link', { name: 'Inbox' })).not.toHaveAttribute('title');
   expect((await box(nav.getByRole('link', { name: 'Inbox' }).locator('svg'))).x).toBe(iconBefore.x);
+  const actionsAfter = await Promise.all(actionIcons.map(box));
+  expect(actionsAfter.map(({ x, width }) => ({ x, width }))).toEqual(
+    actionsBefore.map(({ x, width }) => ({ x, width })),
+  );
   await expect(sidebar(page).locator('.shell-brand svg')).toBeVisible();
   await expect(sidebar(page).getByRole('button', { name: /Daemon status/ })).toBeVisible();
   // labels and key hints fade out and stay inside the narrow bar

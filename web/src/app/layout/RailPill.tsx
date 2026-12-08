@@ -461,7 +461,7 @@ export function RailPill({ rail }: { rail: RefObject<HTMLElement | null> }) {
       closeTimer = window.setTimeout(hide, CLOSE_DELAY);
     };
 
-    // At once and without drawing back: the sidebar scrolled or the window changed.
+    // At once and without drawing back: the list scrolled or the window changed.
     const reset = () => {
       clearTimeout(closeTimer);
       waiting = null;
@@ -524,6 +524,10 @@ export function RailPill({ rail }: { rail: RefObject<HTMLElement | null> }) {
       suppressed = source;
       hide();
     };
+    // A press on the copy leaves the focus alone: the entry gets it, as the opener of a dialog.
+    const onLabelDown = (event: MouseEvent) => {
+      event.preventDefault();
+    };
     // A click on the copy goes to the matching node of the entry; a modified click keeps its link.
     const onLabelClick = (event: MouseEvent) => {
       const el = source ?? filled;
@@ -536,7 +540,20 @@ export function RailPill({ rail }: { rail: RefObject<HTMLElement | null> }) {
         suppressed = el;
         hide();
       }
+      target?.focus({ preventScroll: true });
       target?.click();
+    };
+
+    // A scroll does not bubble and the list scrolls: listen on the way down; a focused entry stays.
+    const onScroll = () => {
+      const active = document.activeElement;
+      const el = sourceOf(active);
+      if (el && el === source && focusVisible(active)) {
+        fill(el);
+        run();
+        return;
+      }
+      reset();
     };
 
     // The sidebar has its width: the entry that waited under the pointer gets its pill now.
@@ -555,7 +572,8 @@ export function RailPill({ rail }: { rail: RefObject<HTMLElement | null> }) {
     aside.addEventListener('focusout', onFocusOut);
     aside.addEventListener('click', onClick);
     aside.addEventListener('keydown', onKeyDown);
-    aside.addEventListener('scroll', reset, { passive: true });
+    aside.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    label.addEventListener('mousedown', onLabelDown);
     label.addEventListener('click', onLabelClick);
     window.addEventListener('resize', reset);
     return () => {
@@ -569,7 +587,8 @@ export function RailPill({ rail }: { rail: RefObject<HTMLElement | null> }) {
       aside.removeEventListener('focusout', onFocusOut);
       aside.removeEventListener('click', onClick);
       aside.removeEventListener('keydown', onKeyDown);
-      aside.removeEventListener('scroll', reset);
+      aside.removeEventListener('scroll', onScroll, { capture: true });
+      label.removeEventListener('mousedown', onLabelDown);
       label.removeEventListener('click', onLabelClick);
       window.removeEventListener('resize', reset);
     };

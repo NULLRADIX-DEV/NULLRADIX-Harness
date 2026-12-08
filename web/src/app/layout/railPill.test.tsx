@@ -54,6 +54,16 @@ function inbox(): HTMLElement {
   });
 }
 
+function mainNav(): HTMLElement {
+  return screen.getByRole('navigation', { name: 'Main navigation' });
+}
+
+function search(): HTMLElement {
+  return within(sidebar()).getByRole('button', { name: 'Search' });
+}
+
+const PALETTE = { name: 'Search and commands' };
+
 function bodyWidth(): string {
   const body = sidebar().querySelector<HTMLElement>('.rail-pill-blob.is-body');
   if (!body) throw new Error('no body');
@@ -278,5 +288,177 @@ describe('the icons setting', () => {
     await waitFor(() => {
       expect(pill()).toBeNull();
     });
+  });
+});
+
+describe('the rules of the pill', () => {
+  it('closes when the list of entries scrolls under the pointer', () => {
+    renderCollapsed();
+    fireEvent.pointerOver(inbox());
+    expect(pill()).toHaveClass('is-open');
+    // a scroll does not bubble: it is the list that scrolls, not the sidebar
+    fireEvent.scroll(mainNav());
+    expect(pill()).not.toHaveClass('is-open');
+    expect(inbox()).not.toHaveAttribute('data-rail-pill');
+  });
+
+  it('keeps the pill of the entry that holds the keyboard focus while the list scrolls', () => {
+    renderCollapsed();
+    act(() => {
+      inbox().focus();
+    });
+    expect(pill()).toHaveClass('is-open');
+    fireEvent.scroll(mainNav());
+    expect(pill()).toHaveClass('is-open');
+    expect(inbox()).toHaveAttribute('data-rail-pill');
+  });
+
+  it('closes when the window changes its size', () => {
+    renderCollapsed();
+    fireEvent.pointerOver(inbox());
+    expect(pill()).toHaveClass('is-open');
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(pill()).not.toHaveClass('is-open');
+    expect(inbox()).not.toHaveAttribute('data-rail-pill');
+  });
+
+  it('stays shut after a click on a button until the pointer leaves the sidebar', () => {
+    renderCollapsed();
+    fireEvent.pointerOver(search());
+    expect(search()).toHaveAttribute('data-rail-pill');
+    fireEvent.click(search());
+    expect(search()).not.toHaveAttribute('data-rail-pill');
+    // the pointer still lies on the button
+    fireEvent.pointerOver(search());
+    expect(search()).not.toHaveAttribute('data-rail-pill');
+    fireEvent.pointerLeave(sidebar());
+    fireEvent.pointerOver(search());
+    expect(search()).toHaveAttribute('data-rail-pill');
+  });
+
+  it('passes a click on the copy of a button to the button', async () => {
+    renderCollapsed();
+    fireEvent.pointerOver(search());
+    expect(copy()).toHaveTextContent('Search');
+    fireEvent.click(copy());
+    expect(await screen.findByRole('dialog', PALETTE)).toBeInTheDocument();
+    expect(search()).not.toHaveAttribute('data-rail-pill');
+  });
+
+  it('keeps the focus off the copy while it is pressed', async () => {
+    renderCollapsed();
+    fireEvent.pointerOver(search());
+    await userEvent.pointer({ keys: '[MouseLeft>]', target: copy() });
+    expect(copy()).not.toHaveFocus();
+  });
+
+  it('gives the focus back to the button, not to its copy, when the dialog it opened closes', async () => {
+    renderCollapsed();
+    fireEvent.pointerOver(search());
+    await userEvent.click(copy());
+    expect(await screen.findByRole('dialog', PALETTE)).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', PALETTE)).not.toBeInTheDocument();
+    });
+    expect(search()).toHaveFocus();
+  });
+
+  it('lets the entry under the pointer wait while the sidebar changes its width', () => {
+    renderCollapsed();
+    const aside = sidebar();
+    const animations = (running: boolean) => {
+      Object.defineProperty(aside, 'getAnimations', {
+        configurable: true,
+        value: () => (running ? [{ transitionProperty: 'width', playState: 'running' }] : []),
+      });
+    };
+    animations(true);
+    fireEvent.pointerOver(inbox());
+    expect(pill()).not.toHaveClass('is-open');
+    expect(inbox()).not.toHaveAttribute('data-rail-pill');
+
+    animations(false);
+    act(() => {
+      aside.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'width' }));
+    });
+    expect(pill()).toHaveClass('is-open');
+    expect(inbox()).toHaveAttribute('data-rail-pill');
+  });
+
+  it('shows what changes in the entry while the pill is open', async () => {
+    renderCollapsed();
+    fireEvent.pointerOver(inbox());
+    expect(copy()).toHaveTextContent('Inbox');
+    const name = inbox().querySelector('.nav-label');
+    if (!name) throw new Error('no name');
+    act(() => {
+      name.textContent = 'Mail';
+    });
+    await waitFor(() => {
+      expect(copy()).toHaveTextContent('Mail');
+    });
+  });
+
+  it('lets go of everything when the setting switches the pill off while it is open', async () => {
+    const { queryClient } = renderCollapsed();
+    await waitFor(() => {
+      expect(queryClient.getQueryState(interfaceKeys.all)?.status).toBe('success');
+    });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+    fireEvent.pointerOver(inbox());
+    expect(inbox()).toHaveAttribute('data-rail-pill');
+    expect(frames.length).toBeGreaterThan(0);
+
+    act(() => {
+      queryClient.setQueryData(interfaceKeys.all, {
+        ...INTERFACE_DEFAULTS,
+        railHover: 'icons',
+        saved: true,
+      });
+    });
+    await waitFor(() => {
+      expect(pill()).toBeNull();
+    });
+    expect(cancel).toHaveBeenCalled();
+    expect(document.querySelector('[data-rail-pill]')).toBeNull();
+    expect(inbox()).toHaveAttribute('title', 'Inbox');
+  });
+});
+
+describe('the tooltips beside the pill', () => {
+  it('leaves the native title of Search and Manage boards to the pill, and keeps the shortcut hint', () => {
+    renderCollapsed();
+    expect(search()).not.toHaveAttribute('title');
+    expect(within(sidebar()).getByRole('button', { name: 'Manage boards' })).not.toHaveAttribute(
+      'title',
+    );
+    // the hint of the shortcut is not in the pill
+    expect(within(sidebar()).getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Expand sidebar \(/),
+    );
+  });
+
+  it('keeps them with the icons setting and in the expanded sidebar', () => {
+    renderCollapsed({ railHover: 'icons' });
+    expect(search()).toHaveAttribute('title', 'Search boards, tickets, settings and actions');
+    expect(within(sidebar()).getByRole('button', { name: 'Manage boards' })).toHaveAttribute(
+      'title',
+      'Manage boards',
+    );
+  });
+
+  it('keeps them in the expanded sidebar', () => {
+    window.localStorage.setItem(
+      INTERFACE_CACHE_KEY,
+      JSON.stringify({ ...INTERFACE_DEFAULTS, saved: true }),
+    );
+    fakeApi();
+    renderApp('/board');
+    expect(sidebar()).not.toHaveClass('collapsed');
+    expect(search()).toHaveAttribute('title', 'Search boards, tickets, settings and actions');
   });
 });
