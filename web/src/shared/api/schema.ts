@@ -3793,14 +3793,14 @@ export interface components {
              */
             limitUsd?: number | null;
             /** @description `day` or `month`, counted on the clock of the machine the daemon runs on. */
-            period: string;
+            period: components["schemas"]["BudgetPeriodDto"];
             /**
              * Format: uuid
              * @description The project of the scope `project`.
              */
             projectId?: string | null;
             /** @description `all`, `project` or `account`. */
-            scope: string;
+            scope: components["schemas"]["BudgetScopeDto"];
         };
         CreateCustomization: {
             /** @description The whole file with its head; left out copies the shipped file of that name. */

@@ -117,9 +117,9 @@ impl From<&BudgetView> for BudgetDto {
             standing: BudgetStandingDto {
                 period_starts_at: view.period.starts_at.as_millis(),
                 period_ends_at: view.period.ends_at.as_millis(),
-                spent_usd: view.spend.cost_usd,
+                spent_usd: view.spend.cost_usd_rounded(),
                 spent_tokens: view.spend.tokens,
-                percent: view.standing.percent,
+                percent: view.standing.percent.min(i32::MAX.cast_unsigned()),
                 state: match view.standing.state {
                     BudgetState::Ok => BudgetStateDto::Ok,
                     BudgetState::Warning => BudgetStateDto::Warning,
@@ -142,6 +142,7 @@ pub struct BudgetList {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateBudget {
     /// `all`, `project` or `account`.
+    #[schema(value_type = BudgetScopeDto)]
     pub scope: String,
     /// The project of the scope `project`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,12 +151,15 @@ pub struct CreateBudget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<Uuid>,
     /// `day` or `month`, counted on the clock of the machine the daemon runs on.
+    #[schema(value_type = BudgetPeriodDto)]
     pub period: String,
     /// From 0.01 to 100000 with at most two decimals; at least one limit is needed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0.01, maximum = 100_000)]
     pub limit_usd: Option<f64>,
     /// From 1 to 1000000000000: input, output and cache write tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1, maximum = 1_000_000_000_000_i64)]
     pub limit_tokens: Option<i64>,
 }
 

@@ -29,10 +29,13 @@ pub struct BudgetProblem {
     pub message: String,
 }
 
-fn problem(field: &'static str, message: &str) -> BudgetProblem {
-    BudgetProblem {
-        field,
-        message: message.to_owned(),
+impl BudgetProblem {
+    #[must_use]
+    pub fn new(field: &'static str, message: &str) -> Self {
+        Self {
+            field,
+            message: message.to_owned(),
+        }
     }
 }
 
@@ -86,31 +89,40 @@ impl BudgetScope {
             "project" => {
                 let found = project.map(Self::Project);
                 if found.is_none() {
-                    problems.push(problem("projectId", "is required for the scope project"));
+                    problems.push(BudgetProblem::new(
+                        "projectId",
+                        "is required for the scope project",
+                    ));
                 }
                 found
             }
             "account" => {
                 let found = account.map(Self::Account);
                 if found.is_none() {
-                    problems.push(problem("accountId", "is required for the scope account"));
+                    problems.push(BudgetProblem::new(
+                        "accountId",
+                        "is required for the scope account",
+                    ));
                 }
                 found
             }
             _ => {
-                problems.push(problem("scope", "must be all, project or account"));
+                problems.push(BudgetProblem::new(
+                    "scope",
+                    "must be all, project or account",
+                ));
                 None
             }
         };
-        if found.is_some() {
-            if project.is_some() && !matches!(found, Some(Self::Project(_))) {
-                problems.push(problem(
+        if matches!(scope, "all" | "project" | "account") {
+            if project.is_some() && scope != "project" {
+                problems.push(BudgetProblem::new(
                     "projectId",
                     "is only allowed for the scope project",
                 ));
             }
-            if account.is_some() && !matches!(found, Some(Self::Account(_))) {
-                problems.push(problem(
+            if account.is_some() && scope != "account" {
+                problems.push(BudgetProblem::new(
                     "accountId",
                     "is only allowed for the scope account",
                 ));
@@ -198,18 +210,21 @@ impl BudgetLimits {
             LimitChange::Keep => self.cents,
             LimitChange::Clear => None,
             LimitChange::Set(value) => cents_of(value)
-                .map_err(|message| problems.push(problem("limitUsd", message)))
+                .map_err(|message| problems.push(BudgetProblem::new("limitUsd", message)))
                 .ok(),
         };
         let tokens = match tokens {
             LimitChange::Keep => self.tokens,
             LimitChange::Clear => None,
             LimitChange::Set(value) => checked_tokens(value)
-                .map_err(|message| problems.push(problem("limitTokens", message)))
+                .map_err(|message| problems.push(BudgetProblem::new("limitTokens", message)))
                 .ok(),
         };
         if problems.is_empty() && cents.is_none() && tokens.is_none() {
-            problems.push(problem("limitUsd", "set a dollar or a token limit"));
+            problems.push(BudgetProblem::new(
+                "limitUsd",
+                "set a dollar or a token limit",
+            ));
         }
         if problems.is_empty() {
             Ok(Self { cents, tokens })
@@ -327,6 +342,14 @@ pub struct Spend {
     pub cost_usd: f64,
     /// Input, output and cache write tokens; cache reads are left out.
     pub tokens: i64,
+}
+
+impl Spend {
+    /// The cost to the nanodollar, the precision the standing counts in.
+    #[must_use]
+    pub fn cost_usd_rounded(&self) -> f64 {
+        (self.cost_usd * NANOS_PER_USD).round() / NANOS_PER_USD
+    }
 }
 
 /// The first moment of a period and the first moment after it.
@@ -572,7 +595,7 @@ mod tests {
             BudgetScope::parse("account", None, Some(account)),
             Ok(BudgetScope::Account(account))
         );
-        let cases: [Case<'_>; 7] = [
+        let cases: [Case<'_>; 9] = [
             ("all", Some(project), None, &["projectId"]),
             ("all", None, Some(account), &["accountId"]),
             (
@@ -582,6 +605,8 @@ mod tests {
                 &["projectId", "accountId"],
             ),
             ("project", None, None, &["projectId"]),
+            ("project", None, Some(account), &["projectId", "accountId"]),
+            ("account", Some(project), None, &["accountId", "projectId"]),
             ("project", Some(project), Some(account), &["accountId"]),
             ("account", Some(project), Some(account), &["projectId"]),
             ("team", None, None, &["scope"]),
@@ -737,5 +762,20 @@ mod tests {
         assert_eq!(after - first, 29);
         let (first, after) = period_days(BudgetPeriod::Month, day("2026-02-14"));
         assert_eq!(after - first, 28);
+    }
+
+    #[test]
+    fn a_summed_cost_is_rounded_to_the_nanodollar() {
+        let sum = Spend {
+            cost_usd: 0.1 + 0.2,
+            tokens: 0,
+        };
+        assert_eq!(sum.cost_usd.to_string(), "0.30000000000000004");
+        assert_eq!(sum.cost_usd_rounded().to_string(), "0.3");
+        let tiny = Spend {
+            cost_usd: 0.000_000_000_4,
+            tokens: 0,
+        };
+        assert_eq!(tiny.cost_usd_rounded().to_string(), "0");
     }
 }

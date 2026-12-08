@@ -21,6 +21,8 @@ pub enum BudgetInsert {
     Inserted(Change),
     /// A budget of the same scope and period exists.
     Duplicate,
+    /// The project or account of the scope was removed meanwhile.
+    MissingTarget,
     /// The most budgets are stored already.
     TooMany,
 }
@@ -53,10 +55,11 @@ pub trait BudgetRepository: Send + Sync {
 /// What runs cost, read from the run records.
 #[async_trait]
 pub trait BudgetSpend: Send + Sync {
-    /// The runs of `scope` created from `from` up to, but not including, `until`.
+    /// The runs of `scope` from `from` up to `until`; a project scope needs its key.
     async fn spend(
         &self,
         scope: BudgetScope,
+        project_key: Option<&str>,
         from: Timestamp,
         until: Timestamp,
     ) -> Result<Spend, AppError>;
@@ -114,10 +117,16 @@ fn invalid(problems: &[BudgetProblem]) -> AppError {
     )
 }
 
-fn field(field: &'static str, message: &str) -> BudgetProblem {
-    BudgetProblem {
-        field,
-        message: message.to_owned(),
+/// The refusal for a scope whose project or account does not exist.
+fn target_problem(scope: BudgetScope) -> Option<BudgetProblem> {
+    match scope {
+        BudgetScope::All => None,
+        BudgetScope::Project(_) => {
+            Some(BudgetProblem::new("projectId", "there is no such project"))
+        }
+        BudgetScope::Account(_) => {
+            Some(BudgetProblem::new("accountId", "there is no such account"))
+        }
     }
 }
 
@@ -221,7 +230,7 @@ impl BudgetService {
             .ok();
         let period = BudgetPeriod::parse(request.period);
         if period.is_none() {
-            problems.push(field("period", "must be day or month"));
+            problems.push(BudgetProblem::new("period", "must be day or month"));
         }
         let limits = BudgetLimits::parse(request.limit_usd, request.limit_tokens)
             .map_err(|found| problems.extend(found))
@@ -244,6 +253,11 @@ impl BudgetService {
         match self.ports.repository.insert(&budget, BUDGETS_MAX).await? {
             BudgetInsert::Inserted(change) => self.signal.notify(&change),
             BudgetInsert::Duplicate => return Err(duplicate(scope, period)),
+            BudgetInsert::MissingTarget => {
+                return Err(invalid(
+                    &target_problem(scope).into_iter().collect::<Vec<_>>(),
+                ));
+            }
             BudgetInsert::TooMany => return Err(too_many()),
         }
         self.present_one(budget).await
@@ -313,23 +327,12 @@ impl BudgetService {
         &self,
         scope: Option<BudgetScope>,
     ) -> Result<Option<BudgetProblem>, AppError> {
-        Ok(match scope {
-            Some(BudgetScope::Project(id)) => self
-                .ports
-                .projects
-                .get(id)
-                .await?
-                .is_none()
-                .then(|| field("projectId", "there is no such project")),
-            Some(BudgetScope::Account(id)) => self
-                .ports
-                .accounts
-                .get(id)
-                .await?
-                .is_none()
-                .then(|| field("accountId", "there is no such account")),
-            _ => None,
-        })
+        let missing = match scope {
+            Some(BudgetScope::Project(id)) => self.ports.projects.get(id).await?.is_none(),
+            Some(BudgetScope::Account(id)) => self.ports.accounts.get(id).await?.is_none(),
+            _ => false,
+        };
+        Ok(scope.filter(|_| missing).and_then(target_problem))
     }
 
     async fn present_one(&self, budget: Budget) -> Result<BudgetView, AppError> {
@@ -440,7 +443,12 @@ impl BudgetService {
             let spend = self
                 .ports
                 .spend
-                .spend(record.scope, period.starts_at, period.ends_at)
+                .spend(
+                    record.scope,
+                    project.as_ref().map(|named| named.key.as_str()),
+                    period.starts_at,
+                    period.ends_at,
+                )
                 .await?;
             let key = (order, text, position, record.period, record.id);
             let standing = standing(&budget, spend, now);
@@ -464,7 +472,7 @@ impl BudgetService {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
     use nullradix_domain::{
         AccountName, AccountSlug, BudgetState, ConfigDir, ProjectKey, ProjectName,
@@ -491,6 +499,8 @@ mod tests {
     struct Memory {
         rows: Mutex<BTreeMap<Uuid, Budget>>,
         feed: Mutex<Vec<ChangeOp>>,
+        /// Answers every insert as if the project or account was removed meanwhile.
+        target_gone: AtomicBool,
     }
 
     impl Memory {
@@ -520,6 +530,9 @@ mod tests {
         async fn insert(&self, budget: &Budget, max: usize) -> Result<BudgetInsert, AppError> {
             let mut rows = self.rows.lock();
             let record = budget.record();
+            if self.target_gone.load(Ordering::SeqCst) {
+                return Ok(BudgetInsert::MissingTarget);
+            }
             if rows.values().any(|row| {
                 row.record().scope == record.scope && row.record().period == record.period
             }) {
@@ -579,6 +592,7 @@ mod tests {
         async fn spend(
             &self,
             scope: BudgetScope,
+            _project_key: Option<&str>,
             from: Timestamp,
             until: Timestamp,
         ) -> Result<Spend, AppError> {
@@ -752,6 +766,35 @@ mod tests {
             .iter()
             .map(|problem| problem.field.as_str())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_project_or_account_removed_while_storing_is_refused_with_its_field() {
+        let fixture = fixture();
+        fixture.memory.target_gone.store(true, Ordering::SeqCst);
+        for (request, field) in [
+            (
+                NewBudget {
+                    scope: "project",
+                    project_id: Some(fixture.arc),
+                    ..day_usd(1.0)
+                },
+                "projectId",
+            ),
+            (
+                NewBudget {
+                    scope: "account",
+                    account_id: Some(fixture.max),
+                    ..day_usd(1.0)
+                },
+                "accountId",
+            ),
+        ] {
+            let error = fixture.service.create(&request).await.unwrap_err();
+            assert_eq!(error.code(), "budget-invalid");
+            assert_eq!(fields(&error), [field]);
+        }
+        assert_eq!(fixture.service.list().await.unwrap().len(), 0);
     }
 
     #[tokio::test]

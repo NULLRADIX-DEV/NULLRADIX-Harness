@@ -18439,7 +18439,9 @@
               "null"
             ],
             "format": "int64",
-            "description": "From 1 to 1000000000000: input, output and cache write tokens."
+            "description": "From 1 to 1000000000000: input, output and cache write tokens.",
+            "maximum": 1000000000000,
+            "minimum": 1
           },
           "limitUsd": {
             "type": [
@@ -18447,10 +18449,12 @@
               "null"
             ],
             "format": "double",
-            "description": "From 0.01 to 100000 with at most two decimals; at least one limit is needed."
+            "description": "From 0.01 to 100000 with at most two decimals; at least one limit is needed.",
+            "maximum": 100000,
+            "minimum": 0.01
           },
           "period": {
-            "type": "string",
+            "$ref": "#/components/schemas/BudgetPeriodDto",
             "description": "`day` or `month`, counted on the clock of the machine the daemon runs on."
           },
           "projectId": {
@@ -18462,7 +18466,7 @@
             "description": "The project of the scope `project`."
           },
           "scope": {
-            "type": "string",
+            "$ref": "#/components/schemas/BudgetScopeDto",
             "description": "`all`, `project` or `account`."
           }
         },

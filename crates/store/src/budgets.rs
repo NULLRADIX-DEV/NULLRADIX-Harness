@@ -7,7 +7,7 @@ use nullradix_domain::{
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
-use crate::error::{database, unique_violation};
+use crate::error::{database, foreign_key_violation, unique_violation};
 use crate::{Store, StoreError, change_feed};
 use nullradix_app::{ChangeOp, Entity};
 
@@ -147,6 +147,9 @@ impl BudgetRepository for Store {
             Err(error) if unique_violation(&error, "ux_budgets_scope") => {
                 return Ok(BudgetInsert::Duplicate);
             }
+            Err(error) if foreign_key_violation(&error) => {
+                return Ok(BudgetInsert::MissingTarget);
+            }
             other => other.map_err(database)?,
         };
         let change = change_feed::record(
@@ -233,6 +236,7 @@ impl BudgetSpend for Store {
     async fn spend(
         &self,
         scope: BudgetScope,
+        project_key: Option<&str>,
         from: Timestamp,
         until: Timestamp,
     ) -> Result<Spend, AppError> {
@@ -272,13 +276,8 @@ impl BudgetSpend for Store {
                     tokens: row.tokens,
                 })
             }
-            BudgetScope::Project(project) => {
-                let project = project.as_uuid();
-                let key = sqlx::query_scalar!("SELECT key FROM projects WHERE id = ?", project)
-                    .fetch_optional(&self.reader)
-                    .await
-                    .map_err(database)?;
-                let Some(key) = key else {
+            BudgetScope::Project(_) => {
+                let Some(key) = project_key else {
                     return Ok(Spend {
                         cost_usd: 0.0,
                         tokens: 0,

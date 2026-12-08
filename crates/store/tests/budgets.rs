@@ -154,7 +154,16 @@ fn at(millis: i64) -> Timestamp {
 }
 
 async fn spend(fx: &Fixture, scope: BudgetScope, from: i64, until: i64) -> (f64, i64) {
-    let spend = fx.store.spend(scope, at(from), at(until)).await.unwrap();
+    let key = match scope {
+        BudgetScope::Project(id) if id == fx.arc => Some("ARC"),
+        BudgetScope::Project(id) if id == fx.ar => Some("AR"),
+        _ => None,
+    };
+    let spend = fx
+        .store
+        .spend(scope, key, at(from), at(until))
+        .await
+        .unwrap();
     (spend.cost_usd, spend.tokens)
 }
 
@@ -555,4 +564,75 @@ async fn the_table_refuses_what_the_domain_would_not_build() {
         "no tokens"
     );
     assert!(insert(None, None, Some(1), None).await.is_ok());
+}
+
+#[tokio::test]
+async fn deleting_a_project_deletes_its_budgets() {
+    let fx = fixture().await;
+    let of_project = budget(
+        BudgetScope::Project(fx.arc),
+        BudgetPeriod::Day,
+        Some(100),
+        None,
+    );
+    let of_other = budget(
+        BudgetScope::Project(fx.ar),
+        BudgetPeriod::Day,
+        Some(100),
+        None,
+    );
+    let of_all = budget(BudgetScope::All, BudgetPeriod::Day, Some(100), None);
+    for stored in [&of_project, &of_other, &of_all] {
+        fx.store.insert(stored, 100).await.unwrap();
+    }
+
+    nullradix_app::projects::ProjectRepository::delete(
+        fx.store.as_ref(),
+        fx.arc,
+        Version::INITIAL,
+        at(FROM + 5),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        BudgetRepository::get(fx.store.as_ref(), of_project.record().id)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(
+        BudgetRepository::get(fx.store.as_ref(), of_other.record().id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        BudgetRepository::get(fx.store.as_ref(), of_all.record().id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn a_budget_of_a_project_or_account_that_is_gone_is_a_missing_target() {
+    let fx = fixture().await;
+    let gone_project = Id::from_uuid(Uuid::from_u128(7));
+    let gone_account = Id::from_uuid(Uuid::from_u128(8));
+    for scope in [
+        BudgetScope::Project(gone_project),
+        BudgetScope::Account(gone_account),
+    ] {
+        let outcome = fx
+            .store
+            .insert(&budget(scope, BudgetPeriod::Day, Some(100), None), 100)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, BudgetInsert::MissingTarget),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(fx.store.list().await.unwrap().len(), 0);
 }
