@@ -11685,7 +11685,7 @@
             }
           },
           "422": {
-            "description": "`settings-invalid`: a field is null, out of range or names a board that does not exist",
+            "description": "`settings-invalid`: a field is null, out of range, names a board that does not exist or lists an unknown or repeated guide step",
             "content": {
               "application/json": {
                 "schema": {
@@ -21374,6 +21374,9 @@
           "doneArchiveDays",
           "railHover",
           "claudeUsage",
+          "setupDismissed",
+          "setupSkipped",
+          "pluginPromptDismissed",
           "foldedColumns",
           "saved"
         ],
@@ -21418,12 +21421,27 @@
           "hideNotNeeded": {
             "type": "boolean"
           },
+          "pluginPromptDismissed": {
+            "type": "boolean",
+            "description": "The plugin prompt is never shown again."
+          },
           "railHover": {
             "$ref": "#/components/schemas/RailHoverDto"
           },
           "saved": {
             "type": "boolean",
             "description": "False while nothing was ever saved."
+          },
+          "setupDismissed": {
+            "type": "boolean",
+            "description": "The first start guide is hidden."
+          },
+          "setupSkipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupStepDto"
+            },
+            "description": "Guide steps the person skipped, each once, in the order saved."
           }
         }
       },
@@ -23146,6 +23164,12 @@
               "null"
             ]
           },
+          "pluginPromptDismissed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "railHover": {
             "oneOf": [
               {
@@ -23155,6 +23179,22 @@
                 "type": "null"
               }
             ]
+          },
+          "setupDismissed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "setupSkipped": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SetupStepDto"
+            },
+            "description": "Replaces the whole list: each step once, at most five."
           }
         },
         "additionalProperties": false
@@ -26434,6 +26474,16 @@
           }
         },
         "additionalProperties": false
+      },
+      "SetupStepDto": {
+        "type": "string",
+        "enum": [
+          "account",
+          "plugin",
+          "board",
+          "repository",
+          "theme"
+        ]
       },
       "SimilarNoteDto": {
         "type": "object",
