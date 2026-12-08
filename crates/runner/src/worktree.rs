@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use nullradix_app::AppError;
+use nullradix_app::boards::branch_case_clash;
 use nullradix_app::worktrees::{
     CreatedWorktree, NewWorktree, branch_taken, git_failed, no_commit, worktree_exists,
 };
@@ -112,7 +113,7 @@ pub(crate) async fn create(
     })
 }
 
-/// Creates a missing target branch locally and says from where; never fetches or pushes.
+/// Creates a missing target branch locally, never fetching or pushing; a case clash is refused.
 pub(crate) async fn ensure_target(root: &Path, name: &str) -> Result<Option<String>, AppError> {
     ensure_target_after(root, name, async {}).await
 }
@@ -125,6 +126,9 @@ async fn ensure_target_after(
 ) -> Result<Option<String>, AppError> {
     if has_ref(root, &format!("refs/heads/{name}")).await? {
         return Ok(None);
+    }
+    if let Some(existing) = crate::branches::clash(root, name).await? {
+        return Err(branch_case_clash(&existing));
     }
     let remote = format!("refs/remotes/origin/{name}");
     if has_ref(root, &remote).await? {
@@ -342,6 +346,44 @@ mod tests {
         assert!(!branch_from(&root, "release", "HEAD").await.unwrap());
         let error = branch_from(&root, "other", "nope").await.unwrap_err();
         assert_eq!(error.code(), "git-failed");
+    }
+
+    #[tokio::test]
+    async fn a_target_in_another_case_than_a_branch_is_refused_on_a_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("arches");
+        repository(&root);
+        git_sync(&root, &["branch", "release/1"]);
+        let wanted = request(&root, "ticket/ARC-0001-a", Some("Release/2"));
+        let error = create(&wanted, None).await.unwrap_err();
+        assert_eq!(error.code(), "branch-case-clash");
+        assert_eq!(
+            error.message(),
+            "branch release/1 exists already in another case"
+        );
+        assert!(!has_ref(&root, "refs/heads/Release/2").await.unwrap());
+        assert!(
+            !has_ref(&root, "refs/heads/ticket/ARC-0001-a")
+                .await
+                .unwrap()
+        );
+        assert!(!dir.path().join("arches-worktrees").exists());
+        let spelled = request(&root, "ticket/ARC-0001-a", Some("release/2"));
+        let created = create(&spelled, None).await.unwrap();
+        assert_eq!(created.target_created_from.as_deref(), Some("main"));
+    }
+
+    #[tokio::test]
+    async fn a_target_in_another_case_than_an_origin_branch_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = dir.path().join("origin");
+        repository(&origin);
+        git_sync(&origin, &["branch", "release"]);
+        git_sync(dir.path(), &["clone", "-q", &text(&origin), "arches"]);
+        let root = dir.path().join("arches");
+        let error = ensure_target(&root, "RELEASE").await.unwrap_err();
+        assert_eq!(error.code(), "branch-case-clash");
+        assert!(!has_ref(&root, "refs/heads/RELEASE").await.unwrap());
     }
 
     #[tokio::test]

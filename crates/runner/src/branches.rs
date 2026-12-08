@@ -35,9 +35,7 @@ pub(crate) async fn create(root: &str, name: &str) -> Result<BranchCreation, App
     let name = target(name)?;
     let name = name.as_str();
     let root = Path::new(root);
-    let local = listed(root, "refs/heads", "refs/heads/").await?;
-    let remote = listed(root, "refs/remotes/origin", "refs/remotes/origin/").await?;
-    if let Some(existing) = case_clash(&local, &remote, name) {
+    if let Some(existing) = clash(root, name).await? {
         return Ok(BranchCreation::CaseClash { existing });
     }
     if has_ref(root, &format!("refs/heads/{name}")).await? {
@@ -60,14 +58,9 @@ fn target(name: &str) -> Result<TargetBranch, AppError> {
         .ok_or_else(branch_name_empty)
 }
 
-/// Names below `prefix` without `strip`, at most [`MAX_BRANCHES`]; a remote's HEAD is none.
+/// Every name below `prefix` without `strip`, past the listing cap; a remote's HEAD is none.
 async fn listed(root: &Path, prefix: &str, strip: &str) -> Result<Vec<String>, AppError> {
-    let count = format!("--count={MAX_BRANCHES}");
-    let output = git(
-        root,
-        &["for-each-ref", &count, "--format=%(refname)", prefix],
-    )
-    .await?;
+    let output = git(root, &["for-each-ref", "--format=%(refname)", prefix]).await?;
     Ok(output
         .lines()
         .filter_map(|line| line.strip_prefix(strip))
@@ -76,46 +69,43 @@ async fn listed(root: &Path, prefix: &str, strip: &str) -> Result<Vec<String>, A
         .collect())
 }
 
-/// A branch equal to `name` in folders or name but for case; file systems and git may differ.
+/// A local or origin branch that `name` would meet in another case on disk; see [`case_clash`].
+pub(crate) async fn clash(root: &Path, name: &str) -> Result<Option<String>, AppError> {
+    let local = listed(root, "refs/heads", "refs/heads/").await?;
+    let remote = listed(root, "refs/remotes/origin", "refs/remotes/origin/").await?;
+    Ok(case_clash(&local, &remote, name))
+}
+
+/// A branch whose folder or name is that of `name` in another case; the name existing is none.
 fn case_clash(local: &[String], remote: &[String], name: &str) -> Option<String> {
     if local.iter().any(|existing| existing == name) {
         return None;
     }
     let wanted: Vec<&str> = name.split('/').collect();
-    let local_clash = local.iter().find(|existing| {
-        let parts: Vec<&str> = existing.split('/').collect();
-        let same = parts
-            .iter()
-            .zip(&wanted)
-            .take_while(|(have, want)| have == want)
-            .count();
-        match (parts.get(same), wanted.get(same)) {
-            (Some(have), Some(want)) if have.to_lowercase() == want.to_lowercase() => {
-                // a branch with the name's own spelling of this folder exists, so nothing folds
-                !local
-                    .iter()
-                    .any(|other| shares_folder(other, &wanted[..=same]))
-            }
-            _ => false,
-        }
-    });
-    if let Some(existing) = local_clash {
-        return Some(existing.clone());
-    }
-    if remote.iter().any(|existing| existing == name) {
-        return None;
-    }
-    let lower = name.to_lowercase();
-    remote
+    local
         .iter()
-        .find(|existing| existing.to_lowercase() == lower)
+        .chain(remote)
+        .find(|existing| folds_apart(existing, &wanted))
         .cloned()
 }
 
-/// Whether `branch` starts with exactly these folders (or is exactly them).
-fn shares_folder(branch: &str, folders: &[&str]) -> bool {
-    let mut parts = branch.split('/');
-    folders.iter().all(|folder| parts.next() == Some(*folder))
+/// Whether the first folder (or name) in which the two differ differs in case only.
+fn folds_apart(existing: &str, wanted: &[&str]) -> bool {
+    existing
+        .split('/')
+        .zip(wanted.iter().copied())
+        .find(|(have, want)| have != want)
+        .is_some_and(|(have, want)| same_letters(have, want))
+}
+
+/// Char by char, so that a final sigma is no other letter; lower or upper forms may agree.
+fn same_letters(left: &str, right: &str) -> bool {
+    left.chars().count() == right.chars().count()
+        && left.chars().zip(right.chars()).all(|(have, want)| {
+            have == want
+                || have.to_lowercase().eq(want.to_lowercase())
+                || have.to_uppercase().eq(want.to_uppercase())
+        })
 }
 
 /// `refs/heads/main` and `refs/remotes/origin/main` are both `main`; a remote's HEAD is none.
@@ -150,21 +140,18 @@ mod tests {
         git(dir, &with_identity).await.unwrap();
     }
 
-    #[tokio::test]
-    async fn lists_at_most_the_cap_of_branches() {
+    /// Makes the branches at the head of `dir` in one go.
+    async fn add_branches(dir: &Path, names: &[String]) {
         use std::fmt::Write as _;
         use tokio::io::AsyncWriteExt;
-        let dir = tempfile::tempdir().unwrap();
-        run(dir.path(), &["init", "-q", "-b", "main"]).await;
-        run(dir.path(), &["commit", "-q", "--allow-empty", "-m", "base"]).await;
-        let head = git(dir.path(), &["rev-parse", "HEAD"]).await.unwrap();
-        let refs = (0..MAX_BRANCHES).fold(String::new(), |mut refs, at| {
-            writeln!(refs, "create refs/heads/b{at:04} {head}").unwrap();
+        let head = git(dir, &["rev-parse", "HEAD"]).await.unwrap();
+        let refs = names.iter().fold(String::new(), |mut refs, name| {
+            writeln!(refs, "create refs/heads/{name} {head}").unwrap();
             refs
         });
         let mut update = tokio::process::Command::new("git")
             .args(["update-ref", "--stdin"])
-            .current_dir(dir.path())
+            .current_dir(dir)
             .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
@@ -172,9 +159,37 @@ mod tests {
         input.write_all(refs.as_bytes()).await.unwrap();
         drop(input);
         assert!(update.wait().await.unwrap().success());
+    }
+
+    fn numbered(count: usize) -> Vec<String> {
+        (0..count).map(|at| format!("b{at:04}")).collect()
+    }
+
+    #[tokio::test]
+    async fn lists_at_most_the_cap_of_branches() {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), &["init", "-q", "-b", "main"]).await;
+        run(dir.path(), &["commit", "-q", "--allow-empty", "-m", "base"]).await;
+        add_branches(dir.path(), &numbered(MAX_BRANCHES)).await;
         let listed = branches(&dir.path().to_string_lossy()).await.unwrap();
         // main and the created ones are one more than the cap
         assert_eq!(listed.len(), MAX_BRANCHES);
+    }
+
+    #[tokio::test]
+    async fn a_clash_sorting_after_the_cap_is_still_found() {
+        let dir = tempfile::tempdir().unwrap();
+        repository(dir.path()).await;
+        let mut many = numbered(MAX_BRANCHES + 5);
+        many.push(String::from("z/1"));
+        add_branches(dir.path(), &many).await;
+        assert_eq!(
+            create(&at(&dir), "Z/2").await.unwrap(),
+            BranchCreation::CaseClash {
+                existing: String::from("z/1")
+            }
+        );
+        assert!(!has_ref(dir.path(), "refs/heads/Z/2").await.unwrap());
     }
 
     #[tokio::test]
@@ -369,21 +384,67 @@ mod tests {
             case_clash(&both, &[], "Release/1").as_deref(),
             Some("RELEASE/1")
         );
-        let folders = names(&["RELEASE/1", "release/1"]);
-        assert_eq!(case_clash(&folders, &[], "release/2"), None);
         assert_eq!(case_clash(&[], &[], "release/1"), None);
     }
 
     #[test]
-    fn a_remote_clashes_only_when_the_exact_name_is_not_there_too() {
+    fn a_spelling_of_the_folder_elsewhere_does_not_excuse_another() {
+        let folders = names(&["RELEASE/1", "release/1"]);
+        assert_eq!(
+            case_clash(&folders, &[], "release/2").as_deref(),
+            Some("RELEASE/1")
+        );
+        let deep = names(&["a/B/x", "a/b/y"]);
+        assert_eq!(case_clash(&deep, &[], "a/b/z").as_deref(), Some("a/B/x"));
+    }
+
+    #[test]
+    fn a_final_sigma_and_a_sigma_are_the_same_letter_to_a_file_system() {
+        let (capital, small, last) = ('\u{3a3}', '\u{3c3}', '\u{3c2}');
+        let upper = vec![format!("a{capital}")];
+        assert_eq!(
+            case_clash(&upper, &[], &format!("a{last}")),
+            Some(format!("a{capital}"))
+        );
+        let lower = vec![format!("a{last}")];
+        assert_eq!(
+            case_clash(&lower, &[], &format!("a{small}")),
+            Some(format!("a{last}"))
+        );
+        assert_eq!(case_clash(&lower, &[], &format!("b{small}")), None);
+    }
+
+    #[tokio::test]
+    async fn a_folder_packed_in_one_case_and_loose_in_another_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        repository(dir.path()).await;
+        run(dir.path(), &["branch", "release/x"]).await;
+        run(dir.path(), &["pack-refs", "--all"]).await;
+        run(dir.path(), &["branch", "Release/y"]).await;
+        assert_eq!(
+            create(&at(&dir), "release/z").await.unwrap(),
+            BranchCreation::CaseClash {
+                existing: String::from("Release/y")
+            }
+        );
+        assert!(!has_ref(dir.path(), "refs/heads/release/z").await.unwrap());
+    }
+
+    #[test]
+    fn a_remote_in_another_case_clashes_even_beside_the_exact_name() {
         let remote = names(&["release/1", "Release/1"]);
-        assert_eq!(case_clash(&[], &remote, "release/1"), None);
+        assert_eq!(
+            case_clash(&[], &remote, "release/1").as_deref(),
+            Some("Release/1")
+        );
         let only = names(&["release/1"]);
         assert_eq!(
             case_clash(&[], &only, "RELEASE/1").as_deref(),
             Some("release/1")
         );
+        assert_eq!(case_clash(&[], &only, "release/1"), None);
     }
+
     #[tokio::test]
     async fn a_repository_without_a_commit_has_nothing_to_branch_from() {
         let dir = tempfile::tempdir().unwrap();
