@@ -21,6 +21,7 @@ mod dispatch_titles;
 mod dispatcher_checks;
 mod dispatcher_config;
 mod dispatcher_state;
+mod doc_files;
 mod error;
 mod favorites;
 mod hooks;

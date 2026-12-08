@@ -1401,6 +1401,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_docs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["search_docs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
         parameters: {
             query?: never;
@@ -4274,6 +4322,89 @@ export interface components {
          * @enum {string}
          */
         DisplayStateDto: "idle" | "running" | "waiting" | "ended" | "stale";
+        /** @description A document of the board; timestamps are Unix milliseconds. */
+        DocDto: {
+            /** @description `YYYY-MM-DD` when the file name starts with a date and a dash. */
+            date?: string | null;
+            /** @description Specs, plans and maps may be changed through the app. */
+            editable: boolean;
+            group: components["schemas"]["DocGroupDto"];
+            /** Format: int64 */
+            modifiedAt: number;
+            /** @description Relative to the checkout, with `/`. */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** @description The values of a ticket's `spec` that point at this document. */
+            specNames: string[];
+            /** @description The first level-1 heading in the first 4 KiB, else the file name without `.md`. */
+            title: string;
+            /** @description Over 2 MiB; such a document cannot be read. */
+            tooLarge: boolean;
+            /** @description The file name without date, `-design` and `.md`. */
+            topic: string;
+        };
+        DocFileDto: {
+            /** @description With LF line ends and without a byte order mark, as the sections and the hash count. */
+            content: string;
+            editable: boolean;
+            group: components["schemas"]["DocGroupDto"];
+            /** @description SHA-256 of the content as lower-case hex. */
+            hash: string;
+            /** Format: int64 */
+            modifiedAt: number;
+            path: string;
+            sections: components["schemas"]["DocSectionDto"][];
+            title: string;
+        };
+        /**
+         * @description The kind of a document, named after the folder it lives in.
+         * @enum {string}
+         */
+        DocGroupDto: "spec" | "plan" | "map" | "glossary" | "adr";
+        DocHitDto: {
+            /** @description At most 160 characters of the line around the hit. */
+            excerpt: string;
+            /**
+             * Format: int32
+             * @description From 1.
+             */
+            line: number;
+            path: string;
+        };
+        DocListDto: {
+            /** @description By path; at most 500. */
+            items: components["schemas"]["DocDto"][];
+            source: components["schemas"]["DocSourceDto"];
+            /** @description More documents than the limit were there; the newest are listed. */
+            truncated: boolean;
+        };
+        DocSearchDto: {
+            /** @description By path and line; at most 100. */
+            items: components["schemas"]["DocHitDto"][];
+            truncated: boolean;
+        };
+        /** @description A heading with the lines of its section; lines count from 1 and the end is included. */
+        DocSectionDto: {
+            /** Format: int32 */
+            endLine: number;
+            heading: string;
+            /** Format: int32 */
+            level: number;
+            /** Format: int32 */
+            startLine: number;
+        };
+        DocSourceDto: {
+            repositoryName?: string | null;
+            /** @description The checkout of the board's repository on this machine. */
+            root?: string | null;
+            state: components["schemas"]["DocSourceStateDto"];
+        };
+        /**
+         * @description Where the documents of a board stand.
+         * @enum {string}
+         */
+        DocSourceStateDto: "ready" | "no-repository" | "no-checkout" | "checkout-gone";
         /** @enum {string} */
         DoneGroupingDto: "time" | "spec";
         DropNote: {
@@ -12922,6 +13053,162 @@ export interface operations {
             };
             /** @description `runner-unreachable` */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_docs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Empty with a `source.state` naming the cause when the board has no checkout here */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocListDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_doc: {
+        parameters: {
+            query: {
+                /** @description Path of the document relative to the checkout, such as `docs/adr/0001-x.md`. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocFileDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_docs: {
+        parameters: {
+            query: {
+                /** @description 2 to 200 characters after trimming; the case is ignored. */
+                q: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocSearchDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid` */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

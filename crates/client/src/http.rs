@@ -2169,6 +2169,11 @@ mod tests {
             dispatcher_config,
             usage,
             logins: login_service(&accounts),
+            docs: Arc::new(nullradix_app::docs::DocsService::new(
+                boards.clone(),
+                runners.clone(),
+                store.clone(),
+            )),
             boards,
             tickets,
             dependency_graph: Arc::new(

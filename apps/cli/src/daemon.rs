@@ -391,6 +391,11 @@ async fn serve(
     let schedule = spawn_schedule(backups.clone(), shutdown.clone());
     let source_schedule =
         spawn_source_schedule(memory_sources.clone(), shutdown.clone(), SYNC_INTERVAL);
+    let docs = Arc::new(nullradix_app::docs::DocsService::new(
+        board.boards.clone(),
+        runners.clone(),
+        Arc::new(store.clone()),
+    ));
     let limits = Limits::default();
     let state = ApiState {
         auth,
@@ -438,6 +443,7 @@ async fn serve(
         account_pauses,
         usage: account_services.usage,
         logins: account_services.logins.clone(),
+        docs,
         boards: board.boards,
         tickets: board.tickets,
         dependency_graph: Arc::new(DependencyGraphService::new(Arc::new(store.clone()))),
