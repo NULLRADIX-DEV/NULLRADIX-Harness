@@ -13,6 +13,9 @@ type Choice = 'collapsed' | 'expanded';
 // True while the built-in sidebar shows icons only; theme shells never provide it.
 export const SidebarCollapsedContext = createContext(false);
 
+// True while the collapsed sidebar names its entries in the liquid pill, so no tooltip.
+export const RailPillContext = createContext(false);
+
 function useMedia(query: string): boolean {
   const subscribe = useCallback(
     (onChange: () => void) => {

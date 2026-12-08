@@ -1,0 +1,74 @@
+.usage-dock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-inline: var(--nav-item-padding);
+}
+
+.usage-dock-link {
+  display: block;
+  border-radius: 50%;
+}
+
+.usage-ring {
+  display: block;
+  width: 52px;
+  height: 52px;
+  fill: none;
+}
+
+.usage-ring.empty {
+  opacity: 0.6;
+}
+
+.usage-ring-track {
+  stroke: var(--line);
+}
+
+.usage-ring-arc {
+  stroke-linecap: round;
+  transition: stroke-dasharray var(--duration-slow) var(--ease-out);
+}
+
+.usage-ring-arc.outer {
+  stroke: var(--usage-ok);
+}
+
+.usage-ring-arc.inner {
+  stroke: var(--accent);
+}
+
+.usage-ring-arc.crit {
+  stroke: var(--usage-crit);
+}
+
+.usage-ring-arc.over {
+  stroke: var(--usage-over);
+}
+
+/* A tick across both tracks where the account's limit lies */
+.usage-ring-limit {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.usage-ring-initials {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+/* Collapsed, the rings stand in one column, a little smaller. */
+.shell-sidebar.collapsed .usage-dock {
+  flex-direction: column;
+  align-items: center;
+  padding-inline: 0;
+}
+
+.shell-sidebar.collapsed .usage-ring {
+  width: 40px;
+  height: 40px;
+}
