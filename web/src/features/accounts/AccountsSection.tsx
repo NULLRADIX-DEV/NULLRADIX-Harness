@@ -3,6 +3,7 @@ import { Badge } from '../../shared/ui/Badge';
 import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { ACCOUNT_LABEL } from './labels';
+import { initials, reachedLimit, resetTime } from './usageRing';
 import { useSection, useSectionLabel } from '../settings/sectionContext';
 import { useUnsavedChanges } from '../settings/unsaved';
 import { useId, useState, type CSSProperties, type SubmitEvent } from 'react';
@@ -93,15 +94,6 @@ export const REASONS = {
   'rate-limited': 'Anthropic asked to wait. Trying again later.',
 } as const;
 
-function resetTime(resetsAt: number | null | undefined): string | null {
-  if (resetsAt === null || resetsAt === undefined) return null;
-  return new Date(resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function reachedLimit(percent: number, limit: number | null | undefined): boolean {
-  return limit != null && percent >= limit;
-}
-
 function UsageRing({
   account,
   usage,
@@ -109,17 +101,7 @@ function UsageRing({
   account: Account;
   usage: AccountStatus['usage'] | undefined;
 }) {
-  const words = (account.name.split('@')[0] ?? '').match(/[\p{L}\p{N}]+/gu) ?? [];
-  const initials = (
-    words.length > 1
-      ? words
-          .slice(0, 2)
-          .map((word) => Array.from(word)[0])
-          .join('')
-      : Array.from(words[0] ?? '')
-          .slice(0, 2)
-          .join('')
-  ).toLocaleUpperCase();
+  const letters = initials(account.name);
   const windows = [
     { percent: usage?.fiveHour?.percent ?? 0, limit: account.limitFiveHour },
     { percent: usage?.sevenDay?.percent ?? 0, limit: account.limitWeek },
@@ -136,7 +118,7 @@ function UsageRing({
           }
         />
       ))}
-      <strong>{initials || '?'}</strong>
+      <strong>{letters || '?'}</strong>
     </span>
   );
 }
