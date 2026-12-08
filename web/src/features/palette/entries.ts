@@ -153,12 +153,20 @@ export function actionEntries(
   return entries;
 }
 
+// Pages without a sidebar entry.
+export const OTHER_PAGES: readonly { id: string; path: string; label: string; words: string }[] = [
+  { id: 'costs', path: '/costs', label: 'Costs', words: 'spending tokens dollars usage money' },
+];
+
 export function pageEntries(): PaletteEntry[] {
-  return NAV_ITEMS.map(({ id, path, label }) => ({
+  return [
+    ...NAV_ITEMS.map(({ id, path, label }) => ({ id, path, label, words: '' })),
+    ...OTHER_PAGES,
+  ].map(({ id, path, label, words }) => ({
     id: `page:${id}`,
     group: 'pages',
     label,
-    text: `${label} page go to open`.toLowerCase(),
+    text: `${label} page go to open ${words}`.trim().toLowerCase(),
     target: go(path),
   }));
 }

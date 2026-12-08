@@ -50,6 +50,23 @@ const defaults: Record<string, Handler> = {
   'GET /api/v1/auth/me': signedIn,
   'GET /api/v1/settings/step-up': () => json(200, { required: true }),
   'GET /api/v1/search': () => json(200, { items: [], more: [] }),
+  'GET /api/v1/costs': () =>
+    json(200, {
+      from: '2026-12-01',
+      to: '2026-12-01',
+      groupBy: 'day',
+      items: [],
+      more: false,
+      total: {
+        runs: 0,
+        costUsd: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        runsWithoutCost: 0,
+      },
+    }),
 };
 
 // The interface settings as the daemon keeps them: a patch changes the fields it names.

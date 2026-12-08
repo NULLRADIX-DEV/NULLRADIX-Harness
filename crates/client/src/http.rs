@@ -2093,6 +2093,8 @@ mod tests {
                 local_time: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
+                projects: store.clone(),
+                drafts_dir: scratch.join("drafts"),
             },
         );
         let themes = theme_service(&store, &signal);
@@ -2136,6 +2138,14 @@ mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            costs: Arc::new(nullradix_app::costs::CostsService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
             budgets: Arc::new(nullradix_app::budgets::BudgetService::new(
                 nullradix_app::budgets::BudgetPorts {
                     repository: store.clone(),
@@ -2173,6 +2183,7 @@ mod tests {
             decisions: assembled.decisions,
             merges: assembled.merges,
             retries: assembled.retries,
+            drafts: assembled.drafts,
             notes,
             known_values: Arc::new(nullradix_app::known_values::KnownValueService::new(
                 store.clone(),

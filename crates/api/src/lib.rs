@@ -10,6 +10,7 @@ mod budgets;
 mod claude_theme;
 mod code_map;
 mod comments;
+mod costs;
 mod customizations;
 mod daemon_stop;
 mod dependency_graph;
@@ -55,6 +56,7 @@ mod snippets;
 mod theme_catalog;
 mod theme_fetch;
 mod themes;
+mod ticket_drafts;
 mod ticket_templates;
 mod tickets;
 mod usage;
@@ -78,6 +80,7 @@ use nullradix_app::budgets::BudgetService;
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_query::CodeQueryService;
 use nullradix_app::comments::CommentService;
+use nullradix_app::costs::CostsService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
 use nullradix_app::dispatch::accounts::AccountPauses;
@@ -152,6 +155,7 @@ pub use code_map::{
     RepositoryMapDto, RepositoryModulesDto, RepositoryOutlineDto, RepositorySymbolsDto,
 };
 pub use comments::{ActorKindDto, AddComment, CommentDto, CommentList, SystemMarkerDto};
+pub use costs::{CostGroupByDto, CostGroupDto, CostReportDto, CostTotalsDto};
 pub use customizations::{
     BaseStateDto, CreateCustomization, CustomizationDto, CustomizationList, EffectiveDto,
     ExtensionPointDto, FindingDto as CustomizationFindingDto, OverlayKindDto, OverlayStateDto,
@@ -271,6 +275,10 @@ pub use themes::{
     ChooseTheme, ColorSchemeDto, SaveThemeSettings, SetThemeCode, ThemeDto, ThemeListDto,
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
+pub use ticket_drafts::{
+    DraftFailureDto, DroppedDraftDto, StartTicketDraft, TicketDraftDto, TicketDraftItemDto,
+    TicketDraftStateDto,
+};
 pub use ticket_templates::{PutTicketTemplates, TicketTemplateDto, TicketTemplatesDto};
 pub use tickets::{
     AcceptTicket, AddStep, CardDto, CardList, CardTextDto, ChangeStep, ClaimPlanning, ClaimTicket,
@@ -335,6 +343,7 @@ pub struct ApiState {
     pub dispatcher_prompts: Arc<DispatcherPromptService>,
     pub dispatcher: Arc<DispatcherService>,
     pub dispatch_stats: Arc<DispatchStatsService>,
+    pub costs: Arc<CostsService>,
     pub budgets: Arc<BudgetService>,
     pub dispatcher_log: Arc<nullradix_app::dispatch::log::DispatchLog>,
     pub suggestions: Arc<nullradix_app::dispatch::suggestions::SuggestionService>,
@@ -352,6 +361,8 @@ pub struct ApiState {
     pub decisions: Arc<ReviewDecisions>,
     pub merges: Arc<nullradix_app::dispatch::merge_jobs::MergeQueue>,
     pub retries: Arc<nullradix_app::dispatch::merge_retry::MergeRetry>,
+    /// Tickets from text: draft runs on a board.
+    pub drafts: Arc<nullradix_app::dispatch::drafts::TicketDrafts>,
     pub notes: Arc<NoteService>,
     pub known_values: Arc<KnownValueService>,
     pub inbox: Arc<InboxService>,
@@ -565,6 +576,15 @@ fn step_up_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(auth::step_up_setting, auth::set_step_up_setting))
 }
 
+fn ticket_draft_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(ticket_drafts::start_ticket_draft))
+        .routes(routes!(
+            ticket_drafts::get_ticket_draft,
+            ticket_drafts::cancel_ticket_draft
+        ))
+}
+
 fn review_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(merge::list_merges))
@@ -609,6 +629,7 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         ))
         .routes(routes!(dispatcher_prompts::preview_prompt))
         .routes(routes!(dispatch_stats::get_dispatch_stats))
+        .routes(routes!(costs::get_costs))
         .routes(routes!(budgets::list_budgets, budgets::create_budget))
         .routes(routes!(
             budgets::get_budget,
@@ -711,7 +732,8 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(step_up_routes())
         .merge(run_routes())
         .merge(question_routes())
-        .merge(review_routes());
+        .merge(review_routes())
+        .merge(ticket_draft_routes());
     let v1 = extension_routes(v1)
         .merge(dispatcher_routes())
         .merge(memory_source_routes())
@@ -922,6 +944,7 @@ pub(crate) mod tests {
         pub(crate) _accounts_dir: tempfile::TempDir,
         /// Where the test runner keeps the folders of its runs.
         pub(crate) runs_dir: tempfile::TempDir,
+        pub(crate) drafts: Arc<nullradix_app::dispatch::drafts::TicketDrafts>,
     }
 
     pub(crate) async fn test_api() -> TestApi {
@@ -1465,6 +1488,8 @@ pub(crate) mod tests {
                 local_time: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
+                projects: store.clone(),
+                drafts_dir: runs_dir.path().join("drafts"),
             },
         );
         let pauses = assembled.pauses.clone();
@@ -1479,6 +1504,14 @@ pub(crate) mod tests {
             dispatch_stats: Arc::new(DispatchStatsService::new(
                 store.clone(),
                 dispatcher_config.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
+            costs: Arc::new(CostsService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
                 store.clone(),
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
@@ -1517,6 +1550,7 @@ pub(crate) mod tests {
             decisions: assembled.decisions.clone(),
             merges: assembled.merges.clone(),
             retries: assembled.retries.clone(),
+            drafts: assembled.drafts.clone(),
             notes,
             known_values: Arc::new(KnownValueService::new(
                 store.clone(),
@@ -1615,6 +1649,7 @@ pub(crate) mod tests {
             backups_dir,
             _accounts_dir: accounts_dir,
             runs_dir,
+            drafts: assembled.drafts.clone(),
         }
     }
 
