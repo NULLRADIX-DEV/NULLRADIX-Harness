@@ -55,6 +55,7 @@ mod theme_settings;
 mod theme_signature;
 mod ticket;
 pub mod ticket_draft;
+mod ticket_template;
 mod ticket_transitions;
 mod ticket_values;
 mod timestamp;
@@ -279,6 +280,10 @@ pub use ticket::{
     TargetBranch, Ticket, TicketDraft, TicketRecord, TicketTitle, Tombstone, changes,
     check_agent_write, check_target_lock, planning_candidate, planning_claim_alive, same_label,
     strip_fence, waits_for_a_person,
+};
+pub use ticket_template::{
+    TEMPLATE_ACCEPTANCE_MAX, TEMPLATE_DESCRIPTION_MAX, TEMPLATE_LABELS_MAX, TEMPLATE_NAME_MAX,
+    TEMPLATES_MAX, TicketTemplate, TicketTemplateDraft, TicketTemplates,
 };
 pub use ticket_transitions::{
     AcceptError, BoardMoveError, ClaimError, PlanChange, PlanningClaimed,

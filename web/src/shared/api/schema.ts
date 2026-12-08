@@ -1513,6 +1513,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/ticket-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ticket_templates"];
+        put: operations["put_ticket_templates"];
+        post?: never;
+        delete: operations["delete_ticket_templates"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/questions/{questionKey}": {
         parameters: {
             query?: never;
@@ -5331,6 +5347,15 @@ export interface components {
             research?: string | null;
             work?: string | null;
         };
+        /** @description Replaces the whole list. */
+        PutTicketTemplates: {
+            items: components["schemas"]["TicketTemplateDto"][];
+            /**
+             * Format: int64
+             * @description The version read last; 0 only while nothing was ever saved.
+             */
+            version: number;
+        };
         QuestionCommentDto: {
             /** Format: uuid */
             authorId: string;
@@ -6585,6 +6610,28 @@ export interface components {
         };
         /** @enum {string} */
         TicketStatusDto: "backlog" | "in-planning" | "planned" | "in-progress" | "blocked" | "done" | "not-needed";
+        /** @description One template; the ticket takes its texts, labels and priority when it is started from it. */
+        TicketTemplateDto: {
+            /** @description At most 4000 characters. */
+            acceptance: string;
+            /** @description Markdown, at most 8000 characters. */
+            description: string;
+            /** @description At most 20, written as ticket labels are. */
+            labels: string[];
+            /** @description 1 to 60 characters; unique in the project ignoring case. */
+            name: string;
+            priority?: components["schemas"]["PriorityDto"] | null;
+        };
+        /** @description The templates of a project in order. */
+        TicketTemplatesDto: {
+            /** @description At most 20; none when the project saved an empty list. */
+            items: components["schemas"]["TicketTemplateDto"][];
+            /**
+             * Format: int64
+             * @description 0 until the first save; a restore of the built-ins raises it like a save does.
+             */
+            version: number;
+        };
         /** @description Local time window for starting new runs; `to` before `from` wraps past midnight. */
         TimeWindowDto: {
             /** @description `HH:MM`, inclusive. */
@@ -13382,6 +13429,185 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ticket_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved templates, or the built-in ones: version 0 until the first save, the version of the restore after one */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketTemplatesDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_ticket_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutTicketTemplates"];
+            };
+        };
+        responses: {
+            /** @description The new state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketTemplatesDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`: something else is saved now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-templates-invalid` with the field problems `items`, `items[i].name`, `.description`, `.acceptance` and `.labels`; `version-invalid` for a negative version */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_ticket_templates: {
+        parameters: {
+            query: {
+                /** @description The saved version to remove, from 1. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The built-in templates show again; the version still rises */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`, also when nothing was ever saved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `query-invalid` without a version; `version-invalid` for one below 1 */
             422: {
                 headers: {
                     [name: string]: unknown;
