@@ -620,5 +620,294 @@
     "name": "the worktrees",
     "stderr": "",
     "stdout": "<WORK>/arches                    <COMMIT> [main]\n<WORK>/arches-worktrees/ARC-0001 <COMMIT> [ticket/ARC-0001-fix-the-loewen-login]\n<WORK>/arches-worktrees/ARC-0004 <COMMIT> [ticket/ARC-0004-release-notes]\n"
+  },
+  {
+    "name": "a started ticket stays in its repository when fetched",
+    "request": {
+      "body": {
+        "ticketKeys": [
+          "ARC-1"
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/ticket-imports"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-worktree-other-repository",
+        "detail": "ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; finish or remove its worktree first",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:ticket-worktree-other-repository"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "one started ticket stops the whole fetch",
+    "request": {
+      "body": {
+        "ticketKeys": [
+          "ARC-5",
+          "ARC-1"
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/ticket-imports"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-worktree-other-repository",
+        "detail": "ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; finish or remove its worktree first",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:ticket-worktree-other-repository"
+      },
+      "status": 422
+    }
+  },
+  {
+    "cli": [
+      "ticket",
+      "set",
+      "ARC-1",
+      "--to-board",
+      "<ID-4>"
+    ],
+    "exitCode": 1,
+    "name": "a started ticket stays in its repository when changed",
+    "stderr": "error: the daemon refused the request: ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; finish or remove its worktree first (ticket-worktree-other-repository)\n",
+    "stdout": ""
+  },
+  {
+    "name": "the started ticket",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-0001"
+    },
+    "response": {
+      "json": {
+        "comments": [],
+        "history": [
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "status",
+            "from": null,
+            "note": "created",
+            "to": "backlog"
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "status",
+            "from": "backlog",
+            "note": "started",
+            "to": "in-progress"
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "branch",
+            "from": null,
+            "note": "started",
+            "to": "ticket/ARC-0001-fix-the-loewen-login"
+          },
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "worktree",
+            "from": null,
+            "note": "started",
+            "to": "<WORK>/arches-worktrees/ARC-0001"
+          }
+        ],
+        "steps": [],
+        "ticket": {
+          "acceptance": "",
+          "assignee": null,
+          "blockedReason": null,
+          "boardId": "<ID-2>",
+          "branch": "ticket/ARC-0001-fix-the-loewen-login",
+          "column": "in-progress",
+          "consumes": [],
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "createdByName": "tester",
+          "dependents": [],
+          "dependsOn": [],
+          "dependsOpen": [],
+          "description": "",
+          "diagram": "",
+          "handbook": "",
+          "id": "<ID-12>",
+          "key": "ARC-0001",
+          "labels": [],
+          "needsPlanning": true,
+          "number": 1,
+          "openQuestions": [],
+          "plan": "",
+          "plannedAt": null,
+          "plannedBy": null,
+          "planningClaimAt": null,
+          "planningClaimBy": null,
+          "priority": "normal",
+          "produces": [],
+          "projectId": "<ID-1>",
+          "spec": null,
+          "specTask": null,
+          "status": "in-progress",
+          "stepsDone": 0,
+          "stepsTotal": 0,
+          "targetBranch": null,
+          "title": "Fix the Löwen login!",
+          "touches": [],
+          "unlocks": [],
+          "updatedAt": "<TIME>",
+          "version": 2,
+          "waiting": false,
+          "worktree": "<WORK>/arches-worktrees/ARC-0001"
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the waiting ticket",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-0005"
+    },
+    "response": {
+      "json": {
+        "comments": [],
+        "history": [
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "status",
+            "from": null,
+            "note": "created",
+            "to": "backlog"
+          }
+        ],
+        "steps": [],
+        "ticket": {
+          "acceptance": "",
+          "assignee": null,
+          "blockedReason": null,
+          "boardId": "<ID-2>",
+          "branch": null,
+          "column": "backlog",
+          "consumes": [],
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "createdByName": "tester",
+          "dependents": [],
+          "dependsOn": [],
+          "dependsOpen": [],
+          "description": "",
+          "diagram": "",
+          "handbook": "",
+          "id": "<ID-13>",
+          "key": "ARC-0005",
+          "labels": [],
+          "needsPlanning": true,
+          "number": 5,
+          "openQuestions": [],
+          "plan": "",
+          "plannedAt": null,
+          "plannedBy": null,
+          "planningClaimAt": null,
+          "planningClaimBy": null,
+          "priority": "normal",
+          "produces": [],
+          "projectId": "<ID-1>",
+          "spec": null,
+          "specTask": null,
+          "status": "backlog",
+          "stepsDone": 0,
+          "stepsTotal": 0,
+          "targetBranch": null,
+          "title": "Later",
+          "touches": [],
+          "unlocks": [],
+          "updatedAt": "<TIME>",
+          "version": 1,
+          "waiting": false,
+          "worktree": null
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a ticket not started moves to the other repository",
+    "request": {
+      "body": {
+        "ticketKeys": [
+          "ARC-5"
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/ticket-imports"
+    },
+    "response": {
+      "json": {
+        "moved": [
+          {
+            "acceptance": "",
+            "assignee": null,
+            "blockedReason": null,
+            "boardId": "<ID-4>",
+            "branch": null,
+            "column": "backlog",
+            "consumes": [],
+            "createdAt": "<TIME>",
+            "createdById": "<ID-3>",
+            "createdByName": "tester",
+            "dependents": [],
+            "dependsOn": [],
+            "dependsOpen": [],
+            "description": "",
+            "diagram": "",
+            "handbook": "",
+            "id": "<ID-13>",
+            "key": "ARC-0005",
+            "labels": [],
+            "needsPlanning": true,
+            "number": 5,
+            "openQuestions": [],
+            "plan": "",
+            "plannedAt": null,
+            "plannedBy": null,
+            "planningClaimAt": null,
+            "planningClaimBy": null,
+            "priority": "normal",
+            "produces": [],
+            "projectId": "<ID-1>",
+            "spec": null,
+            "specTask": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "targetBranch": null,
+            "title": "Later",
+            "touches": [],
+            "unlocks": [],
+            "updatedAt": "<TIME>",
+            "version": 2,
+            "waiting": false,
+            "worktree": null
+          }
+        ]
+      },
+      "status": 200
+    }
   }
 ]

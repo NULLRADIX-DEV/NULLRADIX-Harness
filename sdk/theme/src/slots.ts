@@ -87,6 +87,8 @@ export interface ButtonProps {
   'aria-label'?: string;
   'aria-pressed'?: boolean;
   'aria-expanded'?: boolean;
+  'aria-controls'?: string;
+  'aria-describedby'?: string;
   /** Extra classes of the core, such as "small" */
   className?: string;
   children?: ReactNode;
