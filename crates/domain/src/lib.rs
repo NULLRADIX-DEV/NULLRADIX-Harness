@@ -12,6 +12,7 @@ mod code_paths;
 mod code_resolve;
 mod code_view;
 mod comment;
+mod costs;
 mod css_check;
 mod customization;
 mod cycles;
@@ -108,6 +109,10 @@ pub use code_view::{
     ModuleLinks, ModulesQuery, OutlineSymbol, SymbolLookup, normalize_path,
 };
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
+pub use costs::{
+    COST_NONE_KEY, COST_TICKETS_MAX, COST_UNKNOWN_MODEL, CostGroup, CostGroupBy, CostReport,
+    CostRun, CostTotals, CostsError, history_first_day, report as cost_report, wants_history,
+};
 pub use customization::{
     Base, BaseState, ExtensionPoint, Finding, FrontMatter, OVERLAY_CONTENT_MAX, OVERLAY_NAME_MAX,
     Overlay, OverlayError, OverlayKind, OverlayName, OverlayRecord, OverlayState, base_state,

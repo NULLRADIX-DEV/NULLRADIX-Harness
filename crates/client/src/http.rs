@@ -2136,6 +2136,14 @@ mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            costs: Arc::new(nullradix_app::costs::CostsService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
             budgets: Arc::new(nullradix_app::budgets::BudgetService::new(
                 nullradix_app::budgets::BudgetPorts {
                     repository: store.clone(),

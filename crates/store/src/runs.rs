@@ -86,7 +86,7 @@ fn models_json(models: &[ModelUsage]) -> Option<String> {
     Some(Value::Object(map).to_string())
 }
 
-fn models_from(text: Option<&str>) -> Result<Vec<ModelUsage>, StoreError> {
+pub(crate) fn models_from(text: Option<&str>) -> Result<Vec<ModelUsage>, StoreError> {
     let Some(text) = text else {
         return Ok(Vec::new());
     };

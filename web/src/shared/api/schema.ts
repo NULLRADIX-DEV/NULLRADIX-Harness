@@ -376,6 +376,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_costs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customizations": {
         parameters: {
             query?: never;
@@ -3776,6 +3792,49 @@ export interface components {
             limitTokens?: number | null;
             /** Format: int64 */
             usedTokens: number;
+        };
+        /** @enum {string} */
+        CostGroupByDto: "day" | "project" | "account" | "model" | "ticket";
+        CostGroupDto: components["schemas"]["CostTotalsDto"] & {
+            /** @description A day, project key, account id, model or ticket key; `none` for runs without one. */
+            key: string;
+            label: string;
+        };
+        CostReportDto: {
+            /** @description First day, `YYYY-MM-DD`. */
+            from: string;
+            groupBy: components["schemas"]["CostGroupByDto"];
+            /** @description Days oldest first; every other grouping dearest first. */
+            items: components["schemas"]["CostGroupDto"][];
+            /** @description Ticket groups were cut at 200; the total still covers them. */
+            more: boolean;
+            /** @description Last day, `YYYY-MM-DD`. */
+            to: string;
+            /** @description Over every run counted; a run split over models counts once here. */
+            total: components["schemas"]["CostTotalsDto"];
+        };
+        /** @description Dollars and tokens of a set of runs. */
+        CostTotalsDto: {
+            /** Format: int64 */
+            cacheReadTokens: number;
+            /** Format: int64 */
+            cacheWriteTokens: number;
+            /**
+             * Format: double
+             * @description Claude's own price for the runs; for a Pro or Max login that is no billed money.
+             */
+            costUsd: number;
+            /** Format: int64 */
+            inputTokens: number;
+            /** Format: int64 */
+            outputTokens: number;
+            /** Format: int32 */
+            runs: number;
+            /**
+             * Format: int32
+             * @description Runs, or in a model group model entries, that report no cost.
+             */
+            runsWithoutCost: number;
         };
         CreateAccount: {
             /** @description An existing Claude folder to take over, such as `~/.mcacc/work`; else a new one is made. */
@@ -8533,6 +8592,64 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_costs: {
+        parameters: {
+            query?: {
+                /** @description First day as `YYYY-MM-DD`; the first day of the month of `to` when left out. */
+                from?: string;
+                /** @description Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days. */
+                to?: string;
+                /** @description `day` (the default), `project`, `account`, `model` or `ticket`. */
+                groupBy?: components["schemas"]["CostGroupByDto"];
+                /** @description Count the runs of this project only. */
+                projectId?: string;
+                /** @description Count the runs on this account only. */
+                accountId?: string;
+                /** @description Runs of this ticket only (no question keys); without `from` and `to` its whole history. */
+                ticketKey?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostReportDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown project, account or ticket */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad range, grouping or ticket key, or too many runs in the range */
             422: {
                 headers: {
                     [name: string]: unknown;

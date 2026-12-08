@@ -1901,6 +1901,112 @@
         }
       }
     },
+    "/api/v1/costs": {
+      "get": {
+        "tags": [
+          "costs"
+        ],
+        "operationId": "get_costs",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "First day as `YYYY-MM-DD`; the first day of the month of `to` when left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupBy",
+            "in": "query",
+            "description": "`day` (the default), `project`, `account`, `model` or `ticket`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CostGroupByDto"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "Count the runs of this project only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "query",
+            "description": "Count the runs on this account only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "ticketKey",
+            "in": "query",
+            "description": "Runs of this ticket only (no question keys); without `from` and `to` its whole history.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown project, account or ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad range, grouping or ticket key, or too many runs in the range",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/customizations": {
       "get": {
         "tags": [
@@ -18682,6 +18788,125 @@
           "usedTokens": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CostGroupByDto": {
+        "type": "string",
+        "enum": [
+          "day",
+          "project",
+          "account",
+          "model",
+          "ticket"
+        ]
+      },
+      "CostGroupDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CostTotalsDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "label"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "A day, project key, account id, model or ticket key; `none` for runs without one."
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CostReportDto": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "groupBy",
+          "total",
+          "items",
+          "more"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "First day, `YYYY-MM-DD`."
+          },
+          "groupBy": {
+            "$ref": "#/components/schemas/CostGroupByDto"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostGroupDto"
+            },
+            "description": "Days oldest first; every other grouping dearest first."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Ticket groups were cut at 200; the total still covers them."
+          },
+          "to": {
+            "type": "string",
+            "description": "Last day, `YYYY-MM-DD`."
+          },
+          "total": {
+            "$ref": "#/components/schemas/CostTotalsDto",
+            "description": "Over every run counted; a run split over models counts once here."
+          }
+        }
+      },
+      "CostTotalsDto": {
+        "type": "object",
+        "description": "Dollars and tokens of a set of runs.",
+        "required": [
+          "runs",
+          "costUsd",
+          "inputTokens",
+          "outputTokens",
+          "cacheReadTokens",
+          "cacheWriteTokens",
+          "runsWithoutCost"
+        ],
+        "properties": {
+          "cacheReadTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "costUsd": {
+            "type": "number",
+            "format": "double",
+            "description": "Claude's own price for the runs; for a Pro or Max login that is no billed money."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "outputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "runsWithoutCost": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Runs, or in a model group model entries, that report no cost.",
+            "minimum": 0
           }
         }
       },
