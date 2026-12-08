@@ -931,6 +931,8 @@ struct Fixture {
     prompts: Arc<DispatcherPromptService>,
     budgets: Arc<BudgetService>,
     runners: Arc<RunnerService>,
+    /// The second project and its board, once a test asks for them.
+    bridges: std::sync::Mutex<Option<(Id<nullradix_domain::Project>, Id<Board>)>>,
     local: Id<Runner>,
     person: Actor,
     board: Board,
@@ -1181,6 +1183,7 @@ async fn fixture() -> Fixture {
         prompts,
         budgets,
         runners,
+        bridges: std::sync::Mutex::new(None),
         local,
         person,
         board,
@@ -10782,6 +10785,32 @@ const OTHER_ROOT: &str = if cfg!(windows) {
 impl Fixture {
     /// A planned ticket of a second project, `BRD`, on a board with its own checkout.
     async fn ready_of_bridges(&self, title: &str) -> String {
+        let (project, board) = self.bridges_board().await;
+        self.ready_on(project, board, title, &["auto"], None).await
+    }
+
+    /// A backlog ticket of `BRD` needing planning; its board is made on first use.
+    async fn unplanned_of_bridges(&self, title: &str) -> String {
+        let (project, board) = self.bridges_board().await;
+        let input = NewTicket {
+            title: title.to_owned(),
+            labels: vec![String::from("auto")],
+            ..NewTicket::default()
+        };
+        self.tickets
+            .create(project, board, &input, &self.person, FORCE)
+            .await
+            .unwrap()
+            .ticket
+            .key()
+            .to_string()
+    }
+
+    /// The project `BRD` and its board with a checkout of its own; made once.
+    async fn bridges_board(&self) -> (Id<nullradix_domain::Project>, Id<Board>) {
+        if let Some(found) = *self.bridges.lock().unwrap() {
+            return found;
+        }
         let signal = ChangeSignal::new();
         let ids = Arc::new(UuidV7Generator);
         let projects = ProjectService::new(
@@ -10820,8 +10849,9 @@ impl Fixture {
             .lock()
             .unwrap()
             .insert(OTHER_ROOT.to_owned());
-        self.ready_on(project.id(), board.id(), title, &["auto"], None)
-            .await
+        let found = (project.id(), board.id());
+        *self.bridges.lock().unwrap() = Some(found);
+        found
     }
 
     /// The runner reports the run of the ticket as ended with this cost.
@@ -10928,6 +10958,16 @@ async fn a_reached_all_runs_budget_holds_every_start_until_a_person_releases_it(
         .await
         .unwrap_err();
     assert_eq!(error.code(), "budget-reached");
+    let question = f.open_question("Which database?").await;
+    let error = f
+        .dispatcher
+        .service
+        .start_research(&question)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "budget-reached");
+    assert_eq!(error.message(), reason);
+    assert!(f.research_runs(&question).await.is_empty());
     assert_eq!(f.record(&second).await.assignee, None);
     // a stale release changes nothing, a right one lets the next pass start
     let version = budget.budget.record().version;
@@ -11007,6 +11047,32 @@ async fn a_project_budget_holds_only_the_tickets_of_that_project() {
     assert_eq!(error.code(), "budget-reached");
     assert_eq!(error.message(), reason);
     assert_eq!(f.warnings().await, [reason]);
+}
+
+#[tokio::test]
+async fn the_planning_automation_skips_a_held_project_and_plans_the_others() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 3).await;
+    f.budget("project", (Some(f.board.project()), None), "month", 0.40)
+        .await;
+    f.spend("Arches first", 0.4321).await;
+    f.auto_planning(5).await;
+    f.dispatcher.pass.run().await;
+    f.advance(1);
+    // the held project comes first by priority: it must not stop the others
+    let held = f.unplanned("Arches", Some("urgent")).await;
+    let other = f.unplanned_of_bridges("Bridges").await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.planned, [other.clone()], "{report:?}");
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(f.plan_runs(&held).await.is_empty());
+    // nothing was suspended: the next ticket of the free project is planned in the next pass
+    let next = f.unplanned_of_bridges("Bridges again").await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.planned, [next], "{report:?}");
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(f.plan_runs(&held).await.is_empty());
 }
 
 #[tokio::test]

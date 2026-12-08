@@ -659,7 +659,7 @@ impl BudgetService {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
     use nullradix_domain::{
         AccountName, AccountSlug, BudgetState, ConfigDir, ProjectKey, ProjectName,
@@ -688,6 +688,8 @@ mod tests {
         feed: Mutex<Vec<ChangeOp>>,
         /// Answers every insert as if the project or account was removed meanwhile.
         target_gone: AtomicBool,
+        /// How often the budgets were listed.
+        lists: AtomicUsize,
     }
 
     impl Memory {
@@ -707,6 +709,7 @@ mod tests {
     #[async_trait]
     impl BudgetRepository for Memory {
         async fn list(&self) -> Result<Vec<Budget>, AppError> {
+            self.lists.fetch_add(1, Ordering::SeqCst);
             Ok(self.rows.lock().values().cloned().collect())
         }
 
@@ -1395,6 +1398,7 @@ mod tests {
             .unwrap();
         assert_eq!(holds, BudgetHolds::default());
         assert_eq!(holds.refusal("ARC"), None);
+        assert_eq!(fixture.memory.lists.load(Ordering::SeqCst), 1);
         assert!(fixture.spends.asked.lock().is_empty());
     }
 

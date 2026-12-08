@@ -838,14 +838,12 @@ impl PlanningRuns {
         // a pause or the time window holds planning back as it does tickets; the switch does not
         let state = self.parts.state.get().await?;
         let minute = self.parts.local.minute_of_day(context.now).await;
-        let budget = match &context.idle {
-            Some(IdleReason::Budget(text)) => Some(text.as_str()),
-            _ => None,
-        };
+        // the switch may be off, so the hold over all runs is read here, not from the pass
+        let holds = self.parts.budgets.holds(context.now).await?;
         let held = idle_reason(
             true,
             state.paused_until(context.now),
-            budget,
+            holds.all.as_deref(),
             config.window.as_ref(),
             context.now,
             minute,
@@ -887,6 +885,10 @@ impl PlanningRuns {
             }
             let subject = record.id.as_uuid();
             if tried.contains_key(&subject) {
+                continue;
+            }
+            // a held project leaves its tickets for later without asking for a start
+            if holds.refusal(record.key.project().as_str()).is_some() {
                 continue;
             }
             let key = record.key.to_string();

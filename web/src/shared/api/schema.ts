@@ -14397,7 +14397,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free) */
+            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18023,7 +18023,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
+            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18150,7 +18150,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free) */
+            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19151,7 +19151,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict` */
+            /** @description `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
