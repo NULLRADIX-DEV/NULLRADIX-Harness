@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::state::DispatcherStateService;
 use crate::accounts::AccountService;
+use crate::budgets::BudgetService;
 use crate::runs::RunService;
 use crate::usage::{AccountStatus, AccountUsage, UsageService};
 use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
@@ -287,6 +288,7 @@ pub struct AccountPicker {
     pauses: Arc<AccountPauses>,
     samples: Arc<dyn UsageSampleRepository>,
     runs: Arc<RunService>,
+    budgets: Arc<BudgetService>,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     /// Picks whose run does not exist yet, by ticket; they count as work under way.
@@ -314,6 +316,7 @@ pub struct PickerParts {
     pub pauses: Arc<AccountPauses>,
     pub samples: Arc<dyn UsageSampleRepository>,
     pub runs: Arc<RunService>,
+    pub budgets: Arc<BudgetService>,
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdGenerator>,
 }
@@ -340,6 +343,7 @@ impl AccountPicker {
             pauses: parts.pauses,
             samples: parts.samples,
             runs: parts.runs,
+            budgets: parts.budgets,
             clock: parts.clock,
             ids: parts.ids,
             held: Mutex::default(),
@@ -386,7 +390,10 @@ impl AccountPicker {
             .filter(|account| request.is_none_or(|request| allows(request, account)))
             .cloned()
             .collect();
-        let states = self.read_states(&accounts, &asked, mode).await;
+        let mut states = self.read_states(&accounts, &asked, mode).await;
+        for (account, reason) in self.budgets.holds_now().await?.accounts {
+            states.entry(account).or_default().budget = Some(reason);
+        }
         // a failed read falls back to the fixed buffer rather than failing the start
         let samples = self
             .samples
@@ -553,7 +560,7 @@ impl AccountPicker {
                 AccountState {
                     logged_in: Some(status.logged_in),
                     usage,
-                    paused_until: None,
+                    ..AccountState::default()
                 },
             );
         }

@@ -61,6 +61,8 @@ pub enum NotReady {
     NoRepository,
     NoCheckout,
     FolderGone(String),
+    /// A budget of the ticket's project is reached; the text says which.
+    BudgetReached(String),
 }
 
 impl NotReady {
@@ -109,6 +111,7 @@ impl fmt::Display for NotReady {
             Self::NoRepository => f.write_str("the board has no repository"),
             Self::NoCheckout => f.write_str("the repository has no checkout on this machine"),
             Self::FolderGone(path) => write!(f, "the repository folder {path} does not exist"),
+            Self::BudgetReached(text) => f.write_str(text),
         }
     }
 }

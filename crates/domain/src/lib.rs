@@ -77,7 +77,8 @@ pub use board_rules::{
 pub use budget::{
     BUDGET_CENTS_MAX, BUDGET_REACHED_PERCENT, BUDGET_TOKENS_MAX, BUDGET_WARNING_PERCENT,
     BUDGETS_MAX, Budget, BudgetLimits, BudgetPeriod, BudgetProblem, BudgetRecord, BudgetScope,
-    BudgetStanding, BudgetState, LimitChange, PeriodBounds, Spend, period_days, standing,
+    BudgetStanding, BudgetState, Leading, LimitChange, PeriodBounds, Spend, leading, period_days,
+    standing,
 };
 pub use check::{
     CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,

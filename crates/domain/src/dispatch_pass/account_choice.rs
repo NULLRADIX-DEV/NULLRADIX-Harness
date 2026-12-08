@@ -37,11 +37,13 @@ pub struct UsageSnapshot {
 }
 
 /// What is known of an account when a run starts; unknown never excludes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountState {
     pub logged_in: Option<bool>,
     pub usage: UsageSnapshot,
     pub paused_until: Option<Timestamp>,
+    /// Why a reached budget of the account keeps runs off it.
+    pub budget: Option<String>,
 }
 
 /// The accounts a run may use and where that list came from.
@@ -304,6 +306,12 @@ fn excluded_reason(
         return Some(Excluded {
             reason: format!("paused until {}", clock_text(until)),
             until: Some(until),
+        });
+    }
+    if let Some(reason) = &state.budget {
+        return Some(Excluded {
+            reason: reason.clone(),
+            until: None,
         });
     }
     if state.logged_in == Some(false) {
@@ -638,6 +646,56 @@ mod tests {
             },
         );
         assert_eq!(picked(&case.choose()), "c");
+    }
+
+    #[test]
+    fn an_account_with_a_reached_budget_is_skipped_for_the_next_one() {
+        let mut case = Case::new(vec![plain(1, "a"), plain(2, "b")]);
+        case.strategy = AccountStrategy::Order;
+        let held = |reason: &str| AccountState {
+            budget: Some(reason.to_owned()),
+            ..AccountState::default()
+        };
+        case.state(
+            1,
+            held("day budget of account a reached (0.43 of 0.40 USD)"),
+        );
+        let AccountChoice::Picked { why, .. } = case.choose() else {
+            panic!("no pick");
+        };
+        assert_eq!(
+            why,
+            "all accounts -> b; skipped a: day budget of account a reached (0.43 of 0.40 USD)"
+        );
+        // with none left the wait names the budget and has no end to wait for
+        case.state(2, held("month budget of account b reached (5 of 5 USD)"));
+        let choice = case.choose();
+        assert_eq!(
+            waiting(&choice),
+            (
+                "no account free (a: day budget of account a reached (0.43 of 0.40 USD); b: month budget of account b reached (5 of 5 USD))",
+                None
+            )
+        );
+    }
+
+    #[test]
+    fn a_pause_is_named_before_a_budget() {
+        let mut case = Case::new(vec![plain(1, "a")]);
+        case.state(
+            1,
+            AccountState {
+                paused_until: Some(at(NOW + HOUR)),
+                budget: Some(String::from("budget text")),
+                ..AccountState::default()
+            },
+        );
+        let choice = case.choose();
+        assert!(
+            waiting(&choice)
+                .0
+                .starts_with("no account free (a: paused until ")
+        );
     }
 
     #[test]

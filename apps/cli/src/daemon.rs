@@ -364,6 +364,18 @@ async fn serve(
     let memory_sources = memory_source_service(&store, &memory, &signal);
     let dispatcher_prompts =
         dispatcher_prompt_service(&dispatcher_config, &board, &memory, &dispatch_runs);
+    let budgets = Arc::new(BudgetService::new(
+        BudgetPorts {
+            repository: Arc::new(store.clone()),
+            spend: Arc::new(store.clone()),
+            projects: Arc::new(store.clone()),
+            accounts: Arc::new(store.clone()),
+            local: Arc::new(OsLocalTime),
+        },
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ));
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
         &store,
         &signal,
@@ -377,6 +389,7 @@ async fn serve(
             dispatch: dispatch_runs.clone(),
             prompts: dispatcher_prompts.clone(),
             board: &board,
+            budgets: budgets.clone(),
             notifier: start_notifier(config),
             plugin: config.profile.plugin_id(),
             shares: network_shares(config),
@@ -414,18 +427,7 @@ async fn serve(
             Arc::new(SystemClock),
             Arc::new(OsLocalTime),
         )),
-        budgets: Arc::new(BudgetService::new(
-            BudgetPorts {
-                repository: Arc::new(store.clone()),
-                spend: Arc::new(store.clone()),
-                projects: Arc::new(store.clone()),
-                accounts: Arc::new(store.clone()),
-                local: Arc::new(OsLocalTime),
-            },
-            Arc::new(SystemClock),
-            Arc::new(UuidV7Generator),
-            signal.clone(),
-        )),
+        budgets,
         dispatcher_log: deciding.log,
         suggestions: Arc::new(
             nullradix_app::dispatch::suggestions::SuggestionService::new(
@@ -653,6 +655,7 @@ struct DispatcherParts<'a> {
     dispatch: Arc<DispatchRuns>,
     prompts: Arc<DispatcherPromptService>,
     board: &'a BoardServices,
+    budgets: Arc<BudgetService>,
     notifier: Arc<dyn Notifier>,
     plugin: String,
     shares: NetworkShares,
@@ -738,6 +741,7 @@ fn start_dispatcher(
                 .with_network_shares(parts.shares.clone()),
         ),
         reviews: parts.board.reviews.clone(),
+        budgets: parts.budgets,
         clock: Arc::new(SystemClock),
         ids: Arc::new(UuidV7Generator),
         signal: signal.clone(),

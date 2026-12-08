@@ -29,6 +29,7 @@ use super::start::TicketStarter;
 use super::state::DispatcherStateService;
 use super::tracking::{AutoRunRepository, TrackKind, Tracked};
 use crate::boards::BoardRepository;
+use crate::budgets::BudgetService;
 use crate::comments::CommentService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::dispatcher_prompts::DispatcherPromptService;
@@ -100,6 +101,7 @@ pub struct PlanningParts {
     pub starter: Arc<TicketStarter>,
     pub log: Arc<DispatchLog>,
     pub clock: Arc<dyn Clock>,
+    pub budgets: Arc<BudgetService>,
 }
 
 pub struct PlanningRuns {
@@ -255,6 +257,10 @@ impl PlanningRuns {
         let parsed = nullradix_domain::TicketKey::parse(key)
             .map_err(|error| crate::tickets::invalid(&error))?;
         let text = parsed.to_string();
+        let holds = self.parts.budgets.holds_now().await?;
+        if let Some(reason) = holds.refusal(parsed.project().as_str()) {
+            return Err(super::control::budget_reached(reason.to_owned()));
+        }
         if !self.starting.lock().insert(text.clone()) {
             return Err(running(&text));
         }
@@ -832,16 +838,21 @@ impl PlanningRuns {
         // a pause or the time window holds planning back as it does tickets; the switch does not
         let state = self.parts.state.get().await?;
         let minute = self.parts.local.minute_of_day(context.now).await;
+        let budget = match &context.idle {
+            Some(IdleReason::Budget(text)) => Some(text.as_str()),
+            _ => None,
+        };
         let held = idle_reason(
             true,
             state.paused_until(context.now),
+            budget,
             config.window.as_ref(),
             context.now,
             minute,
         );
         if matches!(
             held,
-            Some(IdleReason::Paused(_) | IdleReason::OutsideWindow { .. })
+            Some(IdleReason::Paused(_) | IdleReason::Budget(_) | IdleReason::OutsideWindow { .. })
         ) {
             return Ok(());
         }
@@ -895,6 +906,8 @@ impl PlanningRuns {
                         .await?;
                     report.errors.push(format!("{key}: {}", error.message()));
                 }
+                // a held project leaves its tickets for later and the others go on
+                Err(error) if error.code() == "budget-reached" => {}
                 // a busy account or a pause ends the round without blaming anything
                 Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
                     break;

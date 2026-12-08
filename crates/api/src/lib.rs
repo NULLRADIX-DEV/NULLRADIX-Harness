@@ -141,7 +141,7 @@ pub use backups::{
 pub use boards::{BoardDeleted, BoardDto, BoardList, CreateBoard, RenameBoard, SetBoardRepository};
 pub use budgets::{
     BudgetDto, BudgetList, BudgetPeriodDto, BudgetScopeDto, BudgetStandingDto, BudgetStateDto,
-    CreateBudget, UpdateBudget,
+    CreateBudget, ReleaseBudget, UpdateBudget,
 };
 pub use claude_theme::{ClaudeThemeDto, ClaudeThemeStateDto, ClaudeThemeTargetDto, SetClaudeTheme};
 pub use code_map::{
@@ -620,6 +620,7 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
             budgets::update_budget,
             budgets::delete_budget
         ))
+        .routes(routes!(budgets::release_budget))
         .routes(routes!(dispatch_runs::start_dispatch_run))
         .routes(routes!(
             dispatcher_control::get_dispatcher,
@@ -1436,6 +1437,18 @@ pub(crate) mod tests {
             Arc::new(SystemClock),
             signal.clone(),
         ));
+        let budgets = Arc::new(BudgetService::new(
+            nullradix_app::budgets::BudgetPorts {
+                repository: store.clone(),
+                spend: store.clone(),
+                projects: store.clone(),
+                accounts: store.clone(),
+                local: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            },
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let assembled = nullradix_app::dispatch::assemble::assemble(
             nullradix_app::dispatch::assemble::DispatcherDeps {
                 config: dispatcher_config.clone(),
@@ -1464,6 +1477,7 @@ pub(crate) mod tests {
                 titles: store.clone(),
                 merge_git: Arc::new(nullradix_runner::LocalMergeGit::new(None)),
                 reviews: reviews.clone(),
+                budgets: budgets.clone(),
                 clock: Arc::new(SystemClock),
                 ids: Arc::new(UuidV7Generator),
                 signal: signal.clone(),
@@ -1496,18 +1510,7 @@ pub(crate) mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
-            budgets: Arc::new(BudgetService::new(
-                nullradix_app::budgets::BudgetPorts {
-                    repository: store.clone(),
-                    spend: store.clone(),
-                    projects: store.clone(),
-                    accounts: store.clone(),
-                    local: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
-                },
-                Arc::new(SystemClock),
-                Arc::new(UuidV7Generator),
-                signal.clone(),
-            )),
+            budgets,
             dispatcher_log: assembled.log.clone(),
             suggestions: Arc::new(
                 nullradix_app::dispatch::suggestions::SuggestionService::new(

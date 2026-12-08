@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
+
 use super::abort::AbortAttempts;
 use super::accounts::{
     AccountLimits, AccountPauseRepository, AccountPauses, AccountPicker, PickerParts,
@@ -14,7 +16,7 @@ use super::control::{ControlParts, DispatcherService};
 use super::detached::DetachedWorktreePort;
 use super::evaluate::EvaluateRuns;
 use super::local_time::LocalTime;
-use super::log::{DispatchLog, DispatcherLogRepository};
+use super::log::{DispatchLog, DispatcherLogRepository, LogLevel};
 use super::merge::{MergeAll, MergeCatchUp, MergeParts};
 use super::merge_git::MergeGit;
 use super::merge_jobs::{MergeGate, MergeJobRepository, MergeQueue, QueueOnAccept};
@@ -35,6 +37,7 @@ use super::titles::SubjectTitles;
 use super::tracking::AutoRunRepository;
 use crate::accounts::AccountService;
 use crate::boards::{ActorRepository, BoardRepository};
+use crate::budgets::{BudgetNotices, BudgetService};
 use crate::comments::CommentService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::dispatcher_prompts::DispatcherPromptService;
@@ -75,6 +78,8 @@ pub struct DispatcherDeps {
     pub titles: Arc<dyn SubjectTitles>,
     pub merge_git: Arc<dyn MergeGit>,
     pub reviews: Arc<ReviewService>,
+    /// Holds new runs back when a budget is reached; told of crossings through the log.
+    pub budgets: Arc<BudgetService>,
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdGenerator>,
     pub signal: ChangeSignal,
@@ -109,6 +114,16 @@ impl std::fmt::Debug for Dispatcher {
     }
 }
 
+/// Writes what a budget reached to the dispatcher log.
+struct BudgetLog(Arc<DispatchLog>);
+
+#[async_trait]
+impl BudgetNotices for BudgetLog {
+    async fn warn(&self, message: &str) {
+        self.0.write(LogLevel::Warn, message, None, None).await;
+    }
+}
+
 /// The pass with its steps of this slice and the service controlling it.
 #[allow(
     clippy::too_many_lines,
@@ -121,6 +136,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         deps.clock.clone(),
         deps.ids.clone(),
     ));
+    deps.budgets.set_notices(Arc::new(BudgetLog(log.clone())));
     let state = Arc::new(DispatcherStateService::new(
         deps.states,
         deps.clock.clone(),
@@ -139,6 +155,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         pauses: pauses.clone(),
         samples: deps.samples,
         runs: deps.runs.clone(),
+        budgets: deps.budgets.clone(),
         clock: deps.clock.clone(),
         ids: deps.ids.clone(),
     }));
@@ -146,6 +163,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         deps.tickets.clone(),
         deps.boards.clone(),
         deps.runners.clone(),
+        deps.budgets.clone(),
     ));
     let aborts = Arc::new(
         AbortAttempts::new(deps.tickets.clone(), deps.comments.clone(), log.clone())
@@ -176,6 +194,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         deps.clock.clone(),
         deps.local_time.clone(),
         log.clone(),
+        deps.budgets.clone(),
     );
     let research = ResearchRuns::new(ResearchParts {
         questions: deps.questions.clone(),
@@ -197,6 +216,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         log: log.clone(),
         clock: deps.clock.clone(),
         notifier: deps.notifier.clone(),
+        budgets: deps.budgets.clone(),
     });
     let merges = Arc::new(MergeQueue::new(
         deps.merge_jobs.clone(),
@@ -224,6 +244,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         starter: starter.clone(),
         log: log.clone(),
         clock: deps.clock.clone(),
+        budgets: deps.budgets.clone(),
     });
     let merge_all = Arc::new(
         MergeAll::new(MergeParts {
@@ -372,6 +393,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         titles: deps.titles,
         merge_jobs: deps.merge_jobs.clone(),
         worktrees: deps.worktree_repository.clone(),
+        budgets: deps.budgets,
         clock: deps.clock,
         local: deps.local_time,
         interval: deps.interval,

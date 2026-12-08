@@ -1,14 +1,15 @@
 //! Budgets: spending limits per local day or month, shown with how far the spend has come.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use nullradix_domain::{
     Account, BUDGETS_MAX, Budget, BudgetLimits, BudgetPeriod, BudgetProblem, BudgetScope,
-    BudgetStanding, Id, LimitChange, PeriodBounds, Project, Spend, Timestamp, Version,
-    local_day_of, period_days, standing,
+    BudgetStanding, BudgetState, Id, LimitChange, PeriodBounds, Project, Spend, Timestamp, Version,
+    leading, local_day_of, period_days, standing,
 };
+use parking_lot::Mutex;
 
 use crate::accounts::AccountRepository;
 use crate::dispatch::local_time::{LocalTime, local_day_start};
@@ -75,6 +76,14 @@ pub fn budget_needs_person() -> AppError {
     AppError::forbidden(
         "budget-needs-person",
         "budgets stay with the person: change them in the app or in a terminal outside the run",
+    )
+}
+
+#[must_use]
+pub fn budget_not_reached(id: Id<Budget>) -> AppError {
+    AppError::conflict(
+        "budget-not-reached",
+        format!("budget {id} has not reached its limit, so there is nothing to release"),
     )
 }
 
@@ -166,6 +175,51 @@ pub struct BudgetView {
     pub standing: BudgetStanding,
 }
 
+/// Where a budget crossing 80 or 100 percent is told, in words.
+#[async_trait]
+pub trait BudgetNotices: Send + Sync {
+    async fn warn(&self, message: &str);
+}
+
+/// How far a budget is along when it is told of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Level {
+    Warning,
+    Reached,
+}
+
+/// A budget at 80 percent or more, with the line the log gets when it crosses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Crossing {
+    budget: Id<Budget>,
+    period_start: Timestamp,
+    level: Level,
+    /// A released budget has crossed before; it is not told again.
+    quiet: bool,
+    text: String,
+}
+
+/// Where new runs are held back by a reached budget, with the reason of each hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BudgetHolds {
+    /// A budget over all runs is reached.
+    pub all: Option<String>,
+    /// By project key.
+    pub projects: HashMap<String, String>,
+    pub accounts: HashMap<Id<Account>, String>,
+    crossings: Vec<Crossing>,
+}
+
+impl BudgetHolds {
+    /// Why a run of a subject of `project` may not start: the all-runs hold, else the project's.
+    #[must_use]
+    pub fn refusal(&self, project: &str) -> Option<&str> {
+        self.all
+            .as_deref()
+            .or_else(|| self.projects.get(project).map(String::as_str))
+    }
+}
+
 /// What the service needs to read and write.
 pub struct BudgetPorts {
     pub repository: Arc<dyn BudgetRepository>,
@@ -180,6 +234,9 @@ pub struct BudgetService {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
+    notices: OnceLock<Arc<dyn BudgetNotices>>,
+    /// The period start each budget and level was told of last; a new period tells again.
+    told: Mutex<HashMap<(Id<Budget>, Level), Timestamp>>,
 }
 
 impl std::fmt::Debug for BudgetService {
@@ -204,13 +261,20 @@ impl BudgetService {
             clock,
             ids,
             signal,
+            notices: OnceLock::new(),
+            told: Mutex::default(),
         }
+    }
+
+    /// Where crossings are told; the first call counts.
+    pub fn set_notices(&self, notices: Arc<dyn BudgetNotices>) {
+        let _ = self.notices.set(notices);
     }
 
     /// All budgets with their standing, in display order.
     pub async fn list(&self) -> Result<Vec<BudgetView>, AppError> {
         let budgets = self.ports.repository.list().await?;
-        self.present(budgets).await
+        self.present(budgets, self.clock.now()).await
     }
 
     pub async fn get(&self, id: Id<Budget>) -> Result<BudgetView, AppError> {
@@ -311,6 +375,126 @@ impl BudgetService {
         }
     }
 
+    /// Lets runs start until the end of the period; only a reached budget can be released.
+    pub async fn release(&self, id: Id<Budget>, expected: Version) -> Result<BudgetView, AppError> {
+        let current = self
+            .ports
+            .repository
+            .get(id)
+            .await?
+            .ok_or_else(|| budget_not_found(id))?;
+        if current.record().version != expected {
+            return Err(AppError::version_conflict("budget", id));
+        }
+        let view = self.present_one(current.clone()).await?;
+        if view.standing.state != BudgetState::Reached {
+            return Err(budget_not_reached(id));
+        }
+        let next = current.released(view.period.ends_at, self.clock.now());
+        match self.ports.repository.update(&next, expected).await? {
+            BudgetWrite::Written(change) => self.signal.notify(&change),
+            BudgetWrite::Stale => return Err(AppError::version_conflict("budget", id)),
+            BudgetWrite::Missing => return Err(budget_not_found(id)),
+        }
+        self.present_one(next).await
+    }
+
+    /// Where reached budgets keep runs from starting at `now`; without budgets one small read.
+    pub async fn holds(&self, now: Timestamp) -> Result<BudgetHolds, AppError> {
+        let budgets = self.ports.repository.list().await?;
+        if budgets.is_empty() {
+            return Ok(BudgetHolds::default());
+        }
+        let mut holds = BudgetHolds::default();
+        for view in self.present(budgets, now).await? {
+            let state = view.standing.state;
+            if !matches!(
+                state,
+                BudgetState::Warning | BudgetState::Reached | BudgetState::Released
+            ) {
+                continue;
+            }
+            let record = view.budget.record();
+            let what = match (&view.project, &view.account_name, record.scope) {
+                (Some(project), _, _) => project.key.clone(),
+                (_, Some(name), _) => format!("account {name}"),
+                _ => String::from("all runs"),
+            };
+            let period = record.period.as_str();
+            let spent =
+                leading(&view.budget, view.spend).map_or_else(String::new, |found| found.text());
+            let (level, text) = if state == BudgetState::Warning {
+                (
+                    Level::Warning,
+                    format!(
+                        "{period} budget of {what} at {} % ({spent})",
+                        view.standing.percent
+                    ),
+                )
+            } else {
+                (
+                    Level::Reached,
+                    format!("{period} budget of {what} reached ({spent})"),
+                )
+            };
+            holds.crossings.push(Crossing {
+                budget: record.id,
+                period_start: view.period.starts_at,
+                level,
+                quiet: state == BudgetState::Released,
+                text: text.clone(),
+            });
+            if state != BudgetState::Reached {
+                continue;
+            }
+            match record.scope {
+                BudgetScope::All => {
+                    holds.all.get_or_insert(text);
+                }
+                BudgetScope::Project(_) => {
+                    if let Some(project) = &view.project {
+                        holds.projects.entry(project.key.clone()).or_insert(text);
+                    }
+                }
+                BudgetScope::Account(id) => {
+                    holds.accounts.entry(id).or_insert(text);
+                }
+            }
+        }
+        Ok(holds)
+    }
+
+    /// [`Self::holds`] at the clock's moment.
+    pub async fn holds_now(&self) -> Result<BudgetHolds, AppError> {
+        self.holds(self.clock.now()).await
+    }
+
+    /// Tells the log once per budget and period that it reached 80 and that it reached 100 percent.
+    pub async fn announce(&self, holds: &BudgetHolds) {
+        let Some(notices) = self.notices.get() else {
+            return;
+        };
+        let fresh: Vec<&str> = {
+            let mut told = self.told.lock();
+            holds
+                .crossings
+                .iter()
+                .filter_map(|crossing| {
+                    if crossing.level == Level::Reached {
+                        told.insert((crossing.budget, Level::Warning), crossing.period_start);
+                    }
+                    let before =
+                        told.insert((crossing.budget, crossing.level), crossing.period_start);
+                    (before != Some(crossing.period_start) && !crossing.quiet)
+                        .then_some(crossing.text.as_str())
+                })
+                .collect()
+        };
+        for text in fresh {
+            notices.warn(text).await;
+        }
+    }
+
     /// The first moment of the local day or month holding `now` and of the one after it.
     async fn period_bounds(&self, period: BudgetPeriod, now: Timestamp) -> PeriodBounds {
         let local = self.ports.local.as_ref();
@@ -337,7 +521,7 @@ impl BudgetService {
 
     async fn present_one(&self, budget: Budget) -> Result<BudgetView, AppError> {
         let id = budget.record().id;
-        self.present(vec![budget])
+        self.present(vec![budget], self.clock.now())
             .await?
             .pop()
             .ok_or_else(|| budget_not_found(id))
@@ -386,8 +570,11 @@ impl BudgetService {
     }
 
     /// The budgets with names and standing; one a project or account was removed from is left out.
-    async fn present(&self, budgets: Vec<Budget>) -> Result<Vec<BudgetView>, AppError> {
-        let now = self.clock.now();
+    async fn present(
+        &self,
+        budgets: Vec<Budget>,
+        now: Timestamp,
+    ) -> Result<Vec<BudgetView>, AppError> {
         let wants = |wanted: BudgetPeriod| {
             budgets
                 .iter()
@@ -704,6 +891,7 @@ mod tests {
 
     struct Fixture {
         service: BudgetService,
+        clock: Arc<ManualClock>,
         memory: Arc<Memory>,
         spends: Arc<Spends>,
         arc: Id<Project>,
@@ -719,6 +907,7 @@ mod tests {
         let accounts = vec![account(20, "Max", 1), account(21, "Work", 2)];
         let (beta, arc) = (projects[0].id(), projects[1].id());
         let (max, work) = (accounts[0].id(), accounts[1].id());
+        let clock = Arc::new(ManualClock(AtomicI64::new(at(now).as_millis())));
         let service = BudgetService::new(
             BudgetPorts {
                 repository: memory.clone(),
@@ -727,12 +916,13 @@ mod tests {
                 accounts: Arc::new(Accounts(accounts)),
                 local,
             },
-            Arc::new(ManualClock(AtomicI64::new(at(now).as_millis()))),
+            clock.clone(),
             Arc::new(UuidV7Generator),
             ChangeSignal::new(),
         );
         Fixture {
             service,
+            clock,
             memory,
             spends,
             arc,
@@ -1182,5 +1372,227 @@ mod tests {
             .await;
         assert_eq!(day.starts_at, at("2026-09-06T04:00:00Z"));
         assert_eq!(day.ends_at, at("2026-09-07T03:00:00Z"));
+    }
+
+    /// Remembers what the log was told.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl BudgetNotices for Told {
+        async fn warn(&self, message: &str) {
+            self.0.lock().push(message.to_owned());
+        }
+    }
+
+    #[tokio::test]
+    async fn without_budgets_nothing_is_held_after_one_read_of_the_budgets() {
+        let fixture = fixture();
+        let holds = fixture
+            .service
+            .holds(at("2026-12-08T12:00:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(holds, BudgetHolds::default());
+        assert_eq!(holds.refusal("ARC"), None);
+        assert!(fixture.spends.asked.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reached_budget_holds_its_scope_in_its_words() {
+        let fixture = fixture();
+        // every spend is 8.00 USD and 10 tokens
+        fixture.service.create(&day_usd(8.0)).await.unwrap();
+        fixture
+            .service
+            .create(&NewBudget {
+                scope: "project",
+                project_id: Some(fixture.arc),
+                period: "month",
+                limit_usd: Some(4.0),
+                ..day_usd(1.0)
+            })
+            .await
+            .unwrap();
+        fixture
+            .service
+            .create(&NewBudget {
+                scope: "account",
+                account_id: Some(fixture.max),
+                limit_usd: None,
+                limit_tokens: Some(10),
+                ..day_usd(1.0)
+            })
+            .await
+            .unwrap();
+        // 80 percent warns but holds nothing
+        fixture
+            .service
+            .create(&NewBudget {
+                scope: "project",
+                project_id: Some(fixture.beta),
+                period: "month",
+                limit_usd: Some(10.0),
+                ..day_usd(1.0)
+            })
+            .await
+            .unwrap();
+        let holds = fixture
+            .service
+            .holds(at("2026-12-08T12:00:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(
+            holds.all.as_deref(),
+            Some("day budget of all runs reached (8.00 of 8.00 USD)")
+        );
+        assert_eq!(
+            holds.projects,
+            HashMap::from([(
+                String::from("ARC"),
+                String::from("month budget of ARC reached (8.00 of 4.00 USD)")
+            )])
+        );
+        assert_eq!(
+            holds.accounts,
+            HashMap::from([(
+                fixture.max,
+                String::from("day budget of account Max reached (10 of 10 tokens)")
+            )])
+        );
+        // the all-runs hold names itself first, then the project's
+        assert_eq!(
+            holds.refusal("ARC"),
+            Some("day budget of all runs reached (8.00 of 8.00 USD)")
+        );
+        assert_eq!(holds.refusal("BET"), holds.all.as_deref());
+    }
+
+    #[tokio::test]
+    async fn a_release_ends_the_hold_until_the_period_ends() {
+        let fixture = fixture();
+        let view = fixture.service.create(&day_usd(8.0)).await.unwrap();
+        let id = view.budget.record().id;
+        let now = at("2026-12-08T12:00:00Z");
+        assert!(fixture.service.holds(now).await.unwrap().all.is_some());
+        let stale = fixture
+            .service
+            .release(id, Version::from_stored(9))
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code(), "version-conflict");
+        let released = fixture
+            .service
+            .release(id, view.budget.record().version)
+            .await
+            .unwrap();
+        assert_eq!(released.standing.state, BudgetState::Released);
+        assert_eq!(
+            released.budget.record().released_until,
+            Some(at("2026-12-09T00:00:00Z"))
+        );
+        assert_eq!(
+            *fixture.memory.feed.lock(),
+            [ChangeOp::Insert, ChangeOp::Update]
+        );
+        assert_eq!(fixture.service.holds(now).await.unwrap().all, None);
+        let again = fixture
+            .service
+            .release(id, released.budget.record().version)
+            .await
+            .unwrap_err();
+        assert_eq!(again.code(), "budget-not-reached");
+        // the next day applies the budget again
+        fixture
+            .clock
+            .0
+            .store(at("2026-12-09T08:00:00Z").as_millis(), Ordering::SeqCst);
+        assert!(fixture.service.holds_now().await.unwrap().all.is_some());
+        let gone = fixture
+            .service
+            .release(Id::from_uuid(Uuid::from_u128(99)), Version::INITIAL)
+            .await
+            .unwrap_err();
+        assert_eq!(gone.code(), "budget-not-found");
+    }
+
+    #[tokio::test]
+    async fn raising_the_limit_lifts_the_hold_by_itself() {
+        let fixture = fixture();
+        let view = fixture.service.create(&day_usd(8.0)).await.unwrap();
+        fixture
+            .service
+            .update(
+                view.budget.record().id,
+                &BudgetChanges {
+                    limit_usd: LimitChange::Set(20.0),
+                    limit_tokens: LimitChange::Keep,
+                },
+                view.budget.record().version,
+            )
+            .await
+            .unwrap();
+        assert_eq!(fixture.service.holds_now().await.unwrap().all, None);
+    }
+
+    #[tokio::test]
+    async fn a_crossing_is_told_once_per_budget_level_and_period() {
+        let fixture = fixture();
+        let told = Arc::new(Told::default());
+        fixture.service.set_notices(told.clone());
+        // 8.00 of 10.00 USD: 80 percent
+        let view = fixture.service.create(&day_usd(10.0)).await.unwrap();
+        for _ in 0..2 {
+            let holds = fixture.service.holds_now().await.unwrap();
+            fixture.service.announce(&holds).await;
+        }
+        assert_eq!(
+            *told.0.lock(),
+            ["day budget of all runs at 80 % (8.00 of 10.00 USD)"]
+        );
+        // a lower limit reaches it: one more line, the warning is not told again
+        fixture
+            .service
+            .update(
+                view.budget.record().id,
+                &BudgetChanges {
+                    limit_usd: LimitChange::Set(8.0),
+                    limit_tokens: LimitChange::Keep,
+                },
+                view.budget.record().version,
+            )
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let holds = fixture.service.holds_now().await.unwrap();
+            fixture.service.announce(&holds).await;
+        }
+        assert_eq!(told.0.lock().len(), 2);
+        assert_eq!(
+            told.0.lock()[1],
+            "day budget of all runs reached (8.00 of 8.00 USD)"
+        );
+        // the next day is a new period and tells again
+        fixture
+            .clock
+            .0
+            .store(at("2026-12-09T08:00:00Z").as_millis(), Ordering::SeqCst);
+        let holds = fixture.service.holds_now().await.unwrap();
+        fixture.service.announce(&holds).await;
+        assert_eq!(told.0.lock().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_budget_first_seen_reached_is_told_as_reached_only() {
+        let fixture = fixture();
+        let told = Arc::new(Told::default());
+        fixture.service.set_notices(told.clone());
+        fixture.service.create(&day_usd(5.0)).await.unwrap();
+        let holds = fixture.service.holds_now().await.unwrap();
+        fixture.service.announce(&holds).await;
+        assert_eq!(
+            *told.0.lock(),
+            ["day budget of all runs reached (8.00 of 5.00 USD)"]
+        );
     }
 }

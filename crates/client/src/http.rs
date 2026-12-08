@@ -2059,6 +2059,18 @@ mod tests {
             ),
         );
         let usage = usage_service();
+        let budgets = Arc::new(nullradix_app::budgets::BudgetService::new(
+            nullradix_app::budgets::BudgetPorts {
+                repository: store.clone(),
+                spend: store.clone(),
+                projects: store.clone(),
+                accounts: store.clone(),
+                local: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            },
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let assembled = nullradix_app::dispatch::assemble::assemble(
             nullradix_app::dispatch::assemble::DispatcherDeps {
                 config: dispatcher_config.clone(),
@@ -2087,6 +2099,7 @@ mod tests {
                 titles: store.clone(),
                 merge_git: Arc::new(nullradix_runner::LocalMergeGit::new(None)),
                 reviews: reviews.clone(),
+                budgets: budgets.clone(),
                 clock: Arc::new(SystemClock),
                 ids: Arc::new(UuidV7Generator),
                 signal: signal.clone(),
@@ -2144,18 +2157,7 @@ mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
-            budgets: Arc::new(nullradix_app::budgets::BudgetService::new(
-                nullradix_app::budgets::BudgetPorts {
-                    repository: store.clone(),
-                    spend: store.clone(),
-                    projects: store.clone(),
-                    accounts: store.clone(),
-                    local: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
-                },
-                Arc::new(SystemClock),
-                Arc::new(UuidV7Generator),
-                signal.clone(),
-            )),
+            budgets,
             dispatcher_log: assembled.log,
             suggestions: Arc::new(
                 nullradix_app::dispatch::suggestions::SuggestionService::new(

@@ -22,6 +22,8 @@ pub enum DispatcherPhaseDto {
     Idle,
     Running,
     Paused,
+    /// A budget over all runs is reached.
+    Budget,
     OutsideWindow,
 }
 
@@ -34,6 +36,7 @@ impl DispatcherPhaseDto {
             Self::Idle => "idle",
             Self::Running => "running",
             Self::Paused => "paused",
+            Self::Budget => "budget",
             Self::OutsideWindow => "outside-window",
         }
     }
@@ -46,6 +49,7 @@ impl From<DispatcherPhase> for DispatcherPhaseDto {
             DispatcherPhase::Idle => Self::Idle,
             DispatcherPhase::Running => Self::Running,
             DispatcherPhase::Paused => Self::Paused,
+            DispatcherPhase::Budget => Self::Budget,
             DispatcherPhase::OutsideWindow => Self::OutsideWindow,
         }
     }
@@ -537,6 +541,7 @@ mod tests {
             DispatcherPhaseDto::Idle,
             DispatcherPhaseDto::Running,
             DispatcherPhaseDto::Paused,
+            DispatcherPhaseDto::Budget,
             DispatcherPhaseDto::OutsideWindow,
         ] {
             assert_eq!(serde_json::to_value(phase).unwrap(), json!(phase.word()));

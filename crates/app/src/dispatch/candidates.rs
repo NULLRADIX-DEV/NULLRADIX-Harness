@@ -10,6 +10,7 @@ use nullradix_domain::{
 
 use crate::AppError;
 use crate::boards::BoardRepository;
+use crate::budgets::BudgetService;
 use crate::repositories::RunnerService;
 use crate::tickets::{TicketFilter, TicketService, TicketView};
 
@@ -39,6 +40,7 @@ pub struct Candidates {
     tickets: Arc<TicketService>,
     boards: Arc<dyn BoardRepository>,
     runners: Arc<RunnerService>,
+    budgets: Arc<BudgetService>,
 }
 
 impl std::fmt::Debug for Candidates {
@@ -53,11 +55,13 @@ impl Candidates {
         tickets: Arc<TicketService>,
         boards: Arc<dyn BoardRepository>,
         runners: Arc<RunnerService>,
+        budgets: Arc<BudgetService>,
     ) -> Self {
         Self {
             tickets,
             boards,
             runners,
+            budgets,
         }
     }
 
@@ -100,6 +104,7 @@ impl Candidates {
         only: Option<Id<Board>>,
         mode: ReadinessMode,
     ) -> Result<Vec<Candidate>, AppError> {
+        let holds = self.budgets.holds_now().await?;
         let boards = self.boards.list(None).await?;
         let views = self.tickets.list(&TicketFilter::default()).await?;
         let merged: HashMap<&TicketKey, bool> = views
@@ -157,8 +162,14 @@ impl Candidates {
                     board_dispatch: board.dispatch_enabled(),
                     repository: fact.clone(),
                 };
+                let held = || {
+                    holds
+                        .projects
+                        .get(record.key.project().as_str())
+                        .map(|text| NotReady::BudgetReached(text.clone()))
+                };
                 found.push(Candidate {
-                    not_ready: not_ready(config, &facts, mode),
+                    not_ready: not_ready(config, &facts, mode).or_else(held),
                     view: view.clone(),
                     board: board.id(),
                     root: root.clone(),

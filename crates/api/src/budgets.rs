@@ -197,6 +197,14 @@ fn change_of<T>(sent: Option<Option<T>>) -> LimitChange<T> {
     }
 }
 
+/// The version a release is based on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleaseBudget {
+    /// Version the release is based on; a newer stored version fails with `version-conflict`.
+    pub version: i64,
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Path, rename_all = "camelCase")]
@@ -353,6 +361,34 @@ pub(crate) async fn delete_budget(
         .delete(path.id(), AppError::client_version(query.version)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/budgets/{budgetId}/release",
+    tag = "budgets",
+    params(BudgetPath),
+    request_body = ReleaseBudget,
+    responses(
+        (status = 200, body = BudgetDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`budget-needs-person` for a run or session of an agent", body = Problem),
+        (status = 404, description = "`budget-not-found`", body = Problem),
+        (status = 409, description = "`budget-not-reached` or a stale version", body = Problem),
+    )
+)]
+pub(crate) async fn release_budget(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<BudgetPath>,
+    ApiJson(input): ApiJson<ReleaseBudget>,
+) -> Result<Json<BudgetDto>, ApiError> {
+    refuse_agent(context, budget_needs_person)?;
+    let view = state
+        .budgets
+        .release(path.id(), AppError::client_version(input.version)?)
+        .await?;
+    Ok(Json(BudgetDto::from(&view)))
 }
 
 #[cfg(test)]

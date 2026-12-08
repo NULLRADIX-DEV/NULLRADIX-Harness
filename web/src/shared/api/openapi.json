@@ -1842,6 +1842,86 @@
         }
       }
     },
+    "/api/v1/budgets/{budgetId}/release": {
+      "post": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "release_budget",
+        "parameters": [
+          {
+            "name": "budgetId",
+            "in": "path",
+            "description": "Budget id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseBudget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`budget-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`budget-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`budget-not-reached` or a stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cards": {
       "get": {
         "tags": [
@@ -20205,6 +20285,7 @@
           "idle",
           "running",
           "paused",
+          "budget",
           "outside-window"
         ]
       },
@@ -24333,6 +24414,21 @@
         "properties": {
           "code": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReleaseBudget": {
+        "type": "object",
+        "description": "The version a release is based on.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the release is based on; a newer stored version fails with `version-conflict`."
           }
         },
         "additionalProperties": false
