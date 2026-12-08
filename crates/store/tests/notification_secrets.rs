@@ -15,7 +15,8 @@ use nullradix_app::secrets::repository::{
 };
 use nullradix_app::secrets::service::SecretVault;
 use nullradix_app::secrets::vault::{
-    KeyVersion, NONCE_LEN, Sealed, SecretPurpose, SecretStoreKeys, VAULT_ID_LEN, VaultId,
+    KeyVersion, MAX_PLAINTEXT_LEN, NONCE_LEN, Sealed, SecretPurpose, SecretStoreKeys, VAULT_ID_LEN,
+    VaultId,
 };
 use nullradix_app::{Change, ChangeFeed, ChangeOp, Entity, SystemClock};
 use nullradix_domain::{Account, AccountKind, Id, RemoteChannel, Timestamp, Version};
@@ -540,13 +541,14 @@ async fn a_channel_secret_needs_one_to_the_cap_bytes() {
         code(vault.put_channel(DISCORD, b"", None).await),
         "secret-size"
     );
-    let too_long = vec![b'a'; 8193];
+    let too_long = vec![b'a'; MAX_PLAINTEXT_LEN + 1];
     assert_eq!(
         code(vault.put_channel(DISCORD, &too_long, None).await),
         "secret-size"
     );
     assert_eq!(rows(&env).await, 0);
-    let longest = vec![b'a'; 8192];
+    assert!(env.store.vault().await.unwrap().is_none());
+    let longest = vec![b'a'; MAX_PLAINTEXT_LEN];
     applied(vault.put_channel(DISCORD, &longest, None).await.unwrap());
     assert_eq!(
         vault

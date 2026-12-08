@@ -306,6 +306,9 @@ impl SecretVault {
         plaintext: &[u8],
         expected: Option<Version>,
     ) -> Result<ChannelSecretWrite, AppError> {
+        if plaintext.is_empty() || plaintext.len() > MAX_PLAINTEXT_LEN {
+            return Err(vault_failed(VaultError::PlaintextSize));
+        }
         let loaded = self.key_for_sealing().await?;
         let context = ChannelSecretContext {
             channel,

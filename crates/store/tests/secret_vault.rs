@@ -221,7 +221,13 @@ impl SecretRepository for Observed {
         &self,
         channel: RemoteChannel,
     ) -> Result<Option<StoredSecret>, AppError> {
-        self.inner.get_channel_secret(channel).await
+        let found = self.inner.get_channel_secret(channel).await;
+        let gate = self.get_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+        found
     }
 
     async fn channel_secrets(&self) -> Result<Vec<RemoteChannel>, AppError> {
@@ -988,6 +994,36 @@ async fn a_secret_read_before_a_reset_is_a_conflict_not_an_unauthentic_secret() 
     assert_eq!(code(reading.await.unwrap()), "secret-vault-changed");
     let again = store.get(base.id()).await.unwrap().unwrap();
     assert!(vault.reveal(&again, RUN_TOKEN).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_channel_secret_read_before_a_reset_is_a_conflict_not_an_unauthentic_secret() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let keys = Arc::new(MemorySecretStore::new());
+    let observed = Observed::new(store.clone(), keys.clone(), false);
+    let vault = vault_over(observed.clone(), keys);
+    vault
+        .put_channel(RemoteChannel::Telegram, TOKEN, None)
+        .await
+        .unwrap();
+
+    let gate = observed.hold_next_get();
+    let reading = tokio::spawn({
+        let vault = vault.clone();
+        async move { vault.reveal_channel(RemoteChannel::Telegram).await }
+    });
+    gate.reached.notified().await;
+    assert!(vault.reset(&[]).await.unwrap().is_some());
+    gate.release.notify_one();
+
+    assert_eq!(code(reading.await.unwrap()), "secret-vault-changed");
+    assert!(
+        vault
+            .reveal_channel(RemoteChannel::Telegram)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
