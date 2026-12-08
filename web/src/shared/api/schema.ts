@@ -12696,6 +12696,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `input-invalid`, `ticket-already-on-board`, `board-other-project` or `ticket-worktree-other-repository` (a started ticket stays in its repository); no ticket moves */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16642,6 +16643,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A field is refused; a board move also fails with `ticket-already-on-board`, `board-other-project` or `ticket-worktree-other-repository` (a started ticket stays in its repository) */
             422: {
                 headers: {
                     [name: string]: unknown;

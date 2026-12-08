@@ -1,6 +1,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { INTERFACE_CACHE_KEY, INTERFACE_DEFAULTS } from '../../shared/lib/interfaceSettings';
 import { mockMatchMedia } from '../../test/matchMedia';
 import { renderApp } from '../../test/renderApp';
 import {
@@ -41,6 +42,10 @@ describe('sidebar', () => {
   });
 
   it('keeps names and tooltips for the icons of the collapsed sidebar', async () => {
+    window.localStorage.setItem(
+      INTERFACE_CACHE_KEY,
+      JSON.stringify({ ...INTERFACE_DEFAULTS, railHover: 'icons', saved: true }),
+    );
     daemonOffline();
     renderApp('/board');
     const nav = screen.getByRole('navigation', { name: 'Main navigation' });

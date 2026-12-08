@@ -1,0 +1,122 @@
+/* The sidebar lies above the page so the liquid pill can cover it. */
+.shell-sidebar.rail-liquid {
+  position: relative;
+  z-index: calc(var(--z-sticky) + 1);
+}
+
+/* The entries lie above the pill, so their icons stay put while the text flows out. */
+.rail-liquid :is(.nav a, .shell-actions .btn, .shell-foot .btn) {
+  position: relative;
+  z-index: calc(var(--z-base) + 1);
+}
+
+/* The entry of the pill gives surface and text to the copy; its icon stays bold. */
+.rail-liquid :is(.nav a, .shell-actions .btn, .shell-foot .btn)[data-rail-pill] {
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rail-liquid :is(.nav a, .shell-actions .btn, .shell-foot .btn)[data-rail-pill] svg {
+  stroke-width: 2.25px;
+}
+
+/* Fixed, so the narrow sidebar does not cut it off; the layer inside carries the goo filter. */
+.rail-pill {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-base);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-base) ease;
+}
+
+.rail-pill.is-open {
+  opacity: 1;
+  transition-duration: 50ms;
+}
+
+.rail-pill-goo {
+  position: fixed;
+  filter: url('#goo-rail');
+}
+
+.rail-pill-ink {
+  flood-color: var(--line);
+}
+
+.rail-pill-blob {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--rail-pill-radius, var(--radius-control));
+  background: var(--sidebar-bg);
+}
+
+.rail-pill-blob.is-drop {
+  border-radius: 50%;
+}
+
+.rail-pill-blob.is-strip {
+  border-radius: 0;
+}
+
+.rail-pill-content {
+  position: fixed;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border-radius: var(--rail-item-radius, var(--radius-control));
+  color: var(--text);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.rail-pill-content:hover {
+  color: var(--text);
+}
+
+.rail-pill-content[data-kind='nav'].is-active {
+  background: var(--nav-active-bg);
+}
+
+.rail-pill.is-open .rail-pill-content {
+  pointer-events: auto;
+}
+
+/* The copy of the entry left behind flows off with the tail and takes no clicks. */
+.rail-pill .rail-pill-content.is-ghost {
+  pointer-events: none;
+}
+
+.rail-pill-content[hidden] {
+  display: none;
+}
+
+/* The real icon lies above; drawn twice it would look bold. */
+.rail-pill-content > :first-child:is(svg, .nav-icon) {
+  visibility: hidden;
+}
+
+/* The text, the key hint and the count show here, whatever the collapsed sidebar hides. */
+.shell-sidebar .rail-pill-content :is(.nav-label, kbd) {
+  flex: none;
+  opacity: 1;
+  transition: none;
+}
+
+.shell-sidebar .rail-pill-content .nav-count {
+  display: inline-flex;
+}
+
+.shell-sidebar .rail-pill-content .nav-dot {
+  display: none;
+}
+
+.shell-sidebar .rail-pill-content svg {
+  transform: none;
+  transition: none;
+}

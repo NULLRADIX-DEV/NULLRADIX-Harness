@@ -36,6 +36,10 @@ pub enum BoardMoveError {
     AlreadyThere { key: TicketKey, board: String },
     #[error("board {0} belongs to another project; tickets move only within one")]
     OtherProject(Id<Board>),
+    #[error(
+        "{key} runs on branch {branch} in another repository; finish or remove its worktree first"
+    )]
+    WorktreeElsewhere { key: TicketKey, branch: String },
 }
 
 /// What a plan writes; a text left out stays as it is.
@@ -82,8 +86,8 @@ impl TicketRecord {
         self
     }
 
-    /// The state on `target`, another board of the same project.
-    pub fn on_board(&self, target: &Board) -> Result<Self, BoardMoveError> {
+    /// The state on `target`, another board of the same project; `from` is the current board.
+    pub fn on_board(&self, from: &Board, target: &Board) -> Result<Self, BoardMoveError> {
         if self.board == target.id() {
             return Err(BoardMoveError::AlreadyThere {
                 key: self.key.clone(),
@@ -92,6 +96,14 @@ impl TicketRecord {
         }
         if self.project != target.project() {
             return Err(BoardMoveError::OtherProject(target.id()));
+        }
+        if let Some(branch) = &self.branch
+            && from.repository() != target.repository()
+        {
+            return Err(BoardMoveError::WorktreeElsewhere {
+                key: self.key.clone(),
+                branch: branch.clone(),
+            });
         }
         Ok(Self {
             board: target.id(),
@@ -388,18 +400,86 @@ mod tests {
     #[test]
     fn tickets_move_only_to_another_board_of_their_project() {
         let record = ticket(TicketStatus::Backlog).record().clone();
-        let next = record.on_board(&board(10, 2, "Other")).unwrap();
+        let main = board(1, 2, "Main");
+        let next = record.on_board(&main, &board(10, 2, "Other")).unwrap();
         assert_eq!(next.board, id(10));
         assert_eq!(next.status, record.status);
         assert_eq!(
-            record.on_board(&board(1, 2, "Main")),
+            record.on_board(&main, &board(1, 2, "Main")),
             Err(BoardMoveError::AlreadyThere {
                 key: key("ARC-7"),
                 board: String::from("Main"),
             })
         );
         assert_eq!(
-            record.on_board(&board(11, 5, "Foreign")),
+            record.on_board(&main, &board(11, 5, "Foreign")),
+            Err(BoardMoveError::OtherProject(id(11)))
+        );
+    }
+
+    fn on_repository(board: Board, repository: Option<u128>) -> Board {
+        match repository {
+            Some(repository) => board
+                .with_repository(Some(id(repository)), Timestamp::from_millis(6))
+                .unwrap(),
+            None => board,
+        }
+    }
+
+    fn started() -> TicketRecord {
+        let mut record = ticket(TicketStatus::InProgress).record().clone();
+        record.branch = Some(String::from("ticket/ARC-0007-fix-it"));
+        record.worktree = Some(String::from("worktrees/ARC-0007"));
+        record
+    }
+
+    #[test]
+    fn a_started_ticket_stays_in_its_repository() {
+        let from = on_repository(board(1, 2, "Main"), Some(100));
+        let elsewhere = on_repository(board(10, 2, "Other"), Some(101));
+        assert_eq!(
+            started().on_board(&from, &elsewhere),
+            Err(BoardMoveError::WorktreeElsewhere {
+                key: key("ARC-7"),
+                branch: String::from("ticket/ARC-0007-fix-it"),
+            })
+        );
+        let without = board(11, 2, "Bare");
+        assert!(started().on_board(&from, &without).is_err());
+        assert!(started().on_board(&without, &from).is_err());
+    }
+
+    #[test]
+    fn a_started_ticket_moves_between_boards_of_one_repository() {
+        let from = on_repository(board(1, 2, "Main"), Some(100));
+        let same = on_repository(board(10, 2, "Other"), Some(100));
+        assert_eq!(started().on_board(&from, &same).unwrap().board, id(10));
+        let bare = board(1, 2, "Main");
+        let also_bare = board(10, 2, "Other");
+        assert_eq!(started().on_board(&bare, &also_bare).unwrap().board, id(10));
+    }
+
+    #[test]
+    fn an_unstarted_ticket_moves_between_repositories() {
+        let from = on_repository(board(1, 2, "Main"), Some(100));
+        let elsewhere = on_repository(board(10, 2, "Other"), Some(101));
+        let record = ticket(TicketStatus::Backlog).record().clone();
+        assert_eq!(record.on_board(&from, &elsewhere).unwrap().board, id(10));
+    }
+
+    #[test]
+    fn the_older_board_errors_come_before_the_worktree_rule() {
+        let from = on_repository(board(1, 2, "Main"), Some(100));
+        assert_eq!(
+            started().on_board(&from, &from),
+            Err(BoardMoveError::AlreadyThere {
+                key: key("ARC-7"),
+                board: String::from("Main"),
+            })
+        );
+        let foreign = on_repository(board(11, 5, "Foreign"), Some(101));
+        assert_eq!(
+            started().on_board(&from, &foreign),
             Err(BoardMoveError::OtherProject(id(11)))
         );
     }

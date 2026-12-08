@@ -325,8 +325,8 @@ input[type='file']::file-selector-button {
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
-/* Collapsed, the icon under the pointer or the keyboard grows and gets bolder */
-.shell-sidebar.collapsed :is(.nav a, .btn.ghost) svg {
+/* Collapsed with the icons setting, the icon under the pointer or keyboard grows and gets bolder */
+.shell-sidebar.collapsed:not(.rail-liquid) :is(.nav a, .btn.ghost) svg {
   transform-origin: center;
   transition:
     stroke-width var(--duration-base) ease,
@@ -337,7 +337,7 @@ input[type='file']::file-selector-button {
   color: var(--text);
 }
 
-.shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
+.shell-sidebar.collapsed:not(.rail-liquid) :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
   stroke-width: 2.75px;
   transform: scale(1.18);
   transition:
@@ -474,7 +474,8 @@ input[type='file']::file-selector-button {
   stroke-width: 2.25px;
 }
 
-.nav-icon {
+.nav-icon,
+.shell-sidebar .btn.ghost svg {
   flex: none;
 }
 
@@ -1142,7 +1143,9 @@ input[type='file']::file-selector-button {
     scroll-behavior: auto !important;
   }
 
-  .shell-sidebar.collapsed :is(.nav a, .btn.ghost):is(:hover, :focus-visible) svg {
+  .shell-sidebar.collapsed:not(.rail-liquid)
+    :is(.nav a, .btn.ghost):is(:hover, :focus-visible)
+    svg {
     transform: none;
   }
 }
