@@ -6,7 +6,7 @@ import { BoardMenu } from './BoardMenu';
 describe('BoardMenu', () => {
   it('opens on a click and hands the chosen action over', async () => {
     const onChoose = vi.fn();
-    render(<BoardMenu hasBoard onChoose={onChoose} />);
+    render(<BoardMenu hasBoard canFetch onChoose={onChoose} />);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Boards' }));
     const items = screen.getAllByRole('menuitem').map((item) => item.textContent);
@@ -14,6 +14,7 @@ describe('BoardMenu', () => {
       'New board',
       'Rename board',
       'Repository',
+      'Fetch tickets from another board',
       'Delete board',
       'All boards',
     ]);
@@ -25,21 +26,47 @@ describe('BoardMenu', () => {
 
   it('keeps the items of the shown board off while there is none', async () => {
     const onChoose = vi.fn();
-    render(<BoardMenu hasBoard={false} onChoose={onChoose} />);
+    render(<BoardMenu hasBoard={false} canFetch={false} onChoose={onChoose} />);
     await userEvent.click(screen.getByRole('button', { name: 'Boards' }));
     expect(screen.getByRole('menuitem', { name: 'New board' })).toBeEnabled();
     expect(screen.getByRole('menuitem', { name: 'All boards' })).toBeEnabled();
-    for (const name of ['Rename board', 'Repository', 'Delete board']) {
+    for (const name of [
+      'Rename board',
+      'Repository',
+      'Fetch tickets from another board',
+      'Delete board',
+    ]) {
       expect(screen.getByRole('menuitem', { name })).toBeDisabled();
     }
     await userEvent.click(screen.getByRole('menuitem', { name: 'Delete board' }));
     expect(onChoose).not.toHaveBeenCalled();
   });
 
+  it('keeps the fetch item off while the project has no other board', async () => {
+    const onChoose = vi.fn();
+    render(<BoardMenu hasBoard canFetch={false} onChoose={onChoose} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Boards' }));
+    const fetch = screen.getByRole('menuitem', { name: 'Fetch tickets from another board' });
+    expect(fetch).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Rename board' })).toBeEnabled();
+    await userEvent.click(fetch);
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it('hands the fetch action over once another board exists', async () => {
+    const onChoose = vi.fn();
+    render(<BoardMenu hasBoard canFetch onChoose={onChoose} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Boards' }));
+    await userEvent.click(
+      screen.getByRole('menuitem', { name: 'Fetch tickets from another board' }),
+    );
+    expect(onChoose).toHaveBeenCalledWith('fetch');
+  });
+
   it('closes on Escape and on a click outside', async () => {
     render(
       <>
-        <BoardMenu hasBoard onChoose={vi.fn()} />
+        <BoardMenu hasBoard canFetch onChoose={vi.fn()} />
         <p>elsewhere</p>
       </>,
     );
@@ -54,7 +81,7 @@ describe('BoardMenu', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
   it('puts the focus on the first item and moves it with the arrow keys', async () => {
-    render(<BoardMenu hasBoard onChoose={vi.fn()} />);
+    render(<BoardMenu hasBoard canFetch onChoose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: 'Boards' }));
     const item = (name: string) => screen.getByRole('menuitem', { name });
     expect(item('New board')).toHaveFocus();
@@ -71,7 +98,7 @@ describe('BoardMenu', () => {
   });
 
   it('skips the items that are off', async () => {
-    render(<BoardMenu hasBoard={false} onChoose={vi.fn()} />);
+    render(<BoardMenu hasBoard={false} canFetch={false} onChoose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: 'Boards' }));
     expect(screen.getByRole('menuitem', { name: 'New board' })).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
@@ -81,7 +108,7 @@ describe('BoardMenu', () => {
   it('closes when the focus leaves by Tab and goes on from the button', async () => {
     render(
       <>
-        <BoardMenu hasBoard onChoose={vi.fn()} />
+        <BoardMenu hasBoard canFetch onChoose={vi.fn()} />
         <button type="button">after</button>
       </>,
     );

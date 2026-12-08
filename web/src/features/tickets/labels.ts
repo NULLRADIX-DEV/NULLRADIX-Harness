@@ -1,3 +1,4 @@
+import type { BadgeTone } from '../../shared/ui/Badge';
 import type { SelectOption } from '../../shared/ui/Select';
 import type { Column, Priority, TicketStatus } from './queries';
 
@@ -40,6 +41,13 @@ export const PRIORITY_LABELS: Readonly<Record<Priority, string>> = {
   high: 'High',
   normal: 'Normal',
   low: 'Low',
+};
+
+export const PRIORITY_TONE: Readonly<Record<Priority, BadgeTone>> = {
+  urgent: 'danger',
+  high: 'blocked',
+  normal: 'neutral',
+  low: 'neutral',
 };
 
 export const STATUS_OPTIONS: readonly SelectOption[] = STATUSES.map((status) => ({
