@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import {
   defaultRangeExtractor,
   useVirtualizer,
@@ -22,7 +21,8 @@ import {
 import type { Board } from '../boards/queries';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
 import { COLUMN_LABELS, byColumn } from '../tickets/labels';
-import { cardsQuery, type Column, type Ticket, type TicketCard as Card } from '../tickets/queries';
+import { useBoardCards } from '../tickets/pendingDeletes';
+import type { Column, Ticket, TicketCard as Card } from '../tickets/queries';
 import { useActiveWork, type ActiveWork } from '../runs/activeWork';
 import { useInterfaceSettings, useUpdateInterface } from '../../shared/lib/interfaceSettings';
 import { Alert } from '../../shared/ui/Alert';
@@ -640,7 +640,7 @@ export function BoardColumns({
   onClearFilter: () => void;
   onMore: (prefill: TicketPrefill) => void;
 }) {
-  const { status, data, refetch } = useQuery(cardsQuery(board.id));
+  const { status, data, refetch } = useBoardCards(board.id);
   const toast = useToast();
   const [fresh, setFresh] = useState<string | null>(null);
   const container = useRef<HTMLDivElement | null>(null);
