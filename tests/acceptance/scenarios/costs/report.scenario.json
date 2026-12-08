@@ -1,0 +1,203 @@
+{
+  "title": "Costs add up dollars and tokens of the runs by day, project, account, model and ticket",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "board": "json.id" }
+    },
+    {
+      "name": "first ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": { "title": "Build the login" }
+      }
+    },
+    {
+      "name": "second ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": { "title": "Fix the logout" }
+      }
+    },
+    {
+      "name": "nothing is spent yet",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?groupBy=project",
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "the first ticket is worked on",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/runs",
+        "body": {
+          "kind": "work",
+          "subjectKey": "ARC-0001",
+          "prompt": "Build the login. [fake-claude:usage]",
+          "cwd": "{{WORK}}"
+        }
+      },
+      "save": { "first": "json.id" }
+    },
+    {
+      "name": "the first run ended",
+      "wait": { "path": "/api/v1/runs/{{first}}", "field": "status", "equals": "succeeded" }
+    },
+    {
+      "name": "the second ticket is worked on",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/runs",
+        "body": {
+          "kind": "work",
+          "subjectKey": "ARC-0002",
+          "prompt": "Fix the logout. [fake-claude:usage]",
+          "cwd": "{{WORK}}"
+        }
+      },
+      "save": { "second": "json.id" }
+    },
+    {
+      "name": "the second run ended",
+      "wait": { "path": "/api/v1/runs/{{second}}", "field": "status", "equals": "succeeded" }
+    },
+    {
+      "name": "the first ticket is planned again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/runs",
+        "body": {
+          "kind": "plan",
+          "subjectKey": "ARC-0001",
+          "prompt": "Plan the login. [fake-claude:usage]",
+          "cwd": "{{WORK}}"
+        }
+      },
+      "save": { "third": "json.id" }
+    },
+    {
+      "name": "the third run ended",
+      "wait": { "path": "/api/v1/runs/{{third}}", "field": "status", "equals": "succeeded" }
+    },
+    {
+      "name": "costs by project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?groupBy=project",
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "costs by account",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?groupBy=account",
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "costs by model",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?groupBy=model",
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "costs by ticket",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?groupBy=ticket",
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "costs of one project by ticket",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?groupBy=ticket&projectId={{project}}",
+        "keep": ["groupBy", "total", "more"]
+      }
+    },
+    {
+      "name": "costs of one ticket by model over its whole history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?ticketKey=arc-1&groupBy=model",
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "costs of one ticket by day over its whole history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?ticketKey=ARC-0002",
+        "keep": ["groupBy", "total", "more"]
+      }
+    },
+    {
+      "name": "costs by day add up to the same total",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs",
+        "keep": ["groupBy", "total", "more"]
+      }
+    },
+    {
+      "name": "a range turned around",
+      "http": { "method": "GET", "path": "/api/v1/costs?from=2026-12-02&to=2026-12-01" }
+    },
+    {
+      "name": "a range of 367 days",
+      "http": { "method": "GET", "path": "/api/v1/costs?from=2025-12-01&to=2026-12-02" }
+    },
+    {
+      "name": "a day that is none",
+      "http": { "method": "GET", "path": "/api/v1/costs?from=2026-02-30" }
+    },
+    {
+      "name": "a grouping that does not exist",
+      "http": { "method": "GET", "path": "/api/v1/costs?groupBy=team" }
+    },
+    {
+      "name": "an unknown project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?projectId=00000000-0000-7000-8000-000000000000"
+      }
+    },
+    {
+      "name": "an unknown account",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/costs?accountId=00000000-0000-7000-8000-000000000000"
+      }
+    },
+    {
+      "name": "an unknown ticket",
+      "http": { "method": "GET", "path": "/api/v1/costs?ticketKey=ARC-0099" }
+    },
+    {
+      "name": "a broken ticket key",
+      "http": { "method": "GET", "path": "/api/v1/costs?ticketKey=nope" }
+    }
+  ]
+}

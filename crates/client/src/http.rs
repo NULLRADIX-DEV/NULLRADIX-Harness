@@ -2139,6 +2139,14 @@ mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            costs: Arc::new(nullradix_app::costs::CostsService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
             budgets: Arc::new(nullradix_app::budgets::BudgetService::new(
                 nullradix_app::budgets::BudgetPorts {
                     repository: store.clone(),
@@ -2240,6 +2248,14 @@ mod tests {
                 Arc::new(UuidV7Generator),
                 signal.clone(),
             )),
+            ticket_templates: Arc::new(
+                nullradix_app::ticket_templates::TicketTemplateService::new(
+                    store.clone(),
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    signal.clone(),
+                ),
+            ),
             memory,
             memory_sources,
             code_query,

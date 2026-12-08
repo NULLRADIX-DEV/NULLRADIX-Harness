@@ -413,6 +413,14 @@ async fn serve(
             Arc::new(SystemClock),
             Arc::new(OsLocalTime),
         )),
+        costs: Arc::new(nullradix_app::costs::CostsService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            Arc::new(OsLocalTime),
+        )),
         budgets: Arc::new(BudgetService::new(
             BudgetPorts {
                 repository: Arc::new(store.clone()),
@@ -480,6 +488,12 @@ async fn serve(
         plugin,
         customizations,
         snippets,
+        ticket_templates: Arc::new(nullradix_app::ticket_templates::TicketTemplateService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            signal.clone(),
+        )),
         backups: backups.clone(),
         memory,
         memory_sources,
