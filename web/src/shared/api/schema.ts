@@ -5202,7 +5202,7 @@ export interface components {
             items: components["schemas"]["TicketTemplateDto"][];
             /**
              * Format: int64
-             * @description The version read last; 0 when nothing is saved yet.
+             * @description The version read last; 0 only while nothing was ever saved.
              */
             version: number;
         };
@@ -6478,7 +6478,7 @@ export interface components {
             items: components["schemas"]["TicketTemplateDto"][];
             /**
              * Format: int64
-             * @description 0 while nothing is saved and the built-in templates show.
+             * @description 0 until the first save; a restore of the built-ins raises it like a save does.
              */
             version: number;
         };
@@ -12950,7 +12950,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The saved templates, or the built-in ones with version 0 */
+            /** @description The saved templates, or the built-in ones: version 0 until the first save, the version of the restore after one */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13064,7 +13064,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The built-in templates show again */
+            /** @description The built-in templates show again; the version still rises */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -13097,7 +13097,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version-conflict`, also when nothing is saved */
+            /** @description `version-conflict`, also when nothing was ever saved */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13106,7 +13106,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No version, or one below 1 */
+            /** @description `query-invalid` without a version; `version-invalid` for one below 1 */
             422: {
                 headers: {
                     [name: string]: unknown;

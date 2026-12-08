@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use crate::memory::hidden;
 use crate::theme::FieldError;
 use crate::{Priority, normalize_labels, utf16_len};
 
@@ -86,8 +87,14 @@ fn examine(draft: &TicketTemplateDraft, taken: &HashSet<String>) -> Examined {
     } else if length > TEMPLATE_NAME_MAX {
         problems.push(("name", too_long(length, TEMPLATE_NAME_MAX)));
         None
-    } else if name.chars().any(char::is_control) {
-        problems.push(("name", String::from("must not hold control characters")));
+    } else if name
+        .chars()
+        .any(|letter| letter.is_control() || hidden(letter))
+    {
+        problems.push((
+            "name",
+            String::from("must not hold control or invisible characters"),
+        ));
         None
     } else if taken.contains(&name.to_lowercase()) {
         problems.push((
@@ -270,8 +277,18 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_name_or_one_with_a_control_character_is_refused() {
-        for name in ["", "   ", "two\nlines", "tab\there", "nul\0"] {
+    fn a_blank_name_or_one_with_a_control_or_invisible_character_is_refused() {
+        for name in [
+            "",
+            "   ",
+            "two\nlines",
+            "tab\there",
+            "nul\0",
+            "flip\u{202e}ped",
+            "isolate\u{2066}d",
+            "zero\u{200b}width",
+            "joined\u{2060}",
+        ] {
             assert_eq!(
                 fields(TicketTemplates::parse(&[draft(name)])),
                 ["items[0].name"],

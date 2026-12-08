@@ -23,6 +23,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 struct Fixture {
     service: TicketTemplateService,
     projects: ProjectService,
+    signal: ChangeSignal,
     store: Arc<Store>,
     project: Project,
     raw: SqlitePool,
@@ -52,8 +53,9 @@ async fn fixture() -> Fixture {
     );
     let project = projects.create("ARC", "Arches").await.unwrap();
     Fixture {
-        service: TicketTemplateService::new(store.clone(), store.clone(), clock, signal),
+        service: TicketTemplateService::new(store.clone(), store.clone(), clock, signal.clone()),
         projects,
+        signal,
         store,
         project,
         raw,
@@ -100,6 +102,11 @@ impl Fixture {
             .collect()
     }
 
+    /// Whether the signal that wakes the event streams holds the newest change.
+    async fn signal_is_current(&self) -> bool {
+        *self.signal.subscribe().borrow() == self.store.head().await.unwrap()
+    }
+
     async fn rows(&self) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM settings WHERE key LIKE 'ticket-templates.%'")
             .fetch_one(&self.raw)
@@ -128,6 +135,7 @@ async fn the_first_save_is_version_one_and_every_save_bumps_it() {
     assert_eq!(first.version, Some(Version::INITIAL));
     assert_eq!(names(&first), ["Bug", "Chore"]);
     assert_eq!(f.service.get(f.id()).await.unwrap(), first);
+    assert!(f.signal_is_current().await, "a save wakes the streams");
     let second = f.service.put(f.id(), 1, &[draft("Chore")]).await.unwrap();
     assert_eq!(second.version, Some(Version::parse(2).unwrap()));
     assert_eq!(f.service.get(f.id()).await.unwrap(), second);
@@ -200,29 +208,72 @@ async fn a_negative_version_and_invalid_templates_are_refused_before_anything_is
 }
 
 #[tokio::test]
-async fn clearing_brings_the_built_ins_back() {
+async fn clearing_brings_the_built_ins_back_at_a_higher_version_and_wakes_the_streams() {
     let f = fixture().await;
     f.service.put(f.id(), 0, &[draft("Chore")]).await.unwrap();
     f.service.clear(f.id(), 1).await.unwrap();
     let state = f.service.get(f.id()).await.unwrap();
     assert_eq!(names(&state), ["Bug", "Feature", "Refactor"]);
-    assert_eq!(state.version, None);
-    assert_eq!(f.rows().await, 0);
+    assert_eq!(state.version, Some(Version::parse(2).unwrap()));
+    assert_eq!(f.rows().await, 1, "a marker row keeps the version counting");
     let project = f.id().as_uuid();
     assert_eq!(
         f.feed().await.last(),
-        Some(&(Entity::Setting, project, ChangeOp::Delete))
+        Some(&(Entity::Setting, project, ChangeOp::Update))
     );
+    assert!(f.signal_is_current().await, "a restore wakes the streams");
+}
+
+#[tokio::test]
+async fn a_save_after_a_restore_needs_the_version_of_the_restore() {
+    let f = fixture().await;
+    f.service.put(f.id(), 0, &[draft("Bug")]).await.unwrap();
+    // tab A read version 1; tab B restores the built-ins and saves again
+    f.service.clear(f.id(), 1).await.unwrap();
+    f.service.put(f.id(), 2, &[draft("Chore")]).await.unwrap();
+    assert_eq!(
+        code(f.service.put(f.id(), 1, &[draft("Stale")]).await),
+        "version-conflict"
+    );
+    assert_eq!(
+        code(f.service.put(f.id(), 0, &[draft("Stale")]).await),
+        "version-conflict"
+    );
+    let state = f.service.get(f.id()).await.unwrap();
+    assert_eq!(names(&state), ["Chore"]);
+    assert_eq!(state.version, Some(Version::parse(3).unwrap()));
+}
+
+#[tokio::test]
+async fn a_save_on_the_restored_built_ins_needs_the_marker_version_not_zero() {
+    let f = fixture().await;
+    f.service.put(f.id(), 0, &[draft("Bug")]).await.unwrap();
+    f.service.clear(f.id(), 1).await.unwrap();
+    assert_eq!(
+        code(f.service.put(f.id(), 0, &[draft("Chore")]).await),
+        "version-conflict"
+    );
+    assert_eq!(
+        code(f.service.put(f.id(), 1, &[draft("Chore")]).await),
+        "version-conflict"
+    );
+    let saved = f.service.put(f.id(), 2, &[draft("Chore")]).await.unwrap();
+    assert_eq!(saved.version, Some(Version::parse(3).unwrap()));
 }
 
 #[tokio::test]
 async fn clearing_with_a_stale_version_or_with_nothing_saved_conflicts() {
     let f = fixture().await;
-    assert_eq!(code(f.service.clear(f.id(), 1).await), "version-conflict");
+    let nothing = f.service.clear(f.id(), 1).await.unwrap_err();
+    assert_eq!(nothing.code(), "version-conflict");
+    assert!(nothing.message().contains("no saved ticket templates"));
     f.service.put(f.id(), 0, &[draft("Chore")]).await.unwrap();
-    assert_eq!(code(f.service.clear(f.id(), 2).await), "version-conflict");
+    let stale = f.service.clear(f.id(), 2).await.unwrap_err();
+    assert_eq!(stale.code(), "version-conflict");
+    assert!(stale.message().contains("were changed by someone else"));
     assert_eq!(code(f.service.clear(f.id(), 0).await), "version-invalid");
     assert_eq!(f.rows().await, 1);
+    assert_eq!(f.feed().await.len(), 1, "a refused restore records nothing");
 }
 
 #[tokio::test]
@@ -273,12 +324,11 @@ async fn a_project_deleted_before_the_write_answers_no_project_and_leaves_no_row
         .await
         .unwrap();
     assert_eq!(outcome, WriteOutcome::NoProject);
-    let cleared = f
-        .store
-        .clear(f.id(), Version::INITIAL, Timestamp::from_millis(1))
-        .await
-        .unwrap();
-    assert_eq!(cleared, WriteOutcome::NoProject);
+    assert_eq!(
+        code(f.service.clear(f.id(), 1).await),
+        "project-not-found",
+        "a restore on a gone project finds no project"
+    );
     assert_eq!(f.rows().await, 0);
     assert!(f.feed().await.is_empty());
 }

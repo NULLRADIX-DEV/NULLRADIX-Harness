@@ -163,7 +163,7 @@
     "response": {
       "json": {
         "code": "version-conflict",
-        "detail": "ticket templates of project <ID-1> was changed by someone else, reload and try again",
+        "detail": "the ticket templates of project <ID-1> were changed by someone else, reload and try again",
         "status": 409,
         "title": "Conflict",
         "type": "urn:nullradix:problem:version-conflict"
@@ -301,7 +301,7 @@
     }
   },
   {
-    "name": "the built-in templates show again",
+    "name": "the built-in templates show again at the version of the restore",
     "request": {
       "method": "GET",
       "path": "/api/v1/projects/<ID-1>/ticket-templates"
@@ -337,13 +337,55 @@
             "priority": null
           }
         ],
-        "version": 0
+        "version": 2
       },
       "status": 200
     }
   },
   {
-    "name": "deleting with nothing saved conflicts",
+    "name": "a save with the version read before the restore conflicts",
+    "request": {
+      "body": {
+        "items": [],
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/ticket-templates"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "the ticket templates of project <ID-1> were changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a save that expects nothing saved conflicts after a restore",
+    "request": {
+      "body": {
+        "items": [],
+        "version": 0
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/ticket-templates"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "the ticket templates of project <ID-1> were changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a second restore with the old version conflicts",
     "request": {
       "method": "DELETE",
       "path": "/api/v1/projects/<ID-1>/ticket-templates?version=1"
@@ -351,7 +393,81 @@
     "response": {
       "json": {
         "code": "version-conflict",
-        "detail": "ticket templates of project <ID-1> was changed by someone else, reload and try again",
+        "detail": "the ticket templates of project <ID-1> were changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a save with the version of the restore works",
+    "request": {
+      "body": {
+        "items": [
+          {
+            "acceptance": "",
+            "description": "",
+            "labels": [],
+            "name": "Spike",
+            "priority": null
+          }
+        ],
+        "version": 2
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/ticket-templates"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "acceptance": "",
+            "description": "",
+            "labels": [],
+            "name": "Spike",
+            "priority": null
+          }
+        ],
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "another project",
+    "request": {
+      "body": {
+        "key": "BOX",
+        "name": "Boxes"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "key": "BOX",
+        "name": "Boxes",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "restoring with nothing ever saved conflicts",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/<ID-2>/ticket-templates?version=1"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "project <ID-2> has no saved ticket templates to restore, reload and try again",
         "status": 409,
         "title": "Conflict",
         "type": "urn:nullradix:problem:version-conflict"
@@ -363,12 +479,12 @@
     "name": "an unknown project is not found",
     "request": {
       "method": "GET",
-      "path": "/api/v1/projects/<ID-2>/ticket-templates"
+      "path": "/api/v1/projects/<ID-3>/ticket-templates"
     },
     "response": {
       "json": {
         "code": "project-not-found",
-        "detail": "project <ID-2> does not exist",
+        "detail": "project <ID-3> does not exist",
         "status": 404,
         "title": "Not Found",
         "type": "urn:nullradix:problem:project-not-found"

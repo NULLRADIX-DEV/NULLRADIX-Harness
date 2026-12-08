@@ -87,37 +87,4 @@ impl TicketTemplateRepository for Store {
         write.commit().await.map_err(database)?;
         Ok(WriteOutcome::Applied(change, version))
     }
-
-    async fn clear(
-        &self,
-        project: Id<Project>,
-        expected: Version,
-        at: Timestamp,
-    ) -> Result<WriteOutcome, AppError> {
-        let uuid = project.as_uuid();
-        let key = key_of(uuid);
-        let version = expected.value();
-        let mut write = self.begin().await?;
-        let deleted = sqlx::query!(
-            "DELETE FROM settings WHERE key = ? AND version = ?",
-            key,
-            version
-        )
-        .execute(&mut *write)
-        .await
-        .map_err(database)?;
-        if deleted.rows_affected() == 0 {
-            return Ok(
-                if project_exists(&mut write, uuid).await.map_err(database)? {
-                    WriteOutcome::Stale
-                } else {
-                    WriteOutcome::NoProject
-                },
-            );
-        }
-        let change =
-            change_feed::record(&mut write, Entity::Setting, uuid, ChangeOp::Delete, at).await?;
-        write.commit().await.map_err(database)?;
-        Ok(WriteOutcome::Applied(change, expected))
-    }
 }

@@ -58,7 +58,7 @@ impl From<TicketTemplateDto> for TicketTemplateDraft {
 pub struct TicketTemplatesDto {
     /// At most 20; none when the project saved an empty list.
     pub items: Vec<TicketTemplateDto>,
-    /// 0 while nothing is saved and the built-in templates show.
+    /// 0 until the first save; a restore of the built-ins raises it like a save does.
     pub version: i64,
 }
 
@@ -80,7 +80,7 @@ impl From<TemplateState> for TicketTemplatesDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PutTicketTemplates {
-    /// The version read last; 0 when nothing is saved yet.
+    /// The version read last; 0 only while nothing was ever saved.
     pub version: i64,
     pub items: Vec<TicketTemplateDto>,
 }
@@ -106,7 +106,7 @@ pub(crate) struct TemplatesPath {
     tag = "projects",
     params(TemplatesPath),
     responses(
-        (status = 200, description = "The saved templates, or the built-in ones with version 0", body = TicketTemplatesDto),
+        (status = 200, description = "The saved templates, or the built-in ones: version 0 until the first save, the version of the restore after one", body = TicketTemplatesDto),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found`", body = Problem),
     )
@@ -160,12 +160,12 @@ pub(crate) async fn put_ticket_templates(
     tag = "projects",
     params(TemplatesPath, VersionQuery),
     responses(
-        (status = 204, description = "The built-in templates show again"),
+        (status = 204, description = "The built-in templates show again; the version still rises"),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`project-not-found`", body = Problem),
-        (status = 409, description = "`version-conflict`, also when nothing is saved", body = Problem),
-        (status = 422, description = "No version, or one below 1", body = Problem),
+        (status = 409, description = "`version-conflict`, also when nothing was ever saved", body = Problem),
+        (status = 422, description = "`query-invalid` without a version; `version-invalid` for one below 1", body = Problem),
     )
 )]
 pub(crate) async fn delete_ticket_templates(
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(get(&api, project).await.1, saved);
         let (status, _) = delete(&api, project, "?version=1").await;
         assert_eq!(status, 204);
-        assert_eq!(get(&api, project).await.1["version"], 0);
+        assert_eq!(get(&api, project).await.1["version"], 2);
     }
 
     #[tokio::test]

@@ -11,10 +11,13 @@ use serde_json::{Value, json};
 use crate::projects::{ProjectRepository, not_found};
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem};
 
-/// How a write or a clear ended.
+/// Stored in place of a list after a restore, so the row keeps counting its versions.
+pub const BUILTIN_MARKER: &str = "null";
+
+/// How a write ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteOutcome {
-    /// The change and the version now stored; for a clear, the version that was removed.
+    /// The change and the version now stored.
     Applied(Change, Version),
     /// The stored version is not the expected one.
     Stale,
@@ -33,20 +36,13 @@ pub trait TicketTemplateRepository: Send + Sync {
         expected: Option<Version>,
         at: Timestamp,
     ) -> Result<WriteOutcome, AppError>;
-    /// Removes the row when it has the version `expected`.
-    async fn clear(
-        &self,
-        project: Id<Project>,
-        expected: Version,
-        at: Timestamp,
-    ) -> Result<WriteOutcome, AppError>;
 }
 
 /// The templates of a project as they read now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateState {
     pub templates: TicketTemplates,
-    /// None while nothing was saved and the built-in templates show.
+    /// None while nothing was ever saved; a restore leaves the marker's version.
     pub version: Option<Version>,
 }
 
@@ -60,7 +56,19 @@ pub fn templates_invalid(fields: Vec<FieldProblem>) -> AppError {
 }
 
 fn stale(project: Id<Project>) -> AppError {
-    AppError::version_conflict("ticket templates of project", project)
+    AppError::conflict(
+        "version-conflict",
+        format!(
+            "the ticket templates of project {project} were changed by someone else, reload and try again"
+        ),
+    )
+}
+
+fn nothing_saved(project: Id<Project>) -> AppError {
+    AppError::conflict(
+        "version-conflict",
+        format!("project {project} has no saved ticket templates to restore, reload and try again"),
+    )
 }
 
 /// The templates as the stored JSON object.
@@ -108,16 +116,23 @@ fn draft_of(entry: &Value) -> Option<TicketTemplateDraft> {
     })
 }
 
+/// The entries of the stored object; a row of another shape reads as no entries and is logged.
+fn stored_entries(project: Id<Project>, text: &str) -> Vec<Value> {
+    let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(text) else {
+        tracing::warn!(project = %project, "a stored ticket template row is not a JSON object");
+        return Vec::new();
+    };
+    let Some(Value::Array(entries)) = object.remove("items") else {
+        tracing::warn!(project = %project, "a stored ticket template row has no list of items");
+        return Vec::new();
+    };
+    entries
+}
+
 /// Reads the stored object: an entry that fails the rules now is skipped and logged.
 #[must_use]
 pub fn parse_stored(project: Id<Project>, text: &str) -> TicketTemplates {
-    let entries = match serde_json::from_str::<Value>(text) {
-        Ok(Value::Object(mut object)) => match object.remove("items") {
-            Some(Value::Array(entries)) => entries,
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
-    };
+    let entries = stored_entries(project, text);
     let mut drafts = Vec::with_capacity(entries.len());
     let mut unshaped = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -140,7 +155,11 @@ pub fn parse_stored(project: Id<Project>, text: &str) -> TicketTemplates {
 fn state_of(project: Id<Project>, stored: Option<(String, Version)>) -> TemplateState {
     match stored {
         Some((text, version)) => TemplateState {
-            templates: parse_stored(project, &text),
+            templates: if text == BUILTIN_MARKER {
+                TicketTemplates::builtin()
+            } else {
+                parse_stored(project, &text)
+            },
             version: Some(version),
         },
         None => TemplateState {
@@ -180,7 +199,7 @@ impl TicketTemplateService {
         }
     }
 
-    /// The saved templates, or the built-in ones with no version.
+    /// The saved templates, or the built-in ones (version 0 until the first save).
     pub async fn get(&self, project: Id<Project>) -> Result<TemplateState, AppError> {
         if self.projects.get(project).await?.is_none() {
             return Err(not_found(project));
@@ -228,17 +247,20 @@ impl TicketTemplateService {
         }
     }
 
-    /// Removes the saved list so the built-in templates show again.
+    /// Brings the built-in templates back; the row stays as a marker so its version keeps rising.
     pub async fn clear(&self, project: Id<Project>, version: i64) -> Result<(), AppError> {
         let expected = AppError::client_version(version)?;
         match self
             .repository
-            .clear(project, expected, self.clock.now())
+            .write(project, BUILTIN_MARKER, Some(expected), self.clock.now())
             .await?
         {
             WriteOutcome::Applied(change, _) => {
                 self.signal.notify(&change);
                 Ok(())
+            }
+            WriteOutcome::Stale if self.repository.read(project).await?.is_none() => {
+                Err(nothing_saved(project))
             }
             WriteOutcome::Stale => Err(stale(project)),
             WriteOutcome::NoProject => Err(not_found(project)),

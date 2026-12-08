@@ -104,14 +104,59 @@
       }
     },
     {
-      "name": "the built-in templates show again",
+      "name": "the built-in templates show again at the version of the restore",
       "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/ticket-templates" }
     },
     {
-      "name": "deleting with nothing saved conflicts",
+      "name": "a save with the version read before the restore conflicts",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": { "version": 1, "items": [] }
+      }
+    },
+    {
+      "name": "a save that expects nothing saved conflicts after a restore",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": { "version": 0, "items": [] }
+      }
+    },
+    {
+      "name": "a second restore with the old version conflicts",
       "http": {
         "method": "DELETE",
         "path": "/api/v1/projects/{{project}}/ticket-templates?version=1"
+      }
+    },
+    {
+      "name": "a save with the version of the restore works",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": {
+          "version": 2,
+          "items": [
+            { "name": "Spike", "description": "", "acceptance": "", "labels": [], "priority": null }
+          ]
+        }
+      }
+    },
+    {
+      "name": "another project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "BOX", "name": "Boxes" }
+      },
+      "save": { "box": "json.id" }
+    },
+    {
+      "name": "restoring with nothing ever saved conflicts",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{{box}}/ticket-templates?version=1"
       }
     },
     {
