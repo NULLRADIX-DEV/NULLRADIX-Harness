@@ -102,9 +102,14 @@ pub fn branch_no_commit() -> AppError {
 
 #[must_use]
 pub fn branch_case_clash(existing: &str) -> AppError {
+    let hint = if existing.starts_with("origin/") {
+        "; rename it there or run git fetch --prune if it is gone"
+    } else {
+        ""
+    };
     AppError::invalid(
         "branch-case-clash",
-        format!("branch {existing} exists already in another case"),
+        format!("branch {existing} exists already in another case{hint}"),
     )
 }
 
@@ -420,6 +425,21 @@ mod tests {
     use nullradix_domain::TextError;
 
     use super::*;
+
+    #[test]
+    fn a_case_clash_on_the_origin_names_the_way_out() {
+        let local = branch_case_clash("release/1");
+        assert_eq!(local.code(), "branch-case-clash");
+        assert_eq!(
+            local.message(),
+            "branch release/1 exists already in another case"
+        );
+        let remote = branch_case_clash("origin/release/1");
+        assert_eq!(
+            remote.message(),
+            "branch origin/release/1 exists already in another case; rename it there or run git fetch --prune if it is gone"
+        );
+    }
 
     #[test]
     fn maps_validation_errors_to_stable_codes() {

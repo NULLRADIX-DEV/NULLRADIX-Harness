@@ -6,10 +6,13 @@ use std::process::{Output, Stdio};
 
 use nullradix_app::AppError;
 use nullradix_app::boards::branch_case_clash;
+use nullradix_app::repositories::BranchCreation;
 use nullradix_app::worktrees::{
     CreatedWorktree, NewWorktree, branch_taken, git_failed, no_commit, worktree_exists,
 };
 use nullradix_domain::NetworkShares;
+
+use crate::branches::case_clash;
 
 /// Allows long paths for this call even when the repository config could not be set.
 pub(crate) const LONG_PATHS: [&str; 2] = ["-c", "core.longpaths=true"];
@@ -115,26 +118,41 @@ pub(crate) async fn create(
 
 /// Creates a missing target branch locally, never fetching or pushing; a case clash is refused.
 pub(crate) async fn ensure_target(root: &Path, name: &str) -> Result<Option<String>, AppError> {
-    ensure_target_after(root, name, async {}).await
+    match ensure_branch(root, name).await? {
+        BranchCreation::Created { from } => Ok(Some(from)),
+        BranchCreation::Existed => Ok(None),
+        BranchCreation::CaseClash { existing } => Err(branch_case_clash(&existing)),
+        BranchCreation::NoCommit => Err(no_commit()),
+    }
 }
 
-/// [`ensure_target`] awaiting `gap` once the start is chosen and before the branch is made.
-async fn ensure_target_after(
+/// [`ensure_target`] with the refusals as outcomes.
+pub(crate) async fn ensure_branch(root: &Path, name: &str) -> Result<BranchCreation, AppError> {
+    ensure_branch_after(root, name, async {}).await
+}
+
+/// [`ensure_branch`] awaiting `gap` before the branch is made, from one listing as git skips case.
+async fn ensure_branch_after(
     root: &Path,
     name: &str,
     gap: impl Future<Output = ()>,
-) -> Result<Option<String>, AppError> {
-    if has_ref(root, &format!("refs/heads/{name}")).await? {
-        return Ok(None);
+) -> Result<BranchCreation, AppError> {
+    let (local, remote) = listed(root).await?;
+    if local.iter().any(|existing| existing == name) {
+        return Ok(BranchCreation::Existed);
     }
-    if let Some(existing) = crate::branches::clash(root, name).await? {
-        return Err(branch_case_clash(&existing));
+    if let Some(existing) = case_clash(&local, &remote, name) {
+        return Ok(BranchCreation::CaseClash { existing });
     }
-    let remote = format!("refs/remotes/origin/{name}");
-    if has_ref(root, &remote).await? {
+    if remote.iter().any(|existing| existing == name) {
         gap.await;
-        let made = branch_from(root, name, &remote).await?;
-        return Ok(made.then(|| format!("origin/{name}")));
+        let start = format!("refs/remotes/origin/{name}");
+        return Ok(created(branch_from(root, name, &start).await?, || {
+            format!("origin/{name}")
+        }));
+    }
+    if !has_ref(root, "HEAD^{commit}").await? {
+        return Ok(BranchCreation::NoCommit);
     }
     let current = git(root, &["branch", "--show-current"]).await?;
     let from = if current.is_empty() {
@@ -143,8 +161,43 @@ async fn ensure_target_after(
         current
     };
     gap.await;
-    let made = branch_from(root, name, "HEAD").await?;
-    Ok(made.then_some(from))
+    Ok(created(branch_from(root, name, "HEAD").await?, || from))
+}
+
+/// `Created` when this call made the branch, else another writer did.
+fn created(made: bool, from: impl FnOnce() -> String) -> BranchCreation {
+    if made {
+        BranchCreation::Created { from: from() }
+    } else {
+        BranchCreation::Existed
+    }
+}
+
+/// Local branches and those of the origin without its name, in the case git stores them in.
+async fn listed(root: &Path) -> Result<(Vec<String>, Vec<String>), AppError> {
+    let output = git(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    )
+    .await?;
+    let mut local = Vec::new();
+    let mut remote = Vec::new();
+    for line in output.lines() {
+        if let Some(name) = line.strip_prefix("refs/heads/") {
+            local.push(name.to_owned());
+        } else if let Some(name) = line
+            .strip_prefix("refs/remotes/origin/")
+            .filter(|name| *name != "HEAD")
+        {
+            remote.push(name.to_owned());
+        }
+    }
+    Ok((local, remote))
 }
 
 /// Makes the branch at `start`; false when another writer made it first.
@@ -317,8 +370,8 @@ mod tests {
         let gap = async {
             git_sync(&root, &["branch", "release"]);
         };
-        let made = ensure_target_after(&root, "release", gap).await;
-        assert_eq!(made.unwrap(), None);
+        let made = ensure_branch_after(&root, "release", gap).await;
+        assert_eq!(made.unwrap(), BranchCreation::Existed);
         assert!(has_ref(&root, "refs/heads/release").await.unwrap());
     }
 
@@ -333,8 +386,8 @@ mod tests {
         let gap = async {
             git_sync(&root, &["branch", "release", "main"]);
         };
-        let made = ensure_target_after(&root, "release", gap).await;
-        assert_eq!(made.unwrap(), None);
+        let made = ensure_branch_after(&root, "release", gap).await;
+        assert_eq!(made.unwrap(), BranchCreation::Existed);
     }
 
     #[tokio::test]
@@ -383,7 +436,46 @@ mod tests {
         let root = dir.path().join("arches");
         let error = ensure_target(&root, "RELEASE").await.unwrap_err();
         assert_eq!(error.code(), "branch-case-clash");
+        assert!(
+            error.message().contains("origin/release"),
+            "{}",
+            error.message()
+        );
+        assert!(error.message().contains("git fetch --prune"));
         assert!(!has_ref(&root, "refs/heads/RELEASE").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_loose_branch_in_another_case_clashes_though_rev_parse_finds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("arches");
+        repository(&root);
+        git_sync(&root, &["branch", "release/1"]);
+        // on Windows a loose release/1 answers for Release/1 too, so only the listing tells
+        let error = ensure_target(&root, "Release/1").await.unwrap_err();
+        assert_eq!(error.code(), "branch-case-clash");
+        let stored = git_sync(
+            &root,
+            &["for-each-ref", "--format=%(refname)", "refs/heads"],
+        );
+        assert!(!stored.contains("Release/1"), "{stored}");
+        let start = create(
+            &request(&root, "ticket/ARC-0001-a", Some("Release/1")),
+            None,
+        )
+        .await;
+        assert_eq!(start.unwrap_err().code(), "branch-case-clash");
+        assert_eq!(ensure_target(&root, "release/1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_repository_without_a_commit_has_no_start_for_a_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("arches");
+        fs::create_dir_all(&root).unwrap();
+        git_sync(&root, &["init", "-q", "-b", "main"]);
+        let error = ensure_target(&root, "release").await.unwrap_err();
+        assert_eq!(error.code(), "no-commit");
     }
 
     #[tokio::test]

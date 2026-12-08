@@ -250,7 +250,7 @@ impl MergeAll {
                 }
                 Ok(None) => {}
                 Err(error)
-                    if ["git-failed", "branch-case-clash"].contains(&error.code())
+                    if ["git-failed", "branch-case-clash", "no-commit"].contains(&error.code())
                         || BLOCKING_CODES.contains(&error.code()) =>
                 {
                     let problem =

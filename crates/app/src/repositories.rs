@@ -150,7 +150,7 @@ pub enum BranchCreation {
     Created { from: String },
     /// A local branch of this name was there already.
     Existed,
-    /// A local branch differing from the name only in case exists.
+    /// A branch differing from the name only in case exists, `origin/<name>` on the origin.
     CaseClash { existing: String },
     /// There is nothing to branch from: no commit and no remote branch of that name.
     NoCommit,

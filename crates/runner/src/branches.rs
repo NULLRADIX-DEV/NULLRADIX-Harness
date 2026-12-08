@@ -8,7 +8,7 @@ use nullradix_app::repositories::{BranchCreation, MAX_BRANCHES};
 use nullradix_app::tickets::invalid;
 use nullradix_domain::TargetBranch;
 
-use crate::worktree::{ensure_target, git, has_ref};
+use crate::worktree::{ensure_branch, git};
 
 /// Local branches and those of every remote without the remote's name, sorted, each once.
 pub(crate) async fn branches(root: &str) -> Result<Vec<String>, AppError> {
@@ -30,25 +30,10 @@ pub(crate) async fn branches(root: &str) -> Result<Vec<String>, AppError> {
     Ok(names)
 }
 
-/// Makes the local branch `name` as `ensure_target` does; a clash in case is refused.
+/// Makes the local branch `name` as `ensure_target` does, the refusals as outcomes.
 pub(crate) async fn create(root: &str, name: &str) -> Result<BranchCreation, AppError> {
     let name = target(name)?;
-    let name = name.as_str();
-    let root = Path::new(root);
-    if let Some(existing) = clash(root, name).await? {
-        return Ok(BranchCreation::CaseClash { existing });
-    }
-    if has_ref(root, &format!("refs/heads/{name}")).await? {
-        return Ok(BranchCreation::Existed);
-    }
-    let from_origin = has_ref(root, &format!("refs/remotes/origin/{name}")).await?;
-    if !from_origin && !has_ref(root, "HEAD^{commit}").await? {
-        return Ok(BranchCreation::NoCommit);
-    }
-    Ok(match ensure_target(root, name).await? {
-        Some(from) => BranchCreation::Created { from },
-        None => BranchCreation::Existed,
-    })
+    ensure_branch(Path::new(root), name.as_str()).await
 }
 
 /// The name as a ticket's target branch takes it; the same rules keep git from reading an option.
@@ -58,35 +43,22 @@ fn target(name: &str) -> Result<TargetBranch, AppError> {
         .ok_or_else(branch_name_empty)
 }
 
-/// Every name below `prefix` without `strip`, past the listing cap; a remote's HEAD is none.
-async fn listed(root: &Path, prefix: &str, strip: &str) -> Result<Vec<String>, AppError> {
-    let output = git(root, &["for-each-ref", "--format=%(refname)", prefix]).await?;
-    Ok(output
-        .lines()
-        .filter_map(|line| line.strip_prefix(strip))
-        .filter(|name| *name != "HEAD")
-        .map(str::to_owned)
-        .collect())
-}
-
-/// A local or origin branch that `name` would meet in another case on disk; see [`case_clash`].
-pub(crate) async fn clash(root: &Path, name: &str) -> Result<Option<String>, AppError> {
-    let local = listed(root, "refs/heads", "refs/heads/").await?;
-    let remote = listed(root, "refs/remotes/origin", "refs/remotes/origin/").await?;
-    Ok(case_clash(&local, &remote, name))
-}
-
-/// A branch whose folder or name is that of `name` in another case; the name existing is none.
-fn case_clash(local: &[String], remote: &[String], name: &str) -> Option<String> {
+/// A local branch with a folder or the name of `name` in another case; on the origin the name only.
+pub(crate) fn case_clash(local: &[String], remote: &[String], name: &str) -> Option<String> {
     if local.iter().any(|existing| existing == name) {
         return None;
     }
     let wanted: Vec<&str> = name.split('/').collect();
-    local
+    if let Some(existing) = local.iter().find(|existing| folds_apart(existing, &wanted)) {
+        return Some(existing.clone());
+    }
+    if remote.iter().any(|existing| existing == name) {
+        return None;
+    }
+    remote
         .iter()
-        .chain(remote)
-        .find(|existing| folds_apart(existing, &wanted))
-        .cloned()
+        .find(|existing| same_letters(existing, name))
+        .map(|existing| format!("origin/{existing}"))
 }
 
 /// Whether the first folder (or name) in which the two differ differs in case only.
@@ -98,7 +70,7 @@ fn folds_apart(existing: &str, wanted: &[&str]) -> bool {
         .is_some_and(|(have, want)| same_letters(have, want))
 }
 
-/// Char by char, so that a final sigma is no other letter; lower or upper forms may agree.
+/// Equal in Unicode case only, char by char, so a final sigma is a sigma too.
 fn same_letters(left: &str, right: &str) -> bool {
     left.chars().count() == right.chars().count()
         && left.chars().zip(right.chars()).all(|(have, want)| {
@@ -120,7 +92,7 @@ fn branch_name(reference: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worktree::attempt;
+    use crate::worktree::{attempt, has_ref};
 
     const IDENTITY: [&str; 6] = [
         "-c",
@@ -350,10 +322,15 @@ mod tests {
         assert_eq!(
             create(&clone, "Release/1").await.unwrap(),
             BranchCreation::CaseClash {
-                existing: String::from("release/1")
+                existing: String::from("origin/release/1")
             }
         );
         assert_eq!(branches(&clone).await.unwrap(), ["main", "release/1"]);
+        assert!(
+            !has_ref(Path::new(&clone), "refs/heads/Release/1")
+                .await
+                .unwrap()
+        );
     }
 
     fn names(listed: &[&str]) -> Vec<String> {
@@ -431,18 +408,42 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_in_another_case_clashes_even_beside_the_exact_name() {
-        let remote = names(&["release/1", "Release/1"]);
-        assert_eq!(
-            case_clash(&[], &remote, "release/1").as_deref(),
-            Some("Release/1")
-        );
+    fn the_name_in_another_case_on_the_origin_clashes_unless_it_is_there_exactly() {
         let only = names(&["release/1"]);
         assert_eq!(
             case_clash(&[], &only, "RELEASE/1").as_deref(),
-            Some("release/1")
+            Some("origin/release/1")
         );
         assert_eq!(case_clash(&[], &only, "release/1"), None);
+        let both = names(&["release/1", "Release/1"]);
+        assert_eq!(case_clash(&[], &both, "release/1"), None);
+        assert_eq!(case_clash(&[], &both, "Release/1"), None);
+        assert_eq!(
+            case_clash(&[], &both, "RELEASE/1").as_deref(),
+            Some("origin/release/1")
+        );
+    }
+
+    #[test]
+    fn a_pair_made_on_the_origin_by_a_case_sensitive_system_stays_usable() {
+        let pair = names(&["release/1", "Release/2"]);
+        for name in ["release/1", "Release/2", "release/3", "Release/4"] {
+            assert_eq!(case_clash(&[], &pair, name), None, "{name}");
+        }
+        assert_eq!(
+            case_clash(&[], &pair, "release/2").as_deref(),
+            Some("origin/Release/2")
+        );
+    }
+
+    #[test]
+    fn an_exact_name_on_the_origin_still_meets_the_local_folders() {
+        let local = names(&["Release/x"]);
+        let remote = names(&["release/1"]);
+        assert_eq!(
+            case_clash(&local, &remote, "release/1").as_deref(),
+            Some("Release/x")
+        );
     }
 
     #[tokio::test]
