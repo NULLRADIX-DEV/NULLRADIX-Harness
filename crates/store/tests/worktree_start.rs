@@ -9,7 +9,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::projects::ProjectService;
-use nullradix_app::repositories::{Located, RunnerService, not_a_git_project};
+use nullradix_app::repositories::{BranchCreation, Located, RunnerService, not_a_git_project};
 use nullradix_app::review::{
     BranchChanges, BranchFile, FilePatch, ReviewRequest, review_not_available,
 };
@@ -196,6 +196,10 @@ impl RunnerPort for FakeGit {
 
     async fn branches(&self, _root: &str) -> Result<Vec<String>, AppError> {
         Ok(Vec::new())
+    }
+
+    async fn create_branch(&self, _root: &str, _name: &str) -> Result<BranchCreation, AppError> {
+        Err(AppError::unavailable("runner-failed", "creates no branch"))
     }
 }
 

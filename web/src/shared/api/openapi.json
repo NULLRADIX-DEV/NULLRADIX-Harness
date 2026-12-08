@@ -7402,6 +7402,113 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "known-values"
+        ],
+        "operationId": "create_board_branch",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBranch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A local branch of that name was there already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedBranchDto"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Made just now",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the branch list"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedBranchDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`branch-name-empty`, `target-branch-invalid`, `value-too-long`, `board-repository-missing`, `checkout-missing`, `no-commit`, `branch-case-clash`, `network-path-refused`, `git-failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`runner-unreachable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
@@ -18911,6 +19018,31 @@
         },
         "additionalProperties": false
       },
+      "CreatedBranchDto": {
+        "type": "object",
+        "description": "A branch made or found by a create call.",
+        "required": [
+          "name",
+          "created"
+        ],
+        "properties": {
+          "created": {
+            "type": "boolean",
+            "description": "False when a local branch of that name was there already."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`origin/<name>`, the checked-out branch or a short hash; none when it existed."
+          },
+          "name": {
+            "type": "string",
+            "description": "The trimmed name."
+          }
+        }
+      },
       "CustomizationDto": {
         "type": "object",
         "required": [
@@ -22075,6 +22207,20 @@
             ],
             "format": "int64",
             "description": "Version the move is based on; without one the move checks none."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewBranch": {
+        "type": "object",
+        "description": "The target branch to make locally in the board's repository.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Trimmed before use; the rules of a ticket's target branch apply."
           }
         },
         "additionalProperties": false

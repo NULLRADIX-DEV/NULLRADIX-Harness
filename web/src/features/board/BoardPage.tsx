@@ -14,6 +14,7 @@ import { BoardDialogs, type BoardDialogState } from './BoardDialogs';
 import { BoardManagerDialog } from './BoardManagerDialog';
 import { BoardMenu } from './BoardMenu';
 import { BoardPicker } from './BoardPicker';
+import { fetchSources } from './fetchSources';
 import { pickBoard } from './boardChoice';
 import { chooseBoardId, useBoardChoice } from './useBoardChoice';
 import { NewTicketDialog, type TicketPrefill } from './NewTicketDialog';
@@ -231,6 +232,7 @@ export function BoardPage() {
         )}
         <BoardMenu
           hasBoard={board !== undefined}
+          canFetch={board !== undefined && fetchSources(board, boards.data ?? []).length > 0}
           onChoose={(action) => {
             setNotice(null);
             if (action === 'manage') setManaging(true);

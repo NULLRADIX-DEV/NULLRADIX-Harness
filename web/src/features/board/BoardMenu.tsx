@@ -1,12 +1,23 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '../../shared/ui/Button';
 
-export type BoardAction = 'new' | 'rename' | 'repository' | 'delete' | 'manage';
+export type BoardAction = 'new' | 'rename' | 'repository' | 'fetch' | 'delete' | 'manage';
 
-const ITEMS: readonly { action: BoardAction; label: string; needsBoard: boolean }[] = [
+const ITEMS: readonly {
+  action: BoardAction;
+  label: string;
+  needsBoard: boolean;
+  needsSource?: boolean;
+}[] = [
   { action: 'new', label: 'New board', needsBoard: false },
   { action: 'rename', label: 'Rename board', needsBoard: true },
   { action: 'repository', label: 'Repository', needsBoard: true },
+  {
+    action: 'fetch',
+    label: 'Fetch tickets from another board',
+    needsBoard: true,
+    needsSource: true,
+  },
   { action: 'delete', label: 'Delete board', needsBoard: true },
   { action: 'manage', label: 'All boards', needsBoard: false },
 ];
@@ -14,9 +25,12 @@ const ITEMS: readonly { action: BoardAction; label: string; needsBoard: boolean 
 // The ways to change the boards; the items of the shown board wait for one to exist.
 export function BoardMenu({
   hasBoard,
+  canFetch,
   onChoose,
 }: {
   hasBoard: boolean;
+  // The project of the shown board has another board.
+  canFetch: boolean;
   onChoose: (action: BoardAction) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -86,13 +100,13 @@ export function BoardMenu({
       </Button>
       {open && (
         <div className="menu" role="menu" aria-label="Boards">
-          {ITEMS.map(({ action, label, needsBoard }) => (
+          {ITEMS.map(({ action, label, needsBoard, needsSource = false }) => (
             <button
               key={action}
               type="button"
               role="menuitem"
               className="btn"
-              disabled={needsBoard && !hasBoard}
+              disabled={(needsBoard && !hasBoard) || (needsSource && !canFetch)}
               onClick={() => {
                 // the dialog hands the focus back to the button once it closes
                 close();

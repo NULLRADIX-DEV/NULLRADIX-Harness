@@ -250,7 +250,8 @@ impl MergeAll {
                 }
                 Ok(None) => {}
                 Err(error)
-                    if error.code() == "git-failed" || BLOCKING_CODES.contains(&error.code()) =>
+                    if ["git-failed", "branch-case-clash", "no-commit"].contains(&error.code())
+                        || BLOCKING_CODES.contains(&error.code()) =>
                 {
                     let problem =
                         format!("target branch {target} is not usable: {}", error.message());

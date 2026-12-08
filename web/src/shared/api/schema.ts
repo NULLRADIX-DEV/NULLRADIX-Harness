@@ -1378,7 +1378,7 @@ export interface paths {
         };
         get: operations["board_branches"];
         put?: never;
-        post?: never;
+        post: operations["create_board_branch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3920,6 +3920,15 @@ export interface components {
             /** @description Paths the ticket changes; entries are trimmed and blank ones dropped. */
             touches?: string[];
         };
+        /** @description A branch made or found by a create call. */
+        CreatedBranchDto: {
+            /** @description False when a local branch of that name was there already. */
+            created: boolean;
+            /** @description `origin/<name>`, the checked-out branch or a short hash; none when it existed. */
+            from?: string | null;
+            /** @description The trimmed name. */
+            name: string;
+        };
         CustomizationDto: {
             base: components["schemas"]["BaseStateDto"];
             content: string;
@@ -4930,6 +4939,11 @@ export interface components {
              * @description Version the move is based on; without one the move checks none.
              */
             version?: number | null;
+        };
+        /** @description The target branch to make locally in the board's repository. */
+        NewBranch: {
+            /** @description Trimmed before use; the rules of a ticket's target branch apply. */
+            name: string;
         };
         /** @description A proposed answer; the question numbers it O1, O2 ... */
         NewOption: {
@@ -12669,6 +12683,81 @@ export interface operations {
             };
             /** @description `network-path-refused` for a checkout on an unlisted share, `git-failed` when git cannot read it */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_board_branch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBranch"];
+            };
+        };
+        responses: {
+            /** @description A local branch of that name was there already */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedBranchDto"];
+                };
+            };
+            /** @description Made just now */
+            201: {
+                headers: {
+                    /** @description URL of the branch list */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedBranchDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `branch-name-empty`, `target-branch-invalid`, `value-too-long`, `board-repository-missing`, `checkout-missing`, `no-commit`, `branch-case-clash`, `network-path-refused`, `git-failed` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `runner-unreachable` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
