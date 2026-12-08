@@ -64,6 +64,16 @@ describe('drag rules', () => {
     expect(groupStepTarget([held, loose], 1)).toBe('done');
   });
 
+  it('never steps into a hidden column', () => {
+    const blocked = { ...free, column: 'blocked' } as const;
+    const done = { ...free, column: 'done' } as const;
+    expect(stepTarget(done, 1)).toBe('not-needed');
+    expect(stepTarget(done, 1, new Set(['not-needed']))).toBeNull();
+    expect(stepTarget(blocked, 1, new Set(['done']))).toBe('not-needed');
+    expect(groupStepTarget([done], 1, new Set(['not-needed']))).toBeNull();
+    expect(stepTarget({ ...free, column: 'not-needed' }, -1, new Set(['done']))).toBe('blocked');
+  });
+
   it('stops a group at both edges and leaves Waiting to Planned', () => {
     expect(groupStepTarget([free, free], -1)).toBeNull();
     expect(groupStepTarget([{ ...free, column: 'not-needed' }], 1)).toBeNull();

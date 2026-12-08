@@ -165,6 +165,26 @@ describe('the priority badge on a card', () => {
     });
   });
 
+  it('keeps the menu inside the window when the badge sits at its edge', async () => {
+    const user = userEvent.setup();
+    const { card } = await setup();
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return this.tagName === 'BUTTON' && this.classList.contains('card-prio')
+        ? new DOMRect(window.innerWidth - 40, 10, 40, 20)
+        : new DOMRect();
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('menu') ? 120 : 0;
+    });
+    await user.click(within(card).getByRole('button', { name: 'Priority High, change' }));
+    const menu = screen.getByRole('menu', { name: 'Priority of ARC-0001' });
+    expect(menu.style.left).toBe(`${String(window.innerWidth - 120 - 8)}px`);
+  });
+
   it('closes on Escape without a change and hands the focus back', async () => {
     const user = userEvent.setup();
     const { server, card } = await setup();

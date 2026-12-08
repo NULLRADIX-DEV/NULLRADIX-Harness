@@ -12,11 +12,19 @@ export function Segmented<T extends string>({
   value,
   options,
   onChange,
+  disabled,
+  ...aria
 }: {
   label: string;
   value: T;
   options: readonly SegmentedOption<T>[];
   onChange: (value: T) => void;
+  // Blocks every choice, such as until the saved value is known.
+  disabled?: boolean;
+  id?: string;
+  'aria-describedby'?: string | undefined;
+  'aria-invalid'?: true | undefined;
+  'aria-labelledby'?: string;
 }) {
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -30,11 +38,19 @@ export function Segmented<T extends string>({
     radios[options.indexOf(next)]?.focus();
   }
   return (
-    <div role="radiogroup" aria-label={label} className="segmented" onKeyDown={onKeyDown}>
+    <div
+      {...aria}
+      role="radiogroup"
+      aria-label={aria['aria-labelledby'] === undefined ? label : undefined}
+      aria-disabled={disabled === true ? true : undefined}
+      className="segmented"
+      onKeyDown={onKeyDown}
+    >
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
+          disabled={disabled}
           role="radio"
           aria-checked={option.value === value}
           tabIndex={option.value === value ? 0 : -1}

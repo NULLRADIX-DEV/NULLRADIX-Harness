@@ -61,6 +61,14 @@ describe('Alert', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('takes a role and an id of its own, such as a note nobody announces', () => {
+    render(<Alert id="warn" role="note" tone="warning" title="Careful" />);
+    const note = screen.getByRole('note');
+    expect(note).toHaveAttribute('id', 'warn');
+    expect(note).toHaveTextContent('Careful');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('retries on the button', async () => {
     const onRetry = vi.fn();
     render(

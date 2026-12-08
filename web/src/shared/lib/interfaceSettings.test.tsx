@@ -6,10 +6,12 @@ import { liveRegistry } from '../../app/liveRegistry';
 import { createQueryClient } from '../../app/queryClient';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, interfaceServer, json, problem } from '../../test/fakeApi';
+import { accountKeys } from '../../features/accounts/queries';
 import { ChangeStreamConnection } from '../live/connection';
 import {
   INTERFACE_CACHE_KEY,
   INTERFACE_DEFAULTS,
+  USAGE_READING_KEY,
   applyPatch,
   interfaceKeys,
   normalizeSettings,
@@ -38,6 +40,12 @@ function cached(): InterfaceSettings | null {
   const raw = window.localStorage.getItem(INTERFACE_CACHE_KEY);
   return raw === null ? null : (JSON.parse(raw) as InterfaceSettings);
 }
+
+describe('USAGE_READING_KEY', () => {
+  it('lies below the accounts, so their refreshes reach it', () => {
+    expect(USAGE_READING_KEY.slice(0, accountKeys.all.length)).toEqual(accountKeys.all);
+  });
+});
 
 describe('normalizeSettings', () => {
   it('reads a field that is not valid as its default and keeps the valid ones', () => {
@@ -276,6 +284,62 @@ describe('useUpdateInterface', () => {
   });
 });
 
+describe('the answer of each patch of a burst', () => {
+  it('tells a refused patch even when another patch follows it at once', async () => {
+    fakeApi({
+      'PATCH /api/v1/settings/interface': async (request) => {
+        const body = (await request.json()) as { density?: string };
+        return body.density === undefined
+          ? json(200, { ...INTERFACE_DEFAULTS, ...body, saved: true })
+          : problem(422, 'settings-invalid', 'density is refused');
+      },
+    });
+    const { result } = setup();
+    const refused = vi.fn();
+    const accepted = vi.fn();
+    act(() => {
+      result.current.update({ density: 'compact' }, { onError: refused });
+      result.current.update({ hideNotNeeded: true }, { onSuccess: accepted });
+    });
+    await waitFor(() => {
+      expect(accepted).toHaveBeenCalledOnce();
+    });
+    expect(refused).toHaveBeenCalledOnce();
+    expect(refused.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+  });
+
+  it('refreshes the limits reading for a usage patch that another patch follows', async () => {
+    const server = interfaceServer();
+    fakeApi(server.routes);
+    const { result, queryClient } = setup();
+    queryClient.setQueryData(USAGE_READING_KEY, { enabled: false, items: [] });
+    const done = vi.fn();
+    act(() => {
+      result.current.update({ claudeUsage: false }, { onSuccess: done });
+      result.current.update({ density: 'compact' });
+    });
+    await waitFor(() => {
+      expect(done).toHaveBeenCalledOnce();
+    });
+    expect(queryClient.getQueryState(USAGE_READING_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it('leaves the limits reading alone for a patch without the usage switch', async () => {
+    const server = interfaceServer();
+    fakeApi(server.routes);
+    const { result, queryClient } = setup();
+    queryClient.setQueryData(USAGE_READING_KEY, { enabled: false, items: [] });
+    const done = vi.fn();
+    act(() => {
+      result.current.update({ density: 'compact' }, { onSuccess: done });
+    });
+    await waitFor(() => {
+      expect(done).toHaveBeenCalledOnce();
+    });
+    expect(queryClient.getQueryState(USAGE_READING_KEY)?.isInvalidated).toBe(false);
+  });
+});
+
 describe('the change feed', () => {
   function connect(queryClient: QueryClient) {
     const connection = new ChangeStreamConnection({
@@ -314,5 +378,28 @@ describe('the change feed', () => {
       expect(result.current.settings.density).toBe('compact');
     });
     expect(result.current.settings.saved).toBe(true);
+  });
+
+  it('refreshes the limits reading when another window saved a setting', async () => {
+    fakeApi(interfaceServer().routes);
+    const { queryClient } = setup();
+    queryClient.setQueryData(USAGE_READING_KEY, { enabled: false, items: [] });
+    const source = connect(queryClient);
+    act(() => {
+      source.emit(
+        'change',
+        {
+          seq: 6,
+          entity: 'setting',
+          entityId: '6e756c6c-7261-4469-7800-696661636500',
+          op: 'update',
+          at: 1,
+        },
+        '6',
+      );
+    });
+    await waitFor(() => {
+      expect(queryClient.getQueryState(USAGE_READING_KEY)?.isInvalidated).toBe(true);
+    });
   });
 });
