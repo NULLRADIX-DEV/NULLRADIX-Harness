@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { useId, useState, type SubmitEvent } from 'react';
 import { CloseIcon } from '../../shared/ui/icons';
 import { fieldErrors, hasUnplacedProblem } from '../../shared/api/fieldErrors';
@@ -21,6 +22,7 @@ import { DiscardPrompt } from '../../shared/ui/DiscardPrompt';
 import { Combobox } from '../../shared/ui/Combobox';
 import { Select } from '../../shared/ui/Select';
 import { useTicketLabelChoices } from '../knownValues/queries';
+import { ticketTemplatesQuery, type TicketTemplate } from '../templates/queries';
 import { autoAfterTyping, withAuto, type AutoLabels } from '../tickets/autoLabel';
 import { AutoSwitch } from './AutoSwitch';
 import { startsRun } from '../tickets/runColumns';
@@ -49,6 +51,37 @@ const EMPTY: Draft = {
   needsPlanning: true,
   auto: false,
 };
+
+const NO_TEMPLATE = 'none';
+// Shown while the applied template is no longer in the list.
+const APPLIED_GONE = 'applied';
+
+// What a fresh dialog holds once the template is applied to it.
+function baselineOf(applied: TicketTemplate | null, opt: AutoLabels | null): Draft {
+  if (applied === null) return EMPTY;
+  return {
+    ...EMPTY,
+    description: applied.description,
+    acceptance: applied.acceptance,
+    labels: applied.labels.join(', '),
+    priority: applied.priority ?? EMPTY.priority,
+    auto: opt === null ? EMPTY.auto : autoAfterTyping(EMPTY.auto, [], applied.labels, opt),
+  };
+}
+
+// A text field takes the new value when it is empty or still holds the old template's value.
+function replaced(current: string, old: string, next: string): string {
+  return current.trim() === '' || current === old ? next : current;
+}
+
+function templateValue(
+  templates: readonly TicketTemplate[],
+  applied: TicketTemplate | null,
+): string {
+  const index = templates.findIndex((template) => template.name === applied?.name);
+  if (index >= 0) return String(index);
+  return applied === null ? NO_TEMPLATE : APPLIED_GONE;
+}
 
 export interface TicketPrefill {
   title: string;
@@ -92,6 +125,8 @@ export function NewTicketDialog({
   const [asking, setAsking] = useState(false);
   const create = useCreateTicket();
   const titleId = useId();
+  const templateLabelId = useId();
+  const priorityLabelId = useId();
   const labelsId = useId();
   const errorId = useId();
   const problems = fieldErrors(create.error);
@@ -106,14 +141,18 @@ export function NewTicketDialog({
   const [reading, setReading] = useState(false);
   const [unreadable, setUnreadable] = useState(false);
   const pending = create.isPending || reading;
+  const [applied, setApplied] = useState<TicketTemplate | null>(null);
+  const templates = useQuery(ticketTemplatesQuery(board.projectId)).data?.items ?? [];
+  const baseline = baselineOf(applied, opt);
   const dirty =
     draft.dependsOn.length > 0 ||
-    draft.priority !== EMPTY.priority ||
-    draft.needsPlanning !== EMPTY.needsPlanning ||
-    draft.auto !== EMPTY.auto ||
-    [draft.title, draft.description, draft.labels, draft.acceptance]
-      .map((text) => text.trim())
-      .some((text) => text !== '');
+    draft.priority !== baseline.priority ||
+    draft.needsPlanning !== baseline.needsPlanning ||
+    draft.auto !== baseline.auto ||
+    draft.title.trim() !== '' ||
+    draft.description.trim() !== baseline.description.trim() ||
+    draft.labels.trim() !== baseline.labels.trim() ||
+    draft.acceptance.trim() !== baseline.acceptance.trim();
   const duplicate = duplicateOf(create.error);
 
   function edit(change: Partial<Draft>) {
@@ -129,15 +168,38 @@ export function NewTicketDialog({
     }));
   }
 
-  function editLabels(text: string) {
-    setDraft((previous) => ({
+  function withLabels(previous: Draft, text: string): Draft {
+    return {
       ...previous,
       labels: text,
       auto:
         opt === null
           ? previous.auto
           : autoAfterTyping(previous.auto, splitList(previous.labels), splitList(text), opt),
-    }));
+    };
+  }
+
+  function editLabels(text: string) {
+    setDraft((previous) => withLabels(previous, text));
+  }
+
+  // Fields still empty or holding the old template's values take the new ones.
+  function pickTemplate(next: TicketTemplate | null) {
+    const from = baselineOf(applied, opt);
+    const to = baselineOf(next, opt);
+    setApplied(next);
+    setDraft((previous) => {
+      const moved: Draft = {
+        ...previous,
+        description: replaced(previous.description, from.description, to.description),
+        acceptance: replaced(previous.acceptance, from.acceptance, to.acceptance),
+        priority:
+          previous.priority === EMPTY.priority || previous.priority === from.priority
+            ? to.priority
+            : previous.priority,
+      };
+      return withLabels(moved, replaced(previous.labels, from.labels, to.labels));
+    });
   }
 
   // The switch decides what the typed labels say about it.
@@ -202,9 +264,30 @@ export function NewTicketDialog({
       }}
     >
       <h2 id={titleId}>New ticket on {board.name}</h2>
+      {templates.length > 0 && (
+        <label className="field">
+          <span id={templateLabelId}>Template</span>
+          <Select
+            aria-labelledby={templateLabelId}
+            placeholder={applied?.name ?? ''}
+            value={templateValue(templates, applied)}
+            options={[
+              { value: NO_TEMPLATE, label: 'No template' },
+              ...templates.map((template, index) => ({
+                value: String(index),
+                label: template.name,
+              })),
+            ]}
+            onChange={(value) => {
+              pickTemplate(value === NO_TEMPLATE ? null : (templates[Number(value)] ?? null));
+            }}
+          />
+        </label>
+      )}
       <label className="field">
         <span>Title</span>
         <input
+          autoFocus
           value={draft.title}
           autoComplete="off"
           {...aria('title')}
@@ -229,8 +312,9 @@ export function NewTicketDialog({
       <FieldError id={`${errorId}-description`} message={problems['description']} />
       <div className="db-fields">
         <label className="field">
-          <span>Priority</span>
+          <span id={priorityLabelId}>Priority</span>
           <Select
+            aria-labelledby={priorityLabelId}
             value={draft.priority}
             options={PRIORITY_OPTIONS}
             onChange={(priority) => {

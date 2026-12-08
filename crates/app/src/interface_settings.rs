@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     Board, Column, DONE_ARCHIVE_DAYS_MAX, FieldError, Id, InterfacePatch, InterfaceSettings,
-    Timestamp, folded_fit,
+    SetupStep, Timestamp, folded_fit,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -109,6 +109,22 @@ fn columns_of(value: &Value) -> Option<Vec<Column>> {
     folded_fit(&columns).then_some(columns)
 }
 
+/// The stored steps: unknown ids and repeats are dropped, the order of the first of each stays.
+fn steps_of(value: Option<&Value>) -> Vec<SetupStep> {
+    let mut steps: Vec<SetupStep> = Vec::new();
+    for step in value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str()?.parse::<SetupStep>().ok())
+    {
+        if !steps.contains(&step) {
+            steps.push(step);
+        }
+    }
+    steps
+}
+
 /// Reads the stored object: an invalid field reads as default, folded lists of gone boards drop.
 #[must_use]
 pub fn parse_stored(text: &str, boards: &BTreeSet<Id<Board>>) -> InterfaceSettings {
@@ -142,6 +158,9 @@ pub fn parse_stored(text: &str, boards: &BTreeSet<Id<Board>>) -> InterfaceSettin
             .unwrap_or(0),
         rail_hover: choice(&map, "railHover"),
         claude_usage: flag(&map, "claudeUsage"),
+        setup_dismissed: flag(&map, "setupDismissed"),
+        setup_skipped: steps_of(map.get("setupSkipped")),
+        plugin_prompt_dismissed: flag(&map, "pluginPromptDismissed"),
         folded_columns,
     }
 }
@@ -157,6 +176,11 @@ pub fn stored_json(settings: &InterfaceSettings) -> String {
             (board.as_uuid().to_string(), json!(names))
         })
         .collect();
+    let skipped: Vec<&str> = settings
+        .setup_skipped
+        .iter()
+        .map(|step| step.as_str())
+        .collect();
     json!({
         "density": settings.density.as_str(),
         "fontScale": settings.font_scale.as_str(),
@@ -166,6 +190,9 @@ pub fn stored_json(settings: &InterfaceSettings) -> String {
         "doneArchiveDays": settings.done_archive_days,
         "railHover": settings.rail_hover.as_str(),
         "claudeUsage": settings.claude_usage,
+        "setupDismissed": settings.setup_dismissed,
+        "setupSkipped": skipped,
+        "pluginPromptDismissed": settings.plugin_prompt_dismissed,
         "foldedColumns": folded,
     })
     .to_string()
@@ -265,6 +292,9 @@ mod tests {
             done_archive_days: 14,
             rail_hover: RailHover::Icons,
             claude_usage: true,
+            setup_dismissed: true,
+            setup_skipped: vec![SetupStep::Theme, SetupStep::Account],
+            plugin_prompt_dismissed: true,
             ..InterfaceSettings::default()
         };
         settings
@@ -328,5 +358,32 @@ mod tests {
             [board(1)]
         );
         assert_eq!(read.folded(board(3)), vec![Column::Done, Column::NotNeeded]);
+    }
+
+    #[test]
+    fn stored_steps_drop_unknown_ids_and_repeats_and_keep_the_other_fields() {
+        let text = json!({
+            "density": "compact", "setupDismissed": true, "pluginPromptDismissed": true,
+            "setupSkipped": ["theme", "sideways", "theme", 3, "account", "Account", "theme"],
+        })
+        .to_string();
+        let read = parse_stored(&text, &known(&[]));
+        assert_eq!(read.setup_skipped, [SetupStep::Theme, SetupStep::Account]);
+        assert_eq!(read.density, Density::Compact);
+        assert!(read.setup_dismissed && read.plugin_prompt_dismissed);
+        for junk in [json!("theme"), json!({"a": 1}), json!(null), json!(5)] {
+            let text = json!({ "setupSkipped": junk, "setupDismissed": true }).to_string();
+            let read = parse_stored(&text, &known(&[]));
+            assert!(read.setup_skipped.is_empty(), "{junk}");
+            assert!(read.setup_dismissed, "{junk}");
+        }
+        for junk in [json!("yes"), json!(1), json!(null)] {
+            let text = json!({ "setupDismissed": junk, "pluginPromptDismissed": junk }).to_string();
+            let read = parse_stored(&text, &known(&[]));
+            assert!(
+                !read.setup_dismissed && !read.plugin_prompt_dismissed,
+                "{junk}"
+            );
+        }
     }
 }

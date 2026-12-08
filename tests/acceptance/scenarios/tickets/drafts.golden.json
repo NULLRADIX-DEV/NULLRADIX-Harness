@@ -1,0 +1,432 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "start a draft",
+    "request": {
+      "body": {
+        "text": "Build a login with a lock after five tries. [fake-claude:reply]"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "createdAt": "<TIME>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "projectId": "<ID-1>",
+        "runId": "<ID-4>",
+        "state": "running"
+      },
+      "location": "/api/v1/ticket-drafts/<ID-4>",
+      "status": 202
+    }
+  },
+  {
+    "field": "state",
+    "name": "the draft is ready",
+    "reached": "ready",
+    "wait": "/api/v1/ticket-drafts/<ID-4>"
+  },
+  {
+    "name": "the drafts and what was left out",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/ticket-drafts/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "createdAt": "<TIME>",
+        "drafts": [
+          {
+            "acceptance": "- the form shows both fields",
+            "dependsOn": [],
+            "description": "People sign in with a mail and a password.",
+            "labels": [
+              "ui"
+            ],
+            "steps": [
+              "Build the form"
+            ],
+            "title": "Add the login form"
+          },
+          {
+            "acceptance": null,
+            "dependsOn": [],
+            "description": "Refuse a wrong password.",
+            "labels": [],
+            "steps": [],
+            "title": "Check the password"
+          },
+          {
+            "acceptance": "- the sixth try is refused",
+            "dependsOn": [
+              0
+            ],
+            "description": "Lock after five wrong tries.",
+            "labels": [],
+            "steps": [],
+            "title": "Lock the account"
+          }
+        ],
+        "dropped": [
+          {
+            "index": 1,
+            "reason": "dependencies on the ticket itself left out: 1"
+          }
+        ],
+        "failure": null,
+        "projectId": "<ID-1>",
+        "runId": "<ID-4>",
+        "state": "ready"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the run is a plain run with a label",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "dispatch": null,
+        "label": "ticket-draft <ID-2>",
+        "status": "succeeded"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an empty text",
+    "request": {
+      "body": {
+        "text": "  "
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-text-invalid",
+        "detail": "the text is empty",
+        "errors": [
+          {
+            "field": "text",
+            "message": "the text is empty"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:ticket-draft-text-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown field",
+    "request": {
+      "body": {
+        "extra": true,
+        "text": "x"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: extra: unknown field `extra`, expected `text` at line 2 column 9",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an agent cannot start one",
+    "request": {
+      "body": {
+        "text": "Build it."
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "writing tickets from text stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "start a draft that sleeps",
+    "request": {
+      "body": {
+        "text": "Build more. [fake-claude:sleep]"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "createdAt": "<TIME>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "projectId": "<ID-1>",
+        "runId": "<ID-5>",
+        "state": "running"
+      },
+      "location": "/api/v1/ticket-drafts/<ID-5>",
+      "status": 202
+    }
+  },
+  {
+    "name": "a second start on the board",
+    "request": {
+      "body": {
+        "text": "Build even more."
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-running",
+        "detail": "a draft for board <ID-2> is running already",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:ticket-draft-running"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "the sleeper is running",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/ticket-drafts/<ID-5>"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "createdAt": "<TIME>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "projectId": "<ID-1>",
+        "runId": "<ID-5>",
+        "state": "running"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent cannot cancel it",
+    "request": {
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "DELETE",
+      "path": "/api/v1/ticket-drafts/<ID-5>"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "cancelling a ticket draft stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "cancel it",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/ticket-drafts/<ID-5>"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "field": "state",
+    "name": "the draft is cancelled",
+    "reached": "cancelled",
+    "wait": "/api/v1/ticket-drafts/<ID-5>"
+  },
+  {
+    "name": "the cancelled draft",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/ticket-drafts/<ID-5>"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "createdAt": "<TIME>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "projectId": "<ID-1>",
+        "runId": "<ID-5>",
+        "state": "cancelled"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "cancel again",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/ticket-drafts/<ID-5>"
+    },
+    "response": {
+      "json": {
+        "code": "run-finished",
+        "detail": "run <ID-5> has already finished",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:run-finished"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "an unknown draft",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/ticket-drafts/<ID-6>"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-not-found",
+        "detail": "there is no ticket draft <ID-6>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:ticket-draft-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a plain run",
+    "request": {
+      "body": {
+        "cwd": "<WORK>",
+        "label": "plain",
+        "program": "<FAKE_CLAUDE>",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-7>",
+        "label": "plain",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the plain run finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-7>"
+  },
+  {
+    "name": "a run that is no draft",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/ticket-drafts/<ID-7>"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-not-found",
+        "detail": "there is no ticket draft <ID-7>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:ticket-draft-not-found"
+      },
+      "status": 404
+    }
+  }
+]
