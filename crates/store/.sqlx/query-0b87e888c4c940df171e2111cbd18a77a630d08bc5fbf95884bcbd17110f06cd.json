@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE budgets\n             SET limit_cents = ?, limit_tokens = ?, released_until = ?, updated_at = ?, version = ?\n             WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "0b87e888c4c940df171e2111cbd18a77a630d08bc5fbf95884bcbd17110f06cd"
+}
