@@ -6,6 +6,7 @@ import { liveRegistry } from '../../app/liveRegistry';
 import { createQueryClient } from '../../app/queryClient';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, interfaceServer, json, problem } from '../../test/fakeApi';
+import { accountKeys } from '../../features/accounts/queries';
 import { ChangeStreamConnection } from '../live/connection';
 import {
   INTERFACE_CACHE_KEY,
@@ -39,6 +40,12 @@ function cached(): InterfaceSettings | null {
   const raw = window.localStorage.getItem(INTERFACE_CACHE_KEY);
   return raw === null ? null : (JSON.parse(raw) as InterfaceSettings);
 }
+
+describe('USAGE_READING_KEY', () => {
+  it('lies below the accounts, so their refreshes reach it', () => {
+    expect(USAGE_READING_KEY.slice(0, accountKeys.all.length)).toEqual(accountKeys.all);
+  });
+});
 
 describe('normalizeSettings', () => {
   it('reads a field that is not valid as its default and keeps the valid ones', () => {

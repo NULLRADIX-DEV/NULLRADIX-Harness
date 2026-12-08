@@ -59,6 +59,7 @@ export interface ThemeSettings {
 export interface SettingsState {
   values: ThemeSettings | null;
   loading: boolean;
+  /** Resolves once the daemon saved the change, rejects when it refuses it */
   update: (patch: Partial<ThemeSettings>) => Promise<void>;
 }
 

@@ -7,14 +7,23 @@ export function Alert({
   title,
   children,
   onRetry,
+  id,
+  role,
 }: {
   tone: 'info' | 'warning' | 'danger';
   title: string;
   children?: ReactNode;
   onRetry?: () => void;
+  id?: string;
+  // Static text that must not be announced on its own: pass `note`.
+  role?: 'alert' | 'status' | 'note';
 }) {
   return (
-    <div className={`alert alert-${tone}`} role={tone === 'danger' ? 'alert' : 'status'}>
+    <div
+      id={id}
+      className={`alert alert-${tone}`}
+      role={role ?? (tone === 'danger' ? 'alert' : 'status')}
+    >
       <div className="alert-body">
         <p className="alert-title">{title}</p>
         {children && <div className="alert-text">{children}</div>}

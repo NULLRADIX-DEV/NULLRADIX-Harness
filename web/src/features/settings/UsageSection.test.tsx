@@ -137,7 +137,8 @@ describe('Usage settings', () => {
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent('.credentials.json');
     expect(note).toHaveTextContent('api.anthropic.com/api/oauth/usage');
-    expect(note).toHaveTextContent('at most once a minute');
+    expect(note).toHaveTextContent('about once a minute per account');
+    expect(note).toHaveTextContent('after a failure it asks again sooner');
     expect(note).toHaveTextContent('may act without notice');
     await waitFor(() => {
       expect(understood()).toBeEnabled();

@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { Alert } from '../../shared/ui/Alert';
 import { FormError } from '../../shared/ui/FormError';
 import { Panel } from '../../shared/ui/Panel';
 import { Switch } from '../../shared/ui/Switch';
@@ -16,31 +17,26 @@ export function usageHint(on: boolean): string {
 // The warning stands open before the switch, so nobody agrees without reading it.
 function Warning({ id }: { id: string }) {
   return (
-    <div id={id} className="alert alert-warning" role="note">
-      <div className="alert-body">
-        <p className="alert-title">Read this before you turn it on</p>
-        <div className="alert-text">
-          <p>
-            To read the limits, the daemon takes the sign-in token from the{' '}
-            <code>.credentials.json</code> file of each Claude login and calls the undocumented
-            Anthropic endpoint <code>api.anthropic.com/api/oauth/usage</code> with it. Anthropic may
-            treat this as not permitted. With a company account, clear it with IT or legal first.
-          </p>
-          <ul>
-            <li>If the endpoint changes or is blocked, the limits disappear.</li>
-            <li>
-              Anthropic provides this sign-in only for Claude Code and its own apps and may act
-              without notice.
-            </li>
-            <li>
-              The token is sent only to Anthropic and kept nowhere else. The daemon asks at most
-              once a minute per account and may renew an expired login in its file, as Claude Code
-              does.
-            </li>
-          </ul>
-        </div>
-      </div>
-    </div>
+    <Alert id={id} role="note" tone="warning" title="Read this before you turn it on">
+      <p>
+        To read the limits, the daemon takes the sign-in token from the{' '}
+        <code>.credentials.json</code> file of each Claude login and calls the undocumented
+        Anthropic endpoint <code>api.anthropic.com/api/oauth/usage</code> with it. Anthropic may
+        treat this as not permitted. With a company account, clear it with IT or legal first.
+      </p>
+      <ul>
+        <li>If the endpoint changes or is blocked, the limits disappear.</li>
+        <li>
+          Anthropic provides this sign-in only for Claude Code and its own apps and may act without
+          notice.
+        </li>
+        <li>
+          The token is sent only to Anthropic and kept nowhere else. The daemon asks about once a
+          minute per account; after a failure it asks again sooner, from 5 seconds up to a minute.
+          When the login has expired it renews it in its file, as Claude Code does, and asks again.
+        </li>
+      </ul>
+    </Alert>
   );
 }
 

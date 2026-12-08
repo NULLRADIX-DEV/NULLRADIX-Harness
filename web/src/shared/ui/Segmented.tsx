@@ -30,7 +30,6 @@ export function Segmented<T extends string>({
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    if (disabled) return;
     const at = options.findIndex((option) => option.value === value);
     const next = options[(at + step + options.length) % options.length];
     if (next === undefined) return;
