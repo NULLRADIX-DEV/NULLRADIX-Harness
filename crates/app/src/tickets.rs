@@ -1,6 +1,7 @@
 //! Tickets on boards: creating them under the legacy locks and reading them in display order.
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -542,6 +543,7 @@ fn board_move_error(error: &BoardMoveError) -> AppError {
     let code = match error {
         BoardMoveError::AlreadyThere { .. } => "ticket-already-on-board",
         BoardMoveError::OtherProject(_) => "board-other-project",
+        BoardMoveError::WorktreeElsewhere { .. } => "ticket-worktree-other-repository",
     };
     AppError::invalid(code, error.to_string())
 }
@@ -1000,12 +1002,22 @@ impl TicketService {
         for key in &wanted {
             tickets.push(load(write.as_mut(), key, None).await?);
         }
+        let mut sources: HashMap<Id<Board>, Board> = HashMap::new();
+        for ticket in &tickets {
+            let source = ticket.record().board;
+            if let Entry::Vacant(slot) = sources.entry(source) {
+                slot.insert(source_board(write.as_mut(), source).await?);
+            }
+        }
         let mut moved_records = Vec::with_capacity(tickets.len());
         for ticket in &tickets {
+            let record = ticket.record();
+            let source = sources
+                .get(&record.board)
+                .ok_or_else(|| boards::not_found(record.board))?;
             moved_records.push(
-                ticket
-                    .record()
-                    .on_board(&target)
+                record
+                    .on_board(source, &target)
                     .map_err(|error| board_move_error(&error))?,
             );
         }
@@ -1013,12 +1025,11 @@ impl TicketService {
         let mut last = None;
         for (before, after) in tickets.iter().zip(moved_records) {
             let record = before.record();
-            let source = match write.board(record.board).await? {
-                Some((source, _)) => source.name().as_str().to_owned(),
-                None => record.board.to_string(),
-            };
+            let source = sources
+                .get(&record.board)
+                .ok_or_else(|| boards::not_found(record.board))?;
             let revised = before.revised(after, now);
-            let note = format!("taken from board {source}");
+            let note = format!("taken from board {}", source.name().as_str());
             let history = self.history(before, &revised, actor, now, Some(&note));
             last = Some(write.update(&revised, record.version, &history).await?);
         }
@@ -1570,12 +1581,22 @@ async fn apply(
             .board(board)
             .await?
             .ok_or_else(|| boards::not_found(board))?;
+        let source = source_board(write, old.board).await?;
         after.board = old
-            .on_board(&target)
+            .on_board(&source, &target)
             .map_err(|error| board_move_error(&error))?
             .board;
     }
     Ok((after, checked))
+}
+
+/// The board a ticket sits on; it cannot be missing while the ticket exists.
+async fn source_board(write: &mut dyn TicketWrite, id: Id<Board>) -> Result<Board, AppError> {
+    write
+        .board(id)
+        .await?
+        .map(|(board, _)| board)
+        .ok_or_else(|| boards::not_found(id))
 }
 
 /// The spec and the lists of areas, each checked when the patch names it.
