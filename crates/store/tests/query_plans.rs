@@ -14,6 +14,7 @@ use nullradix_app::budgets::BudgetSpend;
 use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_app::code_query::CodeViewRepository;
 use nullradix_app::comments::Author;
+use nullradix_app::costs::{CostsQuery, CostsRepository};
 use nullradix_app::customizations::CustomizationRepository;
 use nullradix_app::dependency_graph::{DependencyGraphService, GraphRequest};
 use nullradix_app::favorites::{FavoriteRepository, FavoriteService};
@@ -1256,5 +1257,47 @@ async fn the_folder_graph_is_read_through_the_indexes_of_the_map() {
     for (sql, plan) in plans_of(&path, &seen, &["FROM code_files f WHERE f.index_id = ?1"]).await {
         assert!(plan.contains(files), "{sql}: {plan}");
         assert!(!plan.contains("SCAN f"), "{sql}: {plan}");
+    }
+}
+
+#[tokio::test]
+async fn the_costs_are_read_by_creation_time_or_by_ticket_through_an_index() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nullradix.db");
+    let store = Store::open(&path).await.unwrap();
+    let statements = recorder();
+    let range = CostsQuery {
+        from: Timestamp::from_millis(0),
+        until: Timestamp::from_millis(1),
+        account: None,
+        project: None,
+        ticket: None,
+        limit: 10,
+    };
+    statements.take();
+    CostsRepository::runs(&store, &range).await.unwrap();
+    let ranged = statements.take();
+    let ticket = CostsQuery {
+        ticket: Some(TicketKey::parse("ARC-0001").unwrap()),
+        ..range
+    };
+    CostsRepository::runs(&store, &ticket).await.unwrap();
+    let ticketed = statements.take();
+    store.close().await;
+
+    for (sql, plan) in plans_of(&path, &ranged, &["FROM runs"]).await {
+        assert!(
+            plan.contains("USING INDEX ix_runs_created_at"),
+            "{sql}: {plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+    }
+    for (sql, plan) in plans_of(&path, &ticketed, &["FROM runs"]).await {
+        assert!(
+            plan.contains("USING INDEX ix_runs_subject"),
+            "{sql}: {plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
     }
 }

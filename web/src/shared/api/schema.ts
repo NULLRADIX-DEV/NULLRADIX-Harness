@@ -3816,7 +3816,7 @@ export interface components {
             runs: number;
             /**
              * Format: int32
-             * @description Runs that report no cost: still running, or ended without a result.
+             * @description Runs, or in a model group model entries, that report no cost.
              */
             runsWithoutCost: number;
         };
@@ -8563,12 +8563,12 @@ export interface operations {
                 /** @description Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days. */
                 to?: string;
                 /** @description `day` (the default), `project`, `account`, `model` or `ticket`. */
-                groupBy?: string;
+                groupBy?: components["schemas"]["CostGroupByDto"];
                 /** @description Count the runs of this project only. */
                 projectId?: string;
                 /** @description Count the runs on this account only. */
                 accountId?: string;
-                /** @description Count the runs of this ticket only; without `from` and `to` its whole history. */
+                /** @description Runs of this ticket only (no question keys); without `from` and `to` its whole history. */
                 ticketKey?: string;
             };
             header?: never;

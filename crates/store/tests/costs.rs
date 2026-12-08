@@ -29,16 +29,17 @@ impl Clock for ManualClock {
     }
 }
 
-/// Berlin in the spring of 2026: UTC+1 until 2026-03-29 01:00 UTC, UTC+2 from then on.
+/// Berlin in 2026: UTC+1, UTC+2 from 2026-03-29 01:00 UTC, UTC+1 again from 2026-10-25 01:00 UTC.
 struct Berlin;
 
 #[async_trait]
 impl LocalTime for Berlin {
     async fn offset_minutes(&self, moment: Timestamp) -> i32 {
-        if moment.as_millis() < at("2026-03-29T01:00:00Z") {
-            60
-        } else {
+        let summer = at("2026-03-29T01:00:00Z")..at("2026-10-25T01:00:00Z");
+        if summer.contains(&moment.as_millis()) {
             120
+        } else {
+            60
         }
     }
 }
@@ -157,7 +158,6 @@ struct Fixture {
     projects: [Project; 2],
     clock: Arc<ManualClock>,
     store: Arc<Store>,
-    path: std::path::PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -282,7 +282,6 @@ async fn fixture() -> Fixture {
         projects: [projects.remove(0), projects.remove(0)],
         clock,
         store,
-        path,
         _dir: dir,
     };
     fixture.costs = fixture.costs_with(Arc::new(UtcTime));
@@ -386,6 +385,34 @@ async fn days_follow_the_local_clock_across_a_clock_change() {
     assert_eq!((report.total.runs, report.total.cost_usd), (2, 6.0));
     let report = costs.get(day("2026-03-28", "2026-03-30")).await.unwrap();
     assert_eq!(keys(&report), ["2026-03-28", "2026-03-29", "2026-03-30"]);
+    assert_eq!(costs_of(&report), [1.0, 6.0, 8.0]);
+}
+
+#[tokio::test]
+async fn a_day_of_twenty_five_hours_counts_every_run_of_its_local_day() {
+    let f = fixture().await;
+    f.clock
+        .0
+        .store(at("2026-10-28T12:00:00Z"), Ordering::SeqCst);
+    let costs = f.costs_with(Arc::new(Berlin));
+    for (moment, cost) in [
+        // 23:30 on the 24th, then 00:30 on the 25th, 23:30 on the 25th and 00:30 on the 26th
+        ("2026-10-24T21:30:00Z", 1.0),
+        ("2026-10-24T22:30:00Z", 2.0),
+        ("2026-10-25T22:30:00Z", 4.0),
+        ("2026-10-25T23:30:00Z", 8.0),
+    ] {
+        f.raw.run(priced(moment, "ARC-0001", cost)).await;
+    }
+    let day = |from, to| CostsRequest {
+        from: Some(from),
+        to: Some(to),
+        ..CostsRequest::default()
+    };
+    let report = costs.get(day("2026-10-25", "2026-10-25")).await.unwrap();
+    assert_eq!((report.total.runs, report.total.cost_usd), (2, 6.0));
+    let report = costs.get(day("2026-10-24", "2026-10-26")).await.unwrap();
+    assert_eq!(keys(&report), ["2026-10-24", "2026-10-25", "2026-10-26"]);
     assert_eq!(costs_of(&report), [1.0, 6.0, 8.0]);
 }
 
@@ -645,35 +672,4 @@ async fn more_runs_than_a_statistic_reads_ask_for_a_narrower_range() {
         })
         .await;
     assert_eq!(narrow.total.runs, 0);
-}
-
-#[tokio::test]
-async fn the_range_is_read_through_the_creation_index() {
-    let f = fixture().await;
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(&f.path)
-        .read_only(true);
-    let connection = &mut sqlx::ConnectOptions::connect(&options).await.unwrap();
-    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
-        "EXPLAIN QUERY PLAN
-         SELECT created_at FROM runs
-         WHERE kind IS NOT NULL AND created_at >= ?1 AND created_at < ?2
-           AND (?3 IS NULL OR account_id = ?3)
-           AND (?4 IS NULL OR (subject_key >= ?4 AND subject_key < ?5))
-           AND (?6 IS NULL OR subject_key = ?6)
-         ORDER BY created_at, id LIMIT ?7",
-    )
-    .bind(0_i64)
-    .bind(1_i64)
-    .bind(None::<Uuid>)
-    .bind(None::<String>)
-    .bind(None::<String>)
-    .bind(None::<String>)
-    .bind(10_i64)
-    .fetch_all(&mut *connection)
-    .await
-    .unwrap();
-    let details: Vec<String> = plan.into_iter().map(|row| row.3).collect();
-    let plan = details.join("\n");
-    assert!(plan.contains("USING INDEX ix_runs_created_at"), "{plan}");
 }

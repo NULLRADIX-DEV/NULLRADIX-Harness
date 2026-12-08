@@ -95,7 +95,7 @@ pub struct CostTotals {
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
     pub cache_write_tokens: i64,
-    /// Runs that report no cost: still running, or ended without a result.
+    /// Runs, or in a model group model entries, that report no cost.
     pub runs_without_cost: u32,
 }
 

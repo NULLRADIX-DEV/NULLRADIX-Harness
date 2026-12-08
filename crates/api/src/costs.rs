@@ -17,12 +17,13 @@ pub(crate) struct CostsQuery {
     /// Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days.
     to: Option<String>,
     /// `day` (the default), `project`, `account`, `model` or `ticket`.
+    #[param(value_type = Option<CostGroupByDto>)]
     group_by: Option<String>,
     /// Count the runs of this project only.
     project_id: Option<Uuid>,
     /// Count the runs on this account only.
     account_id: Option<Uuid>,
-    /// Count the runs of this ticket only; without `from` and `to` its whole history.
+    /// Runs of this ticket only (no question keys); without `from` and `to` its whole history.
     ticket_key: Option<String>,
 }
 
@@ -59,7 +60,7 @@ pub struct CostTotalsDto {
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
     pub cache_write_tokens: i64,
-    /// Runs that report no cost: still running, or ended without a result.
+    /// Runs, or in a model group model entries, that report no cost.
     pub runs_without_cost: u32,
 }
 
@@ -162,7 +163,7 @@ mod tests {
     use axum::http::Request;
     use serde_json::json;
 
-    use crate::tests::{bearer, local, send, test_api};
+    use crate::tests::{bearer, in_run, in_session, local, send, test_api};
 
     async fn get(path: &str, authorized: bool) -> (u16, serde_json::Value) {
         let api = test_api().await;
@@ -236,5 +237,16 @@ mod tests {
     async fn the_route_needs_a_token() {
         let (status, _) = get("", false).await;
         assert_eq!(status, 401);
+    }
+
+    #[tokio::test]
+    async fn a_run_and_a_session_may_read_the_costs() {
+        let api = test_api().await;
+        for mark in [in_run, in_session] {
+            let request = mark(bearer(local(Request::get("/api/v1/costs")), &api.token));
+            let (status, _, body) = send(&api.router, request.body(Body::empty()).unwrap()).await;
+            assert_eq!(status.as_u16(), 200, "{body}");
+            assert_eq!(body["groupBy"], "day");
+        }
     }
 }

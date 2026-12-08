@@ -1932,7 +1932,7 @@
             "description": "`day` (the default), `project`, `account`, `model` or `ticket`.",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/CostGroupByDto"
             }
           },
           {
@@ -1958,7 +1958,7 @@
           {
             "name": "ticketKey",
             "in": "query",
-            "description": "Count the runs of this ticket only; without `from` and `to` its whole history.",
+            "description": "Runs of this ticket only (no question keys); without `from` and `to` its whole history.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18683,7 +18683,7 @@
           "runsWithoutCost": {
             "type": "integer",
             "format": "int32",
-            "description": "Runs that report no cost: still running, or ended without a result.",
+            "description": "Runs, or in a model group model entries, that report no cost.",
             "minimum": 0
           }
         }

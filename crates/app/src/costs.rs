@@ -28,13 +28,13 @@ pub struct CostsQuery {
     pub project: Option<ProjectKey>,
     /// Runs of this ticket only.
     pub ticket: Option<TicketKey>,
-    /// Most rows to return; the newest are left out beyond it.
+    /// Most rows to return; which are left out beyond it is not set.
     pub limit: u32,
 }
 
 #[async_trait]
 pub trait CostsRepository: Send + Sync {
-    /// Runs Claude ran, of every kind, oldest first, with `offset_minutes` left 0.
+    /// Runs Claude ran, of every kind, in no set order, with `offset_minutes` left 0.
     async fn runs(&self, query: &CostsQuery) -> Result<Vec<CostRun>, AppError>;
 }
 
