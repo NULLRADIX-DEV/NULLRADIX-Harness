@@ -11,6 +11,7 @@ mod claude_theme;
 mod code_map;
 mod code_view;
 mod comments;
+mod costs;
 mod customizations;
 mod dependency_graph;
 mod dispatch_accounts;
@@ -46,6 +47,7 @@ pub mod swap;
 pub mod testing;
 mod theme_catalog;
 mod themes;
+mod ticket_templates;
 mod tickets;
 mod worktrees;
 

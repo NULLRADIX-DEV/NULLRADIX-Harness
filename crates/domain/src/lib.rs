@@ -12,6 +12,7 @@ mod code_paths;
 mod code_resolve;
 mod code_view;
 mod comment;
+mod costs;
 mod css_check;
 mod customization;
 mod cycles;
@@ -22,6 +23,7 @@ mod dispatch_pass;
 mod dispatch_run;
 mod dispatch_stats;
 mod dispatcher_config;
+pub mod doc;
 mod favorite;
 mod hook;
 mod id;
@@ -54,6 +56,8 @@ mod theme_risk;
 mod theme_settings;
 mod theme_signature;
 mod ticket;
+pub mod ticket_draft;
+mod ticket_template;
 mod ticket_transitions;
 mod ticket_values;
 mod timestamp;
@@ -106,6 +110,10 @@ pub use code_view::{
     ModuleLinks, ModulesQuery, OutlineSymbol, SymbolLookup, normalize_path,
 };
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
+pub use costs::{
+    COST_NONE_KEY, COST_TICKETS_MAX, COST_UNKNOWN_MODEL, CostGroup, CostGroupBy, CostReport,
+    CostRun, CostTotals, CostsError, history_first_day, report as cost_report, wants_history,
+};
 pub use customization::{
     Base, BaseState, ExtensionPoint, Finding, FrontMatter, OVERLAY_CONTENT_MAX, OVERLAY_NAME_MAX,
     Overlay, OverlayError, OverlayKind, OverlayName, OverlayRecord, OverlayState, base_state,
@@ -154,6 +162,10 @@ pub use dispatcher_config::{
     default_template, effort_problem, is_auto, missing_parts, model_problem, placeholder_names,
     placeholders, render_prompt, render_template, required_parts, size_problem,
     unknown_placeholders,
+};
+pub use doc::{
+    DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,
+    DocRangeError, DocSection, DocSource,
 };
 pub use favorite::{
     FAVORITE_NOTE_MAX, Favorite, FavoriteRecord, Resumption, favorite_note, resume_command,
@@ -278,6 +290,10 @@ pub use ticket::{
     TargetBranch, Ticket, TicketDraft, TicketRecord, TicketTitle, Tombstone, changes,
     check_agent_write, check_target_lock, planning_candidate, planning_claim_alive, same_label,
     strip_fence, waits_for_a_person,
+};
+pub use ticket_template::{
+    TEMPLATE_ACCEPTANCE_MAX, TEMPLATE_DESCRIPTION_MAX, TEMPLATE_LABELS_MAX, TEMPLATE_NAME_MAX,
+    TEMPLATES_MAX, TicketTemplate, TicketTemplateDraft, TicketTemplates,
 };
 pub use ticket_transitions::{
     AcceptError, BoardMoveError, ClaimError, PlanChange, PlanningClaimed,

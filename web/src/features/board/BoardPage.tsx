@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
-import { cardsQuery } from '../tickets/queries';
+import { useBoardCards } from '../tickets/pendingDeletes';
+import { usePendingDeleteKeys } from '../tickets/pendingStore';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
@@ -109,7 +110,10 @@ export function BoardPage() {
   const [graphing, setGraphing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
-  const openKey = searchParams.get(TICKET_PARAM);
+  // a ticket waiting to be deleted has no panel, however the address came to name it
+  const hidden = usePendingDeleteKeys();
+  const requested = searchParams.get(TICKET_PARAM);
+  const openKey = requested !== null && hidden.has(requested) ? null : requested;
   const filter = useMemo(() => readFilter(searchParams), [searchParams]);
   const setFilter = useCallback(
     (next: BoardFilter) => {
@@ -117,7 +121,7 @@ export function BoardPage() {
     },
     [setSearchParams],
   );
-  const cards = useQuery({ ...cardsQuery(board?.id ?? ''), enabled: board !== undefined });
+  const cards = useBoardCards(board?.id ?? '', board !== undefined);
   const visible = useMemo(
     () => (cards.data ? filterCards(cards.data, filter) : undefined),
     [cards.data, filter],
@@ -168,8 +172,16 @@ export function BoardPage() {
     setDialog(null);
     setNoting(false);
     setGraphing(false);
-    if (openKey !== null) closeTicket();
-    setFilter(NO_FILTER);
+    // one change of the address: two would both start from the old one, and the last would win
+    setSearchParams(
+      (prev) => {
+        const next = writeFilter(prev, NO_FILTER);
+        next.delete(TICKET_PARAM);
+        next.delete(COMMENT_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
   });
   useEffect(() => {
     const before = shownBoard.current;
@@ -202,13 +214,16 @@ export function BoardPage() {
     });
   }
 
-  function closeTicket() {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete(TICKET_PARAM);
-      next.delete(COMMENT_PARAM);
-      return next;
-    });
+  function closeTicket(replace = false) {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(TICKET_PARAM);
+        next.delete(COMMENT_PARAM);
+        return next;
+      },
+      { replace },
+    );
   }
 
   function choose(id: string) {
@@ -402,7 +417,12 @@ export function BoardPage() {
           ticketKey={openKey}
           commentId={searchParams.get(COMMENT_PARAM)}
           neighbours={neighbours}
-          onClose={closeTicket}
+          onClose={() => {
+            closeTicket();
+          }}
+          onRemoved={() => {
+            closeTicket(true);
+          }}
           onOpen={openTicket}
         />
       )}

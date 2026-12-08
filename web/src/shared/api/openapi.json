@@ -1901,6 +1901,112 @@
         }
       }
     },
+    "/api/v1/costs": {
+      "get": {
+        "tags": [
+          "costs"
+        ],
+        "operationId": "get_costs",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "First day as `YYYY-MM-DD`; the first day of the month of `to` when left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupBy",
+            "in": "query",
+            "description": "`day` (the default), `project`, `account`, `model` or `ticket`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CostGroupByDto"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "Count the runs of this project only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "query",
+            "description": "Count the runs on this account only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "ticketKey",
+            "in": "query",
+            "description": "Runs of this ticket only (no question keys); without `from` and `to` its whole history.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown project, account or ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad range, grouping or ticket key, or too many runs in the range",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/customizations": {
       "get": {
         "tags": [
@@ -8435,6 +8541,228 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/ticket-templates": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "ticket_templates",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The saved templates, or the built-in ones: version 0 until the first save, the version of the restore after one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTemplatesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "put_ticket_templates",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutTicketTemplates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The new state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketTemplatesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`: something else is saved now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ticket-templates-invalid` with the field problems `items`, `items[i].name`, `.description`, `.acceptance` and `.labels`; `version-invalid` for a negative version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "delete_ticket_templates",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "The saved version to remove, from 1.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The built-in templates show again; the version still rises"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`, also when nothing was ever saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`query-invalid` without a version; `version-invalid` for one below 1",
             "content": {
               "application/json": {
                 "schema": {
@@ -18463,6 +18791,125 @@
           }
         }
       },
+      "CostGroupByDto": {
+        "type": "string",
+        "enum": [
+          "day",
+          "project",
+          "account",
+          "model",
+          "ticket"
+        ]
+      },
+      "CostGroupDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CostTotalsDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "label"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "A day, project key, account id, model or ticket key; `none` for runs without one."
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CostReportDto": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "groupBy",
+          "total",
+          "items",
+          "more"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "First day, `YYYY-MM-DD`."
+          },
+          "groupBy": {
+            "$ref": "#/components/schemas/CostGroupByDto"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostGroupDto"
+            },
+            "description": "Days oldest first; every other grouping dearest first."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Ticket groups were cut at 200; the total still covers them."
+          },
+          "to": {
+            "type": "string",
+            "description": "Last day, `YYYY-MM-DD`."
+          },
+          "total": {
+            "$ref": "#/components/schemas/CostTotalsDto",
+            "description": "Over every run counted; a run split over models counts once here."
+          }
+        }
+      },
+      "CostTotalsDto": {
+        "type": "object",
+        "description": "Dollars and tokens of a set of runs.",
+        "required": [
+          "runs",
+          "costUsd",
+          "inputTokens",
+          "outputTokens",
+          "cacheReadTokens",
+          "cacheWriteTokens",
+          "runsWithoutCost"
+        ],
+        "properties": {
+          "cacheReadTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "costUsd": {
+            "type": "number",
+            "format": "double",
+            "description": "Claude's own price for the runs; for a Pro or Max login that is no billed money."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "outputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "runsWithoutCost": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Runs, or in a model group model entries, that report no cost.",
+            "minimum": 0
+          }
+        }
+      },
       "CreateAccount": {
         "type": "object",
         "required": [
@@ -23525,6 +23972,28 @@
         },
         "additionalProperties": false
       },
+      "PutTicketTemplates": {
+        "type": "object",
+        "description": "Replaces the whole list.",
+        "required": [
+          "version",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketTemplateDto"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version read last; 0 only while nothing was ever saved."
+          }
+        },
+        "additionalProperties": false
+      },
       "QuestionCommentDto": {
         "type": "object",
         "required": [
@@ -27460,6 +27929,70 @@
           "done",
           "not-needed"
         ]
+      },
+      "TicketTemplateDto": {
+        "type": "object",
+        "description": "One template; the ticket takes its texts, labels and priority when it is started from it.",
+        "required": [
+          "name",
+          "description",
+          "acceptance",
+          "labels"
+        ],
+        "properties": {
+          "acceptance": {
+            "type": "string",
+            "description": "At most 4000 characters."
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown, at most 8000 characters."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "At most 20, written as ticket labels are."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 60 characters; unique in the project ignoring case."
+          },
+          "priority": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PriorityDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TicketTemplatesDto": {
+        "type": "object",
+        "description": "The templates of a project in order.",
+        "required": [
+          "items",
+          "version"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketTemplateDto"
+            },
+            "description": "At most 20; none when the project saved an empty list."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 until the first save; a restore of the built-ins raises it like a save does."
+          }
+        }
       },
       "TimeWindowDto": {
         "type": "object",

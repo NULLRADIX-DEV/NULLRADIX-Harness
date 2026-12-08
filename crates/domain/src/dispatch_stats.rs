@@ -111,11 +111,38 @@ impl StatsRange {
         today: i64,
         config_day: Option<i64>,
     ) -> Result<Self, StatsError> {
+        Self::resolve_with(from, to, today, config_day, |last| {
+            last - (STATS_DEFAULT_DAYS - 1)
+        })
+    }
+
+    /// Days from `from` to `to`; `from` falls back to the first day of the month of `to`.
+    pub fn resolve_month(
+        from: Option<&str>,
+        to: Option<&str>,
+        today: i64,
+    ) -> Result<Self, StatsError> {
+        if wants_config(from) {
+            return Err(StatsError::BadDay("from"));
+        }
+        Self::resolve_with(from, to, today, None, |last| {
+            let (year, month, _) = civil_date(last);
+            days_from_civil(year, month, 1)
+        })
+    }
+
+    fn resolve_with(
+        from: Option<&str>,
+        to: Option<&str>,
+        today: i64,
+        config_day: Option<i64>,
+        default_first: impl FnOnce(i64) -> i64,
+    ) -> Result<Self, StatsError> {
         let last = match filled(to) {
             Some(text) => parse_day(text, "to")?,
             None => today,
         };
-        let fallback = last - (STATS_DEFAULT_DAYS - 1);
+        let fallback = default_first(last);
         let earliest = last - (STATS_MAX_DAYS - 1);
         let first = match (config_day, filled(from)) {
             (Some(changed), _) => changed.max(earliest),

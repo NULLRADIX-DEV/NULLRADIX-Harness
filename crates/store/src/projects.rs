@@ -6,7 +6,7 @@ use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::error::{database, foreign_key_violation, missed_guard, unique_violation};
-use crate::{Store, StoreError, change_feed};
+use crate::{Store, StoreError, change_feed, ticket_templates};
 
 struct Row {
     id: Uuid,
@@ -175,6 +175,11 @@ impl ProjectRepository for Store {
         if deleted.rows_affected() == 0 {
             return Err(missed(&mut tx, id).await);
         }
+        let templates = ticket_templates::key_of(uuid);
+        sqlx::query!("DELETE FROM settings WHERE key = ?", templates)
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
         let change =
             change_feed::record(&mut tx, Entity::Project, uuid, ChangeOp::Delete, at).await?;
         tx.commit().await.map_err(database)?;

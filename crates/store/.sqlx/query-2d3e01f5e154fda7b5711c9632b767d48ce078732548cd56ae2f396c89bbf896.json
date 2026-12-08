@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE settings SET value = ?, version = version + 1, updated_at = ?\n                     WHERE key = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "2d3e01f5e154fda7b5711c9632b767d48ce078732548cd56ae2f396c89bbf896"
+}
