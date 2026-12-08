@@ -128,8 +128,8 @@ pub const PLANNING_ONLY_DENIED_TOOLS: [&str; 14] = [
     "Bash(nullradix plan next:*)",
 ];
 
-/// Denied in a draft run: it only answers, nothing may run, change or fetch.
-pub const DRAFT_DENIED_TOOLS: [&str; 8] = [
+/// Denied in a draft run on top of `--tools ""`, as a second layer.
+pub const DRAFT_DENIED_TOOLS: [&str; 10] = [
     "Bash",
     "Edit",
     "Write",
@@ -138,6 +138,8 @@ pub const DRAFT_DENIED_TOOLS: [&str; 8] = [
     "WebFetch",
     "WebSearch",
     "Task",
+    "Agent",
+    "PowerShell",
 ];
 
 /// A draft run answers in one turn; this is only a ceiling.
@@ -371,11 +373,14 @@ pub fn build(input: &InvocationInput<'_>) -> Invocation {
     }
 }
 
-/// The call of a draft run: one turn, no tools, answered in the output.
+/// The call of a draft run: one turn, no built-in tool, no MCP server, answered in the output.
 #[must_use]
 pub fn draft(input: &DraftInvocationInput<'_>) -> Invocation {
     let mut args = leading_args(input.claude, input.profile, 1);
     args.extend([
+        String::from("--tools"),
+        String::new(),
+        String::from("--strict-mcp-config"),
         String::from("--permission-mode"),
         RESTRICTED_PERMISSION_MODE.to_owned(),
         String::from("--disallowedTools"),
@@ -837,6 +842,9 @@ mod tests {
             "opus",
             "--effort",
             "high",
+            "--tools",
+            "",
+            "--strict-mcp-config",
             "--permission-mode",
             "default",
             "--disallowedTools",
@@ -848,12 +856,37 @@ mod tests {
             "WebFetch",
             "WebSearch",
             "Task",
+            "Agent",
+            "PowerShell",
         ]
         .map(String::from)
         .into();
         expected.extend(memory_denied_tools("nullradix", RunKind::Plan));
         assert_eq!(call.args, expected);
         assert_eq!(call.timeout, Duration::from_mins(5));
+    }
+
+    #[test]
+    fn a_draft_run_has_no_built_in_tool_and_no_mcp_server() {
+        let config = config();
+        let profile = config.profile("medium").unwrap();
+        let args = draft_call(&config, profile, None).args;
+        let tools = args.iter().position(|arg| arg == "--tools").unwrap();
+        assert_eq!(args[tools + 1], "", "{args:?}");
+        assert_eq!(args.iter().filter(|arg| *arg == "--tools").count(), 1);
+        assert!(
+            args.contains(&String::from("--strict-mcp-config")),
+            "{args:?}"
+        );
+        assert!(!args.contains(&String::from("--mcp-config")), "{args:?}");
+        let denied = args
+            .iter()
+            .position(|arg| arg == "--disallowedTools")
+            .unwrap();
+        assert!(tools < denied, "{args:?}");
+        for tool in ["Agent", "PowerShell", "Task", "Bash"] {
+            assert!(args[denied..].contains(&String::from(tool)), "{tool}");
+        }
     }
 
     #[test]

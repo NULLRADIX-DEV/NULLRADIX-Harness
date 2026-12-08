@@ -1,7 +1,7 @@
 //! Reads the answer of a draft run: the JSON array of tickets, typed field by field.
 
 use nullradix_domain::ticket_draft::{
-    DRAFT_ANSWER_MAX, DraftError, DraftFields, DraftSet, assemble, read_draft,
+    DRAFT_ANSWER_MAX, DRAFTS_MAX, DraftError, DraftFields, DraftSet, assemble, read_draft,
 };
 use serde_json::{Map, Value};
 
@@ -11,8 +11,10 @@ pub fn parse_answer(answer: &str) -> Result<DraftSet, DraftError> {
         return Err(DraftError::AnswerTooLarge);
     }
     let items = answer_items(answer)?;
+    // the items beyond the cap are counted, not read
     let read = items
         .iter()
+        .take(DRAFTS_MAX)
         .map(|item| fields(item).and_then(|fields| read_draft(&fields)))
         .collect();
     Ok(assemble(read, items.len()))
@@ -44,7 +46,7 @@ fn text<'a>(item: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>,
     match item.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
-        Some(_) => Err(format!("{name} is not text")),
+        Some(_) => Err(format!("the {name} is not text")),
     }
 }
 
@@ -56,22 +58,28 @@ fn texts<'a>(item: &'a Map<String, Value>, name: &str) -> Result<Vec<&'a str>, S
             .map(|value| {
                 value
                     .as_str()
-                    .ok_or_else(|| format!("{name} is not a list of texts"))
+                    .ok_or_else(|| format!("the {name} are not a list of texts"))
             })
             .collect(),
-        Some(_) => Err(format!("{name} is not a list of texts")),
+        Some(_) => Err(format!("the {name} are not a list of texts")),
     }
 }
 
-/// An entry that is no whole number from 0 is none.
+/// A number that is no whole number from 0 is none; an entry that is no number drops the item.
 fn positions(item: &Map<String, Value>) -> Result<Vec<Option<usize>>, String> {
+    const WRONG: &str = "the dependencies are not a list of numbers";
     match item.get("dependsOn") {
         None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(values)) => Ok(values
+        Some(Value::Array(values)) => values
             .iter()
-            .map(|value| value.as_u64().and_then(|index| usize::try_from(index).ok()))
-            .collect()),
-        Some(_) => Err(String::from("dependsOn is not a list")),
+            .map(|value| match value {
+                Value::Number(number) => Ok(number
+                    .as_u64()
+                    .and_then(|index| usize::try_from(index).ok())),
+                _ => Err(String::from(WRONG)),
+            })
+            .collect(),
+        Some(_) => Err(String::from(WRONG)),
     }
 }
 
@@ -216,21 +224,27 @@ mod tests {
             with(item("G"), "labels", json!([true])),
             with(item("H"), "dependsOn", json!("0")),
             json!("not an object"),
+            with(item("J"), "dependsOn", json!(["0"])),
+            with(item("K"), "dependsOn", json!([null])),
+            with(item("L"), "dependsOn", json!([0, true])),
             item("kept"),
         ]);
         assert_eq!(titles(&set), ["kept"]);
         assert_eq!(
             reasons(&set),
             [
-                (0, "title is not text"),
-                (1, "description is not text"),
-                (2, "acceptance is not text"),
-                (3, "steps is not a list of texts"),
-                (4, "steps is not a list of texts"),
-                (5, "labels is not a list of texts"),
-                (6, "labels is not a list of texts"),
-                (7, "dependsOn is not a list"),
+                (0, "the title is not text"),
+                (1, "the description is not text"),
+                (2, "the acceptance is not text"),
+                (3, "the steps are not a list of texts"),
+                (4, "the steps are not a list of texts"),
+                (5, "the labels are not a list of texts"),
+                (6, "the labels are not a list of texts"),
+                (7, "the dependencies are not a list of numbers"),
                 (8, "the item is not an object"),
+                (9, "the dependencies are not a list of numbers"),
+                (10, "the dependencies are not a list of numbers"),
+                (11, "the dependencies are not a list of numbers"),
             ]
         );
     }
@@ -254,18 +268,52 @@ mod tests {
     }
 
     #[test]
-    fn entries_that_are_no_position_count_as_unknown_dependencies() {
+    fn numbers_that_are_no_position_count_as_unknown_dependencies() {
         let set = parse(&[
             item("A"),
-            with(item("B"), "dependsOn", json!([0, -1, 0.5, "0", null, 99])),
+            with(item("B"), "dependsOn", json!([0, -1, 0.5, 99])),
         ]);
         assert_eq!(set.drafts[1].depends_on, [0]);
         assert_eq!(
             reasons(&set),
             [(
                 1,
-                "dependencies on a ticket that does not exist left out: 5"
+                "dependencies on a ticket left out or not in the answer: 3"
             )]
         );
+    }
+
+    #[test]
+    fn an_item_beyond_the_cap_is_not_read() {
+        let mut items: Vec<Value> = (1..=15).map(|n| item(&format!("T{n}"))).collect();
+        items.push(with(item("T16"), "title", json!(5)));
+        let set = parse(&items);
+        assert_eq!(set.drafts.len(), DRAFTS_MAX);
+        assert_eq!(
+            reasons(&set),
+            [(15, "ticket #16 left out, at most 15 are kept")]
+        );
+    }
+
+    #[test]
+    fn deep_nesting_is_refused_without_overflowing_the_stack() {
+        let depth = 100_000;
+        let answer = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert!(answer.len() < DRAFT_ANSWER_MAX);
+        assert_eq!(parse_answer(&answer), Err(DraftError::AnswerNotArray));
+        let inside = format!(
+            r#"[{{"title":"A","description":{}{}}}]"#,
+            "[".repeat(depth),
+            "]".repeat(depth)
+        );
+        assert_eq!(parse_answer(&inside), Err(DraftError::AnswerNotArray));
+    }
+
+    #[test]
+    fn the_last_of_two_equal_keys_wins() {
+        let set = parse_answer(r#"[{"title":"First","title":"Second"}]"#).unwrap();
+        assert_eq!(titles(&set), ["Second"]);
+        let set = parse_answer(r#"[{"title":"A","title":null}]"#).unwrap();
+        assert_eq!(reasons(&set), [(0, "the title is missing")]);
     }
 }

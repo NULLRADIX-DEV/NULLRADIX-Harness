@@ -4,7 +4,9 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 use crate::cycles::{Link, break_cycles};
-use crate::{STEP_MAX, TITLE_MAX, TextError, normalize_labels, required_text, utf16_len};
+use crate::{
+    LABEL_MAX, STEP_MAX, TITLE_MAX, TextError, normalize_labels, required_text, utf16_len,
+};
 
 /// Drafts kept from one answer.
 pub const DRAFTS_MAX: usize = 15;
@@ -24,7 +26,7 @@ pub enum DraftError {
     AnswerNotArray,
     #[error("the dependencies of the drafts run in a circle")]
     Cycle,
-    #[error("draft {draft} depends on draft {depends_on}, which does not exist")]
+    #[error("draft {} depends on draft {}, which does not exist", .draft + 1, .depends_on + 1)]
     UnknownDependency { draft: usize, depends_on: usize },
 }
 
@@ -42,7 +44,7 @@ pub struct TicketDraft {
 /// Something left out of an answer; numbers in the reason count from 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DroppedDraft {
-    /// 0-based; the position in the answer for a left-out item, else the position of the draft.
+    /// 0-based position in the answer, also for a note on a kept draft.
     pub index: usize,
     pub reason: String,
 }
@@ -117,7 +119,7 @@ pub fn read_draft(fields: &DraftFields<'_>) -> Result<ReadDraft, String> {
     let notes = [
         count_note(&format!("steps over {STEP_MAX} characters"), long_steps),
         count_note(&format!("steps beyond {DRAFT_STEPS_MAX}"), extra_steps),
-        count_note("labels that are too long", bad_labels),
+        count_note(&format!("labels over {LABEL_MAX} characters"), bad_labels),
     ]
     .into_iter()
     .flatten()
@@ -143,17 +145,18 @@ pub fn assemble(items: Vec<Result<ReadDraft, String>>, total: usize) -> DraftSet
     let mut drafts = Vec::new();
     let mut dependencies = Vec::new();
     let mut dropped = Vec::new();
-    // the draft each answer position became
+    // the draft each answer position became, and the answer position of each draft
     let mut positions: Vec<Option<usize>> = vec![None; kept];
+    let mut origins = Vec::new();
     for (index, item) in items.into_iter().take(kept).enumerate() {
         match item {
             Ok(read) => {
-                let at = drafts.len();
-                positions[index] = Some(at);
+                positions[index] = Some(drafts.len());
+                origins.push(index);
                 dropped.extend(
                     read.notes
                         .into_iter()
-                        .map(|reason| DroppedDraft { index: at, reason }),
+                        .map(|reason| DroppedDraft { index, reason }),
                 );
                 drafts.push(read.draft);
                 dependencies.push(read.depends_on);
@@ -167,8 +170,14 @@ pub fn assemble(items: Vec<Result<ReadDraft, String>>, total: usize) -> DraftSet
             reason: overflow_reason(kept, total),
         });
     }
-    link(&mut drafts, &dependencies, &positions, &mut dropped);
-    close_cycles(&mut drafts, &mut dropped);
+    link(
+        &mut drafts,
+        &dependencies,
+        &positions,
+        &origins,
+        &mut dropped,
+    );
+    close_cycles(&mut drafts, &origins, &mut dropped);
     DraftSet { drafts, dropped }
 }
 
@@ -280,6 +289,7 @@ fn link(
     drafts: &mut [TicketDraft],
     dependencies: &[Vec<Option<usize>>],
     positions: &[Option<usize>],
+    origins: &[usize],
     dropped: &mut Vec<DroppedDraft>,
 ) {
     for (at, (draft, entries)) in drafts.iter_mut().zip(dependencies).enumerate() {
@@ -295,16 +305,16 @@ fn link(
             }
         }
         let notes = [
-            count_note("dependencies on a ticket that does not exist", unknown),
+            (unknown > 0).then(|| {
+                format!("dependencies on a ticket left out or not in the answer: {unknown}")
+            }),
             count_note("dependencies on the ticket itself", itself),
             count_note("repeated dependencies", repeated),
         ];
-        dropped.extend(
-            notes
-                .into_iter()
-                .flatten()
-                .map(|reason| DroppedDraft { index: at, reason }),
-        );
+        dropped.extend(notes.into_iter().flatten().map(|reason| DroppedDraft {
+            index: origins[at],
+            reason,
+        }));
     }
 }
 
@@ -327,7 +337,7 @@ impl Link for Edge {
 }
 
 /// Removes the dependencies that close a cycle and says which.
-fn close_cycles(drafts: &mut [TicketDraft], dropped: &mut Vec<DroppedDraft>) {
+fn close_cycles(drafts: &mut [TicketDraft], origins: &[usize], dropped: &mut Vec<DroppedDraft>) {
     let nodes: Vec<usize> = (0..drafts.len()).collect();
     let edges = drafts
         .iter()
@@ -343,8 +353,8 @@ fn close_cycles(drafts: &mut [TicketDraft], dropped: &mut Vec<DroppedDraft>) {
     for edge in cut {
         drafts[edge.from].depends_on.retain(|to| *to != edge.to);
         dropped.push(DroppedDraft {
-            index: edge.from,
-            reason: format!("dependency on #{} closed a cycle", edge.to + 1),
+            index: origins[edge.from],
+            reason: format!("dependency on #{} closed a cycle", origins[edge.to] + 1),
         });
     }
 }
@@ -526,7 +536,10 @@ mod tests {
             ..fields("A")
         }]);
         assert_eq!(set.drafts[0].labels, ["Backend", "api", "ui", &at_cap]);
-        assert_eq!(reasons(&set), [(0, "labels that are too long left out: 1")]);
+        assert_eq!(
+            reasons(&set),
+            [(0, "labels over 100 characters left out: 1")]
+        );
     }
 
     #[test]
@@ -563,6 +576,51 @@ mod tests {
     }
 
     #[test]
+    fn every_entry_is_reported_at_its_position_in_the_answer() {
+        let texts: Vec<String> = (1..=DRAFT_STEPS_MAX + 1).map(|n| format!("S{n}")).collect();
+        let set = set(&[
+            DraftFields::default(),
+            DraftFields {
+                steps: texts.iter().map(String::as_str).collect(),
+                ..fields("B")
+            },
+        ]);
+        assert_eq!(titles(&set), ["B"]);
+        assert_eq!(
+            reasons(&set),
+            [
+                (0, "the title is missing"),
+                (1, "steps beyond 30 left out: 1")
+            ]
+        );
+    }
+
+    #[test]
+    fn dependency_notes_use_the_answer_position_after_a_dropped_item() {
+        let set = set(&[
+            DraftFields::default(),
+            fields("B"),
+            DraftFields {
+                depends_on: vec![Some(2), Some(0), Some(1), Some(1)],
+                ..fields("C")
+            },
+        ]);
+        assert_eq!(set.drafts[1].depends_on, [0]);
+        assert_eq!(
+            reasons(&set),
+            [
+                (0, "the title is missing"),
+                (
+                    2,
+                    "dependencies on a ticket left out or not in the answer: 1"
+                ),
+                (2, "dependencies on the ticket itself left out: 1"),
+                (2, "repeated dependencies left out: 1"),
+            ]
+        );
+    }
+
+    #[test]
     fn dependencies_follow_their_tickets_when_an_item_is_dropped() {
         let set = set(&[
             fields("A"),
@@ -581,8 +639,8 @@ mod tests {
             [
                 (0, "the title is missing"),
                 (
-                    1,
-                    "dependencies on a ticket that does not exist left out: 1"
+                    2,
+                    "dependencies on a ticket left out or not in the answer: 1"
                 ),
             ]
         );
@@ -603,7 +661,7 @@ mod tests {
             [
                 (
                     1,
-                    "dependencies on a ticket that does not exist left out: 3"
+                    "dependencies on a ticket left out or not in the answer: 3"
                 ),
                 (1, "dependencies on the ticket itself left out: 1"),
                 (1, "repeated dependencies left out: 2"),
@@ -620,7 +678,7 @@ mod tests {
         assert_eq!(set.drafts[0].depends_on, Vec::<usize>::new());
         assert!(reasons(&set).contains(&(
             0,
-            "dependencies on a ticket that does not exist left out: 1"
+            "dependencies on a ticket left out or not in the answer: 1"
         )));
     }
 
@@ -634,17 +692,35 @@ mod tests {
     }
 
     #[test]
+    fn a_cycle_is_reported_at_answer_positions_after_a_dropped_item() {
+        let set = set(&[
+            DraftFields::default(),
+            depending("A", &[2]),
+            depending("B", &[1]),
+        ]);
+        assert_eq!(set.drafts[0].depends_on, [1]);
+        assert_eq!(set.drafts[1].depends_on, Vec::<usize>::new());
+        assert_eq!(
+            reasons(&set),
+            [
+                (0, "the title is missing"),
+                (2, "dependency on #2 closed a cycle")
+            ]
+        );
+    }
+
+    #[test]
     fn a_three_cycle_loses_one_edge_and_keeps_the_others() {
         let set = set(&[
             depending("A", &[1]),
             depending("B", &[2]),
             depending("C", &[0]),
         ]);
-        let kept: usize = set.drafts.iter().map(|draft| draft.depends_on.len()).sum();
-        assert_eq!(kept, 2);
-        assert_eq!(set.dropped.len(), 1);
-        assert!(set.dropped[0].reason.ends_with("closed a cycle"));
-        assert_eq!(creation_order(&set.drafts).unwrap().len(), 3);
+        assert_eq!(set.drafts[0].depends_on, [1]);
+        assert_eq!(set.drafts[1].depends_on, [2]);
+        assert_eq!(set.drafts[2].depends_on, Vec::<usize>::new());
+        assert_eq!(reasons(&set), [(2, "dependency on #1 closed a cycle")]);
+        assert_eq!(creation_order(&set.drafts), Ok(vec![2, 1, 0]));
     }
 
     #[test]
@@ -681,12 +757,17 @@ mod tests {
             Err(DraftError::Cycle)
         );
         assert_eq!(creation_order(&[draft(&[0])]), Err(DraftError::Cycle));
+        let missing = creation_order(&[draft(&[]), draft(&[2])]);
         assert_eq!(
-            creation_order(&[draft(&[]), draft(&[2])]),
+            missing,
             Err(DraftError::UnknownDependency {
                 draft: 1,
                 depends_on: 2
             })
+        );
+        assert_eq!(
+            missing.unwrap_err().to_string(),
+            "draft 2 depends on draft 3, which does not exist"
         );
     }
 }
