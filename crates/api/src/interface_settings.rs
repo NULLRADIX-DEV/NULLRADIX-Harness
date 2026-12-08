@@ -627,15 +627,29 @@ mod tests {
     #[tokio::test]
     async fn the_setup_fields_enter_the_change_feed_as_a_setting() {
         let api = test_api().await;
+        let settings = |api: &TestApi| {
+            let feed = api.changes.clone();
+            async move {
+                feed.changes_since(0, 1000)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter(|change| change.entity == Entity::Setting)
+                    .filter(|change| change.entity_id == INTERFACE_FEED_ID)
+                    .count()
+            }
+        };
+        // the first save records a change whatever it holds, so it is the baseline
+        patch(&api, &json!({ "density": "compact" })).await;
+        let base = settings(&api).await;
         patch(&api, &json!({ "setupDismissed": true })).await;
-        let feed = api.changes.changes_since(0, 1000).await.unwrap();
-        assert_eq!(
-            feed.iter()
-                .filter(|change| change.entity == Entity::Setting
-                    && change.entity_id == INTERFACE_FEED_ID)
-                .count(),
-            1
-        );
+        assert_eq!(settings(&api).await, base + 1);
+        patch(&api, &json!({ "setupSkipped": ["theme"] })).await;
+        assert_eq!(settings(&api).await, base + 2);
+        patch(&api, &json!({ "setupSkipped": ["theme"] })).await;
+        assert_eq!(settings(&api).await, base + 2, "nothing changed");
+        patch(&api, &json!({ "pluginPromptDismissed": true })).await;
+        assert_eq!(settings(&api).await, base + 3);
     }
 
     #[tokio::test]

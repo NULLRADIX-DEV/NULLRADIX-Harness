@@ -11,7 +11,7 @@ use crate::{Board, Column, Id};
 pub const FOLDED_COLUMNS_MAX: usize = 8;
 
 /// Most steps of the first start guide a person can skip; the guide has five.
-pub const SETUP_SKIPPED_MAX: usize = 5;
+const SETUP_SKIPPED_MAX: usize = 5;
 
 /// Most days a done card stays before it is archived; 0 never archives.
 pub const DONE_ARCHIVE_DAYS_MAX: u32 = 365;
@@ -151,7 +151,7 @@ pub fn folded_fit(columns: &[Column]) -> bool {
 }
 
 /// The steps for the ids sent: each id known, each step once, at most [`SETUP_SKIPPED_MAX`].
-pub fn parse_setup_skipped(ids: &[String]) -> Result<Vec<SetupStep>, FieldError> {
+pub(crate) fn parse_setup_skipped(ids: &[String]) -> Result<Vec<SetupStep>, FieldError> {
     let refuse = |message: String| FieldError::new("setupSkipped", message);
     if ids.len() > SETUP_SKIPPED_MAX {
         return Err(refuse(format!(
