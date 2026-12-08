@@ -15,8 +15,11 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": false,
         "railHover": "liquid",
-        "saved": false
+        "saved": false,
+        "setupDismissed": false,
+        "setupSkipped": []
       },
       "status": 200
     }
@@ -38,8 +41,11 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": false,
         "railHover": "liquid",
-        "saved": false
+        "saved": false,
+        "setupDismissed": false,
+        "setupSkipped": []
       },
       "status": 200
     }
@@ -147,8 +153,11 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": false,
         "railHover": "liquid",
-        "saved": true
+        "saved": true,
+        "setupDismissed": false,
+        "setupSkipped": []
       },
       "status": 200
     }
@@ -182,8 +191,11 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": false,
         "railHover": "liquid",
-        "saved": true
+        "saved": true,
+        "setupDismissed": false,
+        "setupSkipped": []
       },
       "status": 200
     }
@@ -209,8 +221,201 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": false,
         "railHover": "liquid",
-        "saved": true
+        "saved": true,
+        "setupDismissed": false,
+        "setupSkipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the first start guide state is saved",
+    "request": {
+      "body": {
+        "pluginPromptDismissed": true,
+        "setupDismissed": true,
+        "setupSkipped": [
+          "theme",
+          "board"
+        ]
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "compact",
+        "doneArchiveDays": 14,
+        "doneGrouping": "time",
+        "foldedColumns": {
+          "<ID-3>": [
+            "blocked",
+            "done"
+          ]
+        },
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "pluginPromptDismissed": true,
+        "railHover": "liquid",
+        "saved": true,
+        "setupDismissed": true,
+        "setupSkipped": [
+          "theme",
+          "board"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a repeated skipped step is refused",
+    "request": {
+      "body": {
+        "setupSkipped": [
+          "plugin",
+          "plugin"
+        ]
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the interface settings are not valid",
+        "errors": [
+          {
+            "field": "setupSkipped",
+            "message": "`plugin` is listed twice"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "six skipped steps are refused",
+    "request": {
+      "body": {
+        "setupSkipped": [
+          "account",
+          "plugin",
+          "board",
+          "repository",
+          "theme",
+          "account"
+        ]
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the interface settings are not valid",
+        "errors": [
+          {
+            "field": "setupSkipped",
+            "message": "skip at most 5 steps, each once"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown skipped step is refused",
+    "request": {
+      "body": {
+        "setupSkipped": [
+          "sideways"
+        ]
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the interface settings are not valid",
+        "errors": [
+          {
+            "field": "setupSkipped",
+            "message": "`sideways` is not a step of the guide"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a null skipped list is refused",
+    "request": {
+      "body": {
+        "setupSkipped": null
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the interface settings are not valid",
+        "errors": [
+          {
+            "field": "setupSkipped",
+            "message": "must not be null; leave the field out to keep it"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the guide state is read back",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/settings/interface"
+    },
+    "response": {
+      "json": {
+        "claudeUsage": false,
+        "density": "compact",
+        "doneArchiveDays": 14,
+        "doneGrouping": "time",
+        "foldedColumns": {
+          "<ID-3>": [
+            "blocked",
+            "done"
+          ]
+        },
+        "fontScale": "default",
+        "hideInPlanning": false,
+        "hideNotNeeded": false,
+        "pluginPromptDismissed": true,
+        "railHover": "liquid",
+        "saved": true,
+        "setupDismissed": true,
+        "setupSkipped": [
+          "theme",
+          "board"
+        ]
       },
       "status": 200
     }
@@ -309,7 +514,7 @@
     "response": {
       "json": {
         "code": "input-invalid",
-        "detail": "Failed to deserialize the JSON body into the target type: theme: unknown field `theme`, expected one of `density`, `fontScale`, `hideNotNeeded`, `hideInPlanning`, `doneGrouping`, `doneArchiveDays`, `railHover`, `claudeUsage`, `foldedColumns` at line 2 column 9",
+        "detail": "Failed to deserialize the JSON body into the target type: theme: unknown field `theme`, expected one of `density`, `fontScale`, `hideNotNeeded`, `hideInPlanning`, `doneGrouping`, `doneArchiveDays`, `railHover`, `claudeUsage`, `setupDismissed`, `setupSkipped`, `pluginPromptDismissed`, `foldedColumns` at line 2 column 9",
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:input-invalid"
@@ -385,8 +590,14 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": true,
         "railHover": "liquid",
-        "saved": true
+        "saved": true,
+        "setupDismissed": true,
+        "setupSkipped": [
+          "theme",
+          "board"
+        ]
       },
       "status": 200
     }
@@ -446,8 +657,14 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": true,
         "railHover": "liquid",
-        "saved": true
+        "saved": true,
+        "setupDismissed": true,
+        "setupSkipped": [
+          "theme",
+          "board"
+        ]
       },
       "status": 200
     }

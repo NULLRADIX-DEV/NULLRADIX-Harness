@@ -13,6 +13,7 @@ import type { ChangeRegistry } from '../live/registry';
 export type InterfaceSettings = components['schemas']['InterfaceSettingsDto'];
 export type Density = InterfaceSettings['density'];
 export type FontScale = InterfaceSettings['fontScale'];
+export type SetupStep = InterfaceSettings['setupSkipped'][number];
 export type FoldedColumn = InterfaceSettings['foldedColumns'][string][number];
 
 // The fields a patch may set; a field left out stays as it is.
@@ -22,6 +23,13 @@ export const DENSITIES = ['comfortable', 'compact'] as const satisfies readonly 
 export const FONT_SCALES = ['small', 'default', 'large'] as const satisfies readonly FontScale[];
 const DONE_GROUPINGS = ['time', 'spec'] as const;
 const RAIL_HOVERS = ['liquid', 'icons'] as const;
+export const SETUP_STEPS = [
+  'account',
+  'plugin',
+  'board',
+  'repository',
+  'theme',
+] as const satisfies readonly SetupStep[];
 const COLUMNS = [
   'backlog',
   'waiting',
@@ -42,6 +50,9 @@ export const INTERFACE_DEFAULTS: InterfaceSettings = {
   doneArchiveDays: 0,
   railHover: 'liquid',
   claudeUsage: false,
+  setupDismissed: false,
+  setupSkipped: [],
+  pluginPromptDismissed: false,
   foldedColumns: {},
   saved: false,
 };
@@ -65,6 +76,17 @@ function choice<T extends string>(raw: unknown, values: readonly T[], fallback: 
 
 function flag(raw: unknown): boolean {
   return raw === true;
+}
+
+// Known step ids, each once, in the stored order.
+function stepsOf(raw: unknown): SetupStep[] {
+  if (!Array.isArray(raw)) return [];
+  const steps: SetupStep[] = [];
+  for (const item of raw as unknown[]) {
+    const step = SETUP_STEPS.find((known) => known === item);
+    if (step !== undefined && !steps.includes(step)) steps.push(step);
+  }
+  return steps;
 }
 
 function foldedOf(raw: unknown): InterfaceSettings['foldedColumns'] {
@@ -95,6 +117,9 @@ export function normalizeSettings(raw: unknown): InterfaceSettings {
       typeof days === 'number' && Number.isInteger(days) && days >= 0 && days <= 365 ? days : 0,
     railHover: choice(map['railHover'], RAIL_HOVERS, INTERFACE_DEFAULTS.railHover),
     claudeUsage: flag(map['claudeUsage']),
+    setupDismissed: flag(map['setupDismissed']),
+    setupSkipped: stepsOf(map['setupSkipped']),
+    pluginPromptDismissed: flag(map['pluginPromptDismissed']),
     foldedColumns: foldedOf(map['foldedColumns']),
     saved: flag(map['saved']),
   };
