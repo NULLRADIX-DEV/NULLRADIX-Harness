@@ -5,6 +5,7 @@ mod auth;
 mod auto_runs;
 pub mod backups;
 mod boards;
+mod budgets;
 mod change_feed;
 mod claude_theme;
 mod code_map;

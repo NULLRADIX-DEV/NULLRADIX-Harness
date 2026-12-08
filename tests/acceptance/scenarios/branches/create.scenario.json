@@ -1,0 +1,249 @@
+{
+  "title": "A target branch is created locally in the repository of the board",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "the local runner",
+      "wait": {
+        "path": "/api/v1/runners",
+        "field": "items.0.local",
+        "equals": true
+      },
+      "save": {
+        "runner": "json.items.0.id"
+      }
+    },
+    {
+      "name": "a board without repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "release/1"
+        }
+      }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "init a repository",
+          "program": "git",
+          "args": ["init", "-q", "-b", "main", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "init": "json.id"
+      }
+    },
+    {
+      "name": "init a repository finished",
+      "wait": {
+        "path": "/api/v1/runs/{{init}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "first commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "first commit",
+          "program": "git",
+          "args": [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base"
+          ],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "commit": "json.id"
+      }
+    },
+    {
+      "name": "first commit finished",
+      "wait": {
+        "path": "/api/v1/runs/{{commit}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "repository",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/repository",
+        "body": {
+          "runnerId": "{{runner}}",
+          "path": "{{WORK}}/arches",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "create with blanks around the name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": " release/1 "
+        }
+      }
+    },
+    {
+      "name": "create the same branch again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "release/1"
+        }
+      }
+    },
+    {
+      "name": "the branch is listed",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches"
+      }
+    },
+    {
+      "name": "a name with a blank",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "a b"
+        }
+      }
+    },
+    {
+      "name": "the ticket namespace",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "ticket/x"
+        }
+      }
+    },
+    {
+      "name": "a blank name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": " "
+        }
+      }
+    },
+    {
+      "name": "a name over the limit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    {
+      "name": "no name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {}
+      }
+    },
+    {
+      "name": "the same name in another case",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "Release/1"
+        }
+      }
+    },
+    {
+      "name": "a new branch in a folder of another case",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches",
+        "body": {
+          "name": "Release/2"
+        }
+      }
+    },
+    {
+      "name": "the branch list stays as it was",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/branches"
+      }
+    },
+    {
+      "name": "a missing board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/00000000-0000-0000-0000-000000000000/branches",
+        "body": {
+          "name": "release/2"
+        }
+      }
+    },
+    {
+      "name": "a missing project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/00000000-0000-0000-0000-000000000000/boards/{{board}}/branches",
+        "body": {
+          "name": "release/2"
+        }
+      }
+    }
+  ]
+}

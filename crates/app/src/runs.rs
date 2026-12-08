@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::commits::{CommitRequest, CommitsRead};
 use crate::dispatch::stream::{ClaudeOutput, Ending, classify};
 
-use crate::repositories::Located;
+use crate::repositories::{BranchCreation, Located};
 use crate::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
 use crate::session_detail::{
     ChangeRequest, DiffRequest, FileDiff, SessionChanges, TranscriptChunk, TranscriptRead,
@@ -195,6 +195,8 @@ pub trait RunnerPort: Send + Sync {
     async fn branch_commits(&self, request: &CommitRequest) -> Result<CommitsRead, AppError>;
     /// Branches of the checkout at `root`, sorted, at most [`crate::repositories::MAX_BRANCHES`].
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError>;
+    /// Makes the local branch `name` in the checkout at `root`; never fetches, pushes or switches.
+    async fn create_branch(&self, root: &str, name: &str) -> Result<BranchCreation, AppError>;
 }
 
 /// A file a run left on its runner.

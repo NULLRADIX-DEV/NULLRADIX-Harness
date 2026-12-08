@@ -19,7 +19,7 @@ use nullradix_app::dispatch::runs::{DispatchRuns, RunFilesPort, RunSubject, Star
 use nullradix_app::dispatch::stream::{ClaudeStream, Pipe};
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::projects::ProjectService;
-use nullradix_app::repositories::Located;
+use nullradix_app::repositories::{BranchCreation, Located};
 use nullradix_app::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
 use nullradix_app::runs::{
     ClaudeReport, OutputLine, OutputStream, RunLink, RunProgress, RunReport, RunRepository,
@@ -179,6 +179,10 @@ impl RunnerPort for ScriptedRunner {
 
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {
         common::FolderRunner.branches(root).await
+    }
+
+    async fn create_branch(&self, root: &str, name: &str) -> Result<BranchCreation, AppError> {
+        common::FolderRunner.create_branch(root, name).await
     }
 }
 

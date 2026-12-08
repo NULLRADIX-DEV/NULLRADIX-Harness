@@ -328,6 +328,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_budgets"];
+        put?: never;
+        post: operations["create_budget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/budgets/{budgetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_budget"];
+        put?: never;
+        post?: never;
+        delete: operations["delete_budget"];
+        options?: never;
+        head?: never;
+        patch: operations["update_budget"];
+        trace?: never;
+    };
     "/api/v1/cards": {
         parameters: {
             query?: never;
@@ -1346,7 +1378,7 @@ export interface paths {
         };
         get: operations["board_branches"];
         put?: never;
-        post?: never;
+        post: operations["create_board_branch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3077,6 +3109,83 @@ export interface components {
         BranchList: {
             items: string[];
         };
+        BudgetDto: {
+            /** Format: uuid */
+            accountId?: string | null;
+            accountName?: string | null;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            limitTokens?: number | null;
+            /**
+             * Format: double
+             * @description Dollar limit with at most two decimals.
+             */
+            limitUsd?: number | null;
+            period: components["schemas"]["BudgetPeriodDto"];
+            /** Format: uuid */
+            projectId?: string | null;
+            projectKey?: string | null;
+            projectName?: string | null;
+            /**
+             * Format: int64
+             * @description A person lets runs start until this moment while the budget is reached.
+             */
+            releasedUntil?: number | null;
+            scope: components["schemas"]["BudgetScopeDto"];
+            standing: components["schemas"]["BudgetStandingDto"];
+            /** Format: int64 */
+            updatedAt: number;
+            /** Format: int64 */
+            version: number;
+        };
+        BudgetList: {
+            /** @description All runs first, then projects by key, then accounts by position; day before month. */
+            items: components["schemas"]["BudgetDto"][];
+        };
+        /**
+         * @description The local calendar unit a budget counts in.
+         * @enum {string}
+         */
+        BudgetPeriodDto: "day" | "month";
+        /**
+         * @description Which runs a budget counts.
+         * @enum {string}
+         */
+        BudgetScopeDto: "all" | "project" | "account";
+        /** @description Where a budget stands in the current period. */
+        BudgetStandingDto: {
+            /**
+             * Format: int32
+             * @description The larger share of the set limits, rounded down; it may pass 100.
+             */
+            percent: number;
+            /**
+             * Format: int64
+             * @description First moment after the current period, Unix milliseconds.
+             */
+            periodEndsAt: number;
+            /**
+             * Format: int64
+             * @description First moment of the current period, Unix milliseconds.
+             */
+            periodStartsAt: number;
+            /**
+             * Format: int64
+             * @description Input, output and cache write tokens of those runs.
+             */
+            spentTokens: number;
+            /**
+             * Format: double
+             * @description Claude's price of the settled runs of the scope in the period.
+             */
+            spentUsd: number;
+            state: components["schemas"]["BudgetStateDto"];
+        };
+        /** @enum {string} */
+        BudgetStateDto: "ok" | "warning" | "reached" | "released";
         /** @description What a board card shows of a ticket; the ticket itself loads when it opens. */
         CardDto: {
             assignee?: string | null;
@@ -3666,6 +3775,33 @@ export interface components {
         CreateBoard: {
             name: string;
         };
+        /** @description A new budget; one per scope and period, at most 100 in all. */
+        CreateBudget: {
+            /**
+             * Format: uuid
+             * @description The account of the scope `account`.
+             */
+            accountId?: string | null;
+            /**
+             * Format: int64
+             * @description From 1 to 1000000000000: input, output and cache write tokens.
+             */
+            limitTokens?: number | null;
+            /**
+             * Format: double
+             * @description From 0.01 to 100000 with at most two decimals; at least one limit is needed.
+             */
+            limitUsd?: number | null;
+            /** @description `day` or `month`, counted on the clock of the machine the daemon runs on. */
+            period: components["schemas"]["BudgetPeriodDto"];
+            /**
+             * Format: uuid
+             * @description The project of the scope `project`.
+             */
+            projectId?: string | null;
+            /** @description `all`, `project` or `account`. */
+            scope: components["schemas"]["BudgetScopeDto"];
+        };
         CreateCustomization: {
             /** @description The whole file with its head; left out copies the shipped file of that name. */
             content?: string | null;
@@ -3783,6 +3919,15 @@ export interface components {
             title: string;
             /** @description Paths the ticket changes; entries are trimmed and blank ones dropped. */
             touches?: string[];
+        };
+        /** @description A branch made or found by a create call. */
+        CreatedBranchDto: {
+            /** @description False when a local branch of that name was there already. */
+            created: boolean;
+            /** @description `origin/<name>`, the checked-out branch or a short hash; none when it existed. */
+            from?: string | null;
+            /** @description The trimmed name. */
+            name: string;
         };
         CustomizationDto: {
             base: components["schemas"]["BaseStateDto"];
@@ -4076,7 +4221,7 @@ export interface components {
             elevatedUntil: number;
         };
         /** @enum {string} */
-        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state";
+        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget";
         EvidenceDto: {
             /** Format: int64 */
             hits: number;
@@ -4794,6 +4939,11 @@ export interface components {
              * @description Version the move is based on; without one the move checks none.
              */
             version?: number | null;
+        };
+        /** @description The target branch to make locally in the board's repository. */
+        NewBranch: {
+            /** @description Trimmed before use; the rules of a ticket's target branch apply. */
+            name: string;
         };
         /** @description A proposed answer; the question numbers it O1, O2 ... */
         NewOption: {
@@ -6574,6 +6724,18 @@ export interface components {
              */
             version: number;
         };
+        /** @description A change of limits; left out limits stay, `null` removes one, and one must remain. */
+        UpdateBudget: {
+            /** Format: int64 */
+            limitTokens?: number | null;
+            /** Format: double */
+            limitUsd?: number | null;
+            /**
+             * Format: int64
+             * @description Version the change is based on; a newer stored version fails with `version-conflict`.
+             */
+            version: number;
+        };
         UpdateCustomization: {
             /** @description Replaces the content; left out keeps it. */
             content?: string | null;
@@ -8014,6 +8176,270 @@ export interface operations {
             };
             /** @description The runner is not connected */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_budgets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBudget"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    /** @description URL of the budget */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-duplicate` or `budget-too-many` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-invalid` with the refused fields */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Budget id. */
+                budgetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_budget: {
+        parameters: {
+            query: {
+                /** @description Version the deletion is based on. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Budget id. */
+                budgetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version is missing */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Budget id. */
+                budgetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBudget"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-invalid` with the refused fields */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12257,6 +12683,81 @@ export interface operations {
             };
             /** @description `network-path-refused` for a checkout on an unlisted share, `git-failed` when git cannot read it */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_board_branch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBranch"];
+            };
+        };
+        responses: {
+            /** @description A local branch of that name was there already */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedBranchDto"];
+                };
+            };
+            /** @description Made just now */
+            201: {
+                headers: {
+                    /** @description URL of the branch list */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedBranchDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `branch-name-empty`, `target-branch-invalid`, `value-too-long`, `board-repository-missing`, `checkout-missing`, `no-commit`, `branch-case-clash`, `network-path-refused`, `git-failed` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `runner-unreachable` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

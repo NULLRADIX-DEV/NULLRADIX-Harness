@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nullradix_app::boards::{BoardRepository, BoardService, local_person};
+use nullradix_app::budgets::BudgetSpend;
 use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_app::code_query::CodeViewRepository;
 use nullradix_app::comments::Author;
@@ -30,9 +31,9 @@ use nullradix_app::tickets::{
 };
 use nullradix_app::{ChangeSignal, Clock, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Actor, CodeIndex, CodeIndexId, ExtensionPoint, HookDetails, HookEvent, HookKind, Id, NoteState,
-    OptionDraft, OverlayName, Repository, SessionRef, SnippetId, ThemeId, TicketKey, Timestamp,
-    Version,
+    Actor, BudgetScope, CodeIndex, CodeIndexId, ExtensionPoint, HookDetails, HookEvent, HookKind,
+    Id, NoteState, OptionDraft, OverlayName, Repository, SessionRef, SnippetId, ThemeId, TicketKey,
+    Timestamp, Version,
 };
 use nullradix_store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -1087,6 +1088,73 @@ async fn single_rows_and_one_projects_boards_are_read_through_indexes() {
         ],
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_spend_of_each_scope_is_read_through_its_run_index() {
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let board = board(dir.path()).await;
+    let store = board.store.clone();
+    let (from, until) = (Timestamp::from_millis(0), Timestamp::from_millis(1_000));
+    let statements = recorder();
+    statements.take();
+    store
+        .spend(BudgetScope::All, None, from, until)
+        .await
+        .unwrap();
+    store
+        .spend(
+            BudgetScope::Account(Id::from_uuid(uuid::Uuid::from_u128(1))),
+            None,
+            from,
+            until,
+        )
+        .await
+        .unwrap();
+    store
+        .spend(
+            BudgetScope::Project(board.main.project()),
+            Some("ARC"),
+            from,
+            until,
+        )
+        .await
+        .unwrap();
+    let seen = statements.take();
+    store.close().await;
+
+    let reads = [
+        (
+            "WHERE created_at >= ? AND created_at < ?",
+            "ix_runs_created_at",
+        ),
+        (
+            "WHERE account_id = ? AND created_at >= ? AND created_at < ?",
+            "ix_runs_account_created",
+        ),
+        (
+            "WHERE subject_key >= ? AND subject_key < ?",
+            "ix_runs_subject",
+        ),
+    ];
+    let needles: Vec<&str> = reads.iter().map(|(needle, _)| *needle).collect();
+    assert_indexed(&board.path, seen.clone(), &needles).await;
+    let mut connection = SqliteConnectOptions::new()
+        .filename(&board.path)
+        .read_only(true)
+        .connect()
+        .await
+        .unwrap();
+    for (needle, index) in reads {
+        let sql = seen.iter().find(|sql| sql.contains(needle)).unwrap();
+        let plan = explain(&mut connection, sql).await.join(
+            "
+",
+        );
+        assert!(plan.contains(&format!("INDEX {index} ")), "{plan}");
+    }
+    connection.close().await.unwrap();
 }
 
 /// A map of 40 folders with 6 files each, and exact calls from every file into other folders.
