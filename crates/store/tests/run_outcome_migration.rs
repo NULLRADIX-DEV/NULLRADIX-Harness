@@ -124,6 +124,7 @@ async fn the_rebuild_keeps_runs_and_what_refers_to_them_and_accepts_the_new_outc
     assert_eq!(
         indexes,
         [
+            "ix_runs_account_created",
             "ix_runs_active",
             "ix_runs_claude_session",
             "ix_runs_config",

@@ -1520,6 +1520,328 @@
         }
       }
     },
+    "/api/v1/budgets": {
+      "get": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "list_budgets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "create_budget",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBudget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the budget"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`budget-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`budget-duplicate` or `budget-too-many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`budget-invalid` with the refused fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/budgets/{budgetId}": {
+      "get": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "get_budget",
+        "parameters": [
+          {
+            "name": "budgetId",
+            "in": "path",
+            "description": "Budget id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`budget-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "delete_budget",
+        "parameters": [
+          {
+            "name": "budgetId",
+            "in": "path",
+            "description": "Budget id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Version the deletion is based on.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`budget-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`budget-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The version is missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "update_budget",
+        "parameters": [
+          {
+            "name": "budgetId",
+            "in": "path",
+            "description": "Budget id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBudget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`budget-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`budget-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`budget-invalid` with the refused fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cards": {
       "get": {
         "tags": [
@@ -16189,6 +16511,184 @@
           }
         }
       },
+      "BudgetDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope",
+          "period",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "standing"
+        ],
+        "properties": {
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "accountName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "limitTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "limitUsd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Dollar limit with at most two decimals."
+          },
+          "period": {
+            "$ref": "#/components/schemas/BudgetPeriodDto"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "releasedUntil": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A person lets runs start until this moment while the budget is reached."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/BudgetScopeDto"
+          },
+          "standing": {
+            "$ref": "#/components/schemas/BudgetStandingDto"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "BudgetList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BudgetDto"
+            },
+            "description": "All runs first, then projects by key, then accounts by position; day before month."
+          }
+        }
+      },
+      "BudgetPeriodDto": {
+        "type": "string",
+        "description": "The local calendar unit a budget counts in.",
+        "enum": [
+          "day",
+          "month"
+        ]
+      },
+      "BudgetScopeDto": {
+        "type": "string",
+        "description": "Which runs a budget counts.",
+        "enum": [
+          "all",
+          "project",
+          "account"
+        ]
+      },
+      "BudgetStandingDto": {
+        "type": "object",
+        "description": "Where a budget stands in the current period.",
+        "required": [
+          "periodStartsAt",
+          "periodEndsAt",
+          "spentUsd",
+          "spentTokens",
+          "percent",
+          "state"
+        ],
+        "properties": {
+          "percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The larger share of the set limits, rounded down; it may pass 100.",
+            "minimum": 0
+          },
+          "periodEndsAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "First moment after the current period, Unix milliseconds."
+          },
+          "periodStartsAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "First moment of the current period, Unix milliseconds."
+          },
+          "spentTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input, output and cache write tokens of those runs."
+          },
+          "spentUsd": {
+            "type": "number",
+            "format": "double",
+            "description": "Claude's price of the settled runs of the scope in the period."
+          },
+          "state": {
+            "$ref": "#/components/schemas/BudgetStateDto"
+          }
+        }
+      },
+      "BudgetStateDto": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "warning",
+          "reached",
+          "released"
+        ]
+      },
       "CardDto": {
         "type": "object",
         "description": "What a board card shows of a ticket; the ticket itself loads when it opens.",
@@ -18024,6 +18524,61 @@
         },
         "additionalProperties": false
       },
+      "CreateBudget": {
+        "type": "object",
+        "description": "A new budget; one per scope and period, at most 100 in all.",
+        "required": [
+          "scope",
+          "period"
+        ],
+        "properties": {
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The account of the scope `account`."
+          },
+          "limitTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "From 1 to 1000000000000: input, output and cache write tokens.",
+            "maximum": 1000000000000,
+            "minimum": 1
+          },
+          "limitUsd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "From 0.01 to 100000 with at most two decimals; at least one limit is needed.",
+            "maximum": 100000,
+            "minimum": 0.01
+          },
+          "period": {
+            "$ref": "#/components/schemas/BudgetPeriodDto",
+            "description": "`day` or `month`, counted on the clock of the machine the daemon runs on."
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project of the scope `project`."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/BudgetScopeDto",
+            "description": "`all`, `project` or `account`."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateCustomization": {
         "type": "object",
         "required": [
@@ -19440,7 +19995,8 @@
           "memory",
           "memory-source",
           "dispatcher-config",
-          "dispatcher-state"
+          "dispatcher-state",
+          "budget"
         ]
       },
       "EvidenceDto": {
@@ -27307,6 +27863,39 @@
               "string",
               "null"
             ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the change is based on; a newer stored version fails with `version-conflict`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateBudget": {
+        "type": "object",
+        "description": "A change of limits; left out limits stay, `null` removes one, and one must remain.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "limitTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "maximum": 1000000000000,
+            "minimum": 1
+          },
+          "limitUsd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "maximum": 100000,
+            "minimum": 0.01
           },
           "version": {
             "type": "integer",
