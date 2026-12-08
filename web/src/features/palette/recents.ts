@@ -1,6 +1,6 @@
 import { NAV_ITEMS } from '../../app/layout/navigation';
 import { TICKET_PARAM } from '../board/BoardPage';
-import type { PaletteEntry } from './entries';
+import { OTHER_PAGES, type PaletteEntry } from './entries';
 
 export const RECENT_STORAGE_KEY = 'nullradix-palette-recent';
 export const RECENT_LIMIT = 6;
@@ -65,6 +65,6 @@ export function recentEntries(recents: readonly Recent[]): PaletteEntry[] {
 }
 
 export function pageRecent(pathname: string): Recent | null {
-  const item = NAV_ITEMS.find((nav) => nav.path === pathname);
+  const item = [...NAV_ITEMS, ...OTHER_PAGES].find((page) => page.path === pathname);
   return item ? { kind: 'page', path: item.path, label: item.label } : null;
 }

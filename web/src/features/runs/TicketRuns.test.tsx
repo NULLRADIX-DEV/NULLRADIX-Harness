@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { boardServer } from '../../test/boardServer';
+import { group, report } from '../../test/costsFixture';
 import { json, type Handler } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import {
@@ -304,5 +305,74 @@ describe('checks on the Runs tab', () => {
     const runs = await openRunsTab(/^Runs/);
     await runs.findByRole('region', { name: 'Usage' });
     expect(runs.queryByRole('region', { name: 'Checks' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ticket cost on the Runs tab', () => {
+  const total = {
+    runs: 2,
+    costUsd: 0.4321,
+    inputTokens: 1200,
+    outputTokens: 340,
+    cacheReadTokens: 9000,
+    cacheWriteTokens: 150,
+    runsWithoutCost: 0,
+  };
+
+  it('shows the total of the ticket by model and links to the costs page', async () => {
+    const server = serve([dispatchRun()], { [WORK_ID]: pages(FINISHED_PAGE) });
+    server.api.set('GET /api/v1/costs', () =>
+      json(
+        200,
+        report({
+          groupBy: 'model',
+          total,
+          items: [
+            group('fake-opus', 'fake-opus', { runs: 2, costUsd: 0.4221, inputTokens: 1000 }),
+            group('fake-haiku', 'fake-haiku', { runs: 2, costUsd: 0.01, inputTokens: 200 }),
+          ],
+        }),
+      ),
+    );
+    renderApp('/board');
+    const runs = await openRunsTab(/^Runs/);
+    const cost = within(await runs.findByRole('region', { name: 'Cost of the ticket' }));
+    expect(cost.getByText('$0.43')).toBeInTheDocument();
+    expect(cost.getByText('1.5k tokens')).toHaveAttribute(
+      'title',
+      expect.stringContaining('9000 cache read'),
+    );
+    expect(cost.getByText('2 runs')).toBeInTheDocument();
+    expect(cost.getByText('fake-opus')).toBeInTheDocument();
+    expect(cost.getByText('$0.42')).toBeInTheDocument();
+    expect(cost.getByRole('link', { name: 'Costs' })).toHaveAttribute(
+      'href',
+      `/costs?ticket=${KEY}`,
+    );
+    const asked = server.api.requests('GET /api/v1/costs').map((request) => new URL(request.url));
+    expect(asked[0]?.searchParams.get('ticketKey')).toBe(KEY);
+    expect(asked[0]?.searchParams.get('groupBy')).toBe('model');
+    expect(asked[0]?.searchParams.has('from')).toBe(false);
+  });
+
+  it('shows no total for a ticket without runs', async () => {
+    const server = serve([]);
+    server.api.set('GET /api/v1/costs', () => json(200, report({ groupBy: 'model' })));
+    renderApp('/board');
+    const runs = await openRunsTab('Runs');
+    await runs.findByText('No runs for this ticket yet.');
+    expect(screen.queryByRole('region', { name: 'Cost of the ticket' })).not.toBeInTheDocument();
+  });
+
+  it('shows no total when the costs hold no run of the ticket', async () => {
+    const server = serve([dispatchRun()], { [WORK_ID]: pages(FINISHED_PAGE) });
+    server.api.set('GET /api/v1/costs', () => json(200, report({ groupBy: 'model' })));
+    renderApp('/board');
+    const runs = await openRunsTab(/^Runs/);
+    await runs.findByRole('region', { name: 'Usage' });
+    await waitFor(() => {
+      expect(server.api.requests('GET /api/v1/costs').length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByRole('region', { name: 'Cost of the ticket' })).not.toBeInTheDocument();
   });
 });

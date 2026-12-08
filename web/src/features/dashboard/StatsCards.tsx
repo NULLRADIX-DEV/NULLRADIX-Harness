@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import type { DispatcherStatus } from '../dispatcher/statusQueries';
 import { NONE, formatCost, formatCount, formatDuration, formatPercent, plural } from './format';
 import type { DispatchStats, ProfileRow } from './queries';
@@ -320,7 +321,14 @@ export function UsageCard({ stats }: { stats: DispatchStats }) {
   ];
   return (
     <section className="dash-card" aria-labelledby="dash-usage">
-      <h2 id="dash-usage">Usage and outcomes</h2>
+      <div className="dash-card-head">
+        <h2 id="dash-usage">Usage and outcomes</h2>
+        <Link
+          to={`/costs?${new URLSearchParams({ from: stats.filter.from, to: stats.filter.to }).toString()}`}
+        >
+          Costs
+        </Link>
+      </div>
       <dl className="usage-grid">
         {figures.map(([label, value, exact]) => (
           <div key={label} title={exact}>
