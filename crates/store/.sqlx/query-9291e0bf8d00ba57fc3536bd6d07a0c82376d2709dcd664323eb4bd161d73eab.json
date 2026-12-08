@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO notification_secrets\n               (channel, key_version, nonce, ciphertext, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?5)\n             ON CONFLICT (channel) DO UPDATE SET\n               key_version = excluded.key_version, nonce = excluded.nonce,\n               ciphertext = excluded.ciphertext, updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "9291e0bf8d00ba57fc3536bd6d07a0c82376d2709dcd664323eb4bd161d73eab"
+}
