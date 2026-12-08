@@ -650,12 +650,10 @@ async fn more_runs_than_a_statistic_reads_ask_for_a_narrower_range() {
 #[tokio::test]
 async fn the_range_is_read_through_the_creation_index() {
     let f = fixture().await;
-    let mut connection = sqlx::sqlite::SqliteConnectOptions::new()
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(&f.path)
         .read_only(true);
-    let connection = &mut sqlx::ConnectOptions::connect(&mut connection)
-        .await
-        .unwrap();
+    let connection = &mut sqlx::ConnectOptions::connect(&options).await.unwrap();
     let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
         "EXPLAIN QUERY PLAN
          SELECT created_at FROM runs
