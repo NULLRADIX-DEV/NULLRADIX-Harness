@@ -128,6 +128,23 @@ pub const PLANNING_ONLY_DENIED_TOOLS: [&str; 14] = [
     "Bash(nullradix plan next:*)",
 ];
 
+/// Denied in a draft run on top of `--tools ""`, as a second layer.
+pub const DRAFT_DENIED_TOOLS: [&str; 10] = [
+    "Bash",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+    "Agent",
+    "PowerShell",
+];
+
+/// A draft run answers in one turn; this is only a ceiling.
+pub const DRAFT_TIMEOUT: Duration = Duration::from_mins(5);
+
 /// Claude Code backgrounds long Bash calls and `-p` then ends early; raise the limits.
 const BASH_DEFAULT_TIMEOUT_MS: &str = "900000";
 const BASH_MAX_TIMEOUT_MS: &str = "1800000";
@@ -144,6 +161,20 @@ pub struct InvocationInput<'a> {
     pub memory_plugin: &'a str,
     /// Ticket key for the ticket variable; research runs have none.
     pub ticket_key: Option<&'a str>,
+    pub run_id: &'a str,
+    /// Folder of the chosen account; none keeps Claude's own login.
+    pub config_dir: Option<&'a str>,
+    /// Git Bash on Windows; the runner looks it up when none is configured.
+    pub git_bash: Option<&'a str>,
+}
+
+/// Everything the call of a draft run depends on.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftInvocationInput<'a> {
+    pub claude: &'a ClaudeSettings,
+    pub profile: &'a Profile,
+    /// The plugin serving the memory tools; the run gets the denials of a plan run.
+    pub memory_plugin: &'a str,
     pub run_id: &'a str,
     /// Folder of the chosen account; none keeps Claude's own login.
     pub config_dir: Option<&'a str>,
@@ -215,24 +246,30 @@ fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
     tools
 }
 
-/// Both tool lists take every value up to the next option; they come last.
-fn args(input: &InvocationInput<'_>) -> Vec<String> {
-    let claude = input.claude;
-    let restricted = input.kind.is_restricted();
+/// The flags every run starts with, then its model and effort.
+fn leading_args(claude: &ClaudeSettings, profile: &Profile, max_turns: i64) -> Vec<String> {
     let mut args = vec![
         String::from("-p"),
         String::from("--output-format"),
         String::from("stream-json"),
         String::from("--verbose"),
         String::from("--max-turns"),
-        input.profile.max_turns.to_string(),
+        max_turns.to_string(),
     ];
-    if let Some(model) = effective_model(claude, input.profile) {
+    if let Some(model) = effective_model(claude, profile) {
         args.extend([String::from("--model"), model]);
     }
-    if let Some(effort) = effective_effort(claude, input.profile) {
+    if let Some(effort) = effective_effort(claude, profile) {
         args.extend([String::from("--effort"), effort]);
     }
+    args
+}
+
+/// Both tool lists take every value up to the next option; they come last.
+fn args(input: &InvocationInput<'_>) -> Vec<String> {
+    let claude = input.claude;
+    let restricted = input.kind.is_restricted();
+    let mut args = leading_args(claude, input.profile, input.profile.max_turns);
     let mode = if restricted {
         Some(RESTRICTED_PERMISSION_MODE.to_owned())
     } else {
@@ -260,7 +297,16 @@ fn args(input: &InvocationInput<'_>) -> Vec<String> {
     args
 }
 
-fn env(input: &InvocationInput<'_>) -> RunEnv {
+/// What the environment of a run depends on; no ticket key removes the ticket variable.
+struct EnvInput<'a> {
+    claude: &'a ClaudeSettings,
+    ticket_key: Option<&'a str>,
+    run_id: &'a str,
+    config_dir: Option<&'a str>,
+    git_bash: Option<&'a str>,
+}
+
+fn run_env(input: &EnvInput<'_>) -> RunEnv {
     let mut env = RunEnv::default();
     if let Some(dir) = input.config_dir.filter(|dir| !dir.is_empty()) {
         env.set
@@ -277,10 +323,10 @@ fn env(input: &InvocationInput<'_>) -> RunEnv {
     env.remove.push(String::from("CLAUDECODE"));
     env.remove.push(String::from("CLAUDE_CODE_ENTRYPOINT"));
     match input.ticket_key {
-        Some(key) if input.kind != RunKind::Research => {
+        Some(key) => {
             env.set.insert(TICKET_VAR.to_owned(), key.to_owned());
         }
-        _ => env.remove.push(TICKET_VAR.to_owned()),
+        None => env.remove.push(TICKET_VAR.to_owned()),
     }
     env.set
         .insert(String::from("NULLRADIX_RUN"), input.run_id.to_owned());
@@ -304,6 +350,16 @@ fn env(input: &InvocationInput<'_>) -> RunEnv {
     env
 }
 
+fn env(input: &InvocationInput<'_>) -> RunEnv {
+    run_env(&EnvInput {
+        claude: input.claude,
+        ticket_key: input.ticket_key.filter(|_| input.kind != RunKind::Research),
+        run_id: input.run_id,
+        config_dir: input.config_dir,
+        git_bash: input.git_bash,
+    })
+}
+
 /// The call of a run; pure and tested rule by rule.
 #[must_use]
 pub fn build(input: &InvocationInput<'_>) -> Invocation {
@@ -314,6 +370,34 @@ pub fn build(input: &InvocationInput<'_>) -> Invocation {
         timeout: Duration::from_secs(
             u64::try_from(input.profile.timeout_minutes).unwrap_or(0) * 60,
         ),
+    }
+}
+
+/// The call of a draft run: one turn, no built-in tool, no MCP server, answered in the output.
+#[must_use]
+pub fn draft(input: &DraftInvocationInput<'_>) -> Invocation {
+    let mut args = leading_args(input.claude, input.profile, 1);
+    args.extend([
+        String::from("--tools"),
+        String::new(),
+        String::from("--strict-mcp-config"),
+        String::from("--permission-mode"),
+        RESTRICTED_PERMISSION_MODE.to_owned(),
+        String::from("--disallowedTools"),
+    ]);
+    args.extend(strings(&DRAFT_DENIED_TOOLS));
+    args.extend(memory_denied_tools(input.memory_plugin, RunKind::Plan));
+    Invocation {
+        program: input.claude.command.clone(),
+        args,
+        env: run_env(&EnvInput {
+            claude: input.claude,
+            ticket_key: None,
+            run_id: input.run_id,
+            config_dir: input.config_dir,
+            git_bash: input.git_bash,
+        }),
+        timeout: DRAFT_TIMEOUT,
     }
 }
 
@@ -723,5 +807,182 @@ mod tests {
         ))
         .env;
         assert!(!api_key.remove.contains(&String::from("ANTHROPIC_API_KEY")));
+    }
+
+    fn draft_call(
+        config: &DispatcherConfig,
+        profile: &Profile,
+        config_dir: Option<&str>,
+    ) -> Invocation {
+        draft(&DraftInvocationInput {
+            claude: &config.claude,
+            profile,
+            memory_plugin: "nullradix",
+            run_id: "run-9",
+            config_dir,
+            git_bash: None,
+        })
+    }
+
+    #[test]
+    fn a_draft_run_answers_in_one_turn_without_tools_in_the_fixed_order() {
+        let mut config = config();
+        config.claude.permission_mode = Some(String::from("bypassPermissions"));
+        let profile = config.profile("medium").unwrap();
+        let call = draft_call(&config, profile, None);
+        assert_eq!(call.program, "claude");
+        let mut expected: Vec<String> = [
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--max-turns",
+            "1",
+            "--model",
+            "opus",
+            "--effort",
+            "high",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "default",
+            "--disallowedTools",
+            "Bash",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "WebFetch",
+            "WebSearch",
+            "Task",
+            "Agent",
+            "PowerShell",
+        ]
+        .map(String::from)
+        .into();
+        expected.extend(memory_denied_tools("nullradix", RunKind::Plan));
+        assert_eq!(call.args, expected);
+        assert_eq!(call.timeout, Duration::from_mins(5));
+    }
+
+    #[test]
+    fn a_draft_run_has_no_built_in_tool_and_no_mcp_server() {
+        let config = config();
+        let profile = config.profile("medium").unwrap();
+        let args = draft_call(&config, profile, None).args;
+        let tools = args.iter().position(|arg| arg == "--tools").unwrap();
+        assert_eq!(args[tools + 1], "", "{args:?}");
+        assert_eq!(args.iter().filter(|arg| *arg == "--tools").count(), 1);
+        assert!(
+            args.contains(&String::from("--strict-mcp-config")),
+            "{args:?}"
+        );
+        assert!(!args.contains(&String::from("--mcp-config")), "{args:?}");
+        let denied = args
+            .iter()
+            .position(|arg| arg == "--disallowedTools")
+            .unwrap();
+        assert!(tools < denied, "{args:?}");
+        for tool in ["Agent", "PowerShell", "Task", "Bash"] {
+            assert!(args[denied..].contains(&String::from(tool)), "{tool}");
+        }
+    }
+
+    #[test]
+    fn a_draft_run_allows_no_tool_and_ignores_the_general_settings() {
+        let config = config();
+        let profile = config.profile("medium").unwrap();
+        let args = draft_call(&config, profile, None).args;
+        assert!(!args.contains(&String::from("--allowedTools")), "{args:?}");
+        assert!(!args.contains(&String::from("--add-dir=x")), "{args:?}");
+        assert!(!args.contains(&String::from("acceptEdits")), "{args:?}");
+        assert!(!args.contains(&String::from("Read")), "{args:?}");
+    }
+
+    #[test]
+    fn a_draft_run_takes_the_model_and_effort_of_its_profile() {
+        let mut config = config();
+        let mut profile = config.profile("medium").unwrap().clone();
+        profile.model = Some(String::from("sonnet"));
+        profile.effort = Some(String::from("low"));
+        let args = draft_call(&config, &profile, None).args;
+        assert_eq!(args[position(&args, "--model") + 1], "sonnet");
+        assert_eq!(args[position(&args, "--effort") + 1], "low");
+        profile.model = None;
+        profile.effort = None;
+        config.claude.model = Some(String::from("opus"));
+        config.claude.effort = Some(String::from("max"));
+        let args = draft_call(&config, &profile, None).args;
+        assert_eq!(args[position(&args, "--model") + 1], "opus");
+        assert_eq!(args[position(&args, "--effort") + 1], "max");
+    }
+
+    #[test]
+    fn a_draft_run_on_haiku_gets_no_effort() {
+        let config = config();
+        let mut profile = config.profile("medium").unwrap().clone();
+        profile.model = Some(String::from("haiku"));
+        profile.effort = Some(String::from("high"));
+        let args = draft_call(&config, &profile, None).args;
+        assert_eq!(args[position(&args, "--model") + 1], "haiku");
+        assert!(!args.contains(&String::from("--effort")), "{args:?}");
+    }
+
+    #[test]
+    fn a_draft_run_environment_has_the_account_the_run_and_no_ticket() {
+        let mut config = config();
+        let profile = config.profile("medium").unwrap().clone();
+        let env = draft_call(&config, &profile, Some("/accounts/a")).env;
+        assert_eq!(env.set["CLAUDE_CONFIG_DIR"], "/accounts/a");
+        assert_eq!(env.set["NULLRADIX_RUN"], "run-9");
+        for name in [
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "NULLRADIX_TICKET",
+            "NULLRADIX_SESSION",
+            "CLAUDECODE",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+        ] {
+            assert!(env.remove.contains(&String::from(name)), "{name}");
+        }
+        assert!(!env.set.contains_key("NULLRADIX_TICKET"));
+
+        let none = draft_call(&config, &profile, None).env;
+        assert!(!none.set.contains_key("CLAUDE_CONFIG_DIR"));
+        assert!(
+            !none
+                .remove
+                .contains(&String::from("CLAUDE_CODE_OAUTH_TOKEN"))
+        );
+
+        config.claude.use_subscription = false;
+        let api_key = draft_call(&config, &profile, None).env;
+        assert!(!api_key.remove.contains(&String::from("ANTHROPIC_API_KEY")));
+    }
+
+    #[test]
+    fn a_draft_run_and_a_work_run_share_one_environment() {
+        let config = config();
+        let profile = config.profile("medium").unwrap().clone();
+        let work = build(&input(
+            &config.claude,
+            &profile,
+            RunKind::Work,
+            None,
+            Some("/accounts/a"),
+            Some("C:/Git/bin/bash.exe"),
+        ))
+        .env;
+        let draft = draft(&DraftInvocationInput {
+            claude: &config.claude,
+            profile: &profile,
+            memory_plugin: "nullradix",
+            run_id: "run-1",
+            config_dir: Some("/accounts/a"),
+            git_bash: Some("C:/Git/bin/bash.exe"),
+        })
+        .env;
+        assert_eq!(draft, work);
     }
 }
