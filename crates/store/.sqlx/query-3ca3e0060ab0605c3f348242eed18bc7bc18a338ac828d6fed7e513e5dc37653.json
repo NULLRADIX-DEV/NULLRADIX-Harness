@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO settings (key, value, version, updated_at) VALUES (?, '{}', 1, ?)\n         ON CONFLICT (key) DO UPDATE\n             SET version = version + 1, updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3ca3e0060ab0605c3f348242eed18bc7bc18a338ac828d6fed7e513e5dc37653"
+}

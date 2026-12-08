@@ -1,10 +1,14 @@
 //! Port to the sealed secrets kept beside their accounts in the database.
 
 use async_trait::async_trait;
-use nullradix_domain::{Account, Id, Timestamp, Version};
+use nullradix_domain::{Account, Id, RemoteChannel, Timestamp, Version};
+use uuid::Uuid;
 
 use super::vault::{KeyVersion, Sealed, SecretPurpose, VaultId};
 use crate::{AppError, Change};
+
+/// Entity id of the notification settings row in the change feed; the feed takes only UUIDs.
+pub const NOTIFICATIONS_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6e6f_7469_6679);
 
 /// A sealed secret with the version of the data key that sealed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +37,19 @@ pub enum SecretWrite {
     Stale,
     /// There is no such account; nothing was written.
     NoAccount,
+    /// The vault that sealed the secret was replaced meanwhile; nothing was written.
+    VaultChanged,
+}
+
+/// How a channel secret write guarded by the version of the `notifications` settings row ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelSecretWrite {
+    /// The secret changed and the settings row moved; the change is the row's.
+    Applied(Change),
+    /// The channel has no such secret; nothing was written.
+    Absent,
+    /// The settings row is not at the expected version; nothing was written.
+    Stale,
     /// The vault that sealed the secret was replaced meanwhile; nothing was written.
     VaultChanged,
 }
@@ -96,19 +113,45 @@ pub trait SecretRepository: Send + Sync {
         expected: Version,
     ) -> Result<SecretWrite, AppError>;
 
+    async fn get_channel_secret(
+        &self,
+        channel: RemoteChannel,
+    ) -> Result<Option<StoredSecret>, AppError>;
+
+    /// The channels that hold a sealed secret, in no order.
+    async fn channel_secrets(&self) -> Result<Vec<RemoteChannel>, AppError>;
+
+    /// Stores the secret and moves the settings row at `expected` (none: no row) on this vault.
+    async fn put_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        secret: &StoredSecret,
+        vault: &VaultId,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError>;
+
+    /// Removes the secret like `put_channel_secret`; none there is `Absent` and nothing is written.
+    async fn delete_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError>;
+
     /// The vault row, none before the first secret.
     async fn vault(&self) -> Result<Option<VaultRecord>, AppError>;
 
     /// Writes the vault row unless there is one or secrets are stored without one.
     async fn init_vault(&self, record: &VaultRecord) -> Result<VaultInit, AppError>;
 
-    /// Whether any account holds a sealed secret.
+    /// Whether any account or channel holds a sealed secret.
     async fn has_any_secret(&self) -> Result<bool, AppError>;
 
     /// The accounts that hold a sealed secret, in no order.
     async fn secret_holders(&self) -> Result<Vec<Id<Account>>, AppError>;
 
-    /// Deletes every secret, replaces the vault and moves the holders in one transaction.
+    /// Deletes all account and channel secrets, replaces the vault, moves holders and settings row.
     async fn reset_vault(
         &self,
         record: &VaultRecord,

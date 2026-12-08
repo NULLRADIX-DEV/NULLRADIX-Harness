@@ -37,6 +37,7 @@ mod merge;
 mod merge_session;
 mod network_path;
 mod note;
+mod notification;
 mod project;
 mod question;
 mod repository;
@@ -215,6 +216,7 @@ pub use note::{
     NoteState, Sighting, TicketRef, check_note_labels, drop_reason, note_number, note_title,
     shown_title, similar_notes,
 };
+pub use notification::RemoteChannel;
 pub use project::{Project, ProjectError, ProjectKey, ProjectName};
 pub use question::{
     AUTOPILOT_PREFIX, AnswerInput, Choice, Decision, DecisionError, OCCASION_MAX, OPTION_POINT_MAX,
