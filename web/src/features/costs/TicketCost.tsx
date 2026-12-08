@@ -2,12 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { formatCost } from '../dashboard/format';
 import { formatTokens } from '../runs/format';
+import { formatRuns } from './format';
 import { costsQuery, type CostTotals } from './queries';
 import './costs.css';
 
 // Input and output tokens, as the run lines count them; the cache shows in the title.
 function tokenText(totals: CostTotals): { text: string; title: string } {
-  const text = `${formatTokens(totals.inputTokens + totals.outputTokens)} tokens`;
+  const text = `${formatTokens(totals.inputTokens + totals.outputTokens)} in/out tokens`;
   const title = [
     `${String(totals.inputTokens)} input`,
     `${String(totals.outputTokens)} output`,
@@ -32,8 +33,11 @@ export function TicketCost({ ticketKey }: { ticketKey: string }) {
         <span className="mono" title={tokens.title}>
           {tokens.text}
         </span>
-        <span>{`${String(total.runs)} ${total.runs === 1 ? 'run' : 'runs'}`}</span>
-        <Link to={{ pathname: '/costs', search: `?ticket=${encodeURIComponent(ticketKey)}` }}>
+        <span>{`${formatRuns(total.runs)} ${total.runs === 1 ? 'run' : 'runs'}`}</span>
+        <Link
+          to={{ pathname: '/costs', search: `?ticket=${encodeURIComponent(ticketKey)}` }}
+          aria-label={`Costs of ${ticketKey}`}
+        >
           Costs
         </Link>
       </p>

@@ -18,15 +18,18 @@ export interface CostsParams {
 
 export const costKeys = {
   all: ['costs'] as const,
-  report: (params: CostsParams) => [...costKeys.all, 'report', params] as const,
+  reports: (groupBy: CostGroupBy) => [...costKeys.all, 'report', groupBy] as const,
+  report: (params: CostsParams) => [...costKeys.reports(params.groupBy), params] as const,
 };
 
-// Costs sum the settled runs; accounts and projects name the groups, budgets bound them.
+// Costs sum settled runs and are named by accounts and projects; titles show in by-ticket only.
 export const costsLive: ChangeRegistry = {
   run: [costKeys.all],
   account: [costKeys.all],
   project: [costKeys.all],
   budget: [costKeys.all],
+  ticket: [costKeys.reports('ticket')],
+  question: [costKeys.reports('ticket')],
 };
 
 export function costsQuery(params: CostsParams) {

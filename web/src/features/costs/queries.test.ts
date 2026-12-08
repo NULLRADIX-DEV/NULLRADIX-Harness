@@ -3,25 +3,39 @@ import { describe, expect, it } from 'vitest';
 import { liveRegistry } from '../../app/liveRegistry';
 import { costKeys } from './queries';
 
-async function staleAfter(entity: string): Promise<boolean> {
+const DAY = costKeys.report({ groupBy: 'day', ticketKey: null });
+const TICKETS = costKeys.report({ groupBy: 'ticket', ticketKey: null });
+
+// Which of the cached reports a change of the entity marks stale, as the stream does.
+async function staleAfter(entity: string): Promise<string[]> {
   const client = new QueryClient();
-  const key = costKeys.report({ groupBy: 'day', ticketKey: null });
-  client.setQueryData(key, 1);
+  client.setQueryData(DAY, 1);
+  client.setQueryData(TICKETS, 1);
   for (const queryKey of liveRegistry[entity] ?? []) {
     await client.invalidateQueries({ queryKey });
   }
-  return client.getQueryState(key)?.isInvalidated === true;
+  return [
+    ...(client.getQueryState(DAY)?.isInvalidated === true ? ['day'] : []),
+    ...(client.getQueryState(TICKETS)?.isInvalidated === true ? ['ticket'] : []),
+  ];
 }
 
 describe('the costs live registry', () => {
   it.each(['run', 'account', 'project', 'budget'])(
-    'refetches the costs on a %s change',
+    'refetches every report on a %s change',
     async (entity) => {
-      expect(await staleAfter(entity)).toBe(true);
+      expect(await staleAfter(entity)).toEqual(['day', 'ticket']);
     },
   );
 
-  it('leaves the costs alone on a ticket change', async () => {
-    expect(await staleAfter('ticket')).toBe(false);
+  it.each(['ticket', 'question'])(
+    'refetches only the by-ticket report on a %s change, which shows the titles',
+    async (entity) => {
+      expect(await staleAfter(entity)).toEqual(['ticket']);
+    },
+  );
+
+  it('leaves the costs alone on a note change', async () => {
+    expect(await staleAfter('note')).toEqual([]);
   });
 });

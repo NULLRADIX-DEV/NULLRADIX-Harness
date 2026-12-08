@@ -91,7 +91,7 @@
 }
 
 .cost-tile dd.tone-warn {
-  color: var(--chart-escalated);
+  color: var(--warn);
 }
 
 .costs-hint,
@@ -184,6 +184,17 @@
   gap: 2px;
 }
 
+.costs-plot.dense,
+.costs-labels.dense {
+  gap: 0;
+}
+
+.costs-plot.dense .costs-bar {
+  width: 100%;
+  max-width: none;
+  border-radius: 0;
+}
+
 .costs-labels span {
   flex: 1;
   min-width: 0;
@@ -263,16 +274,37 @@
     overflow-x: auto;
   }
 
-  .page.costs .tabs {
-    overflow-x: auto;
+  .cost-table {
+    min-width: 0;
+  }
+
+  .cost-table .col-tokens {
+    display: none;
+  }
+
+  .cost-table th,
+  .cost-table td {
+    padding: var(--space-2);
+  }
+
+  .cost-name {
+    min-width: 0;
+  }
+
+  .cost-missing {
+    white-space: normal;
   }
 
   .page.costs .tabs-tab {
-    padding: 0 var(--space-2);
+    padding: 0 var(--space-3);
   }
 
-  .page.costs .tabs-indicator {
-    bottom: 0;
+  .page.costs .tab-by {
+    display: none;
+  }
+
+  .page.costs .tab-word {
+    text-transform: capitalize;
   }
 }
 

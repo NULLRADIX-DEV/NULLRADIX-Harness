@@ -1,7 +1,10 @@
 import { Link } from 'react-router';
 import { formatCost } from '../dashboard/format';
-import { TICKET_PARAM } from '../board/BoardPage';
+import { TICKET_PARAM, type BoardVisit } from '../board/BoardPage';
+import type { Board } from '../boards/queries';
+import { QUESTION_PARAM } from '../questions/params';
 import { formatTokens } from '../runs/format';
+import { formatRuns } from './format';
 import type { CostGroup } from './queries';
 import type { CostsBy } from './range';
 
@@ -12,19 +15,33 @@ const NAME_HEADS: Readonly<Record<CostsBy, string>> = {
   ticket: 'Ticket',
 };
 
-export function ticketLink(key: string): string {
-  return `/board?${TICKET_PARAM}=${encodeURIComponent(key)}`;
+const QUESTION_KEY = /^[A-Z][A-Z0-9]*-Q\d+$/;
+
+export interface SubjectTarget {
+  to: string;
+  state?: BoardVisit;
+}
+
+// A question opens on the questions page, a ticket on the first board of its project.
+export function subjectTarget(key: string, boards: readonly Board[] = []): SubjectTarget {
+  if (QUESTION_KEY.test(key)) {
+    return { to: `/questions?${QUESTION_PARAM}=${encodeURIComponent(key)}` };
+  }
+  const to = `/board?${TICKET_PARAM}=${encodeURIComponent(key)}`;
+  const board = boards.find((candidate) => key.startsWith(`${candidate.projectKey}-`));
+  return board ? { to, state: { visitBoard: board.id } } : { to };
 }
 
 function Tokens({ count }: { count: number }) {
   return <span title={String(count)}>{formatTokens(count)}</span>;
 }
 
-function Name({ by, group }: { by: CostsBy; group: CostGroup }) {
+function Name({ by, group, boards }: { by: CostsBy; group: CostGroup; boards: readonly Board[] }) {
   if (by === 'ticket' && group.key !== 'none') {
+    const { to, state } = subjectTarget(group.key, boards);
     return (
       <>
-        <Link to={ticketLink(group.key)} className="mono">
+        <Link to={to} {...(state ? { state } : {})} className="mono">
           {group.key}
         </Link>
         <span className="cost-name-text muted">{group.label}</span>
@@ -34,8 +51,16 @@ function Name({ by, group }: { by: CostsBy; group: CostGroup }) {
   return <span className={by === 'model' ? 'mono' : undefined}>{group.label}</span>;
 }
 
-// Groups by cost, dearest first as the daemon sends them; the bar shows the share of the dearest.
-export function CostTable({ by, groups }: { by: CostsBy; groups: readonly CostGroup[] }) {
+// Groups as the daemon sends them, most expensive first; the bar shows the share of the first.
+export function CostTable({
+  by,
+  groups,
+  boards = [],
+}: {
+  by: CostsBy;
+  groups: readonly CostGroup[];
+  boards?: readonly Board[];
+}) {
   const max = Math.max(0, ...groups.map((group) => group.costUsd));
   return (
     <div className="cost-table-wrap">
@@ -50,16 +75,16 @@ export function CostTable({ by, groups }: { by: CostsBy; groups: readonly CostGr
             <th scope="col" className="num">
               Runs
             </th>
-            <th scope="col" className="num">
+            <th scope="col" className="num col-tokens">
               Input
             </th>
-            <th scope="col" className="num">
+            <th scope="col" className="num col-tokens">
               Output
             </th>
-            <th scope="col" className="num">
+            <th scope="col" className="num col-tokens">
               Cache read
             </th>
-            <th scope="col" className="num">
+            <th scope="col" className="num col-tokens">
               Cache write
             </th>
           </tr>
@@ -68,7 +93,7 @@ export function CostTable({ by, groups }: { by: CostsBy; groups: readonly CostGr
           {groups.map((group) => (
             <tr key={group.key}>
               <th scope="row" className="cost-name">
-                <Name by={by} group={group} />
+                <Name by={by} group={group} boards={boards} />
               </th>
               <td className="num mono">
                 {formatCost(group.costUsd)}
@@ -79,21 +104,21 @@ export function CostTable({ by, groups }: { by: CostsBy; groups: readonly CostGr
                 />
               </td>
               <td className="num mono">
-                {group.runs}
+                {formatRuns(group.runs)}
                 {group.runsWithoutCost > 0 && (
-                  <span className="cost-missing muted">{`${String(group.runsWithoutCost)} without cost`}</span>
+                  <span className="cost-missing muted">{`${formatRuns(group.runsWithoutCost)} without cost`}</span>
                 )}
               </td>
-              <td className="num mono">
+              <td className="num mono col-tokens">
                 <Tokens count={group.inputTokens} />
               </td>
-              <td className="num mono">
+              <td className="num mono col-tokens">
                 <Tokens count={group.outputTokens} />
               </td>
-              <td className="num mono">
+              <td className="num mono col-tokens">
                 <Tokens count={group.cacheReadTokens} />
               </td>
-              <td className="num mono">
+              <td className="num mono col-tokens">
                 <Tokens count={group.cacheWriteTokens} />
               </td>
             </tr>

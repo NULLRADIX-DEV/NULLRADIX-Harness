@@ -350,7 +350,7 @@ describe('DashboardPage', () => {
     server();
     renderApp('/dashboard');
     const usage = await screen.findByRole('region', { name: 'Usage and outcomes' });
-    expect(within(usage).getByRole('link', { name: 'Costs' })).toHaveAttribute(
+    expect(within(usage).getByRole('link', { name: 'Costs of these days' })).toHaveAttribute(
       'href',
       '/costs?from=2026-10-02&to=2026-11-26',
     );

@@ -10,7 +10,9 @@ import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { Tabs } from '../../shared/ui/Tabs';
 import { addDays, formatCost, formatDay, isoDay } from '../dashboard/format';
 import { formatTokens } from '../runs/format';
-import { CostTable, ticketLink } from './CostTable';
+import { boardsQuery, type Board } from '../boards/queries';
+import { CostTable, subjectTarget } from './CostTable';
+import { formatRuns } from './format';
 import { CostsChart } from './CostsChart';
 import { costsQuery, type CostReport, type CostTotals } from './queries';
 import {
@@ -29,6 +31,16 @@ import {
   type CostsPeriod,
 } from './range';
 import './costs.css';
+
+// "By project", with the "By " dropped on narrow screens.
+const TAB_ITEMS = TABS.map((tab) => ({
+  id: tab.id,
+  label: (
+    <>
+      <span className="tab-by">By</span> <span className="tab-word">{tab.label.slice(3)}</span>
+    </>
+  ),
+}));
 
 const HINT = "Cost is Claude's API price; on Pro or Max plans it is not billed per run.";
 const RANGE_ERROR_ID = 'costs-range-error';
@@ -61,10 +73,10 @@ function Totals({ total }: { total: CostTotals }) {
       <h2 id="costs-totals">Totals</h2>
       <dl className="cost-tiles">
         <Tile label="Cost" value={formatCost(total.costUsd)} />
-        <Tile label="Runs" value={String(total.runs)} />
+        <Tile label="Runs" value={formatRuns(total.runs)} />
         <Tile
           label="Runs without cost"
-          value={String(total.runsWithoutCost)}
+          value={formatRuns(total.runsWithoutCost)}
           warn={total.runsWithoutCost > 0}
         />
         {tokens('Input tokens', total.inputTokens)}
@@ -125,7 +137,15 @@ function RangeInputs({
   );
 }
 
-function Groups({ filter, query }: { filter: CostsFilter; query: UseQueryResult<CostReport> }) {
+function Groups({
+  filter,
+  query,
+  boards,
+}: {
+  filter: CostsFilter;
+  query: UseQueryResult<CostReport>;
+  boards: readonly Board[];
+}) {
   if (query.status === 'pending') return <Skeleton variant="block" height="160px" />;
   if (query.status === 'error') {
     return (
@@ -140,10 +160,10 @@ function Groups({ filter, query }: { filter: CostsFilter; query: UseQueryResult<
   }
   return (
     <>
-      <CostTable by={filter.by} groups={query.data.items} />
+      <CostTable by={filter.by} groups={query.data.items} boards={boards} />
       {query.data.more && (
         <p className="muted costs-more">
-          More tickets than shown: the table holds the dearest ones, the totals cover all.
+          Showing the 200 most expensive tickets; the totals include every run.
         </p>
       )}
     </>
@@ -165,6 +185,7 @@ export function CostsPage({ today }: { today?: Date }) {
   const [search, setSearch] = useSearchParams();
   const filter = parseFilter(search, day);
   const refused = rangeProblem(filter);
+  const boards = useQuery(boardsQuery()).data ?? [];
   const ready = refused === null;
   const perDay = useQuery({
     ...costsQuery(reportParams(filter, 'day')),
@@ -182,6 +203,7 @@ export function CostsPage({ today }: { today?: Date }) {
     setSearch(filterParams(next), { replace: true });
   }
 
+  const ticketTo = subjectTarget(filter.ticket ?? '', boards);
   const periods = [...PERIODS, ...(filter.ticket === null ? [] : [ALL_PERIOD])];
   const fault = ready ? rangeFault(perDay.error) : null;
   const rangeMessage = refused ?? fault?.message ?? null;
@@ -217,7 +239,11 @@ export function CostsPage({ today }: { today?: Date }) {
       {filter.ticket !== null && (
         <p className="costs-ticket">
           <span>Runs of </span>
-          <Link to={ticketLink(filter.ticket)} className="mono">
+          <Link
+            to={ticketTo.to}
+            {...(ticketTo.state ? { state: ticketTo.state } : {})}
+            className="mono"
+          >
             {filter.ticket}
           </Link>
           <span> only. </span>
@@ -261,13 +287,13 @@ export function CostsPage({ today }: { today?: Date }) {
                 <h2 id="costs-groups">Where it went</h2>
                 <Tabs<CostsBy>
                   label="Group the costs"
-                  tabs={TABS}
+                  tabs={TAB_ITEMS}
                   value={filter.by}
                   onChange={(by) => {
                     change({ ...filter, by });
                   }}
                 >
-                  <Groups filter={filter} query={grouped} />
+                  <Groups filter={filter} query={grouped} boards={boards} />
                 </Tabs>
               </section>
             </>

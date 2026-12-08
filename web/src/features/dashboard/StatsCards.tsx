@@ -324,6 +324,7 @@ export function UsageCard({ stats }: { stats: DispatchStats }) {
       <div className="dash-card-head">
         <h2 id="dash-usage">Usage and outcomes</h2>
         <Link
+          aria-label="Costs of these days"
           to={`/costs?${new URLSearchParams({ from: stats.filter.from, to: stats.filter.to }).toString()}`}
         >
           Costs

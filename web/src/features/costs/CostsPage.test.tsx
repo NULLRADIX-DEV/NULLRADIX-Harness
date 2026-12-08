@@ -2,8 +2,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json, problem } from '../../test/fakeApi';
-import { boardServer } from '../../test/boardServer';
-import { answer, report } from '../../test/costsFixture';
+import { BOARD_ID, boardServer } from '../../test/boardServer';
+import { answer, group, report } from '../../test/costsFixture';
 import { renderApp } from '../../test/renderApp';
 
 const COSTS = '/api/v1/costs';
@@ -75,14 +75,62 @@ describe('CostsPage', () => {
     renderApp('/costs?by=ticket');
     const link = await screen.findByRole('link', { name: 'ARC-0001' });
     expect(link).toHaveAttribute('href', '/board?ticket=ARC-0001');
-    expect(screen.getByText(/More tickets than shown/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing the 200 most expensive tickets/)).toBeInTheDocument();
+  });
+
+  it('sends question keys to the questions page and ticket keys to their board', async () => {
+    serve((query) =>
+      json(200, {
+        ...answer(query.get('groupBy') ?? 'day'),
+        items: [
+          group('ARC-0001', 'Show the board', { runs: 2, costUsd: 0.9 }),
+          group('ARC-Q1', 'Which store?', { runs: 1, costUsd: 0.2 }),
+        ],
+      }),
+    );
+    renderApp('/costs?by=ticket');
+    const question = await screen.findByRole('link', { name: 'ARC-Q1' });
+    expect(question).toHaveAttribute('href', '/questions?question=ARC-Q1');
+    expect(screen.getByRole('link', { name: 'ARC-0001' })).toHaveAttribute(
+      'href',
+      '/board?ticket=ARC-0001',
+    );
+  });
+
+  it('opens a ticket over the board of its project', async () => {
+    serve();
+    const { router } = renderApp('/costs?by=ticket');
+    await userEvent.click(await screen.findByRole('link', { name: 'ARC-0001' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/board');
+    });
+    expect(router.state.location.state).toEqual({ visitBoard: BOARD_ID });
   });
 
   it('has no hint while every ticket is shown', async () => {
     serve((query) => json(200, { ...answer(query.get('groupBy') ?? 'day'), more: false }));
     renderApp('/costs?by=ticket');
     await screen.findByRole('link', { name: 'ARC-0001' });
-    expect(screen.queryByText(/More tickets than shown/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Showing the 200 most expensive tickets/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [31, false],
+    [61, true],
+  ])('with %i days the columns touch: %s', async (count, dense) => {
+    const days = Array.from({ length: count }, (_, at) =>
+      group(`2026-01-${String(at + 1).padStart(2, '0')}`, 'day', { runs: 1, costUsd: 1 }),
+    );
+    serve((query) =>
+      json(200, {
+        ...answer(query.get('groupBy') ?? 'day'),
+        ...(query.get('groupBy') === 'day' ? { items: days } : {}),
+      }),
+    );
+    const { container } = renderApp('/costs');
+    await screen.findByRole('heading', { name: 'Totals' });
+    const plot = container.querySelector('.costs-plot');
+    expect(plot?.classList.contains('dense')).toBe(dense);
   });
 
   it('switches the range and writes its days to the address', async () => {

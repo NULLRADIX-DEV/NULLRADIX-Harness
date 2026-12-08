@@ -71,7 +71,7 @@ export function presetRange(
 }
 
 function recognize(from: string, to: string, today: string): CostsPeriod {
-  for (const period of ['today', 'last30', 'month'] as const) {
+  for (const period of ['month', 'last30', 'today'] as const) {
     const range = presetRange(period, today);
     if (range.from === from && range.to === to) return period;
   }

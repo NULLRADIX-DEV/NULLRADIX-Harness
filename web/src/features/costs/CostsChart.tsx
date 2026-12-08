@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { formatCost, formatDay } from '../dashboard/format';
 import { formatTokens } from '../runs/format';
+import { formatRuns } from './format';
 import type { CostGroup } from './queries';
 
 // Up to this many days every one has a date label, beyond it about this many show one.
 const LABEL_ALL = 7;
 const LABELS_SHOWN = 7;
+// Beyond this many days the columns touch, as a gap per day would not fit a narrow card.
+const DENSE_FROM = 60;
 
 // The smallest 1, 2 or 5 times a power of ten that holds the value.
 export function axisMax(max: number): number {
@@ -23,12 +26,12 @@ function axisText(usd: number): string {
 export function CostsChart({ days }: { days: readonly CostGroup[] }) {
   const [hover, setHover] = useState(-1);
   const top = axisMax(Math.max(0, ...days.map((day) => day.costUsd)));
+  const dense = days.length > DENSE_FROM;
   const step = days.length <= LABEL_ALL ? 1 : Math.ceil(days.length / LABELS_SHOWN);
   const title = (day: CostGroup) =>
-    `${formatDay(day.key, true)}: ${formatCost(day.costUsd)}, ${String(day.runs)} ${day.runs === 1 ? 'run' : 'runs'}`;
+    `${formatDay(day.key, true)}: ${formatCost(day.costUsd)}, ${formatRuns(day.runs)} ${day.runs === 1 ? 'run' : 'runs'}`;
   return (
     <figure className="costs-chart">
-      <figcaption className="visually-hidden">Cost per day, table below</figcaption>
       <div className="costs-chart-body" role="img" aria-label="Cost per day, table below">
         <div className="costs-axis mono" aria-hidden="true">
           <span>{axisText(top)}</span>
@@ -37,7 +40,7 @@ export function CostsChart({ days }: { days: readonly CostGroup[] }) {
         </div>
         <div className="costs-plot-wrap">
           <div
-            className="costs-plot"
+            className={`costs-plot${dense ? ' dense' : ''}`}
             onMouseLeave={() => {
               setHover(-1);
             }}
@@ -68,32 +71,34 @@ export function CostsChart({ days }: { days: readonly CostGroup[] }) {
               </div>
             ))}
           </div>
-          <div className="costs-labels mono" aria-hidden="true">
+          <div className={`costs-labels mono${dense ? ' dense' : ''}`} aria-hidden="true">
             {days.map((day, index) => (
               <span key={day.key}>{index % step === 0 ? formatDay(day.key) : ''}</span>
             ))}
           </div>
         </div>
       </div>
-      <table className="visually-hidden">
-        <caption>Cost per day</caption>
-        <thead>
-          <tr>
-            <th scope="col">Day</th>
-            <th scope="col">Cost</th>
-            <th scope="col">Runs</th>
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((day) => (
-            <tr key={day.key}>
-              <th scope="row">{formatDay(day.key, true)}</th>
-              <td>{formatCost(day.costUsd)}</td>
-              <td>{day.runs}</td>
+      <div className="visually-hidden">
+        <table>
+          <caption>Cost per day</caption>
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              <th scope="col">Cost</th>
+              <th scope="col">Runs</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((day) => (
+              <tr key={day.key}>
+                <th scope="row">{formatDay(day.key, true)}</th>
+                <td>{formatCost(day.costUsd)}</td>
+                <td>{formatRuns(day.runs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }
