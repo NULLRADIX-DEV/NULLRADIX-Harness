@@ -436,6 +436,54 @@
     }
   },
   {
+    "name": "a name with emoji joiners is saved",
+    "request": {
+      "body": {
+        "items": [
+          {
+            "acceptance": "",
+            "description": "",
+            "labels": [],
+            "name": "🐞️ Bug",
+            "priority": null
+          },
+          {
+            "acceptance": "",
+            "description": "",
+            "labels": [],
+            "name": "👩‍💻 Dev",
+            "priority": null
+          }
+        ],
+        "version": 3
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/ticket-templates"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "acceptance": "",
+            "description": "",
+            "labels": [],
+            "name": "🐞️ Bug",
+            "priority": null
+          },
+          {
+            "acceptance": "",
+            "description": "",
+            "labels": [],
+            "name": "👩‍💻 Dev",
+            "priority": null
+          }
+        ],
+        "version": 4
+      },
+      "status": 200
+    }
+  },
+  {
     "name": "another project",
     "request": {
       "body": {
