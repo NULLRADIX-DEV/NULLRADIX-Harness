@@ -16,9 +16,11 @@ use async_trait::async_trait;
 use nullradix_app::Clock;
 use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountService};
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::budgets::{BudgetPorts, BudgetService};
 use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::dispatch::accounts::{AccountLimits, AccountPauses, AccountPicker, PickerParts};
 use nullradix_app::dispatch::drafts::{DraftParts, DraftState, TicketDrafts};
+use nullradix_app::dispatch::local_time::UtcTime;
 use nullradix_app::dispatch::state::DispatcherStateService;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::projects::ProjectService;
@@ -343,6 +345,18 @@ fn picker(
         pauses,
         samples: store.clone(),
         runs: runs.clone(),
+        budgets: Arc::new(BudgetService::new(
+            BudgetPorts {
+                repository: store.clone(),
+                spend: store.clone(),
+                projects: store.clone(),
+                accounts: store.clone(),
+                local: Arc::new(UtcTime),
+            },
+            clock.clone(),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )),
         clock,
         ids: Arc::new(UuidV7Generator),
     }))
