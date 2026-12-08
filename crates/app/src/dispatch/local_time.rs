@@ -1,10 +1,11 @@
 //! The wall clock of the machine; the dispatcher's time window is read in it.
 
 use async_trait::async_trait;
-use nullradix_domain::Timestamp;
+use nullradix_domain::{Timestamp, day_start, local_day_of};
 
 const MINUTE_MS: i64 = 60_000;
 const DAY_MINUTES: i64 = 24 * 60;
+const DAY_MS: i64 = DAY_MINUTES * MINUTE_MS;
 
 /// Tells the local clock of the machine at a moment.
 #[async_trait]
@@ -31,6 +32,44 @@ pub trait LocalTime: Send + Sync {
 pub fn minute_with_offset(at: Timestamp, offset_minutes: i32) -> u32 {
     let minutes = at.as_millis().div_euclid(MINUTE_MS) + i64::from(offset_minutes);
     u32::try_from(minutes.rem_euclid(DAY_MINUTES)).unwrap_or(0)
+}
+
+fn moment_plus(at: Timestamp, millis: i64) -> Timestamp {
+    Timestamp::from_millis(at.as_millis().saturating_add(millis))
+}
+
+/// The first moment of a local day; `guess_offset` is the offset of a moment near it.
+pub async fn local_day_start(local: &dyn LocalTime, day: i64, guess_offset: i32) -> Timestamp {
+    let at = |offset| day_start(day, offset);
+    // zones switching at midnight have two candidates; the right one starts the day
+    let guess = at(guess_offset);
+    let around = [
+        guess,
+        moment_plus(guess, -DAY_MS),
+        moment_plus(guess, DAY_MS),
+    ];
+    let mut candidates: Vec<Timestamp> = local.offsets(&around).await.into_iter().map(at).collect();
+    candidates.sort_unstable();
+    candidates.dedup();
+    let probes: Vec<Timestamp> = candidates
+        .iter()
+        .flat_map(|at| [*at, moment_plus(*at, -MINUTE_MS)])
+        .collect();
+    let offsets = local.offsets(&probes).await;
+    candidates
+        .iter()
+        .enumerate()
+        .find(|(index, at)| {
+            let (Some(&here), Some(&before)) = (offsets.get(index * 2), offsets.get(index * 2 + 1))
+            else {
+                return false;
+            };
+            local_day_of(**at, here) == day
+                && local_day_of(moment_plus(**at, -MINUTE_MS), before) < day
+        })
+        .map(|(_, at)| *at)
+        .or_else(|| candidates.last().copied())
+        .unwrap_or(guess)
 }
 
 /// A day number as `YYYY-MM-DD`.

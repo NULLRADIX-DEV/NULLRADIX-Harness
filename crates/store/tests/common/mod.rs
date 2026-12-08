@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::repositories::{
-    Located, RunnerService, not_a_git_project, path_missing, path_relative,
+    BranchCreation, Located, RunnerService, not_a_git_project, path_missing, path_relative,
 };
 use nullradix_app::review::{
     BranchChanges, BranchFile, FilePatch, ReviewRequest, review_not_available,
@@ -142,6 +142,23 @@ impl RunnerPort for FolderRunner {
             }
             _ => Err(not_a_git_project(root)),
         }
+    }
+
+    /// A name of `main` exists, `Release/1` clashes in case, folder `/work/empty` has no commit.
+    async fn create_branch(&self, root: &str, name: &str) -> Result<BranchCreation, AppError> {
+        if !root.starts_with("/work/") {
+            return Err(not_a_git_project(root));
+        }
+        Ok(match name {
+            _ if root == "/work/empty" => BranchCreation::NoCommit,
+            "main" => BranchCreation::Existed,
+            "Release/1" => BranchCreation::CaseClash {
+                existing: String::from("release/1"),
+            },
+            _ => BranchCreation::Created {
+                from: String::from("main"),
+            },
+        })
     }
 }
 

@@ -3,11 +3,11 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { isVersionConflict } from '../../shared/api/errors';
 import { useToast } from '../../shared/ui/Toast';
 import { PRIORITY_LABELS } from '../tickets/labels';
+import { useScheduleDelete } from '../tickets/pendingDeletes';
 import {
   useAddComment,
   useAddStep,
   useChangeStep,
-  useDeleteTicket,
   useMoveStep,
   useMoveTicket,
   useRemoveStep,
@@ -66,7 +66,7 @@ export function useTicketActions(
   const queryClient = useQueryClient();
   const update = useUpdateTicket();
   const moveTicket = useMoveTicket();
-  const deleteTicket = useDeleteTicket();
+  const schedule = useScheduleDelete();
   const add = useAddStep();
   const change = useChangeStep();
   const removeOne = useRemoveStep();
@@ -75,7 +75,7 @@ export function useTicketActions(
   const toast = useToast();
   // Undo runs the newest actions, which hold the version after the change.
   const latest = useRef<TicketActions | null>(null);
-  const [failed, setFailed] = useState<{ error: unknown; saving: boolean } | null>(null);
+  const [failed, setFailed] = useState<{ error: unknown } | null>(null);
   const [choice, setChoice] = useState<TicketConflict | null>(null);
   const [resolved, setResolved] = useState(NO_RESOLUTION);
   const [refused, setRefused] = useState(false);
@@ -103,25 +103,21 @@ export function useTicketActions(
   }
 
   // A refusal of a version-checked change opens `conflict`, when given, instead of failing.
-  async function run(
-    work: () => Promise<unknown>,
-    saving = true,
-    conflict?: TicketConflict,
-  ): Promise<boolean> {
+  async function run(work: () => Promise<unknown>, conflict?: TicketConflict): Promise<boolean> {
     setFailed(null);
     try {
       await work();
       return true;
     } catch (error) {
       if (conflict !== undefined && isVersionConflict(error)) openChoice(conflict);
-      else setFailed({ error, saving });
+      else setFailed({ error });
       return false;
     }
   }
 
   // The change goes out on `at`; the outside click waits for it.
   function saveAt(fields: TicketChange, at: number): Promise<boolean> {
-    const save = run(() => update.mutateAsync({ key, version: at, change: fields }), true, {
+    const save = run(() => update.mutateAsync({ key, version: at, change: fields }), {
       kind: 'save',
       change: fields,
       version: at,
@@ -138,7 +134,6 @@ export function useTicketActions(
     const optional = acceptance === undefined ? {} : { acceptance };
     const moved = await run(
       () => moveTicket.mutateAsync({ key, version: at, status, ...optional }),
-      true,
       { kind: 'move', status, ...optional, version: at },
     );
     if (moved) {
@@ -168,9 +163,9 @@ export function useTicketActions(
   }
 
   const actions: TicketActions = {
-    busy: saving || deleteTicket.isPending || choice !== null,
+    busy: saving || choice !== null,
     saving,
-    saveFailed: failed?.saving ?? false,
+    saveFailed: failed !== null,
     failure: failed?.error ?? null,
     choice,
     resolved,
@@ -209,11 +204,10 @@ export function useTicketActions(
       }
       return saved;
     },
-    async remove() {
-      if (refusing()) return false;
-      const removed = await run(() => deleteTicket.mutateAsync({ key, version }), false);
-      if (removed) toast({ message: `${key} deleted` });
-      return removed;
+    remove() {
+      if (refusing()) return Promise.resolve(false);
+      schedule([{ key, version }], `${key} deleted`);
+      return Promise.resolve(true);
     },
     async addStep(text, detail) {
       return (

@@ -6,6 +6,7 @@ mod autostart;
 mod backups;
 mod boards;
 mod body_guard;
+mod budgets;
 mod claude_theme;
 mod code_map;
 mod comments;
@@ -73,6 +74,7 @@ use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::AutostartService;
 use nullradix_app::backups::BackupService;
 use nullradix_app::boards::BoardService;
+use nullradix_app::budgets::BudgetService;
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_query::CodeQueryService;
 use nullradix_app::comments::CommentService;
@@ -135,6 +137,10 @@ pub use backups::{
     RestoreBackup, RestoreOutcomeDto, RestoreStarted, SetBackupSettings,
 };
 pub use boards::{BoardDeleted, BoardDto, BoardList, CreateBoard, RenameBoard, SetBoardRepository};
+pub use budgets::{
+    BudgetDto, BudgetList, BudgetPeriodDto, BudgetScopeDto, BudgetStandingDto, BudgetStateDto,
+    CreateBudget, UpdateBudget,
+};
 pub use claude_theme::{ClaudeThemeDto, ClaudeThemeStateDto, ClaudeThemeTargetDto, SetClaudeTheme};
 pub use code_map::{
     CodeDependencyDto, CodeDepsDto, CodeDepsList, CodeDepsOutcome, CodeDirectionDto,
@@ -195,7 +201,8 @@ pub use interface_settings::{
     RailHoverDto,
 };
 pub use known_values::{
-    BoardKnownValues, BranchList, KnownKeys, KnownValues, ProjectKnownValues, TitledKeyDto,
+    BoardKnownValues, BranchList, CreatedBranchDto, KnownKeys, KnownValues, NewBranch,
+    ProjectKnownValues, TitledKeyDto,
 };
 pub use limits::BACKUP_TIMEOUT;
 pub use limits::Limits;
@@ -328,6 +335,7 @@ pub struct ApiState {
     pub dispatcher_prompts: Arc<DispatcherPromptService>,
     pub dispatcher: Arc<DispatcherService>,
     pub dispatch_stats: Arc<DispatchStatsService>,
+    pub budgets: Arc<BudgetService>,
     pub dispatcher_log: Arc<nullradix_app::dispatch::log::DispatchLog>,
     pub suggestions: Arc<nullradix_app::dispatch::suggestions::SuggestionService>,
     pub account_pauses: Arc<AccountPauses>,
@@ -493,6 +501,18 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::import_memory))
 }
 
+fn known_value_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(known_values::known_values))
+        .routes(routes!(known_values::known_keys))
+        .routes(routes!(known_values::project_known_values))
+        .routes(routes!(known_values::board_known_values))
+        .routes(routes!(
+            known_values::board_branches,
+            known_values::create_board_branch
+        ))
+}
+
 fn search_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(search::search))
@@ -589,6 +609,12 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         ))
         .routes(routes!(dispatcher_prompts::preview_prompt))
         .routes(routes!(dispatch_stats::get_dispatch_stats))
+        .routes(routes!(budgets::list_budgets, budgets::create_budget))
+        .routes(routes!(
+            budgets::get_budget,
+            budgets::update_budget,
+            budgets::delete_budget
+        ))
         .routes(routes!(dispatch_runs::start_dispatch_run))
         .routes(routes!(
             dispatcher_control::get_dispatcher,
@@ -664,11 +690,6 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(notes::seen_note))
         .routes(routes!(notes::promote_note))
         .routes(routes!(notes::drop_note))
-        .routes(routes!(known_values::known_values))
-        .routes(routes!(known_values::known_keys))
-        .routes(routes!(known_values::project_known_values))
-        .routes(routes!(known_values::board_known_values))
-        .routes(routes!(known_values::board_branches))
         .routes(routes!(inbox::get_inbox))
         .routes(routes!(inbox::save_inbox_order, inbox::clear_inbox_order))
         .routes(routes!(sessions::list_sessions))
@@ -694,6 +715,7 @@ fn routes() -> OpenApiRouter<ApiState> {
     let v1 = extension_routes(v1)
         .merge(dispatcher_routes())
         .merge(memory_source_routes())
+        .merge(known_value_routes())
         .merge(search_routes())
         .merge(code_map_routes());
     let mut doc = ApiDoc::openapi();
@@ -1460,6 +1482,18 @@ pub(crate) mod tests {
                 store.clone(),
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
+            budgets: Arc::new(BudgetService::new(
+                nullradix_app::budgets::BudgetPorts {
+                    repository: store.clone(),
+                    spend: store.clone(),
+                    projects: store.clone(),
+                    accounts: store.clone(),
+                    local: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+                },
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
             )),
             dispatcher_log: assembled.log.clone(),
             suggestions: Arc::new(

@@ -2136,6 +2136,18 @@ mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            budgets: Arc::new(nullradix_app::budgets::BudgetService::new(
+                nullradix_app::budgets::BudgetPorts {
+                    repository: store.clone(),
+                    spend: store.clone(),
+                    projects: store.clone(),
+                    accounts: store.clone(),
+                    local: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+                },
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
+            )),
             dispatcher_log: assembled.log,
             suggestions: Arc::new(
                 nullradix_app::dispatch::suggestions::SuggestionService::new(
