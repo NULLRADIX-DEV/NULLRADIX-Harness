@@ -2202,3 +2202,9 @@ button.badge.card-prio {
 [aria-expanded='false'] > .fold-caret {
   transform: rotate(-45deg);
 }
+
+/* Create branch next to the target branch field */
+.branch-create {
+  display: flex;
+  justify-content: flex-start;
+}
