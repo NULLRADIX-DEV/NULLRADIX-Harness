@@ -8,6 +8,8 @@ interface Dragged {
   openQuestions: readonly string[];
 }
 
+const NONE: ReadonlySet<Column> = new Set();
+
 // Waiting is derived from dependencies, so it is no status to move to.
 export function statusOf(column: Column): TicketStatus | null {
   return column === 'waiting' ? null : column;
@@ -24,22 +26,30 @@ export function allowedTargets(card: Dragged): Column[] {
   return COLUMNS.filter((column) => canDrop(card, column));
 }
 
-// The next column in a direction that takes a card of the group; it never stops in a run column.
-export function groupStepTarget(cards: readonly Dragged[], direction: 1 | -1): Column | null {
+// The next column in a direction that takes a card of the group, never a run or hidden column.
+export function groupStepTarget(
+  cards: readonly Dragged[],
+  direction: 1 | -1,
+  hidden: ReadonlySet<Column> = NONE,
+): Column | null {
   const first = cards[0];
   if (first === undefined) return null;
   const from = COLUMNS.indexOf(first.column);
   for (let at = from + direction; at >= 0 && at < COLUMNS.length; at += direction) {
     const column = COLUMNS[at];
-    if (column === undefined || startsRun(column)) continue;
+    if (column === undefined || startsRun(column) || hidden.has(column)) continue;
     if (cards.some((card) => canDrop(card, column))) return column;
   }
   return null;
 }
 
-// The next column in a direction that takes the card; it never stops in a run column.
-export function stepTarget(card: Dragged, direction: 1 | -1): Column | null {
-  return groupStepTarget([card], direction);
+// The next column in a direction that takes the card, never a run or hidden column.
+export function stepTarget(
+  card: Dragged,
+  direction: 1 | -1,
+  hidden: ReadonlySet<Column> = NONE,
+): Column | null {
+  return groupStepTarget([card], direction, hidden);
 }
 
 // What a move says; no Undo into or out of a run column, it would start or leave a run.

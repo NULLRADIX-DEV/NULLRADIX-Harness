@@ -68,7 +68,9 @@ describe('BoardColumns', () => {
     await userEvent.click(fold);
     expect(fold).toHaveAttribute('aria-expanded', 'true');
     const list = within(done).getByRole('list', { name: 'Done, 3 tickets' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+    // the section head is the first item
+    expect(within(list).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(list).getByRole('button', { name: 'Older (3)' })).toBeInTheDocument();
     await userEvent.click(within(done).getByRole('button', { name: 'Hide' }));
     expect(within(done).queryByText('Ticket 1')).not.toBeInTheDocument();
   });

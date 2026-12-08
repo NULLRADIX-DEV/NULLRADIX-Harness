@@ -56,6 +56,13 @@ describe('column widths in the storage', () => {
 });
 
 describe('columnTemplate', () => {
+  it('has one track per column shown', () => {
+    expect(columnTemplate({ done: 300 }, ['backlog', 'done'])).toBe(`${FLEX} 300px`);
+    expect(columnTemplate({}, ['backlog', 'waiting', 'planned'])).toBe(
+      Array(3).fill(FLEX).join(' '),
+    );
+  });
+
   it('keeps every column flexible without widths', () => {
     expect(columnTemplate({})).toBe(Array(8).fill(FLEX).join(' '));
   });

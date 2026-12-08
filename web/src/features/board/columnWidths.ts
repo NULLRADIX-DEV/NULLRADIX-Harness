@@ -35,12 +35,14 @@ export const columnWidthsSetting = localValue<ColumnWidths>('nullradix-column-wi
   serialize: (widths) => (Object.keys(widths).length === 0 ? null : JSON.stringify(widths)),
 });
 
-// The grid tracks of the eight columns in their order.
-export function columnTemplate(widths: ColumnWidths): string {
-  return COLUMNS.map((column) => {
-    const width = widths[column];
-    return width === undefined ? FLEXIBLE : `${String(width)}px`;
-  }).join(' ');
+// The grid tracks of the columns shown, in their order.
+export function columnTemplate(widths: ColumnWidths, shown: readonly Column[] = COLUMNS): string {
+  return shown
+    .map((column) => {
+      const width = widths[column];
+      return width === undefined ? FLEXIBLE : `${String(width)}px`;
+    })
+    .join(' ');
 }
 
 // The widths with one column set, or back to flexible when px is null.
