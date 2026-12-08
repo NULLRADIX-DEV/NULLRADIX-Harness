@@ -193,7 +193,8 @@ pub use interface_settings::{
     RailHoverDto,
 };
 pub use known_values::{
-    BoardKnownValues, BranchList, KnownKeys, KnownValues, ProjectKnownValues, TitledKeyDto,
+    BoardKnownValues, BranchList, CreatedBranchDto, KnownKeys, KnownValues, NewBranch,
+    ProjectKnownValues, TitledKeyDto,
 };
 pub use limits::BACKUP_TIMEOUT;
 pub use limits::Limits;
@@ -489,6 +490,18 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::import_memory))
 }
 
+fn known_value_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(known_values::known_values))
+        .routes(routes!(known_values::known_keys))
+        .routes(routes!(known_values::project_known_values))
+        .routes(routes!(known_values::board_known_values))
+        .routes(routes!(
+            known_values::board_branches,
+            known_values::create_board_branch
+        ))
+}
+
 fn search_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(search::search))
@@ -650,11 +663,6 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(notes::seen_note))
         .routes(routes!(notes::promote_note))
         .routes(routes!(notes::drop_note))
-        .routes(routes!(known_values::known_values))
-        .routes(routes!(known_values::known_keys))
-        .routes(routes!(known_values::project_known_values))
-        .routes(routes!(known_values::board_known_values))
-        .routes(routes!(known_values::board_branches))
         .routes(routes!(inbox::get_inbox))
         .routes(routes!(inbox::save_inbox_order, inbox::clear_inbox_order))
         .routes(routes!(sessions::list_sessions))
@@ -680,6 +688,7 @@ fn routes() -> OpenApiRouter<ApiState> {
     let v1 = extension_routes(v1)
         .merge(dispatcher_routes())
         .merge(memory_source_routes())
+        .merge(known_value_routes())
         .merge(search_routes())
         .merge(code_map_routes());
     let mut doc = ApiDoc::openapi();
